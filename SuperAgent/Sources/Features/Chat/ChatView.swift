@@ -909,6 +909,12 @@ struct ChatView: View {
     @ViewBuilder
     private var conversation: some View {
         VStack(spacing: 0) {
+            // The Conductor's Main: its sessions on this same page, above the conversation.
+            if connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
+                ConductorStrip(connection: connection, workspace: workspace,
+                               open: { app.openChatId = $0 },
+                               showAll: { showSessions = true })
+            }
             // Attached but not on screen: say so, and offer it back. Without
             // this the page simply vanishes when you hide it or start typing,
             // and nothing says the conversation still has one.

@@ -1945,6 +1945,20 @@ extension Connection {
             t = r
         }
         c.transcripts["c1"] = t
+        // `-withConductor`: Main's own conversation: a request, its routing, a status.
+        if ProcessInfo.processInfo.arguments.contains("-withConductor") {
+            var m = Transcript()
+            var n = 0
+            func put(_ d: WireEventData) { n += 1; m.events.append(WireEvent(chatId: "cm", seq: n, ts: at - Double(30 - n) * 30_000, data: d)) }
+            put(.user(id: "m1", text: "Fix the header wrap on phones (WD-284), and darken the footer.", images: [], from: .ios, replyTo: nil))
+            put(.assistant(id: "m2", text: "Two separate pieces of work, so two sessions."))
+            put(.tool(id: "mt1", name: "mcp__cove-browser__conductor_spawn_session", detail: "WD-284 Tighten the hero copy", task: nil))
+            put(.toolResult(toolId: "mt1", ok: true, summary: "Started a session.", images: []))
+            put(.tool(id: "mt2", name: "mcp__cove-browser__conductor_spawn_session", detail: "Darken the footer", task: nil))
+            put(.toolResult(toolId: "mt2", ok: true, summary: "Started a session.", images: []))
+            put(.assistant(id: "m3", text: "WD-284 is working on the header. Darken the footer is waiting for you to allow `npm run build`."))
+            c.transcripts["cm"] = m
+        }
         c.transcripts["c2"] = Transcript(models: [
             .init(id: "gpt-5.6-codex", label: "GPT-5.6 Codex", hint: "Best coding model"),
             .init(id: "gpt-5.6-mini", label: "GPT-5.6 Mini", hint: "Fast and efficient")

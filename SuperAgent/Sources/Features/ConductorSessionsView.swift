@@ -267,3 +267,114 @@ private struct SessionDot: View {
         .accessibilityAddTraits(.isButton)
     }
 }
+
+
+/// The Conductor on the Main chat's own page: the sessions Main has started, as a strip of cards
+/// across the top, above the conversation. Tap one to open it. A new session pops in as Main
+/// starts it. Everything about the Conductor is on this one screen; the sheet is for the full list.
+struct ConductorStrip: View {
+    let connection: Connection
+    let workspace: WireWorkspace
+    let open: (String) -> Void
+    var showAll: () -> Void = {}
+
+    @State private var state: WireConductorState?
+
+    private var live: [WireConductorSession] {
+        (state?.sessions ?? [])
+            .filter { $0.status != "closed" }
+            .sorted { SessionLook.rank($0) != SessionLook.rank($1) ? SessionLook.rank($0) < SessionLook.rank($1) : $0.updatedAt > $1.updatedAt }
+    }
+
+    var body: some View {
+        // A real container: modifiers on an empty Group never run (the load never started).
+        VStack(spacing: 0) {
+            if state != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("SESSIONS").superFont(10.5, weight: .semibold).tracking(0.8).foregroundStyle(Theme.textTertiary)
+                        Text("\(live.count)").superFont(10.5, weight: .semibold).foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, 6).padding(.vertical, 1).background(Theme.panel, in: Capsule())
+                        Spacer()
+                        Button(action: showAll) {
+                            Text(state?.routing == "auto" ? "Auto" : "Confirm").superFont(11, weight: .medium)
+                                .foregroundStyle(Theme.textSecondary)
+                            Image(systemName: "chevron.right").superFont(8, weight: .bold).foregroundStyle(Theme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("conductor-strip-all")
+                    }
+                    .padding(.horizontal, 14)
+                    if live.isEmpty {
+                        Text("Tell Main what you want done. It starts a session for each piece of work and they appear here.")
+                            .superFont(12.5).foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, 14).padding(.bottom, 4)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(live) { s in
+                                    StripCard(session: s) { open(s.chatId) }
+                                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+                                }
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 2)
+                        }
+                    }
+                }
+                .padding(.vertical, 8)
+                .background(Theme.content)
+                .overlay(alignment: .bottom) { Divider().overlay(Theme.border) }
+                .animation(.spring(response: 0.45, dampingFraction: 0.7), value: live.map(\.chatId))
+                .onChange(of: live.map(\.chatId)) { old, new in
+                    if !old.isEmpty, new.count > old.count { Haptics.tap() }
+                }
+                .accessibilityIdentifier("conductor-strip")
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                if let next = try? await connection.conductorState(workspaceId: workspace.id), next != state { state = next }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+}
+
+private struct StripCard: View {
+    let session: WireConductorSession
+    let tap: () -> Void
+
+    var body: some View {
+        let look = SessionLook(session)
+        Button(action: tap) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    Circle().fill(look.tint.opacity(0.16))
+                    Circle().stroke(look.tint.opacity(0.9), lineWidth: 1.5)
+                    if session.status == "working" { ProgressView().controlSize(.mini).tint(look.tint) }
+                    else if let k = session.trackerKey?.split(separator: "-").last { Text(String(k)).superFont(11, weight: .semibold).foregroundStyle(look.tint) }
+                }
+                .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
+                        .superFont(13.5, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Text(line).superFont(11.5).foregroundStyle(session.status == "needs-you" ? Theme.needsYou : Theme.textSecondary).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(width: 232, alignment: .topLeading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(session.status == "needs-you" ? Theme.needsYou.opacity(0.7) : Theme.border))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("conductor-strip-card")
+    }
+
+    private var line: String {
+        if let a = session.approval { return "Wants to: \(a.preview)" }
+        if !session.summary.isEmpty { return session.summary }
+        return SessionLook(session).word
+    }
+}
