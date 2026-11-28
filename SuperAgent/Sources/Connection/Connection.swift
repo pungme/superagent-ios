@@ -1358,6 +1358,39 @@ extension Connection {
         _ = try await rpc("conductor.routing", .object(["workspaceId": .string(workspaceId), "routing": .string(routing)]))
     }
 
+    // MARK: Conductor controls
+
+    struct ConductorMessage: Decodable, Hashable, Identifiable {
+        var role: String
+        var text: String
+        var failed: Bool?
+        var id: String { role + text }
+    }
+    private struct ConductorMessages: Decodable { var messages: [ConductorMessage] }
+
+    func conductorMessages(chatId: String) async throws -> [ConductorMessage] {
+        if machine.id == "harness" {
+            return [.init(role: "user", text: "Darken the footer", failed: nil),
+                    .init(role: "tool", text: "Edit footer.css", failed: nil),
+                    .init(role: "agent", text: "Footer is now #111; waiting to run the build.", failed: nil)]
+        }
+        return try await rpc("conductor.messages", .object(["chatId": .string(chatId)]), as: ConductorMessages.self).messages
+    }
+
+    func conductorSend(chatId: String, text: String) async throws {
+        _ = try await rpc("conductor.send", .object(["chatId": .string(chatId), "text": .string(text)]))
+    }
+
+    /// "close", "reopen", "connect" or "disconnect".
+    func conductorSession(workspaceId: String, chatId: String, action: String) async throws {
+        _ = try await rpc("conductor.session", .object(["workspaceId": .string(workspaceId), "chatId": .string(chatId), "action": .string(action)]))
+    }
+
+    /// Turns a project's Main on; with `adopt` the project's existing chats become sessions.
+    func conductorEnable(workspaceId: String, adopt: [String] = []) async throws {
+        _ = try await rpc("conductor.enable", .object(["workspaceId": .string(workspaceId), "adopt": .array(adopt.map { .string($0) })]))
+    }
+
     // MARK: Today
 
     /// The day's calendar and every project's open to-dos, from the Mac.

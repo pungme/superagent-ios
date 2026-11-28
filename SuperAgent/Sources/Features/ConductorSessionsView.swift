@@ -261,6 +261,20 @@ struct ConductorStrip: View {
 
     @State private var state: WireConductorState?
 
+    @State private var inspecting: WireConductorSession?
+
+    private func answer(_ s: WireConductorSession, _ approve: Bool) {
+        guard let id = s.approval?.requestId else { return }
+        Haptics.tap()
+        Task { try? await connection.answerApproval(id: id, approve: approve) }
+    }
+    private func act(_ s: WireConductorSession, _ action: String) {
+        Task {
+            try? await connection.conductorSession(workspaceId: workspace.id, chatId: s.chatId, action: action)
+            if let next = try? await connection.conductorState(workspaceId: workspace.id) { state = next }
+        }
+    }
+
     private var live: [WireConductorSession] {
         (state?.sessions ?? [])
             .filter { $0.status != "closed" }
@@ -292,9 +306,15 @@ struct ConductorStrip: View {
                             .padding(.horizontal, 14).padding(.bottom, 4)
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
+                            HStack(alignment: .top, spacing: 10) {
                                 ForEach(live) { s in
-                                    StripCard(session: s) { open(s.chatId) }
+                                    StripCard(session: s, answer: { approve in answer(s, approve) }) { open(s.chatId) }
+                                        .contextMenu {
+                                            Button { inspecting = s } label: { Label("Inspect", systemImage: "text.alignleft") }
+                                            Button { open(s.chatId) } label: { Label("Open session", systemImage: "arrow.right") }
+                                            Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
+                                            Button(role: .destructive) { act(s, "close") } label: { Label("Close session", systemImage: "xmark.circle") }
+                                        }
                                         .transition(.scale(scale: 0.5).combined(with: .opacity))
                                 }
                             }
@@ -312,6 +332,10 @@ struct ConductorStrip: View {
                 .accessibilityIdentifier("conductor-strip")
             }
         }
+        .sheet(item: $inspecting) { s in
+            SessionInspectorSheet(connection: connection, session: s, open: { id in inspecting = nil; open(id) })
+                .presentationDetents([.medium, .large])
+        }
         .task {
             while !Task.isCancelled {
                 if let next = try? await connection.conductorState(workspaceId: workspace.id), next != state { state = next }
@@ -323,6 +347,7 @@ struct ConductorStrip: View {
 
 private struct StripCard: View {
     let session: WireConductorSession
+    var answer: (Bool) -> Void = { _ in }
     let tap: () -> Void
 
     var body: some View {
@@ -338,6 +363,23 @@ private struct StripCard: View {
                 Spacer(minLength: 0)
             }
             .padding(10)
+            .padding(.bottom, session.approval != nil ? 34 : 0)
+            .overlay(alignment: .bottom) {
+                if session.approval != nil {
+                    HStack(spacing: 8) {
+                        Button { answer(false) } label: {
+                            Text("Deny").superFont(12.5, weight: .semibold).frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .background(Theme.panel, in: Capsule())
+                        }
+                        Button { answer(true) } label: {
+                            Text("Approve").superFont(12.5, weight: .semibold).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .background(Theme.needsYou, in: Capsule())
+                        }
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Theme.textPrimary)
+                    .padding(.horizontal, 10).padding(.bottom, 8)
+                }
+            }
             .frame(width: 232, alignment: .topLeading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -394,5 +436,68 @@ struct SessionMark: View {
         .animation(needs ? .easeOut(duration: 1.3).repeatForever(autoreverses: false) : .default, value: on)
         .onAppear { on = true }
         .accessibilityHidden(true)
+    }
+}
+
+
+/// What a session has been doing, and a box to write to it: the Mac's inspector.
+struct SessionInspectorSheet: View {
+    let connection: Connection
+    let session: WireConductorSession
+    let open: (String) -> Void
+    @State private var messages: [Connection.ConductorMessage] = []
+    @State private var text = ""
+    @State private var sent = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                SessionMark(status: session.status, tint: SessionLook(session).tint, size: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey).superFont(16, weight: .semibold)
+                    if let k = session.trackerKey { Text(k).superFont(12).foregroundStyle(Theme.textSecondary) }
+                }
+                Spacer()
+                Button { open(session.chatId) } label: { Text("Open").superFont(14, weight: .semibold) }
+            }
+            .padding(14)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(messages) { m in
+                        Text(m.text)
+                            .superFont(m.role == "tool" ? 12 : 14)
+                            .foregroundStyle(m.failed == true ? Theme.needsYou : m.role == "tool" ? Theme.textTertiary : Theme.textPrimary)
+                            .padding(m.role == "tool" ? 0 : 10)
+                            .frame(maxWidth: .infinity, alignment: m.role == "user" ? .trailing : .leading)
+                            .background(m.role == "agent" ? Theme.panel : m.role == "user" ? Theme.accentSoft : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    if messages.isEmpty { Text("Nothing yet.").superFont(13).foregroundStyle(Theme.textTertiary) }
+                }
+                .padding(14)
+            }
+            Divider()
+            HStack(spacing: 8) {
+                TextField("Write to this session", text: $text, axis: .vertical)
+                    .lineLimit(1...3).padding(10)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Button {
+                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !t.isEmpty else { return }
+                    text = ""; Haptics.tap()
+                    Task { try? await connection.conductorSend(chatId: session.chatId, text: t); await load() }
+                } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)) }
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(12)
+        }
+        .task {
+            while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(3)) }
+        }
+    }
+
+    private func load() async {
+        if let m = try? await connection.conductorMessages(chatId: session.chatId), m != messages { messages = m }
     }
 }

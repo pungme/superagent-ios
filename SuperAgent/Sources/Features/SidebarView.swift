@@ -1026,6 +1026,11 @@ struct SidebarView: View {
             // and finding "+ New chat" inside it, so the menu you get by holding
             // a project offered no way to do the main thing you hold it for.
             Button { newChat(in: ws) } label: { Label("New chat", systemImage: "square.and.pencil") }
+            if !chats.contains(where: { $0.isConductorMain }) {
+                Button {
+                    Task { try? await connection.conductorEnable(workspaceId: ws.id) }
+                } label: { Label("Start Conductor", systemImage: "square.stack.3d.up") }
+            }
             Button { projectName = ws.name; renamingProject = ws } label: { Label("Rename", systemImage: "pencil") }
             Button(role: .destructive) { removing = ws } label: { Label("Remove project", systemImage: "xmark") }
         }
