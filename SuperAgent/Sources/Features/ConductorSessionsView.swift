@@ -240,28 +240,9 @@ private struct SessionLook {
 private struct SessionDot: View {
     let session: WireConductorSession
     let selected: Bool
-    @State private var spin = false
-    @State private var breathe = false
-
     var body: some View {
         let look = SessionLook(session)
-        ZStack {
-            Circle().fill(look.tint.opacity(selected ? 0.28 : 0.12))
-            Circle().stroke(look.tint.opacity(session.status == "working" ? 0.25 : 0.9), lineWidth: selected ? 2.5 : 1.5)
-            if session.status == "working" {
-                Circle().trim(from: 0, to: 0.28)
-                    .stroke(look.tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .rotationEffect(.degrees(spin ? 360 : 0))
-                    .animation(.linear(duration: 1.1).repeatForever(autoreverses: false), value: spin)
-            }
-            Text(session.trackerKey?.split(separator: "-").last.map(String.init) ?? "")
-                .superFont(15, weight: .semibold).monospacedDigit()
-                .foregroundStyle(selected ? Theme.textPrimary : look.tint)
-        }
-        .frame(width: 52, height: 52)
-        .scaleEffect(session.status == "needs-you" && breathe ? 1.07 : 1)
-        .animation(session.status == "needs-you" ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: breathe)
-        .onAppear { spin = true; breathe = true }
+        SessionMark(status: session.status, tint: look.tint, size: 52, selected: selected)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(session.title), \(look.word)")
         .accessibilityAddTraits(.isButton)
@@ -348,13 +329,7 @@ private struct StripCard: View {
         let look = SessionLook(session)
         Button(action: tap) {
             HStack(alignment: .top, spacing: 10) {
-                ZStack {
-                    Circle().fill(look.tint.opacity(0.16))
-                    Circle().stroke(look.tint.opacity(0.9), lineWidth: 1.5)
-                    if session.status == "working" { ProgressView().controlSize(.mini).tint(look.tint) }
-                    else if let k = session.trackerKey?.split(separator: "-").last { Text(String(k)).superFont(11, weight: .semibold).foregroundStyle(look.tint) }
-                }
-                .frame(width: 30, height: 30)
+                SessionMark(status: session.status, tint: look.tint, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
                         .superFont(13.5, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
@@ -376,5 +351,48 @@ private struct StripCard: View {
         if let a = session.approval { return "Wants to: \(a.preview)" }
         if !session.summary.isEmpty { return session.summary }
         return SessionLook(session).word
+    }
+}
+
+
+/// A session's avatar: the Superagent mark (the soft square) in a ring, in the session's colour.
+/// Working: the square breathes and softens toward a circle while a comet runs round the ring.
+/// Needs you: a halo pulses out. Idle: still and quiet.
+struct SessionMark: View {
+    let status: String
+    let tint: Color
+    var size: CGFloat = 40
+    var selected = false
+    @State private var on = false
+
+    var body: some View {
+        let working = status == "working"
+        let needs = status == "needs-you"
+        ZStack {
+            if needs {
+                Circle().stroke(tint.opacity(on ? 0 : 0.55), lineWidth: 2)
+                    .scaleEffect(on ? 1.45 : 1)
+            }
+            Circle().fill(tint.opacity(selected ? 0.30 : 0.14))
+            Circle().stroke(tint.opacity(working ? 0.28 : 0.85), lineWidth: size > 40 ? 2 : 1.5)
+            if working {
+                Circle().trim(from: 0, to: 0.3)
+                    .stroke(AngularGradient(colors: [tint.opacity(0), tint], center: .center),
+                            style: StrokeStyle(lineWidth: size > 40 ? 3 : 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(on ? 360 : 0))
+                    .animation(.linear(duration: 1.2).repeatForever(autoreverses: false), value: on)
+            }
+            RoundedRectangle(cornerRadius: size * (working && on ? 0.19 : 0.1), style: .continuous)
+                .fill(LinearGradient(colors: [tint, tint.opacity(0.72)], startPoint: .top, endPoint: .bottom))
+                .frame(width: size * 0.36, height: size * 0.36)
+                .scaleEffect(working ? (on ? 1.18 : 0.86) : 1)
+                .rotationEffect(.degrees(working && on ? 90 : 0))
+                .shadow(color: tint.opacity(working || needs ? 0.55 : 0), radius: on ? size * 0.16 : size * 0.05)
+                .animation(working ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: on)
+        }
+        .frame(width: size, height: size)
+        .animation(needs ? .easeOut(duration: 1.3).repeatForever(autoreverses: false) : .default, value: on)
+        .onAppear { on = true }
+        .accessibilityHidden(true)
     }
 }
