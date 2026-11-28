@@ -262,6 +262,7 @@ struct ConductorStrip: View {
     @State private var state: WireConductorState?
 
     @State private var inspecting: WireConductorSession?
+    @State private var showMemory = false
 
     private func answer(_ s: WireConductorSession, _ approve: Bool) {
         guard let id = s.approval?.requestId else { return }
@@ -291,6 +292,12 @@ struct ConductorStrip: View {
                         Text("\(live.count)").superFont(10.5, weight: .semibold).foregroundStyle(Theme.textSecondary)
                             .padding(.horizontal, 6).padding(.vertical, 1).background(Theme.panel, in: Capsule())
                         Spacer()
+                        Button { showMemory = true } label: {
+                            Label("Memory", systemImage: "brain").labelStyle(.titleAndIcon).superFont(11, weight: .medium)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .buttonStyle(.plain).padding(.trailing, 8)
+                        .accessibilityIdentifier("conductor-memory")
                         Button(action: showAll) {
                             Text(state?.routing == "auto" ? "Auto" : "Confirm").superFont(11, weight: .medium)
                                 .foregroundStyle(Theme.textSecondary)
@@ -332,8 +339,12 @@ struct ConductorStrip: View {
                 .accessibilityIdentifier("conductor-strip")
             }
         }
+        .sheet(isPresented: $showMemory) {
+            ConductorMemorySheet(connection: connection, workspaceId: workspace.id)
+                .presentationDetents([.medium, .large])
+        }
         .sheet(item: $inspecting) { s in
-            SessionInspectorSheet(connection: connection, session: s, open: { id in inspecting = nil; open(id) })
+            SessionInspectorSheet(connection: connection, session: s, workspaceId: workspace.id, open: { id in inspecting = nil; open(id) })
                 .presentationDetents([.medium, .large])
         }
         .task {
@@ -444,10 +455,12 @@ struct SessionMark: View {
 struct SessionInspectorSheet: View {
     let connection: Connection
     let session: WireConductorSession
+    var workspaceId: String = ""
     let open: (String) -> Void
     @State private var messages: [Connection.ConductorMessage] = []
     @State private var text = ""
-    @State private var sent = false
+    @State private var mergeNote: String?
+    @State private var merging = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -461,6 +474,26 @@ struct SessionInspectorSheet: View {
                 Button { open(session.chatId) } label: { Text("Open").superFont(14, weight: .semibold) }
             }
             .padding(14)
+            if (session.unmerged ?? 0) > 0 {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.triangle.merge").foregroundStyle(Theme.textSecondary)
+                    Text(mergeNote ?? "\(session.unmerged ?? 0) commits not in main").superFont(13).foregroundStyle(Theme.textSecondary)
+                    Spacer()
+                    Button {
+                        merging = true
+                        Task {
+                            do {
+                                try await connection.conductorMerge(workspaceId: workspaceId, chatId: session.chatId)
+                                mergeNote = "Merged into main"; Haptics.tap()
+                            } catch { mergeNote = "Could not merge: \(error.localizedDescription)" }
+                            merging = false
+                        }
+                    } label: { Text(merging ? "Merging…" : "Merge into main").superFont(13, weight: .semibold) }
+                        .disabled(merging || session.status == "working")
+                }
+                .padding(.horizontal, 14).padding(.bottom, 10)
+                .accessibilityIdentifier("conductor-merge")
+            }
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
@@ -499,5 +532,48 @@ struct SessionInspectorSheet: View {
 
     private func load() async {
         if let m = try? await connection.conductorMessages(chatId: session.chatId), m != messages { messages = m }
+    }
+}
+
+
+/// What Main has saved to remember, as the Mac's Main keeps it: decisions, data structures, plans.
+/// Swipe an entry to make Main forget it.
+struct ConductorMemorySheet: View {
+    let connection: Connection
+    let workspaceId: String
+    @State private var entries: [WireMemoryEntry] = []
+    @State private var loaded = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(entries) { e in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(e.key).superFont(14, weight: .semibold)
+                            Text(e.kind).superFont(11, weight: .medium).foregroundStyle(Theme.textSecondary)
+                                .padding(.horizontal, 6).padding(.vertical, 1).background(Theme.panel, in: Capsule())
+                        }
+                        Text(e.text).superFont(13).foregroundStyle(Theme.textSecondary)
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            Task { entries = (try? await connection.conductorMemory(workspaceId: workspaceId, forget: e.key)) ?? entries }
+                        } label: { Label("Forget", systemImage: "trash") }
+                    }
+                }
+                if loaded && entries.isEmpty {
+                    Text("Nothing saved yet. Main keeps decisions, data structures and plans here as it learns them.")
+                        .superFont(13).foregroundStyle(Theme.textSecondary)
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Main's memory")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .task {
+            entries = (try? await connection.conductorMemory(workspaceId: workspaceId)) ?? []
+            loaded = true
+        }
     }
 }

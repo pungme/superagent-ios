@@ -1386,6 +1386,24 @@ extension Connection {
         _ = try await rpc("conductor.session", .object(["workspaceId": .string(workspaceId), "chatId": .string(chatId), "action": .string(action)]))
     }
 
+    private struct MemoryEntries: Decodable { var entries: [WireMemoryEntry] }
+
+    /// What Main has saved to remember; `forget` removes one entry first.
+    func conductorMemory(workspaceId: String, forget: String? = nil) async throws -> [WireMemoryEntry] {
+        if machine.id == "harness" {
+            return [.init(key: "footer-colour", kind: "decision", text: "Footer is #111 on every page.", updatedAt: 0),
+                    .init(key: "session-record", kind: "structure", text: "conductor_memory(workspaceId, key, kind, text, updatedAt)", updatedAt: 0)]
+        }
+        var params: [String: JSONValue] = ["workspaceId": .string(workspaceId)]
+        if let forget { params["forget"] = .string(forget) }
+        return try await rpc("conductor.memory", .object(params), as: MemoryEntries.self).entries
+    }
+
+    /// Lands a session's commits in the project's main branch; the session stays open.
+    func conductorMerge(workspaceId: String, chatId: String) async throws {
+        _ = try await rpc("conductor.merge", .object(["workspaceId": .string(workspaceId), "chatId": .string(chatId)]))
+    }
+
     /// Turns a project's Main on; with `adopt` the project's existing chats become sessions.
     func conductorEnable(workspaceId: String, adopt: [String] = []) async throws {
         _ = try await rpc("conductor.enable", .object(["workspaceId": .string(workspaceId), "adopt": .array(adopt.map { .string($0) })]))

@@ -33,3 +33,12 @@ struct WireConductorState: Codable, Hashable, Sendable {
     var sessions: [WireConductorSession]
 }
 
+
+/// One thing Main saved to remember (`conductor.memory`): a decision, a data structure, a plan.
+struct WireMemoryEntry: Codable, Hashable, Sendable, Identifiable {
+    var key: String
+    var kind: String
+    var text: String
+    var updatedAt: Double
+    var id: String { key }
+}
