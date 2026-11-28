@@ -428,8 +428,16 @@ struct MarkdownImage: View {
                     }
                     .accessibilityLabel(alt.isEmpty ? "Image" : alt)
             } else if failed {
-                Label(alt.isEmpty ? (src as NSString).lastPathComponent : alt, systemImage: "photo")
-                    .font(.footnote).foregroundStyle(Theme.textSecondary)
+                // One failed read (the connection was busy or just coming back)
+                // used to leave this label for good. Tap to try again.
+                Button {
+                    failed = false
+                    Task { await load() }
+                } label: {
+                    Label(alt.isEmpty ? (src as NSString).lastPathComponent : alt, systemImage: "arrow.clockwise")
+                        .font(.footnote).foregroundStyle(Theme.textSecondary)
+                }
+                .buttonStyle(.plain)
             } else {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.hover)
                     .frame(width: 160, height: 100)
@@ -439,14 +447,22 @@ struct MarkdownImage: View {
         .task(id: src) { await load() }
     }
 
+    /// Up to four tries, a little apart: a picture asked for while the phone
+    /// was reconnecting, or before the reply was saved on the Mac, arrives on
+    /// the second or third.
     private func load() async {
-        var data: Data?
-        if let url = URL(string: src), url.scheme == "https" || url.scheme == "http" {
-            data = try? await URLSession.shared.data(from: url).0
-        } else if let loader {
-            let path = src.hasPrefix("file://") ? (URL(string: src)?.path ?? src) : src
-            data = await loader(path)
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(Double(attempt) * 1.5)) }
+            if Task.isCancelled { return }
+            var data: Data?
+            if let url = URL(string: src), url.scheme == "https" || url.scheme == "http" {
+                data = try? await URLSession.shared.data(from: url).0
+            } else if let loader {
+                let path = src.hasPrefix("file://") ? (URL(string: src)?.path ?? src) : src
+                data = await loader(path)
+            }
+            if let data, let img = UIImage(data: data) { image = img; return }
         }
-        if let data, let img = UIImage(data: data) { image = img } else { failed = true }
+        failed = true
     }
 }
