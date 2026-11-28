@@ -1241,8 +1241,15 @@ struct ReplyPan: UIGestureRecognizerRepresentable {
             guard let pan = g as? UIPanGestureRecognizer else { return false }
             let v = pan.velocity(in: pan.view)
             guard v.x > 0, abs(v.x) > abs(v.y) * 1.5 else { return false }
-            // Not from the screen's own edge: that is Back.
-            if let window = pan.view?.window, pan.location(in: window).x < 24 { return false }
+            // Not from the left of the screen: that is Back. Judged by where the finger
+            // LANDED (the pan only begins a little way into the drag, so its current spot was
+            // already past the old 24 pt strip), with a strip wide enough for a thumb that
+            // aims for the edge and lands a little inside it.
+            if let window = pan.view?.window {
+                let now = pan.location(in: window)
+                let moved = pan.translation(in: window)
+                if now.x - moved.x < 56 { return false }
+            }
             return true
         }
     }
