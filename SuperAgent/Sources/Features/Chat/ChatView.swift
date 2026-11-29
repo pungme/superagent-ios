@@ -76,6 +76,8 @@ struct ChatView: View {
     /// loop in `CA::Transaction::commit` (0x8BADF00D, build 211).
     @State private var scrollMetrics = ScrollMetrics()
     @State private var position = ScrollPosition()
+    /// Keeps the reader's place when older rows are added above it (see PrependKeeper).
+    @State private var prependKeeper = PrependKeeper()
     /// Set once the divider has been dragged. The cap that keeps the
     /// conversation readable is a default, not a rule: if you deliberately
     /// pull the page bigger, it goes bigger.
@@ -458,7 +460,7 @@ struct ChatView: View {
                 let window = self.window
                 if window.hidden > 0 {
                     Button {
-                        extraTurns += Self.moreTurns
+                        showEarlier()
                     } label: {
                         Text("Show \(window.hidden) earlier \(window.hidden == 1 ? "message" : "messages")")
                             .font(.footnote.weight(.medium))
@@ -503,6 +505,7 @@ struct ChatView: View {
             // too wide and cut off on the left.
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .environment(\.chatGallery, chatGallery)
+            .background(PrependKeeperProbe(keeper: prependKeeper))
         }
         // Single scroll-geometry observer. Previously six stacked modifiers wrote
         // @State (scrollTop, contentHeight, chromeHeight, atBottom, windowFloor,
@@ -529,23 +532,6 @@ struct ChatView: View {
             // banner) moves where the end is. Defer off this layout commit so
             // mutating ScrollPosition cannot re-enter the same AttributeGraph pass.
             if following, new.height != old.height, !chatFloats { scheduleScrollToEnd() }
-            // Older rows arrived above what the reader was looking at: keep that where it was.
-            if let p = metrics.prepending, new.contentHeight > p.height {
-                let targetY = p.offset + (new.contentHeight - p.height)
-                metrics.prepending = nil
-                metrics.settle = (Date().addingTimeInterval(0.8), new.contentHeight)
-                Task { @MainActor in position.scrollTo(y: targetY) }
-            } else if let s = metrics.settle {
-                // The older rows were laid out at an estimate and settle to their real heights over
-                // the next frames: every change is above the reader, so move by the same amount
-                // (from where they are now, so a finger still dragging is not fought).
-                if Date() > s.until { metrics.settle = nil }
-                else if new.contentHeight != s.height {
-                    let targetY = max(0, new.offsetY + (new.contentHeight - s.height))
-                    metrics.settle = (s.until, new.contentHeight)
-                    Task { @MainActor in position.scrollTo(y: targetY) }
-                }
-            }
             if new.offsetY < 240 { loadEarlierIfAtTop() }
             // While `following` is true, `atEnd` flickers false for a frame whenever
             // arriving rows grow contentSize before the offset catches up. Updating
@@ -1579,18 +1565,19 @@ struct ChatView: View {
         return (used, window)
     }
 
-    /// Scrolled up to the top by the reader (not by us): show the next batch of earlier
-    /// messages, as the "Show earlier" button does, and keep what they were reading in place.
+    /// Show the next batch of earlier messages — the button's and the scroll-to-top's one way in.
+    /// The place the reader was at is kept by `PrependKeeper`, in the same layout pass that adds
+    /// the rows (see there), so it must be armed BEFORE the rows are asked for.
+    private func showEarlier() {
+        prependKeeper.arm()
+        extraTurns += Self.moreTurns
+    }
+
+    /// Scrolled up to the top by the reader (not by us): show the next batch of earlier messages.
     private func loadEarlierIfAtTop() {
         let metrics = scrollMetrics
-        guard metrics.fingerScrolling, metrics.prepending == nil, window.hidden > 0, metrics.contentHeight > 0 else { return }
-        metrics.prepending = (metrics.top, metrics.contentHeight)
-        extraTurns += Self.moreTurns
-        // If nothing grew (the batch was all text we already held), do not wait for it forever.
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1))
-            metrics.prepending = nil
-        }
+        guard metrics.fingerScrolling, !prependKeeper.isArmed, window.hidden > 0, metrics.contentHeight > 0 else { return }
+        showEarlier()
     }
 
     /// Coalesced scroll-to-end off the current layout commit so geometry callbacks
@@ -1723,10 +1710,6 @@ private final class ScrollMetrics: @unchecked Sendable {
     var contentHeight: CGFloat = 0
     var fingerScrolling = false
     var atBottom = true
-    var prepending: (offset: CGFloat, height: CGFloat)?
-    /// After older rows arrived: until when to keep absorbing height changes above the reader
-    /// (rows settle to their real size as they are laid out), and the height last accounted for.
-    var settle: (until: Date, height: CGFloat)?
     var scrollEndPending = false
 }
 
