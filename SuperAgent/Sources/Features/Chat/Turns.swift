@@ -296,3 +296,16 @@ extension ConductorReceipt {
         }
     }
 }
+
+extension ConductorReceipt {
+    /// The agent a receipt names, when it can be found among this project's chats.
+    struct Target { var title: String?; var number: Int?; var chatId: String? }
+    static func target(route: ToolRoute?, chats: [WireChat], workspaceId: String) -> Target? {
+        guard let route else { return nil }
+        let match = chats.first { $0.workspaceId == workspaceId && $0.conductor == "session"
+            && ((route.chatId != nil && $0.id == route.chatId) || (route.ticket != nil && $0.ticket == route.ticket)) }
+        let t = Target(title: (match?.title ?? route.title).map { WireConductorSession.cleanTitle($0) },
+                       number: route.ticket ?? match?.ticket, chatId: match?.id ?? route.chatId)
+        return t.title == nil && t.number == nil ? nil : t
+    }
+}

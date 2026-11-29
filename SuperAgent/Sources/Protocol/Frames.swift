@@ -398,7 +398,7 @@ struct WireChat: Codable, Hashable, Sendable, Identifiable {
     /// The title as a row shows it. A session carries its tracker key in the title when it has one
     /// ("WD-284 Fix the header"); the Conductor's own numbering is internal and not shown.
     var displayTitle: String {
-        if isConductorMain { return title ?? "Conductor" }
+        if isConductorMain { return "Conductor" }
         return title ?? "New chat"
     }
     var isPinned: Bool { pinned == true }

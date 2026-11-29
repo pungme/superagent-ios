@@ -1,14 +1,28 @@
 import SwiftUI
 
+/// Opens the Agents list with one agent's row pulsed: what a receipt in Main does when tapped.
+private struct OpenAgentKey: EnvironmentKey { static let defaultValue: @Sendable (String) -> Void = { _ in } }
+extension EnvironmentValues {
+    var openAgent: @Sendable (String) -> Void {
+        get { self[OpenAgentKey.self] }
+        set { self[OpenAgentKey.self] = newValue }
+    }
+}
+
 /// How a session reads: its colour, its word, and where it sorts (needs you, working, the rest).
 struct SessionLook {
     let tint: Color
     let word: String
     init(_ s: WireConductorSession) {
-        switch s.status {
-        case "needs-you": tint = Theme.needsYou; word = "Needs you"
-        case "working": tint = Theme.working; word = "Working"
-        default: tint = Theme.textTertiary; word = "Idle"
+        tint = CD.color(s.group)
+        word = s.group.label
+    }
+    /// The colour of a raw status, for a dot that just left it.
+    static func tint(forStatus status: String) -> Color {
+        switch status {
+        case "needs-you": CD.needsYou
+        case "working": CD.working
+        default: CD.idle
         }
     }
     static func rank(_ s: WireConductorSession) -> Int { s.status == "needs-you" ? 0 : s.status == "working" ? 1 : 2 }
@@ -52,7 +66,7 @@ struct ConductorStrip: View {
             if state != nil {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Text("SESSIONS").superFont(10.5, weight: .semibold).tracking(0.8).foregroundStyle(Theme.textTertiary)
+                        Text("AGENTS").superFont(10.5, weight: .semibold).tracking(0.8).foregroundStyle(Theme.textTertiary)
                         Text("\(live.count)").superFont(10.5, weight: .semibold).foregroundStyle(Theme.textSecondary)
                             .padding(.horizontal, 6).padding(.vertical, 1).background(Theme.panel, in: Capsule())
                         Spacer()
@@ -72,7 +86,7 @@ struct ConductorStrip: View {
                     }
                     .padding(.horizontal, 14)
                     if live.isEmpty {
-                        Text("Tell Main what you want done. It starts a session for each piece of work and they appear here.")
+                        Text("Tell the Conductor what you want done. It starts an agent for each piece of work and they appear here.")
                             .superFont(12.5).foregroundStyle(Theme.textSecondary)
                             .padding(.horizontal, 14).padding(.bottom, 4)
                     } else {
@@ -82,9 +96,9 @@ struct ConductorStrip: View {
                                     StripCard(session: s, answer: { approve in answer(s, approve) }) { open(s.chatId) }
                                         .contextMenu {
                                             Button { inspecting = s } label: { Label("Inspect", systemImage: "text.alignleft") }
-                                            Button { open(s.chatId) } label: { Label("Open session", systemImage: "arrow.right") }
+                                            Button { open(s.chatId) } label: { Label("Open conversation", systemImage: "arrow.right") }
                                             Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
-                                            Button(role: .destructive) { act(s, "close") } label: { Label("Close session", systemImage: "xmark.circle") }
+                                            Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
                                         }
                                         .transition(.scale(scale: 0.5).combined(with: .opacity))
                                 }
@@ -126,14 +140,13 @@ private struct StripCard: View {
     let tap: () -> Void
 
     var body: some View {
-        let look = SessionLook(session)
         Button(action: tap) {
             HStack(alignment: .top, spacing: 10) {
-                SessionMark(status: session.status, tint: look.tint, size: 34)
+                AgentTile(topic: session.topic, size: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
                         .superFont(13.5, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                    Text(line).superFont(11.5).foregroundStyle(session.status == "needs-you" ? Theme.needsYou : Theme.textSecondary).lineLimit(2)
+                    Text(line).superFont(11.5).foregroundStyle(session.status == "needs-you" ? CD.needsYou : Theme.textSecondary).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -147,8 +160,8 @@ private struct StripCard: View {
                                 .background(Theme.panel, in: Capsule())
                         }
                         Button { answer(true) } label: {
-                            Text("Approve").superFont(12.5, weight: .semibold).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 6)
-                                .background(Theme.needsYou, in: Capsule())
+                            Text("Approve").superFont(12.5, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .background(CD.accent, in: Capsule())
                         }
                     }
                     .buttonStyle(.plain).foregroundStyle(Theme.textPrimary)
@@ -158,7 +171,7 @@ private struct StripCard: View {
             .frame(width: 232, alignment: .topLeading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(session.status == "needs-you" ? Theme.needsYou.opacity(0.7) : Theme.border))
+                .stroke(session.status == "needs-you" ? CD.needsYou.opacity(0.7) : Theme.border))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("conductor-strip-card")

@@ -1349,7 +1349,8 @@ extension Connection {
     /// an older one is read from its chat list (Main chats and their open sessions, no "needs you").
     func conductorOverview() async -> [WireConductorOverview] {
         if machine.id == "harness" {
-            return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: 4, needsYou: 1, working: 2),
+            let many = ProcessInfo.processInfo.arguments.contains("-conductorMany")
+            return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 16 : 7, needsYou: many ? 2 : 2, working: many ? 3 : 2),
                     WireConductorOverview(workspaceId: "w-api", name: "api", mainChatId: "cm-api", total: 2, needsYou: 0, working: 1)]
         }
         if conductorLevel >= 2 {
@@ -2025,9 +2026,9 @@ extension Connection {
             func put(_ d: WireEventData) { n += 1; m.events.append(WireEvent(chatId: "cm", seq: n, ts: at - Double(30 - n) * 30_000, data: d)) }
             put(.user(id: "m1", text: "Fix the header wrap on phones (WD-284), and darken the footer.", images: [], from: .ios, replyTo: nil))
             put(.assistant(id: "m2", text: "Two separate pieces of work, so two sessions."))
-            put(.tool(id: "mt1", name: "mcp__cove-browser__conductor_spawn_session", detail: "WD-284 Tighten the hero copy", task: nil))
+            put(.tool(id: "mt1", name: "mcp__cove-browser__conductor_spawn_session", detail: "Fix the hero copy wrap on phones", task: nil, route: ToolRoute(ticket: 101, title: "WD-284 Tighten the hero copy")))
             put(.toolResult(toolId: "mt1", ok: true, summary: "Started a session.", images: []))
-            put(.tool(id: "mt2", name: "mcp__cove-browser__conductor_spawn_session", detail: "Darken the footer", task: nil))
+            put(.tool(id: "mt2", name: "mcp__cove-browser__conductor_spawn_session", detail: "Make the footer #111 on every page", task: nil, route: ToolRoute(ticket: 102, title: "Darken the footer")))
             put(.tool(id: "mt3", name: "mcp__cove-browser__conductor_send_to_session", detail: "Also check it at 320pt", task: nil, route: ToolRoute(ticket: 101)))
             put(.assistant(id: "m5", text: "Sent the 320pt check to WD-284 (#101). Want me to merge it when it is done?\n\n```ask\n{\"question\":\"Merge WD-284 when it finishes?\",\"multiple\":false,\"options\":[{\"label\":\"Yes, merge it\",\"hint\":\"Lands in main\"},{\"label\":\"Not yet\"}]}\n```"))
             put(.toolResult(toolId: "mt2", ok: true, summary: "Started a session.", images: []))

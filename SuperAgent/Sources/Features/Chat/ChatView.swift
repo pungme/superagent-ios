@@ -304,6 +304,7 @@ struct ChatView: View {
 
     private func sheets(_ view: some View) -> some View {
         view
+            .environment(\.openAgent, { id in openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: id)) })
             .sheet(isPresented: $showBranches) { BranchSheet(connection: connection, workspace: workspace) }
             .sheet(isPresented: $showBrowserSheet) {
                 BrowserSheet(connection: connection, chat: chat) { data in
@@ -630,7 +631,8 @@ struct ChatView: View {
             // Equatable subview so routine ChatView.body updates (scrolling,
             // arriving events, tasks) do not rebuild the UINavigationBar title
             // view and trigger UINavigationBar layout passes.
-            let title = connection.chats.first { $0.id == chat.id }?.title ?? chat.title ?? "Conversation"
+            let liveChat = connection.chats.first { $0.id == chat.id }
+            let title = liveChat?.isConductorMain == true ? "Conductor" : (liveChat?.title ?? chat.title ?? "Conversation")
             let subtitle = workspace.isBrowser ? (workspace.host ?? workspace.name) : workspace.name
             ChatTitleButton(
                 connection: connection,

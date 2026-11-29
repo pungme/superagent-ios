@@ -1,13 +1,47 @@
 import SwiftUI
 
-/// A project's Conductor as the Mac's Agents list shows it: compact rows grouped by status
-/// (Needs you, Working, Idle, Done, Closed folded), a topic icon, the tracker key and #number,
-/// what each is doing right now, thumbnails of the pictures it sent. Tap one to read it and write
-/// to it. Main, the routing switch and Main's memory sit on top.
+/// Where the Mac's tree sits in a row: a spine down the left, an elbow into each agent's status dot.
+enum Spine {
+    static let x: CGFloat = 20
+    static let elbowEnd: CGFloat = 36
+    static let dotX: CGFloat = 42
+    static let dotY: CGFloat = 21
+    static let contentX: CGFloat = 56
+}
+
+/// The vertical wire, top to bottom of whatever it is drawn behind.
+struct SpineLine: Shape {
+    var to: CGFloat? = nil
+    func path(in rect: CGRect) -> Path {
+        var p = Path(); p.move(to: CGPoint(x: Spine.x, y: 0)); p.addLine(to: CGPoint(x: Spine.x, y: to ?? rect.height)); return p
+    }
+}
+
+/// From the spine, down and round into the row's dot (`.cr::before`).
+struct ElbowShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: Spine.x, y: 0))
+        p.addLine(to: CGPoint(x: Spine.x, y: Spine.dotY - 10))
+        p.addQuadCurve(to: CGPoint(x: Spine.x + 10, y: Spine.dotY), control: CGPoint(x: Spine.x, y: Spine.dotY))
+        p.addLine(to: CGPoint(x: Spine.elbowEnd, y: Spine.dotY))
+        return p
+    }
+}
+
+/// An agent to pulse in the list, and when (a fresh token each time: tapping the same receipt twice pulses twice).
+struct AgentCue: Equatable { var chatId: String; var token = UUID() }
+
+/// A project's Conductor as the Mac's Agents list shows it: compact rows grouped by status (Needs you,
+/// Working, Idle, Done, Closed folded) on a spine, with elbows into each row's status dot. Tap one to
+/// read it and write to it. Main, the routing switch and Main's memory sit on top.
 struct ConductorAgentsView: View {
     let connection: Connection
     let workspace: WireWorkspace
+    /// Open with this agent pulsed (a receipt in Main was tapped).
+    var cue: String? = nil
     @Environment(AppState.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var state: WireConductorState?
     @State private var error: String?
@@ -17,33 +51,52 @@ struct ConductorAgentsView: View {
     @State private var showMemory = false
     @State private var shownCommands: Set<String> = []
     @State private var lastNeeding = -1
+    @State private var known: Set<String>?
+    @State private var fresh: Set<String> = []
+    @State private var statuses: [String: String] = [:]
+    @State private var shifted: [String: Color] = [:]
+    @State private var pulse: AgentCue?
+    @State private var cueHandled = false
 
     private var sessions: [WireConductorSession] { state?.sessions ?? [] }
     private var groups: [(group: AgentGroup, items: [WireConductorSession])] { groupAgents(sessions, query: query) }
     private var liveCount: Int { sessions.filter { $0.status != "closed" }.count }
     private var needing: Int { sessions.filter { $0.status == "needs-you" }.count }
     private var working: Int { sessions.filter { $0.status == "working" }.count }
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        List {
-            if let state {
-                mainSection(state)
-                if sessions.isEmpty {
-                    emptySection
-                } else if groups.isEmpty {
-                    Section { Text("No agent matches “\(query)”.").superFont(13).foregroundStyle(Theme.textTertiary)
-                        .listRowBackground(Theme.card) }
+        ScrollViewReader { proxy in
+            List {
+                if let state {
+                    mainSection(state)
+                    if sessions.isEmpty {
+                        emptySection
+                    } else {
+                        agentsRoot
+                        if groups.isEmpty {
+                            Text("No agent matches “\(query)”.").superFont(13).foregroundStyle(Theme.textTertiary)
+                                .padding(.leading, Spine.contentX).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                        }
+                        ForEach(Array(groups.enumerated()), id: \.element.group) { gi, g in
+                            group(g.group, g.items, lastGroup: gi == groups.count - 1)
+                        }
+                    }
+                } else if let error {
+                    Text(error).superFont(13).foregroundStyle(Theme.textSecondary).listRowBackground(Color.clear)
+                } else {
+                    HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
                 }
-                ForEach(groups, id: \.group) { g in group(g.group, g.items) }
-            } else if let error {
-                Text(error).superFont(13).foregroundStyle(Theme.textSecondary).listRowBackground(Color.clear)
-            } else {
-                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .listSectionSpacing(0)
+            .scrollContentBackground(.hidden)
+            .background(Theme.content)
+            .onChange(of: pulse) { _, p in
+                guard let p else { return }
+                withAnimation(.snappy) { proxy.scrollTo(p.chatId, anchor: UnitPoint(x: 0.5, y: 0.3)) }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Theme.content)
         .navigationTitle("Conductor")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search agents")
@@ -51,8 +104,12 @@ struct ConductorAgentsView: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(workspace.name).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
-                    Text(summaryLine).superFont(11).foregroundStyle(needing > 0 ? Theme.needsYou : Theme.textSecondary)
+                    summaryText
                 }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showMemory = true } label: { Image(systemName: "brain") }
+                    .accessibilityLabel("Main's memory").accessibilityIdentifier("conductor-memory")
             }
         }
         .sheet(isPresented: $showMemory) {
@@ -74,6 +131,14 @@ struct ConductorAgentsView: View {
         .accessibilityIdentifier("conductor-agents")
     }
 
+    private var summaryText: Text {
+        if liveCount == 0 { return Text("No agents yet").foregroundStyle(Theme.textSecondary).font(.system(size: 11)) }
+        var t = Text("\(liveCount) \(liveCount == 1 ? "agent" : "agents")").foregroundStyle(Theme.textSecondary)
+        if needing > 0 { t = t + Text(" · \(needing) \(needing == 1 ? "needs" : "need") you").foregroundStyle(CD.needsYou) }
+        if working > 0 { t = t + Text(" · \(working) working").foregroundStyle(CD.working) }
+        return t.font(.system(size: 11))
+    }
+
     private var summaryLine: String {
         if liveCount == 0 { return "No agents yet" }
         var bits = ["\(liveCount) \(liveCount == 1 ? "agent" : "agents")"]
@@ -85,13 +150,13 @@ struct ConductorAgentsView: View {
     // MARK: Main
 
     private func mainSection(_ state: WireConductorState) -> some View {
-        Section {
+        Group {
             Button { Haptics.tap(); app.openChatId = state.chatId } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "bubble.left.and.text.bubble.right").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Main").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
-                        Text("Tell it what you want done").superFont(12).foregroundStyle(Theme.textSecondary)
+                        Text("Conductor").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
+                        Text("Your project's orchestrator").superFont(12).foregroundStyle(Theme.textSecondary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
@@ -99,74 +164,86 @@ struct ConductorAgentsView: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowBackground(Theme.card)
+            .listRowBackground(Theme.content)
             .accessibilityIdentifier("conductor-talk-to-main")
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 12) {
-                    Image(systemName: "arrow.triangle.branch").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.triangle.branch").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Routing").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
-                    Spacer()
-                    Picker("Routing", selection: Binding(get: { state.routing }, set: { setRouting($0) })) {
-                        Text("Confirm").tag("confirm")
-                        Text("Auto").tag("auto")
-                    }
-                    .pickerStyle(.segmented).frame(width: 160)
-                    .accessibilityIdentifier("conductor-routing")
+                    Text(state.routing == "auto" ? "Routes agents by itself" : "Asks before routing")
+                        .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
                 }
-                Text(state.routing == "auto"
-                     ? "Auto: Main starts and routes agents itself."
-                     : "Confirm: Main asks before starting or routing.")
-                    .superFont(11.5).foregroundStyle(Theme.textTertiary).padding(.leading, 40)
-            }
-            .frame(minHeight: 44).padding(.vertical, 2)
-            .listRowBackground(Theme.card)
-            Button { showMemory = true } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "brain").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
-                    Text("Main's memory").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
-                    Spacer()
-                    Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
+                Spacer(minLength: 4)
+                Picker("Routing", selection: Binding(get: { state.routing }, set: { setRouting($0) })) {
+                    Text("Confirm").tag("confirm")
+                    Text("Auto").tag("auto")
                 }
-                .frame(minHeight: 44).contentShape(Rectangle())
+                .pickerStyle(.segmented).frame(width: 150)
+                .accessibilityIdentifier("conductor-routing")
             }
-            .buttonStyle(.plain)
-            .listRowBackground(Theme.card)
-            .accessibilityIdentifier("conductor-memory")
+            .frame(minHeight: 44)
+            .listRowBackground(Theme.content)
         }
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
     }
 
     private var emptySection: some View {
-        Section {
-            VStack(spacing: 8) {
-                Image(systemName: "square.stack.3d.up").superFont(26).foregroundStyle(Theme.textTertiary)
-                Text("Tell Main what you want done").superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
-                Text("It starts an agent for each piece of work, and they show up here.")
-                    .superFont(13).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 24)
-            .listRowBackground(Theme.card)
+        VStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.up").superFont(26).foregroundStyle(Theme.textTertiary)
+            Text("Tell the Conductor what you want done").superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
+            Text("It starts an agent for each piece of work, and they show up here.")
+                .superFont(13).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
         }
+        .frame(maxWidth: .infinity).padding(.vertical, 28)
+        .listRowBackground(Theme.content).listRowSeparator(.hidden)
     }
 
-    // MARK: Groups
+    // MARK: The tree
+
+    /// "AGENTS 14" on the root dot of the spine.
+    private var agentsRoot: some View {
+        HStack(spacing: 8) {
+            Text("AGENTS").superFont(11, weight: .semibold).tracking(0.8).foregroundStyle(Theme.textSecondary)
+            Text("\(liveCount)").superFont(11, weight: .semibold).foregroundStyle(Theme.textSecondary)
+                .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.hover, in: Capsule())
+            Spacer()
+        }
+        .padding(.leading, Spine.contentX - 14).frame(height: 30)
+        .background(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                SpineLine().stroke(Theme.textTertiary.opacity(0.4), lineWidth: 1).padding(.top, 20)
+                Circle().fill(Theme.textTertiary).frame(width: 9, height: 9).position(x: Spine.x, y: 20)
+            }
+        }
+        .listRowBackground(Theme.content).listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets())
+        .accessibilityAddTraits(.isHeader)
+    }
 
     @ViewBuilder
-    private func group(_ g: AgentGroup, _ items: [WireConductorSession]) -> some View {
+    private func group(_ g: AgentGroup, _ items: [WireConductorSession], lastGroup: Bool) -> some View {
         // Closed ones stay folded until asked for (a search shows them, so a hit is never hidden).
-        let folded = g == .closed && !closedOpen && query.trimmingCharacters(in: .whitespaces).isEmpty
+        let folded = g == .closed && !closedOpen && !searching
         Section {
             if !folded {
-                ForEach(items) { s in
+                ForEach(Array(items.enumerated()), id: \.element.chatId) { i, s in
                     AgentRow(connection: connection, workspaceId: workspace.id, session: s,
+                             isLast: lastGroup && i == items.count - 1,
                              showCommand: shownCommands.contains(s.chatId),
                              toggleCommand: { toggle(s.chatId) },
-                             answer: { approve in answer(s, approve) })
+                             answer: { approve in answer(s, approve) },
+                             cue: pulse?.chatId == s.chatId ? pulse : nil,
+                             fresh: fresh.contains(s.chatId),
+                             shiftFrom: shifted[s.chatId])
+                        .id(s.chatId)
                         .contentShape(Rectangle())
                         .onTapGesture { Haptics.tap(); inspecting = s }
-                        .listRowBackground(Theme.card)
+                        .listRowBackground(Theme.content).listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if s.status == "closed" {
-                                Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }.tint(Theme.working)
+                                Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }.tint(CD.working)
                             } else {
                                 Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
                             }
@@ -184,22 +261,11 @@ struct ConductorAgentsView: View {
                 }
             }
         } header: {
-            if g == .closed {
-                Button { withAnimation(.snappy(duration: 0.2)) { closedOpen.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right").superFont(10, weight: .bold)
-                            .rotationEffect(.degrees(folded ? 0 : 90))
-                        SmallCapsHeader(title: "\(g.label) · \(items.count)")
-                    }
-                    .foregroundStyle(Theme.textSecondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("conductor-closed-toggle")
-            } else {
-                SmallCapsHeader(title: "\(g.label) · \(items.count)")
-                    .foregroundStyle(g == .needsYou ? Theme.needsYou : Theme.textSecondary)
+            GroupHead(group: g, count: items.count, folded: g == .closed ? folded : nil, endsHere: lastGroup && folded) {
+                withAnimation(.snappy(duration: 0.2)) { closedOpen.toggle() }
             }
         }
+        .listSectionSeparator(.hidden)
     }
 
     // MARK: Actions
@@ -231,116 +297,307 @@ struct ConductorAgentsView: View {
     private func load() async {
         do {
             let next = try await connection.conductorState(workspaceId: workspace.id)
+            // A new agent grows in; one whose status changed pops its dot and fades the old colour out.
+            let ids = Set(next.sessions.map(\.chatId))
+            if let known {
+                let added = ids.subtracting(known)
+                if !added.isEmpty {
+                    fresh.formUnion(added)
+                    Task { try? await Task.sleep(for: .seconds(1.2)); fresh.subtract(added) }
+                }
+            }
+            known = ids
+            for s in next.sessions {
+                if let before = statuses[s.chatId], before != s.status {
+                    shifted[s.chatId] = SessionLook.tint(forStatus: before)
+                    let id = s.chatId
+                    Task { try? await Task.sleep(for: .seconds(1)); shifted[id] = nil }
+                }
+                statuses[s.chatId] = s.status
+            }
             if next != state { withAnimation(.snappy(duration: 0.25)) { state = next } }
             error = nil
             // An agent that starts to need you taps the phone, as a chat that needs you does.
             let now = next.sessions.filter { $0.status == "needs-you" }.count
             if lastNeeding >= 0, now > lastNeeding { Haptics.tap() }
             lastNeeding = now
+            if let cue, !cueHandled, let s = next.sessions.first(where: { $0.chatId == cue }) {
+                cueHandled = true
+                if s.status == "closed" { closedOpen = true }
+                try? await Task.sleep(for: .milliseconds(250))
+                pulse = AgentCue(chatId: cue)
+                // The pulse first, then the agent itself.
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 500 : 1300))
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-cueHold") { return }
+                #endif
+                inspecting = s
+            }
         } catch {
             if state == nil { self.error = "Could not load the agents." }
         }
     }
 }
 
+// MARK: - Group header
+
+/// "NEEDS YOU 1" on a ring on the spine. Closed folds and unfolds.
+struct GroupHead: View {
+    let group: AgentGroup
+    let count: Int
+    /// nil for a group that cannot fold; for Closed, whether it is folded now.
+    var folded: Bool? = nil
+    /// The tree ends at this header (Closed, folded, last).
+    var endsHere = false
+    var toggle: () -> Void = {}
+
+    var body: some View {
+        let tint = CD.color(group)
+        let label = Text("\(group.label.uppercased())").superFont(11, weight: .semibold).tracking(0.6)
+            .foregroundStyle(group == .needsYou ? CD.needsYou : Theme.textSecondary)
+        let n = Text("\(count)").superFont(11, weight: .medium).foregroundStyle(Theme.textTertiary)
+        Group {
+            if let folded {
+                Button(action: toggle) {
+                    HStack(spacing: 6) {
+                        label; n
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
+                            .rotationEffect(.degrees(folded ? 0 : 90))
+                        Spacer()
+                    }.frame(height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("conductor-closed-toggle")
+                .accessibilityHint(folded ? "Show closed agents" : "Hide closed agents")
+            } else {
+                HStack(spacing: 6) { label; n; Spacer() }.frame(height: 30)
+            }
+        }
+        .padding(.leading, Spine.contentX - 14)
+        .background(alignment: .topLeading) {
+            GeometryReader { geo in
+                let mid = geo.size.height / 2
+                ZStack(alignment: .topLeading) {
+                    SpineLine(to: endsHere ? mid : nil).stroke(Theme.textTertiary.opacity(0.4), lineWidth: 1)
+                    Circle().fill(Theme.content).frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(tint, lineWidth: 1.5))
+                        .position(x: Spine.x, y: mid)
+                }
+            }
+        }
+        .background(Theme.content)
+        .textCase(nil)
+        .listRowInsets(EdgeInsets())
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 // MARK: - A row
 
-/// One agent: topic icon in its status colour, title with the tracker key, the #number, what it is
-/// doing now, thumbnails of what it sent. A needs-you agent says what it wants in a human line with
-/// Approve / Deny under it; the raw command is behind "Show command", never the line.
+/// One agent: a status dot on its elbow, the topic tile, title, review chip, the quiet meta (key · #number · age),
+/// what it is doing, its branch, thumbnails of what it sent. A needs-you agent breathes amber and says what it
+/// wants in a human line with the command behind "Show command", then Approve / Deny.
 struct AgentRow: View {
     let connection: Connection
     let workspaceId: String
     let session: WireConductorSession
+    var isLast = false
     var showCommand = false
     var toggleCommand: () -> Void = {}
     var answer: (Bool) -> Void = { _ in }
+    /// Pulse this row (the baton lands: a wire pulse, then a bloom).
+    var cue: AgentCue? = nil
+    /// Just started: the wire draws itself in and the row grows out of it.
+    var fresh = false
+    /// The status colour it just left.
+    var shiftFrom: Color? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+    @State private var cueStart: Date?
+    @State private var dotPop = false
 
     var body: some View {
-        let look = SessionLook(session)
+        let group = session.group
         let needs = session.status == "needs-you"
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                Circle().fill(look.tint.opacity(0.14))
-                Image(systemName: session.topic.symbol).superFont(14, weight: .medium).foregroundStyle(look.tint)
-            }
-            .frame(width: 32, height: 32)
-            .overlay(alignment: .bottomTrailing) {
-                if session.status == "working" { Circle().fill(Theme.working).frame(width: 9, height: 9).overlay(Circle().stroke(Theme.card, lineWidth: 2)) }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
-                        .superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(Self.age(session.updatedAt)).superFont(11.5).foregroundStyle(Theme.textTertiary)
-                }
+        let working = session.status == "working"
+        HStack(alignment: .top, spacing: 0) {
+            Color.clear.frame(width: Spine.dotX - 4)
+            dot(group).frame(width: 8, height: 8).padding(.top, Spine.dotY - 4 - 6)
+            Color.clear.frame(width: Spine.contentX - Spine.dotX - 4)
+            VStack(alignment: .leading, spacing: 3) {
+                top
+                line(working: working)
                 chips
-                let line = session.contextLine
-                if !line.isEmpty {
-                    Text(line).superFont(13).lineLimit(2)
-                        .foregroundStyle(needs ? Theme.needsYou : Theme.textSecondary)
-                }
-                if needs, let a = session.approval {
-                    let human = HumanApproval.of(a.preview)
-                    if let command = human.command {
-                        Button(action: toggleCommand) {
-                            Text(showCommand ? "Hide command" : "Show command").superFont(12, weight: .medium)
-                                .foregroundStyle(Theme.textSecondary)
-                        }
-                        .buttonStyle(.plain)
-                        if showCommand {
-                            Text(command).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.textSecondary)
-                                .lineLimit(12).textSelection(.enabled)
-                                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        Button { answer(false) } label: {
-                            Text("Deny").superFont(14, weight: .semibold).frame(maxWidth: .infinity, minHeight: 36)
-                                .background(Theme.panel, in: Capsule()).foregroundStyle(Theme.textPrimary)
-                        }
-                        .accessibilityIdentifier("agent-deny")
-                        Button { answer(true) } label: {
-                            Text("Approve").superFont(14, weight: .semibold).frame(maxWidth: .infinity, minHeight: 36)
-                                .background(Theme.needsYou, in: Capsule()).foregroundStyle(.black)
-                        }
-                        .accessibilityIdentifier("agent-approve")
-                    }
-                    .buttonStyle(.plain).padding(.top, 2)
-                }
+                if needs, let a = session.approval { approval(a) }
                 if !session.localImages.isEmpty {
                     AgentThumbs(connection: connection, workspaceId: workspaceId, chatId: session.chatId, paths: session.localImages)
                         .padding(.top, 2)
                 }
             }
+            .padding(.trailing, 14)
         }
-        .frame(minHeight: 44)
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+        .frame(minHeight: 44, alignment: .topLeading)
+        .background(alignment: .topLeading) { wire(working: working) }
+        .background { breath(needs: needs) }
+        .overlay { if let cueStart { CueLayer(start: cueStart, reduce: reduceMotion) } }
+        .opacity(fresh && !appeared ? 0 : 1)
+        .offset(y: fresh && !appeared ? -6 : 0)
+        .onAppear { if fresh { withAnimation(.easeOut(duration: 0.6).delay(0.2)) { appeared = true } } else { appeared = true } }
+        .onChange(of: cue) { _, c in
+            guard c != nil else { return }
+            cueStart = Date()
+            Task { try? await Task.sleep(for: .seconds(3.3)); cueStart = nil }
+        }
+        .onChange(of: shiftFrom) { _, f in
+            guard f != nil, !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.35)) { dotPop = true }
+            Task { try? await Task.sleep(for: .milliseconds(350)); withAnimation(.easeInOut(duration: 0.35)) { dotPop = false } }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-row")
     }
 
-    /// WD-284 · #101 · ⎇ branch · 3 files — quiet, one line.
-    private var chips: some View {
-        HStack(spacing: 6) {
-            if let k = session.trackerKey { chip(k, strong: true) }
-            if let n = session.numberChip { chip(n) }
-            if let b = session.branch, session.status != "closed" {
-                HStack(spacing: 3) { Image(systemName: "arrow.triangle.branch"); Text(b).lineLimit(1) }
-                    .superFont(11.5).foregroundStyle(Theme.textTertiary)
+    // The elbow and the spine behind the row (`.cr::before`); a working row sends a light down its elbow.
+    private func wire(working: Bool) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                if !isLast { SpineLine().stroke(Theme.textTertiary.opacity(0.4), lineWidth: 1) }
+                ElbowShape().stroke(Theme.textTertiary.opacity(0.4), lineWidth: 1)
+                if working && !reduceMotion { FlowLight() }
             }
-            if let u = session.unmerged, u > 0 { Text("\(u) to merge").superFont(11.5).foregroundStyle(Theme.textTertiary) }
-            if let a = session.account { chip(a) }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .opacity(fresh && !appeared ? 0.3 : 1)
         }
     }
 
-    private func chip(_ text: String, strong: Bool = false) -> some View {
-        Text(text).superFont(11.5, weight: strong ? .semibold : .medium).monospacedDigit()
-            .foregroundStyle(strong ? Theme.textPrimary : Theme.textSecondary)
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(Theme.panel, in: Capsule())
+    // Needs you: a soft amber breath until answered. Still, not breathing, with Reduce Motion.
+    @ViewBuilder
+    private func breath(needs: Bool) -> some View {
+        if needs {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
+                let t = ctx.date.timeIntervalSinceReferenceDate
+                let o = reduceMotion ? 1 : 0.25 + 0.75 * (0.5 - 0.5 * cos(t / 2.8 * 2 * .pi))
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(CD.needsYou.opacity(0.10))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(CD.needsYou.opacity(0.38), lineWidth: 1))
+                    .opacity(o)
+            }
+            .padding(.leading, Spine.elbowEnd).padding(.trailing, 12).padding(.vertical, 1)
+        }
+    }
+
+    private func dot(_ group: AgentGroup) -> some View {
+        let tint = CD.color(group)
+        return ZStack {
+            if session.status == "closed" {
+                Circle().stroke(Theme.textTertiary, lineWidth: 1.5)
+            } else {
+                Circle().fill(tint)
+                if let shiftFrom { Circle().fill(shiftFrom).opacity(dotPop ? 0 : 1) }
+            }
+        }
+        .scaleEffect(dotPop ? 1.7 : 1)
+        .accessibilityHidden(true)
+    }
+
+    private var top: some View {
+        HStack(alignment: .center, spacing: 7) {
+            AgentTile(topic: session.topic, size: 22)
+            Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
+                .superFont(15, weight: .medium)
+                .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary).lineLimit(1)
+                .layoutPriority(1)
+            if let r = session.review { ReviewChip(review: r) }
+            Spacer(minLength: 4)
+            Text(Self.age(session.updatedAt)).superFont(11).foregroundStyle(Theme.textTertiary).lineLimit(1).fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private func line(working: Bool) -> some View {
+        let text = session.contextLine
+        if !text.isEmpty && !(session.status == "needs-you" && session.approval != nil) {
+            HStack(spacing: 6) {
+                if working { LiveDot() }
+                Text(text).superFont(12.5).lineLimit(2).foregroundStyle(working ? Theme.textSecondary : Theme.textTertiary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var chips: some View {
+        let showBranch = session.branch != nil && session.status != "closed"
+        if session.trackerKey != nil || session.ticket != nil || showBranch || session.account != nil {
+            // The full chips when they fit; otherwise the branch alone, and the counts drop out.
+            ViewThatFits(in: .horizontal) {
+                chipRow(counts: true)
+                chipRow(counts: false)
+                chipRow(counts: false, branch: false)
+            }
+        }
+    }
+
+    private func chipRow(counts: Bool, branch: Bool = true) -> some View {
+        let files = session.files?.count ?? 0
+        let unmerged = session.unmerged ?? 0
+        return HStack(spacing: 6) {
+            if let k = session.trackerKey { CDChip(text: k, strong: true) }
+            if let n = session.numberChip { CDChip(text: n) }
+            if branch, let b = session.branch, session.status != "closed" {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .medium))
+                    Text(b).lineLimit(1).truncationMode(.middle)
+                    if counts, files > 0 { Text("\(files) \(files == 1 ? "file" : "files")").foregroundStyle(Theme.textTertiary).lineLimit(1).fixedSize() }
+                    if counts, unmerged > 0 { Text("\(unmerged) unmerged").foregroundStyle(Theme.textTertiary).lineLimit(1).fixedSize() }
+                }
+                .superFont(11).foregroundStyle(Theme.textSecondary)
+                .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.hover, in: Capsule())
+            }
+            if let a = session.account { CDChip(text: a, systemImage: "person.crop.circle") }
+        }
+    }
+
+    // Needs you: a short human line, the command behind a toggle, Approve and Deny.
+    private func approval(_ a: WireConductorSession.Approval) -> some View {
+        let human = HumanApproval.of(a.preview)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(human.line).superFont(13, weight: .medium).foregroundStyle(Theme.textPrimary)
+            if let command = human.command, showCommand {
+                ScrollView { Text(command).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.textSecondary)
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(maxHeight: 140)
+                    .padding(8).background(Theme.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border))
+            }
+            HStack(spacing: 8) {
+                if human.command != nil {
+                    Button(action: toggleCommand) {
+                        Text(showCommand ? "Hide command" : "Show command").superFont(12).underline()
+                            .foregroundStyle(Theme.textSecondary).frame(minHeight: 34)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 4)
+                Button { answer(true) } label: {
+                    Text("Approve").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
+                        .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
+                }
+                .accessibilityIdentifier("agent-approve")
+                Button { answer(false) } label: {
+                    Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary)
+                        .padding(.horizontal, 16).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
+                }
+                .accessibilityIdentifier("agent-deny")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CD.needsYou.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(CD.needsYou.opacity(0.35)))
+        .padding(.top, 3)
     }
 
     /// "now", "5m", "2h", "3d".
@@ -350,6 +607,77 @@ struct AgentRow: View {
         if s < 3600 { return "\(Int(s / 60))m" }
         if s < 86_400 { return "\(Int(s / 3600))h" }
         return "\(Int(s / 86_400))d"
+    }
+}
+
+// MARK: - Motion
+
+/// A pulsing blue dot before a working agent's line (`.cr-live`).
+struct LiveDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            Circle().fill(CD.working).frame(width: 6, height: 6)
+                .opacity(reduceMotion ? 1 : 0.35 + 0.65 * (0.5 - 0.5 * cos(t / 1.4 * 2 * .pi)))
+        }
+    }
+}
+
+/// Working: a small light runs down the elbow and into the dot (`.cr-flow`, 2.4 s).
+struct FlowLight: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+            let head = min(1, t * 1.25)
+            let on = t < 0.8
+            ElbowShape().trim(from: max(0, head - 0.22), to: head)
+                .stroke(CD.working, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .shadow(color: CD.working.opacity(0.7), radius: 3)
+                .opacity(on ? 1 : 0)
+        }
+    }
+}
+
+/// The baton landing: a pulse down the elbow into the dot, then the row blooms, holds a calm glow, fades (~3 s).
+/// With Reduce Motion there is no travel: the glow shows, and is taken away again.
+struct CueLayer: View {
+    let start: Date
+    let reduce: Bool
+
+    private func lerp(_ t: Double, _ k: [(Double, Double)]) -> Double {
+        guard let first = k.first, let last = k.last else { return 0 }
+        if t <= first.0 { return first.1 }
+        for i in 1..<k.count where t <= k[i].0 {
+            let (t0, v0) = k[i - 1], (t1, v1) = k[i]
+            return v0 + (v1 - v0) * (t - t0) / (t1 - t0)
+        }
+        return last.1
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { ctx in
+            let e = ctx.date.timeIntervalSince(start)
+            let travel = min(1, max(0, e / 0.55))
+            let b = max(0, e - 0.55) / 3.1
+            let bloomO = reduce ? (e < 2.6 ? 1 : 0) : lerp(b, [(0, 0), (0.12, 1), (0.22, 1), (0.7, 0.75), (1, 0)])
+            let bloomS = reduce ? 1 : lerp(b, [(0, 0.97), (0.12, 1.015), (0.22, 1), (1, 1)])
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(CD.cue.opacity(0.10))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(CD.cue.opacity(0.45), lineWidth: 1))
+                    .scaleEffect(bloomS).opacity(bloomO)
+                    .padding(.leading, Spine.elbowEnd).padding(.trailing, 8).padding(.vertical, 1)
+                if !reduce && e < 0.7 {
+                    let p = ElbowShape().path(in: .zero).trimmedPath(from: 0, to: max(0.001, travel)).currentPoint ?? CGPoint(x: Spine.x, y: 0)
+                    Circle().fill(CD.cue).frame(width: 7, height: 7)
+                        .shadow(color: CD.cue, radius: 5)
+                        .position(p)
+                        .opacity(e < 0.5 ? 1 : max(0, 1 - (e - 0.5) / 0.2))
+                }
+            }
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -367,8 +695,8 @@ struct AgentThumbs: View {
                 AgentThumb(connection: connection, workspaceId: workspaceId, chatId: chatId, path: path) { shown = path }
             }
             if paths.count > 3 {
-                Text("+\(paths.count - 3)").superFont(12, weight: .semibold).foregroundStyle(Theme.textSecondary)
-                    .frame(width: 44, height: 44).background(Theme.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text("+\(paths.count - 3)").superFont(11).foregroundStyle(Theme.textTertiary)
+                    .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.hover, in: Capsule())
             }
             Spacer(minLength: 0)
         }
@@ -391,7 +719,7 @@ private struct AgentThumb: View {
     var body: some View {
         Button(action: tap) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel)
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.hover)
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else if tried {
@@ -400,9 +728,9 @@ private struct AgentThumb: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            .frame(width: 44, height: 44)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border))
+            .frame(width: 52, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Picture from this agent")
@@ -457,7 +785,7 @@ struct SessionInspectorSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                SessionMark(status: session.status, tint: SessionLook(session).tint, size: 34)
+                AgentTile(topic: session.topic, size: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey).superFont(16, weight: .semibold).lineLimit(2)
                     Text([session.trackerKey, session.numberChip, SessionLook(session).word].compactMap { $0 }.joined(separator: " · "))
@@ -470,7 +798,7 @@ struct SessionInspectorSheet: View {
             if let a = session.approval {
                 let human = HumanApproval.of(a.preview)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(human.line).superFont(14, weight: .semibold).foregroundStyle(Theme.needsYou)
+                    Text(human.line).superFont(14, weight: .semibold).foregroundStyle(CD.needsYou)
                     if let c = human.command {
                         Button { showCommand.toggle() } label: {
                             Text(showCommand ? "Hide command" : "Show command").superFont(12, weight: .medium).foregroundStyle(Theme.textSecondary)
@@ -486,14 +814,14 @@ struct SessionInspectorSheet: View {
                                 .background(Theme.panel, in: Capsule())
                         }
                         Button { answer(true) } label: {
-                            Text("Approve").superFont(14, weight: .semibold).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 38)
-                                .background(Theme.needsYou, in: Capsule())
+                            Text("Approve").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
+                                .background(CD.accent, in: Capsule())
                         }
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.needsYou.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(CD.needsYou.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 14).padding(.bottom, 10)
             }
             if (session.unmerged ?? 0) > 0 {
@@ -522,7 +850,7 @@ struct SessionInspectorSheet: View {
                     ForEach(messages) { m in
                         Text(m.text)
                             .superFont(m.role == "tool" ? 12 : 14)
-                            .foregroundStyle(m.failed == true ? Theme.needsYou : m.role == "tool" ? Theme.textTertiary : Theme.textPrimary)
+                            .foregroundStyle(m.failed == true ? CD.needsYou : m.role == "tool" ? Theme.textTertiary : Theme.textPrimary)
                             .padding(m.role == "tool" ? 0 : 10)
                             .frame(maxWidth: .infinity, alignment: m.role == "user" ? .trailing : .leading)
                             .background(m.role == "agent" ? Theme.panel : m.role == "user" ? Theme.accentSoft : Color.clear,

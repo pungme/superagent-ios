@@ -26,6 +26,8 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var keepNote: String?
     /// Set only when its agent has more than one account.
     var account: String?
+    /// Its independent review (reviewing / verified / needs fixes). nil when never reviewed, and from older Macs.
+    var review: WireReview?
     var id: String { chatId }
     /// The tracker's ticket id at the start of the title ("WD-284 Fix header" -> "WD-284"), if any.
     var trackerKey: String? {
@@ -71,6 +73,8 @@ struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
     var total: Int
     var needsYou: Int
     var working: Int
+    var reviewing: Int?
+    var needsFixes: Int?
     var id: String { workspaceId }
     /// "3 agents", "1 agent", "No agents yet".
     var agentsLine: String { total == 0 ? "No agents yet" : "\(total) \(total == 1 ? "agent" : "agents")" }
@@ -218,5 +222,27 @@ struct HumanApproval: Hashable, Sendable {
         }
         if p.isEmpty || p == "(shell command)" { return HumanApproval(line: "Wants to run a command", command: nil) }
         return HumanApproval(line: "Wants to run a command", command: p)
+    }
+}
+
+
+/// A session's review as the Mac sends it (`review` on a session, desktop 2.1.3 beta with `conductor: 3`).
+struct WireReview: Codable, Hashable, Sendable {
+    /// "reviewing", "verified", "needs-fixes" or "inconclusive".
+    var state: String
+    /// "pass", "pass-with-notes" or "fail".
+    var verdict: String?
+    var summary: String?
+    var reviewerChatId: String?
+    var reviewerTicket: Int?
+
+    /// The chip's words, as the Mac says them; nil for a state it does not know.
+    var label: String {
+        switch state {
+        case "reviewing": "reviewing"
+        case "verified": verdict == "pass-with-notes" ? "verified · notes" : "verified"
+        case "needs-fixes": "needs fixes"
+        default: "review unclear"
+        }
     }
 }

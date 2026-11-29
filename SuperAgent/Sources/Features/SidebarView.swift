@@ -38,6 +38,7 @@ struct SidebarView: View {
     @State private var routines: [WireRoutine] = []
     /// Each project's Conductor: how many agents, who needs you. Looked at again every few seconds.
     @State private var conductors: [WireConductorOverview] = []
+    @AppStorage("sidebar.conductorOpen") private var conductorOpen = true
     /// Every copy of each git project — the folder itself and the branches cut
     /// from it — keyed by project. The Mac's sidebar is a row per one of these,
     /// asked of git rather than of anything the app recorded.
@@ -113,7 +114,7 @@ struct SidebarView: View {
         let rows = conductors.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
         if !rows.isEmpty {
             Section {
-                ForEach(rows) { c in
+                if conductorOpen { ForEach(rows) { c in
                     Button {
                         Haptics.tap()
                         if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
@@ -121,8 +122,8 @@ struct SidebarView: View {
                         }
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: "square.stack.3d.up").superFont(15)
-                                .foregroundStyle(c.needsYou > 0 ? Theme.needsYou : Theme.textSecondary).frame(width: 22)
+                            Image(systemName: "folder").superFont(15)
+                                .foregroundStyle(Theme.textSecondary).frame(width: 22)
                             Text(c.name).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
                             Spacer(minLength: 8)
                             if c.needsYou > 0 {
@@ -142,8 +143,26 @@ struct SidebarView: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityHint("Opens this project's agents")
                     .accessibilityIdentifier("conductor-row")
+                } }
+            } header: {
+                // Headed like Projects: the caret folds it, a count stands in when folded, and what needs you shows either way.
+                let needs = rows.reduce(0) { $0 + $1.needsYou }
+                Button { withAnimation(.snappy(duration: 0.2)) { conductorOpen.toggle() } } label: {
+                    HStack(spacing: 6) {
+                        Text("Conductor").font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
+                            .foregroundStyle(Theme.textSecondary)
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
+                            .rotationEffect(.degrees(conductorOpen ? 0 : -90))
+                        if !conductorOpen { Text("\(rows.count)").font(.footnote).foregroundStyle(Theme.textTertiary) }
+                        if needs > 0 { Text("\(needs) needs you").font(.footnote.weight(.medium)).foregroundStyle(Theme.needsYou) }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 36).contentShape(Rectangle())
                 }
-            } header: { smallCapsHeader("Conductor") }
+                .buttonStyle(.plain).textCase(nil)
+                .accessibilityIdentifier("conductor-header")
+                .accessibilityLabel("Conductor, \(conductorOpen ? "expanded" : "folded")\(needs > 0 ? ", \(needs) need you" : "")")
+            }
         }
     }
 
@@ -738,7 +757,7 @@ struct SidebarView: View {
     private func chatsWithoutBranch(_ ws: WireWorkspace, trees: [WireWorktree]) -> [WireChat] {
         let claimed = Set(trees.compactMap(\.chatId))
         return connection.chats
-            .filter { $0.workspaceId == ws.id && !claimed.contains($0.id) }
+            .filter { $0.workspaceId == ws.id && !claimed.contains($0.id) && $0.conductor == nil }
             .sorted { $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned }
     }
 
@@ -1013,7 +1032,8 @@ struct SidebarView: View {
     /// A project and, under it, the same tree the desktop shows.
     @ViewBuilder
     private func projectRows(_ ws: WireWorkspace) -> some View {
-        let chats = connection.chats.filter { $0.workspaceId == ws.id }.sorted {
+        // Main and its agents have their own section, as on the Mac: not in the project's chat list.
+        let chats = connection.chats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted {
             $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
         }
         let mine = routines.filter { $0.workspaceId == ws.id }
@@ -1237,14 +1257,16 @@ struct SidebarView: View {
     /// The conversation a project's own row is — the one in the folder itself —
     /// by the same rule openProject uses. Nil when there is none to name.
     private func folderChat(of ws: WireWorkspace) -> WireChat? {
-        let chats = connection.chats.filter { $0.workspaceId == ws.id }
+        // Main and its agents have their own section, as on the Mac: not in the project's chat list.
+        let chats = connection.chats.filter { $0.workspaceId == ws.id && $0.conductor == nil }
         if chats.contains(where: { $0.cwd != nil }) { return chats.first(where: { $0.isFolderChat }) }
         if let id = worktrees[ws.id]?.first(where: { $0.main })?.chatId { return chats.first { $0.id == id } }
         return chats.count == 1 ? chats.first : nil
     }
 
     private func openProject(_ ws: WireWorkspace) {
-        let chats = connection.chats.filter { $0.workspaceId == ws.id }.sorted {
+        // Main and its agents have their own section, as on the Mac: not in the project's chat list.
+        let chats = connection.chats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted {
             $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
         }
         // The Mac says which copy of the project each chat is in, so this is
@@ -1429,6 +1451,8 @@ struct WorkspacePanel: Hashable {
     enum Kind: Hashable { case files, board, routines, chats, conductor }
     let kind: Kind
     let workspace: WireWorkspace
+    /// Conductor: pulse this agent's row when the list opens (a receipt in Main was tapped).
+    var cue: String? = nil
 }
 
 /// Pick a folder on the Mac, the way the desktop's "+" opens a folder dialog.

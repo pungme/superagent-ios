@@ -101,32 +101,36 @@ asked what exists rather than the app trusting what it recorded).
 | Mac battery | ✅ | beside the Live pill (`battery` frame) |
 | Agent's `open_file` opens the viewer | ✅ | `openFile` push frame; opens only while you are in the chat that asked |
 
-## Conductor (`ConductorPanel.tsx`, `ConductorSection`, `ConductorEscalations.tsx`)
+## Conductor (`ConductorPanel.tsx`, `ConductorSection`, `ConductorEscalations.tsx`, `review-chip.css`, the `cr-*` / `cd-*` rules)
 
-Needs a Mac whose `machine.conductor` is ≥ 1 (≥ 2 for the overview, pictures and named receipts). An older
-Mac still works: the sidebar row is read from the chat list (agent count, no "needs you"), thumbnails and
-named receipts are simply absent.
+The look is the Mac's panel (status colours blue Working `#5b8def`, green Done `#3ecf8e`, grey Idle, amber Needs you
+`#e0912f`; topic tiles; review chips; the baton), the structure is iOS's (a `List` with sticky headers, 44 pt+ rows,
+swipe and long-press for the row actions). Colours and tile tints live in `ConductorLook.swift` (`CD`), the tree in
+`ConductorAgentsView.swift`. Needs a Mac whose `machine.conductor` is ≥ 1 (≥ 2 for the overview, pictures and named
+receipts, 3 for the review chip). An older Mac still works: the sidebar row is read from the chat list (agent count,
+no "needs you"), and thumbnails, named receipts and review chips are simply absent. Screenshots: `.superagent/` in the
+iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `agents-cue-light`).
 
 | Desktop | Phone | Notes |
 |---|---|---|
-| Sidebar Conductor section: project, N agents, needs you in amber | ✅ | own "Conductor" section under Pinned; `conductor.overview` polled every 5 s; opens that project's Agents |
-| Start Conductor from a project's menu | ✅ | `conductor.enable` (start clean; "connect existing chats" is ❌) |
-| Main as a normal conversation | ✅ | |
-| Routing receipts name the agent ("Sent to Fix the header #107", "New agent · …", Merged, Closed) | ✅ | `route` on the tool event (desktop builds after 2.1.3-beta.78); older Macs show "Sent to an agent" + the text |
+| Sidebar Conductor section (header badge "N needs you", fold caret, project rows with "N agents" / "N working" / "N needs you") | ✅ | own section under Pinned; `conductor.overview` every 5 s; Main and agents are not in the project's chat list (as on the Mac); the sidebar's own green for "working", as the Mac's sidebar |
+| Start Conductor from a project's menu | 🟡 | `conductor.enable`, start clean; "connect the N existing chats" is ❌ |
+| The Conductor chat, titled "Conductor", as a normal conversation | ✅ | |
+| Routing receipts name the agent: ↳ Sent to [tile] Fix the header [#101] + the message; ✦ New agent; ⇡ Merged; ✕ Closed | ✅ | `route` on the tool event (desktop 2.1.3 betas after beta.78); tap opens the Agents list on that agent, pulses its row (baton), then opens it. Older Macs: "Sent to an agent" + the text. "Move ▾" is ❌ |
 | Ask blocks as tappable choices, inline images, plain-text summaries | ✅ | |
-| Receipt "Move ▾" (re-send to another agent) | ❌ | |
-| Agents list: groups Needs you / Working / Idle / Done / Closed (folded) | ✅ | one 44 pt+ row per agent; search matches title, summary, branch, #number |
-| Topic icon, tracker key + #number chips, live context line | ✅ | topic guess ported from `agentTopic`; the Conductor's own `icon` wins. The live step / to-do bar of the desktop row is ❌ (one context line: the approval, summary or last words) |
-| Thumbnails of pictures an agent sent (strip of 3 + N, tap for full screen) | ✅ | `conductor.image`: only paths in that agent's own list, as a phone-sized JPEG |
-| Approve / Deny with a human line, "Show command" for the raw text | ✅ | `humanApproval` ported; a script is never the line. In the row, the inspector and the strip |
-| Agent view: its transcript and a box that writes to it | ✅ | inspector sheet (`conductor.messages` / `conductor.send`) |
+| Agents list on a spine: root dot, status groups with ring dots (Needs you, Working, Idle, Done, Closed folded), elbow into each row's status dot | ✅ | |
+| Row: topic tile, title, review chip, age, `WD-212` + `#113` chips, branch chip (files, unmerged), account chip, live context line, picture strip (3 + N) | ✅ | tile colours and topic guess as `agentTopic`; the live step / background-agents / to-do bar of the Mac's row is ❌ (one line: the agent's summary or last words); message count is not shown |
+| Search agents | ✅ | title, summary, branch, #number; a search opens Closed |
+| Needs-you card: human line, Show command toggle, Approve (accent) / Deny (outline) pills | ✅ | `humanApproval` ported; a script is never the line; also in the inspector and in the strip on Main's page |
+| Review / verified chip (reviewing, verified, verified · notes, needs fixes, review unclear) | ✅ | `review` on the session; sidebar counts `reviewing` / `needsFixes` are decoded, not shown |
+| Baton: pulse down the wire to an instructed agent, bloom, working flow, needs-you breath, status-change dot pop, new agent grows in | 🟡 | per row: the pulse runs the cued row's elbow into its dot, then the bloom; a working row sends a light down its elbow; needs-you rows breathe amber; a new row's wire draws in. Not done: one pulse from the root dot down the whole spine (rows are lazy list cells, so the spine is drawn per row), the light along the spine. Reduce Motion: no travel, no flow, no breath, no pop; the bloom shows still and is removed |
+| Agent view: its transcript and a box that writes to it | ✅ | inspector sheet |
 | Routing Confirm / Auto | ✅ | |
 | Close / reopen / disconnect | ✅ | swipe, long-press, inspector |
-| Merge into main | ✅ | confirmation dialog, then Face ID / passcode; the Mac refuses a working session |
-| Main's memory, forget | ✅ | |
+| Merge into main | ✅ | confirmation dialog, then Face ID / passcode; the Mac refuses a working agent |
+| Main's memory, forget | ✅ | toolbar brain |
 | Needs-you notification | ✅ | the chat's own push; plus a haptic when an agent starts to need you while the list is open |
-| Keep-going switch per agent, accounts per agent | ❌ | the account name shows as a chip |
-| Overlap / long-queue warnings, promises | ❌ | |
+| Keep-going switch per agent, overlap / long-queue warnings, promises | ❌ | |
 
 ## Computer (`ComputerPanel`, `DesktopBrowser`, `DesktopWindow`, `FolderView`)
 

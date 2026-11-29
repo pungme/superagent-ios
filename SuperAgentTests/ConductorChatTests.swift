@@ -150,3 +150,57 @@ final class ConductorAgentsTests: XCTestCase {
         XCTAssertNil(old.conductor)
     }
 }
+
+final class ConductorLookTests: XCTestCase {
+    func testAReviewDecodesAndSaysWhatTheMacSays() throws {
+        let json = """
+        {"chatId":"a","title":"Fix","ticket":7,"summary":"","status":"idle","updatedAt":1,
+         "review":{"state":"verified","verdict":"pass-with-notes","rounds":1,"target":"branch","signature":"x","at":1}}
+        """
+        let s = try JSONDecoder().decode(WireConductorSession.self, from: Data(json.utf8))
+        XCTAssertEqual(s.review?.label, "verified · notes")
+        XCTAssertEqual(WireReview(state: "reviewing").label, "reviewing")
+        XCTAssertEqual(WireReview(state: "needs-fixes").label, "needs fixes")
+        XCTAssertEqual(WireReview(state: "inconclusive").label, "review unclear")
+        let none = try JSONDecoder().decode(WireConductorSession.self, from: Data(#"{"chatId":"b","title":"Old","summary":"","status":"idle","updatedAt":1}"#.utf8))
+        XCTAssertNil(none.review)
+    }
+
+    func testTheOverviewCarriesItsCountsAndOlderOnesLackTheReviewOnes() throws {
+        let o = try JSONDecoder().decode(WireConductorOverview.self, from: Data(#"{"workspaceId":"w","name":"api","mainChatId":"m","total":3,"needsYou":1,"working":1,"reviewing":1,"needsFixes":0}"#.utf8))
+        XCTAssertEqual(o.reviewing, 1)
+        XCTAssertEqual(o.agentsLine, "3 agents")
+        let old = try JSONDecoder().decode(WireConductorOverview.self, from: Data(#"{"workspaceId":"w","name":"api","mainChatId":"m","total":1,"needsYou":0,"working":0}"#.utf8))
+        XCTAssertNil(old.reviewing)
+        XCTAssertEqual(old.agentsLine, "1 agent")
+    }
+
+    func testAStatusSortsIntoTheMacsGroupsAndColours() {
+        func s(_ status: String, _ summary: String = "") -> WireConductorSession {
+            WireConductorSession(chatId: status, title: "t", ticket: 1, summary: summary, status: status, updatedAt: 0)
+        }
+        XCTAssertEqual(s("needs-you").group, .needsYou)
+        XCTAssertEqual(s("idle", "reported").group, .done)
+        XCTAssertEqual(s("idle").group, .idle)
+        XCTAssertEqual(s("closed").group, .closed)
+        // Working blue, Done green, Needs you amber, Idle grey: the Mac's, not the project status's green.
+        XCTAssertNotEqual(CD.color(.working), CD.color(.done))
+        XCTAssertEqual(CD.color(.idle), CD.color(.closed))
+    }
+
+    func testAReceiptFindsItsAgentByNumberOrId() {
+        let chat = WireChat(id: "c107", workspaceId: "w", title: "Fix the header", updatedAt: 0, live: false, preview: nil, conductor: "session", ticket: 107)
+        let byNumber = ConductorReceipt.target(route: ToolRoute(ticket: 107), chats: [chat], workspaceId: "w")
+        XCTAssertEqual(byNumber?.chatId, "c107")
+        XCTAssertEqual(byNumber?.title, "Fix the header")
+        XCTAssertEqual(ConductorReceipt.target(route: ToolRoute(chatId: "c107"), chats: [chat], workspaceId: "w")?.number, 107)
+        // Another project's agent is not this one, and no route means no target.
+        XCTAssertNil(ConductorReceipt.target(route: ToolRoute(ticket: 107), chats: [chat], workspaceId: "other")?.chatId.flatMap { _ in "x" })
+        XCTAssertNil(ConductorReceipt.target(route: nil, chats: [chat], workspaceId: "w"))
+    }
+
+    func testTheMainsTitleIsAlwaysConductor() {
+        let main = WireChat(id: "m", workspaceId: "w", title: "Untitled chat", updatedAt: 0, live: false, preview: nil, conductor: "main")
+        XCTAssertEqual(main.displayTitle, "Conductor")
+    }
+}

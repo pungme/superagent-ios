@@ -4,15 +4,17 @@ import UIKit
 /// list can be seen and screenshotted without pairing a Mac.
 extension Connection {
     static var harnessAgents: [WireConductorSession] {
+        if ProcessInfo.processInfo.arguments.contains("-conductorMany") { return harnessManyAgents }
         let now = Date().timeIntervalSince1970 * 1000
         func s(_ id: String, _ title: String, _ n: Int, _ status: String, ago: Double, summary: String = "",
                preview: String? = nil, icon: String? = nil, approval: String? = nil, branch: String? = nil,
-               unmerged: Int? = nil, files: [String]? = nil, images: [String]? = nil) -> WireConductorSession {
+               unmerged: Int? = nil, files: [String]? = nil, images: [String]? = nil,
+               review: WireReview? = nil, account: String? = nil) -> WireConductorSession {
             WireConductorSession(chatId: id, title: title, ticket: n, summary: summary, status: status,
                                  updatedAt: now - ago * 60_000,
                                  approval: approval.map { .init(requestId: "r-\(id)", preview: $0) },
                                  branch: branch, unmerged: unmerged, files: files, preview: preview, icon: icon,
-                                 images: images, messages: 14)
+                                 images: images, messages: 14, account: account, review: review)
         }
         return [
             s("c6", "Darken the footer", 102, "needs-you", ago: 1, icon: "design",
@@ -20,10 +22,10 @@ extension Connection {
             s("c7", "WD-301 Fix the invoice rounding", 107, "needs-you", ago: 3, approval: "Edit src/billing/invoice.ts"),
             s("c1", "WD-284 Tighten the hero copy", 101, "working", ago: 0, summary: "Two lines instead of three; the middle one did nothing.",
               branch: "tighten-the-hero-copy", unmerged: 2, files: ["hero.tsx", "copy.ts", "hero.css"],
-              images: ["/harness/shot-1.png", "/harness/shot-2.png"]),
+              images: ["/harness/shot-1.png", "/harness/shot-2.png"], review: WireReview(state: "reviewing"), account: "Work"),
             s("c8", "Investigate the slow search", 108, "working", ago: 0, preview: "Reading the query planner output for **search_index**", icon: "research"),
             s("c2", "Fix the flaky auth test", 103, "idle", ago: 22, summary: "Froze the clock; green ten times running.",
-              branch: "fix-auth-test", unmerged: 1, files: ["auth.test.ts"]),
+              branch: "fix-auth-test", unmerged: 1, files: ["auth.test.ts"], review: WireReview(state: "verified", verdict: "pass")),
             s("c9", "Release notes for 2.1.4", 109, "idle", ago: 55, summary: "Drafted in **notes-2.1.4.md**; waiting for the version bump.", icon: "docs"),
             s("c10", "Ask: pricing page questions", 110, "idle", ago: 140),
             s("c11", "Old landing experiment", 100, "closed", ago: 3000, summary: "Merged and closed."),
@@ -40,5 +42,35 @@ extension Connection {
             let g = CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 1])!
             ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
         }
+    }
+
+    /// 17 agents, as the Mac's many-agents fixture: every group, long titles, keys, pictures, reviews.
+    static var harnessManyAgents: [WireConductorSession] {
+        let now = Date().timeIntervalSince1970 * 1000
+        var out: [WireConductorSession] = []
+        let titles = ["Fix crash in flow", "Agent number", "Tighten the pricing page copy", "Invoice rounding", "Slow search investigation", "Release notes", "Landing shots"]
+        for i in 0..<17 {
+            let status: String
+            switch i {
+            case 0, 1: status = "needs-you"
+            case 2, 3, 4: status = "working"
+            case 5...8: status = "idle"
+            case 9...14: status = "idle"
+            default: status = "closed"
+            }
+            let done = (9...14).contains(i)
+            let title = (i % 3 == 0 ? "WD-\(200 + i) " : "") + titles[i % titles.count] + " \(i)"
+                + (i == 12 ? " — a very long agent title that goes on and on about the whole redesign of the flow" : "")
+            out.append(WireConductorSession(
+                chatId: "m\(i)", title: title, ticket: 101 + i, summary: done ? "Done — all green, \(i) files touched." : "", status: status,
+                updatedAt: now - Double(i) * 7 * 60_000,
+                approval: i == 0 ? .init(requestId: "r0", preview: "Edit src/flows/checkout.ts") : i == 1 ? .init(requestId: "r1", preview: "npm run build && rm -rf dist") : nil,
+                branch: i % 2 == 0 && status != "closed" ? "agent-\(i)-branch" : nil, unmerged: i % 4 == 0 ? 2 : nil, files: i % 2 == 0 ? ["a.ts", "b.ts"] : nil,
+                preview: status == "working" ? "Reading the query planner output for the slow search" : nil,
+                images: i == 10 ? ["/harness/shot-1.png", "/harness/shot-2.png", "/harness/shot-1.png", "/harness/shot-2.png", "/harness/shot-1.png"] : i == 9 ? ["/harness/shot-2.png"] : nil,
+                messages: 6 + i, account: i == 3 ? "Work" : nil,
+                review: i == 9 ? WireReview(state: "verified", verdict: "pass") : i == 11 ? WireReview(state: "needs-fixes", verdict: "fail") : i == 2 ? WireReview(state: "reviewing") : nil))
+        }
+        return out
     }
 }

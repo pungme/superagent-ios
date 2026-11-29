@@ -345,18 +345,9 @@ struct EventRow: View {
             if let r = ConductorReceipt.of(name),
                let said = ConductorReceipt.said(tool: name, route: route, detail: detail, chats: connection.chats,
                                                 workspaceId: connection.chats.first { $0.id == event.chatId }?.workspaceId ?? "") {
-                HStack(spacing: 8) {
-                    Text(r.mark).superFont(13, weight: .bold).foregroundStyle(r.green ? Theme.working : Theme.textSecondary)
-                    Text(said.head).superFont(13, weight: .semibold).foregroundStyle(r.green ? Theme.working : Theme.textPrimary)
-                    if !said.tail.isEmpty {
-                        Text(said.tail).superFont(13).foregroundStyle(Theme.textSecondary).lineLimit(1)
-                    }
-                }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("conductor-receipt")
+                let target = ConductorReceipt.target(route: route, chats: connection.chats,
+                                                     workspaceId: connection.chats.first { $0.id == event.chatId }?.workspaceId ?? "")
+                ReceiptCard(look: r, head: said.head, target: target, preview: target == nil ? "" : detail, fallback: said.tail)
             }
         case let .user(messageId, text, images, from, replyTo):
             HStack {
@@ -1254,5 +1245,56 @@ struct ReplyPan: UIGestureRecognizerRepresentable {
             }
             return true
         }
+    }
+}
+
+
+/// A routing receipt in Main, the Mac's way: ↳ Sent to [tile] Fix the header [#101], the message under it.
+/// Tapping the agent opens the Agents list with its row pulsed.
+struct ReceiptCard: View {
+    let look: ConductorReceipt.Look
+    let head: String
+    let target: ConductorReceipt.Target?
+    let preview: String
+    let fallback: String
+    @Environment(\.openAgent) private var openAgent
+    @State private var openText = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(look.mark).superFont(13, weight: .bold).foregroundStyle(look.green ? Color(red: 0.184, green: 0.706, blue: 0.478) : Theme.textSecondary)
+                Text(head).superFont(13, weight: .semibold).foregroundStyle(look.green ? Color(red: 0.184, green: 0.706, blue: 0.478) : Theme.textPrimary)
+                if let target {
+                    Button {
+                        Haptics.tap()
+                        if let id = target.chatId { openAgent(id) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            AgentTile(topic: AgentTopic.of(title: target.title ?? "", icon: nil), size: 18)
+                            if let title = target.title { Text(title).superFont(13, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1) }
+                            if let n = target.number { Text("#\(n)").superFont(11, weight: .medium).foregroundStyle(Theme.textSecondary)
+                                .padding(.horizontal, 6).background(Theme.hover, in: Capsule()) }
+                        }
+                        .padding(.vertical, 2).padding(.horizontal, 3).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens this agent in the Agents list")
+                } else if !fallback.isEmpty {
+                    Text(fallback).superFont(13).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                }
+            }
+            if !preview.isEmpty {
+                Text(preview).superFont(12).foregroundStyle(Theme.textTertiary)
+                    .lineLimit(openText ? nil : 1).padding(.leading, 20)
+                    .onTapGesture { openText.toggle() }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("conductor-receipt")
     }
 }
