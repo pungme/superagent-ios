@@ -167,6 +167,7 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 | Offline cache (sidebar, chats, recent transcripts) | ✅ |
 | Dynamic Type — every size scales, Larger Text moves the whole app | ✅ |
 | iPad split layout | ✅ | sidebar and detail side by side, and the page or simulator beside the conversation rather than above it |
+| Conductor split on a wide screen (iPad, unfolded Duo) | ✅ | the Conductor chat and the agent cards side by side, the sidebar steps aside while it is open; narrower than 700 pt it stacks like the phone |
 | Live Activity, widgets, share extension, Watch | ❌ (each needs a new target / capability) |
 
 ## Next, in order
