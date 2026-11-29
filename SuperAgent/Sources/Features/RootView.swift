@@ -52,6 +52,10 @@ struct RootView: View {
     @State private var tiles: [WireChat] = []
     /// The window of the split your typing goes to.
     @State private var focusedTile = 0
+    /// The Conductor split (a wide screen with the Conductor's chat open): the
+    /// agents' own stack on the right, and the agent a receipt asked to pulse.
+    @State private var agentsPath = NavigationPath()
+    @State private var agentsCue: String?
     /// The split comes back after a relaunch, by its conversations' ids.
     @AppStorage("splitTileIds") private var savedTileIds = ""
     /// What was open comes back after a relaunch too: the tab, and the
@@ -238,6 +242,8 @@ extension RootView {
                 if tiles.count >= 2 {
                     splitDetail(c)
                         .toolbar(.hidden, for: .navigationBar)
+                } else if let chat = shown, c.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
+                    conductorSplit(c, chat)
                 } else {
                     NavigationStack(path: $path) {
                         destinations(detail(c), c, $path)
@@ -251,8 +257,65 @@ extension RootView {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // The Conductor wants the whole width, like the Mac's: the sidebar
+        // steps aside while it is open and returns when you leave it. The
+        // sidebar button still brings it back by hand.
+        // A beat after the chat is selected, and only the latest wish counts:
+        // set in the same update, the split view took the old visibility back.
+        .task(id: conductorOpen(c)) {
+            let open = conductorOpen(c)
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy(duration: 0.25)) { columns = open ? .detailOnly : .all }
+            if !open { agentsPath = NavigationPath(); agentsCue = nil }
+        }
         .onChange(of: app.chatsVersion) { _, _ in restoreTiles(c) }
         .onAppear { restoreTiles(c) }
+    }
+
+    private func conductorOpen(_ c: Connection) -> Bool {
+        guard tiles.count < 2, let chat = shown else { return false }
+        return c.chats.first(where: { $0.id == chat.id })?.isConductorMain == true
+    }
+
+    /// The Conductor on a wide screen: its chat on the left, the agents (the
+    /// same cards as the phone) on the right. An agent opens in the right pane.
+    @ViewBuilder
+    private func conductorSplit(_ c: Connection, _ chat: WireChat) -> some View {
+        let ws = workspace(c, for: chat)
+        GeometryReader { geo in
+        if geo.size.width < 700 {
+            // Too narrow for two panes (an iPad in portrait, Split View): the
+            // phone's way — the chat, with the agents one tap away.
+            NavigationStack(path: $path) { destinations(detail(c), c, $path) }
+        } else {
+        HStack(spacing: 0) {
+            NavigationStack(path: $path) {
+                destinations(
+                    ChatView(push: { path.append($0) },
+                             openPanel: { panel in
+                                 // The agents are already beside the chat: pulse, don't push.
+                                 if panel.kind == .conductor { agentsPath = NavigationPath(); agentsCue = panel.cue }
+                                 else { path.append(panel) }
+                             },
+                             connection: c, chat: chat, workspace: ws)
+                        .onAppear { lastOpened = chat }
+                        .id(chat.id),
+                    c, $path)
+            }
+            .frame(minWidth: 320)
+            Rectangle().fill(Theme.border).frame(width: 0.5)
+            NavigationStack(path: $agentsPath) {
+                destinations(
+                    ConductorAgentsView(connection: c, workspace: ws, cue: agentsCue) { agentsPath.append($0) }
+                        .id(agentsCue ?? ""),
+                    c, $agentsPath)
+            }
+            .frame(minWidth: 320)
+        }
+        .background(Theme.panel)
+        }
+        }
     }
 
     /// Put a conversation in a window beside the one on screen. False when four are open.
