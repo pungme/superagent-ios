@@ -59,8 +59,7 @@ final class SidebarChatsTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Loose chat 8"].exists, "only the newest six are listed")
         let all = app.buttons["Show all 9"]
         // Below the fold on a phone: the list only realises what is on screen.
-        if !all.waitForExistence(timeout: 2) { app.swipeUp() }
-        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.reveal(all).exists)
         all.tap()
         XCTAssertTrue(app.staticTexts["Loose chat 8"].waitForExistence(timeout: 5), "the full list has the rest")
     }

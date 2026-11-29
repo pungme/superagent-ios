@@ -38,7 +38,7 @@ final class ReplyKeyboardTests: XCTestCase {
     }
 
     private func composer(_ app: XCUIApplication) -> XCUIElement {
-        app.textFields["Message Claude…"].exists ? app.textFields["Message Claude…"] : app.textViews.firstMatch
+        app.composerField
     }
 
     private func reply(to message: XCUIElement, in app: XCUIApplication) throws {
@@ -85,8 +85,12 @@ final class ReplyKeyboardTests: XCTestCase {
     /// are far taller than the harness's two-liners.
     func testReplyingInALongConversationKeepsTheComposerAboveTheKeyboard() throws {
         let app = open(["-longTranscript"])
-        try reply(to: app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Have a look in the pane'")).firstMatch,
-                  in: app)
+        // The long transcript says it more than once; the list keeps rows above the
+        // screen too, so take the one actually on screen, not the first in the list.
+        let matches = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Have a look in the pane'"))
+        XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 10))
+        let onScreen = matches.allElementsBoundByIndex.last { $0.isHittable } ?? matches.firstMatch
+        try reply(to: onScreen, in: app)
     }
 
     /// GameController reports a hardware keyboard that is not really there (a
@@ -116,7 +120,8 @@ final class ReplyKeyboardTests: XCTestCase {
     /// comes up above the composer. Holding it for the menu was the only way,
     /// and nothing said so.
     func testSwipingAMessageToTheRightRepliesToIt() throws {
-        let app = open()
+        // Without the keyboard: the swipe is the question, not where the keyboard pushed the rows.
+        let app = open(["-noKeyboard"])
         let agent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Narrow, the headline holds'")).firstMatch
         XCTAssertTrue(agent.waitForExistence(timeout: 10))
         agent.swipeRight()

@@ -8,7 +8,7 @@ final class SaveImageTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-sidebar.collapsedGroups", "", "-openChat", "c1", "-imageReply"]
+        app.launchArguments = ["-sidebarHarness", "-sidebar.collapsedGroups", "", "-openChat", "c1", "-imageReply", "-noKeyboard"]
         app.launch()
     }
 

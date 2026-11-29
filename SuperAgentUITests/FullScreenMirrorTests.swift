@@ -20,9 +20,7 @@ final class FullScreenMirrorTests: XCTestCase {
         if UIDevice.current.userInterfaceIdiom == .phone {
             XCTAssertFalse(app.navigationBars.firstMatch.exists, "no navigation bar over it")
         }
-        let field = app.textFields["Message Claude…"].exists
-            ? app.textFields["Message Claude…"]
-            : app.textViews.firstMatch
+        let field = app.composerField
         XCTAssertTrue(field.exists, "you can still write")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "full-screen"

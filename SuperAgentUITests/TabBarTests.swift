@@ -31,7 +31,7 @@ final class TabBarTests: XCTestCase {
         try XCTSkipIf(isPad, "the iPad keeps the Mac's split layout; there is no bar")
 
         // Projects is the default: the sidebar's rows are already here.
-        XCTAssertTrue(app.staticTexts["landing-page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.reveal(app.staticTexts["landing-page"]).exists, "the projects are listed, below Conductor and Pinned")
 
         // Today: the Mac's day (calendar, to-dos) and, under Recent, the feed
         // of every conversation that Activity used to be.

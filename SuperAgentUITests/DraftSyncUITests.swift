@@ -11,7 +11,7 @@ final class DraftSyncUITests: XCTestCase {
         // The field is found by its placeholder while empty, and has no
         // such name once it holds words, so take whichever is on screen.
         func composer() -> XCUIElement {
-            app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+            app.composerField
         }
         XCTAssertTrue(app.staticTexts["Better. Now check it on a phone."].waitForExistence(timeout: 15))
         let deadline = Date().addingTimeInterval(10)
@@ -37,7 +37,7 @@ final class DraftSyncUITests: XCTestCase {
         app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects", "-withSaved"]
         app.launch()
         func composer() -> XCUIElement {
-            app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
+            app.composerField
         }
         let chip = app.buttons["saved-chip"]
         XCTAssertTrue(chip.waitForExistence(timeout: 15))

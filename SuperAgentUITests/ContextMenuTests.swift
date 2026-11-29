@@ -31,8 +31,10 @@ final class ContextMenuTests: XCTestCase {
 
     /// A List only builds the rows on screen: scroll until this one exists.
     private func find(_ text: String) -> XCUIElement {
-        let el = app.staticTexts[text]
-        for _ in 0..<6 where !el.waitForExistence(timeout: 1.5) { app.swipeUp() }
+        let el = app.reveal(app.staticTexts[text])
+        // Let the scroll settle before holding: a press that lands while the
+        // list is still decelerating is not a hold.
+        sleep(1)
         return el
     }
 

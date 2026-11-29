@@ -8,8 +8,8 @@ final class SaveFileTests: XCTestCase {
         app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects"]
         app.launch()
 
-        let files = app.buttons["Files"]
-        XCTAssertTrue(files.waitForExistence(timeout: 10), "the conversation's Files button")
+        let files = app.moreMenuItem("Files")
+        XCTAssertTrue(files.exists, "Files, in the conversation's ⋯ menu")
         files.tap()
         let row = app.staticTexts["notes.md"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the harness file is listed")

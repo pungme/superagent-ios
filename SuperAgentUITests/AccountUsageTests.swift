@@ -7,6 +7,7 @@ final class AccountUsageTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects"]
         app.launch()
+        app.foldComposerSettings()
 
         // The pills are folded behind the agent's logo in the message box.
         let logo = app.buttons["composer-settings"]

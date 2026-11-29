@@ -342,7 +342,10 @@ enum PhoneDiagnostics {
     /// TestFlight (and debug) builds ask after a crash; the App Store build does not.
     static var asksAfterCrash: Bool {
         #if DEBUG
-        return true
+        // Not under a UI-test harness: XCUITest ends the app between tests,
+        // which reads as "stopped unexpectedly", and the alert then sits over
+        // the next test's screen.
+        return !ProcessInfo.processInfo.arguments.contains { $0.hasSuffix("Harness") }
         #else
         return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
         #endif

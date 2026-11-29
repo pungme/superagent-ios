@@ -8,6 +8,7 @@ final class AgentMenuTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects"]
         app.launch()
+        app.openComposerSettings()
 
         let pill = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Claude Code'")).firstMatch
         XCTAssertTrue(pill.waitForExistence(timeout: 10), "the agent pill is there")

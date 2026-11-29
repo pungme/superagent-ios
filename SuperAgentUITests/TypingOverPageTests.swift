@@ -36,9 +36,7 @@ final class TypingOverPageTests: XCTestCase {
         XCTAssertTrue(message.waitForExistence(timeout: 5))
         XCTAssertTrue(message.isHittable, "the newest message is on screen")
 
-        let field = app.textFields["Message Claude…"].exists
-            ? app.textFields["Message Claude…"]
-            : app.textViews.firstMatch
+        let field = app.composerField
         field.tap()
         XCTAssertTrue(pip.waitForExistence(timeout: 5), "the page stays while typing")
         XCTAssertTrue(pip.isHittable)
@@ -63,7 +61,7 @@ final class TypingOverPageTests: XCTestCase {
         // second column, not the whole window. (Wherever it starts: the
         // corner is remembered between runs.)
         let startX = pip.frame.midX
-        let column = app.textViews.firstMatch.exists ? app.textViews.firstMatch.frame : app.windows.firstMatch.frame
+        let column = app.composerField.exists ? app.composerField.frame : app.windows.firstMatch.frame
         let wasRight = startX > column.midX
         if !pad {
             let from = pip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

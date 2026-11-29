@@ -827,6 +827,9 @@ struct Composer: View {
                         .lineLimit(1...6)
                         .superFont(15.5)
                         .textFieldStyle(.plain)
+                        // A stable handle for UI tests: iOS 27 no longer exposes
+                        // the placeholder as the field's identifier.
+                        .accessibilityIdentifier("composer-field")
                         // Off, not just spellcheck: on iPadOS with a hardware
                         // keyboard attached, autocorrection is what draws the
                         // QuickType suggestion strip above the keys. A coding
