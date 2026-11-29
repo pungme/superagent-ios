@@ -28,6 +28,20 @@ final class SidebarChatsTests: XCTestCase {
         add(shot)
     }
 
+    /// Conductor is the first section of the first page, above Pinned (the Mac's order).
+    func testConductorIsAbovePinned() {
+        let app = launch(["-withConductor"])
+        let header = app.descendants(matching: .any).matching(identifier: "conductor-header").firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "the Conductor section is listed")
+        let pinned = app.staticTexts["Read the pricing page back to me"]
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
+        XCTAssertLessThan(header.frame.minY, pinned.frame.minY, "Conductor above Pinned")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "sidebar-conductor-first"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testFoldingPutsThemAwayAndSaysHowMany() {
         let app = launch()
         let chat = app.staticTexts["Rename the screenshots on my desktop"]

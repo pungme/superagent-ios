@@ -268,9 +268,9 @@ struct SidebarView: View {
                 if mode == .activity {
                     activitySection
                 } else {
+                    conductorSection
                     splitsSection
                     pinnedShortcutsSection
-                    conductorSection
                     chatsSection
                     projectsSection
                     ForEach(groups) { group in groupSection(group) }
