@@ -633,7 +633,8 @@ struct ChatView: View {
             // view and trigger UINavigationBar layout passes.
             let liveChat = connection.chats.first { $0.id == chat.id }
             let title = liveChat?.isConductorMain == true ? "Conductor" : (liveChat?.title ?? chat.title ?? "Conversation")
-            let subtitle = workspace.isBrowser ? (workspace.host ?? workspace.name) : workspace.name
+            // The Conductor's chat reads just "Conductor": no project line under it.
+            let subtitle = liveChat?.isConductorMain == true ? "" : (workspace.isBrowser ? (workspace.host ?? workspace.name) : workspace.name)
             ChatTitleButton(
                 connection: connection,
                 workspace: workspace,
@@ -1767,8 +1768,10 @@ private struct ChatTitleButton: View, Equatable {
                 VStack(spacing: 1) {
                     Text(title).superFont(15, weight: .semibold).lineLimit(1)
                         .foregroundStyle(Theme.textPrimary)
-                    Text(subtitle)
-                        .superFont(11).foregroundStyle(Theme.textSecondary)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .superFont(11).foregroundStyle(Theme.textSecondary)
+                    }
                 }
             }
         }

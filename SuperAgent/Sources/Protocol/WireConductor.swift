@@ -246,3 +246,26 @@ struct WireReview: Codable, Hashable, Sendable {
         }
     }
 }
+
+/// The filter row above the cards (the Mac's `AgentFilter`).
+enum AgentFilter: String, CaseIterable, Sendable {
+    case active, needs, closed
+    var label: String { switch self { case .active: "Active"; case .needs: "Needs you"; case .closed: "Closed" } }
+}
+
+/// The cards list: one flat order, Needs you first, then Working, then the rest by recency. Active hides Closed;
+/// Needs you and Closed show just those; a search looks through all of them (the Mac's `orderAgents`).
+func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query: String = "") -> [WireConductorSession] {
+    let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+    func rank(_ s: WireConductorSession) -> Int { s.status == "needs-you" ? 0 : s.status == "working" ? 1 : s.status == "closed" ? 3 : 2 }
+    return sessions
+        .filter { s in
+            if searching { return s.matches(query) }
+            switch filter {
+            case .closed: return s.status == "closed"
+            case .needs: return s.status == "needs-you"
+            case .active: return s.status != "closed"
+            }
+        }
+        .sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.updatedAt > $1.updatedAt }
+}

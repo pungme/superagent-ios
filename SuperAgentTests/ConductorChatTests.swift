@@ -86,6 +86,30 @@ final class ConductorAgentsTests: XCTestCase {
         XCTAssertEqual(groupAgents([s("x", "idle", ticket: 107)], query: "#107").count, 1)
     }
 
+    func testCardsListIsOneOrderNeedsYouFirstThenWorkingThenRecency() {
+        let all = [s("old idle", "idle", at: 1), s("new idle", "idle", at: 9), s("w", "working", at: 2), s("n", "needs-you", at: 0), s("x", "closed", at: 5)]
+        XCTAssertEqual(orderAgents(all, filter: .active).map(\.title), ["n", "w", "new idle", "old idle"])
+        XCTAssertEqual(orderAgents(all, filter: .needs).map(\.title), ["n"])
+        XCTAssertEqual(orderAgents(all, filter: .closed).map(\.title), ["x"])
+        // A search looks through every agent, closed ones too, whatever the filter.
+        XCTAssertEqual(orderAgents(all, filter: .needs, query: "x").map(\.title), ["x"])
+    }
+
+    func testSystemNoticesAreNotTheUsersBubble() throws {
+        func event(_ extra: String, _ text: String) throws -> WireEventData {
+            let json = #"{"chatId":"c","seq":1,"ts":1,"data":{"kind":"user","id":"u","text":"\#(text)"\#(extra)}}"#
+            return try JSONDecoder().decode(WireEvent.self, from: Data(json.utf8)).data
+        }
+        // The flag, and the old prefix.
+        guard case let .notice(a) = try event(#","source":"system""#, "Superagent noticed it stopped") else { return XCTFail("flag") }
+        XCTAssertEqual(a, "Superagent noticed it stopped")
+        guard case let .notice(b) = try event("", "[Superagent] Superagent noticed it stopped") else { return XCTFail("prefix") }
+        XCTAssertEqual(b, "Superagent noticed it stopped")
+        // A person's own words stay a bubble, and a phone-typed "[Superagent]" stays theirs.
+        guard case .user = try event("", "hello") else { return XCTFail("user") }
+        guard case .user = try event(#","from":"ios""#, "[Superagent] mine") else { return XCTFail("ios") }
+    }
+
     func testAnApprovalIsAHumanLineNeverAScript() {
         XCTAssertEqual(HumanApproval.of("Edit e2e/conductor.spec.ts").line, "Wants to edit conductor.spec.ts")
         let r = HumanApproval.of("source ~/.nvm/nvm.sh; python3 - <<'E'\nprint(1)\nE")

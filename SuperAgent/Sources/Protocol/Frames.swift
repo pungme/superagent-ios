@@ -120,6 +120,20 @@ enum WireText {
     }
 }
 
+/// Messages the app writes into a conversation itself, shown as quiet notices rather than the person's bubble.
+enum SystemNotice {
+    static let prefix = "[Superagent]"
+    /// The notice's words, or nil when this is the person's own message.
+    static func text(of text: String, source: String?, from: Origin) -> String? {
+        let flagged = source.map { ["system", "superagent", "notice"].contains($0.lowercased()) } ?? false
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The prefix fallback is for the Mac's own messages only: what you type on the phone stays yours.
+        let prefixed = from != .ios && t.hasPrefix(prefix)
+        guard flagged || prefixed else { return nil }
+        return t.hasPrefix(prefix) ? String(t.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines) : t
+    }
+}
+
 enum WireEventData: Hashable, Sendable {
     case user(id: String, text: String, images: [ImageMeta], from: Origin, replyTo: ReplyQuote?)
     case assistant(id: String, text: String)
@@ -166,7 +180,7 @@ enum WireEventData: Hashable, Sendable {
 
 extension WireEventData: Codable {
     private enum K: String, CodingKey {
-        case kind, id, text, images, from, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about, route
+        case kind, id, text, images, from, source, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about, route
         case subtype, costUsd, tokens, contextTokens, claudeSessionId, model, commands, models, toolName, preview, approvalKind, expiresAt, outcome, by, task
     }
 
@@ -175,11 +189,19 @@ extension WireEventData: Codable {
         let kind = try c.decode(String.self, forKey: .kind)
         switch kind {
         case "user":
+            let text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+            let from = try c.decodeIfPresent(Origin.self, forKey: .from) ?? .desktop
+            // A system notice ("Superagent noticed …") is not something the person said. The Mac flags it with
+            // `source`; before that flag existed it was told by its "[Superagent]" prefix.
+            if let notice = SystemNotice.text(of: text, source: try c.decodeIfPresent(String.self, forKey: .source), from: from) {
+                self = .notice(text: WireText.clip(notice))
+                return
+            }
             self = .user(
                 id: try c.decode(String.self, forKey: .id),
-                text: WireText.clip(try c.decodeIfPresent(String.self, forKey: .text) ?? ""),
+                text: WireText.clip(text),
                 images: try c.decodeIfPresent([ImageMeta].self, forKey: .images) ?? [],
-                from: try c.decodeIfPresent(Origin.self, forKey: .from) ?? .desktop,
+                from: from,
                 replyTo: try c.decodeIfPresent(ReplyQuote.self, forKey: .replyTo))
         case "assistant":
             self = .assistant(id: try c.decode(String.self, forKey: .id), text: WireText.clip(try c.decode(String.self, forKey: .text)))

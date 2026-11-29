@@ -14,7 +14,7 @@ the room; the project bar and the Model/Mode pills scroll sideways rather than t
 
 Legend: ✅ same on the phone · 🟡 partial (says how) · ❌ not on the phone yet · ➖ makes no sense on a phone
 
-Conductor section added 29 Nov 2026 (desktop 2.1.3-beta.78 + the companion additions after it).
+Conductor cards pass 29 Nov 2026 (desktop origin/main `2f398c0c`: each agent its own card). Conductor section added 29 Nov 2026 (desktop 2.1.3-beta.78 + the companion additions after it).
 
 Last full pass: 31 Aug 2026 evening (desktop 1.7.16 — the folder's conversation stays
 in the folder: only a chat opened with "+ New chat" cuts a branch, and opening a project
@@ -117,15 +117,17 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 | Settings → Conductor on this Mac | ✅ | the Mac's version, its level (reported or read from the version), the projects with a Conductor, what the sidebar shows and why, what an update would add; the phone's own version and build under it |
 | Sidebar Conductor section (header badge "N needs you", fold caret, project rows with "N agents" / "N working" / "N needs you") | ✅ | own section under Pinned; `conductor.overview` every 5 s; Main and agents are not in the project's chat list (as on the Mac); the sidebar's own green for "working", as the Mac's sidebar |
 | Start Conductor from a project's menu | 🟡 | `conductor.enable`, start clean; "connect the N existing chats" is ❌ |
+| Chat header reads just "Conductor" (no subtitle, no "Main") | ✅ | the project line under the title is dropped for Main only |
+| System notices ("Superagent noticed …") are quiet notice rows, not the user's bubble | 🟡 | decoded from `source` on the transcript's user event (`system` / `superagent` / `notice`) **and** from the old `[Superagent]` prefix (Mac-origin messages only; what you type on the phone stays yours). The desktop has not pushed the `source` flag yet (origin/main `2f398c0c`): until then the prefix does the work |
 | Open Conductor → the Conductor chat first (the Mac's chat on the left, agents on the right: phone shows the chat, the list one tap in) | ✅ | the sidebar row opens Main full screen like any conversation (pushed, Back returns to the sidebar), titled "Conductor" |
 | Agents summary at the top of the chat | 🟡 | a card under the title: "Conducting N agents", `1 needs you · 2 working · 6 done` in the status colours (idle only when it is all there is), the first three agents as tiles with status dots, an amber count badge on them when something needs you, chevron; tap pushes the Agents list, Back returns to the chat. The Mac has no such card: its list is always beside the chat |
 | Needs-you cards inline in Main (`ConductorEscalations.tsx`: agent, human line, Approve / Deny / Inspect) | ✅ | pinned under the card, one at a time with "N more waiting for you" opening the list on it; Show command toggle; Inspect is the title row (opens the list on that agent) |
 | Routing receipts name the agent: ↳ Sent to [tile] Fix the header [#101] + the message; ✦ New agent; ⇡ Merged; ✕ Closed | ✅ | `route` on the tool event (desktop 2.1.3 betas after beta.78); tap opens the Agents list on that agent, pulses its row (baton), then goes inside it. Older Macs: "Sent to an agent" + the text. "Move ▾" is ❌ |
 | Ask blocks as tappable choices, inline images, plain-text summaries | ✅ | |
-| Agents list on a spine: root dot, status groups with ring dots (Needs you, Working, Idle, Done, Closed folded), elbow into each row's status dot | ✅ | |
-| Row: topic tile, title, review chip, age, `WD-212` + `#113` chips, branch chip (files, unmerged), account chip, live context line, picture strip (3 + N) | ✅ | tile colours and topic guess as `agentTopic`; the live step / background-agents / to-do bar of the Mac's row is ❌ (one line: the agent's summary or last words); message count is not shown |
-| Search agents | ✅ | title, summary, branch, #number; a search opens Closed |
-| Needs-you card: human line, Show command toggle, Approve (accent) / Deny (outline) pills | ✅ | `humanApproval` ported; a script is never the line; also in the inspector and in the strip on Main's page |
+| Agents as cards on a spine: one rounded card per agent (thin border, soft shadow, 14 pt radius), the wire bends from the spine into a status dot on the card's left edge; one flat order (Needs you, Working, then recency) with a filter row Active / Needs you / Closed (N) instead of group headers; Closed lives behind its filter | ✅ | `orderAgents` ported; the narrow Mac list (mini) keeps compact rows, the phone has no such mode |
+| Card: topic tile + title, status pill top right (blue Working, green Done, grey Idle, amber Needs you), plain-text summary, account / review / branch (files, unmerged) chips, then the meta line `WD-212` · `#113` · N msgs · age (after the chips, not before the title), picture strip (3 + N) | ✅ | tile colours and topic guess as `agentTopic`. ❌ waiting: the Mac's live step (current tool, dev server / browser, sub-agents) is renderer state (`doing`), not in `conductor.get`; a working card shows the agent's last words with the pulsing dot instead. Needs a protocol field |
+| Search agents | ✅ | shown only with more than 8 agents (as the Mac); title, summary, branch, #number; a search looks through every agent, Closed too |
+| Needs-you block inside the card: human line, Show command toggle, Approve (accent) / Deny (outline) pills | ✅ | `humanApproval` ported; a script is never the line; also in the inspector and in the strip on Main's page |
 | Review / verified chip (reviewing, verified, verified · notes, needs fixes, review unclear) | ✅ | `review` on the session; sidebar counts `reviewing` / `needsFixes` are decoded, not shown |
 | Baton: pulse down the wire to an instructed agent, bloom, working flow, needs-you breath, status-change dot pop, new agent grows in | 🟡 | per row: the pulse runs the cued row's elbow into its dot, then the bloom; a working row sends a light down its elbow; needs-you rows breathe amber; a new row's wire draws in. Not done: one pulse from the root dot down the whole spine (rows are lazy list cells, so the spine is drawn per row), the light along the spine. Reduce Motion: no travel, no flow, no breath, no pop; the bloom shows still and is removed |
 | Going inside an agent: its transcript and a box that writes to it | ✅ | tapping a row pushes the agent's own conversation (a normal chat with a composer), Back returns to the list; a closed agent is not in the chat list, so it gets the quick-look sheet (messages, write box, reopen, merge); long-press has Quick look for the others |
@@ -134,6 +136,8 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 | Merge into main | ✅ | confirmation dialog, then Face ID / passcode; the Mac refuses a working agent |
 | Main's memory, forget | ✅ | toolbar brain |
 | Needs-you notification | ✅ | the chat's own push; plus a haptic when an agent starts to need you while the list is open |
+| Open-agent header (icon, title, status, #number, "Agent 3 of 13 · reporting to Conductor"), fleet strip of the other agents with status dots, swipe between agents | ❌ waiting | desktop has not pushed that design yet (no openagent shots, no code on origin/main `2f398c0c`); build from `conductor.get` once it does |
+| Corrected unmerged counts | ❌ waiting | the phone shows `unmerged` as the Mac sends it and computes nothing; switch when the desktop pushes the corrected field |
 | Keep-going switch per agent, overlap / long-queue warnings, promises | ❌ | |
 
 ## Computer (`ComputerPanel`, `DesktopBrowser`, `DesktopWindow`, `FolderView`)

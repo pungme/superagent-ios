@@ -1,23 +1,25 @@
 import SwiftUI
 
-/// Where the Mac's tree sits in a row: a spine down the left, an elbow into each agent's status dot.
+/// Where the Mac's tree sits: a spine down the left, a wire that bends into the status dot on each card's left edge.
 enum Spine {
-    static let x: CGFloat = 20
-    static let elbowEnd: CGFloat = 36
-    static let dotX: CGFloat = 42
+    static let x: CGFloat = 14
+    /// The card's left edge, where its status dot sits.
+    static let cardX: CGFloat = 30
+    static let elbowEnd: CGFloat = 30
     static let dotY: CGFloat = 21
-    static let contentX: CGFloat = 56
+    static let radius: CGFloat = 14
 }
 
 /// The vertical wire, top to bottom of whatever it is drawn behind.
 struct SpineLine: Shape {
     var to: CGFloat? = nil
+    var from: CGFloat = 0
     func path(in rect: CGRect) -> Path {
-        var p = Path(); p.move(to: CGPoint(x: Spine.x, y: 0)); p.addLine(to: CGPoint(x: Spine.x, y: to ?? rect.height)); return p
+        var p = Path(); p.move(to: CGPoint(x: Spine.x, y: from)); p.addLine(to: CGPoint(x: Spine.x, y: to ?? rect.height)); return p
     }
 }
 
-/// From the spine, down and round into the row's dot (`.cr::before`).
+/// From the spine, down and round into the card's dot (`.cd-tree.cards .cr::before`).
 struct ElbowShape: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
@@ -32,9 +34,9 @@ struct ElbowShape: Shape {
 /// An agent to pulse in the list, and when (a fresh token each time: tapping the same receipt twice pulses twice).
 struct AgentCue: Equatable { var chatId: String; var token = UUID() }
 
-/// A project's Conductor as the Mac's Agents list shows it: compact rows grouped by status (Needs you,
-/// Working, Idle, Done, Closed folded) on a spine, with elbows into each row's status dot. Tap one to
-/// read it and write to it. Main, the routing switch and Main's memory sit on top.
+/// A project's Conductor as the Mac's Agents list shows it: one card per agent on a spine, a wire bending into each
+/// card's status dot, a filter row (Active / Needs you / Closed) instead of group headers. Tap a card to go inside it.
+/// The routing switch and Main's memory sit on top.
 struct ConductorAgentsView: View {
     let connection: Connection
     let workspace: WireWorkspace
@@ -48,7 +50,7 @@ struct ConductorAgentsView: View {
     @State private var state: WireConductorState?
     @State private var error: String?
     @State private var query = ""
-    @State private var closedOpen = false
+    @State private var filter: AgentFilter = .active
     @State private var inspecting: WireConductorSession?
     @State private var showMemory = false
     @State private var shownCommands: Set<String> = []
@@ -61,7 +63,10 @@ struct ConductorAgentsView: View {
     @State private var cueHandled = false
 
     private var sessions: [WireConductorSession] { state?.sessions ?? [] }
-    private var groups: [(group: AgentGroup, items: [WireConductorSession])] { groupAgents(sessions, query: query) }
+    private var cards: [WireConductorSession] { orderAgents(sessions, filter: filter, query: query) }
+    private var closedCount: Int { sessions.filter { $0.status == "closed" }.count }
+    /// Search shows up once the list is long enough to need it (the Mac's is the same).
+    private var searchable: Bool { sessions.count > 8 || searching }
     private var liveCount: Int { sessions.filter { $0.status != "closed" }.count }
     private var needing: Int { sessions.filter { $0.status == "needs-you" }.count }
     private var working: Int { sessions.filter { $0.status == "working" }.count }
@@ -75,13 +80,17 @@ struct ConductorAgentsView: View {
                     if sessions.isEmpty {
                         emptySection
                     } else {
-                        agentsRoot
-                        if groups.isEmpty {
-                            Text("No agent matches “\(query)”.").superFont(13).foregroundStyle(Theme.textTertiary)
-                                .padding(.leading, Spine.contentX).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                        VStack(spacing: 0) {
+                            agentsRoot
+                            AgentFilterRow(filter: $filter, closed: closedCount, needs: needing)
                         }
-                        ForEach(Array(groups.enumerated()), id: \.element.group) { gi, g in
-                            group(g.group, g.items, lastGroup: gi == groups.count - 1)
+                        .listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
+                        if cards.isEmpty {
+                            Text(emptyLine).superFont(13).foregroundStyle(Theme.textTertiary)
+                                .padding(.leading, Spine.cardX).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                        }
+                        ForEach(Array(cards.enumerated()), id: \.element.chatId) { i, s in
+                            card(s, isLast: i == cards.count - 1)
                         }
                     }
                 } else if let error {
@@ -101,7 +110,7 @@ struct ConductorAgentsView: View {
         }
         .navigationTitle("Conductor")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search agents")
+        .modifier(AgentSearch(enabled: searchable, query: $query))
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
@@ -199,63 +208,56 @@ struct ConductorAgentsView: View {
                 .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.hover, in: Capsule())
             Spacer()
         }
-        .padding(.leading, Spine.contentX - 14).frame(height: 30)
+        .padding(.leading, Spine.cardX).frame(height: 34)
         .background(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
-                SpineLine().stroke(Theme.textTertiary.opacity(0.4), lineWidth: 1).padding(.top, 20)
-                Circle().fill(Theme.textTertiary).frame(width: 9, height: 9).position(x: Spine.x, y: 20)
+                SpineLine(from: 17).stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5)
+                Circle().fill(Theme.textTertiary).frame(width: 10, height: 10).position(x: Spine.x, y: 17)
             }
         }
-        .listRowBackground(Theme.content).listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets())
         .accessibilityAddTraits(.isHeader)
     }
 
-    @ViewBuilder
-    private func group(_ g: AgentGroup, _ items: [WireConductorSession], lastGroup: Bool) -> some View {
-        // Closed ones stay folded until asked for (a search shows them, so a hit is never hidden).
-        let folded = g == .closed && !closedOpen && !searching
-        Section {
-            if !folded {
-                ForEach(Array(items.enumerated()), id: \.element.chatId) { i, s in
-                    AgentRow(connection: connection, workspaceId: workspace.id, session: s,
-                             isLast: lastGroup && i == items.count - 1,
-                             showCommand: shownCommands.contains(s.chatId),
-                             toggleCommand: { toggle(s.chatId) },
-                             answer: { approve in answer(s, approve) },
-                             cue: pulse?.chatId == s.chatId ? pulse : nil,
-                             fresh: fresh.contains(s.chatId),
-                             shiftFrom: shifted[s.chatId])
-                        .id(s.chatId)
-                        .contentShape(Rectangle())
-                        .onTapGesture { Haptics.tap(); goInside(s) }
-                        .listRowBackground(Theme.content).listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets())
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if s.status == "closed" {
-                                Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }.tint(CD.working)
-                            } else {
-                                Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
-                            }
-                        }
-                        .contextMenu {
-                            Button { goInside(s) } label: { Label("Open", systemImage: "arrow.right") }
-                            Button { inspecting = s } label: { Label("Quick look", systemImage: "text.alignleft") }
-                            if s.status == "closed" {
-                                Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
-                            } else {
-                                Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
-                                Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
-                            }
-                        }
+    private var emptyLine: String {
+        if searching { return "No agent matches “\(query)”." }
+        switch filter {
+        case .needs: return "Nothing needs you."
+        case .closed: return "No closed agents."
+        case .active: return "No active agents."
+        }
+    }
+
+    private func card(_ s: WireConductorSession, isLast: Bool) -> some View {
+        AgentRow(connection: connection, workspaceId: workspace.id, session: s,
+                 isLast: isLast,
+                 showCommand: shownCommands.contains(s.chatId),
+                 toggleCommand: { toggle(s.chatId) },
+                 answer: { approve in answer(s, approve) },
+                 cue: pulse?.chatId == s.chatId ? pulse : nil,
+                 fresh: fresh.contains(s.chatId),
+                 shiftFrom: shifted[s.chatId])
+            .id(s.chatId)
+            .contentShape(Rectangle())
+            .onTapGesture { Haptics.tap(); goInside(s) }
+            .listRowBackground(Theme.content).listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if s.status == "closed" {
+                    Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }.tint(CD.working)
+                } else {
+                    Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
                 }
             }
-        } header: {
-            GroupHead(group: g, count: items.count, folded: g == .closed ? folded : nil, endsHere: lastGroup && folded) {
-                withAnimation(.snappy(duration: 0.2)) { closedOpen.toggle() }
+            .contextMenu {
+                Button { goInside(s) } label: { Label("Open", systemImage: "arrow.right") }
+                Button { inspecting = s } label: { Label("Quick look", systemImage: "text.alignleft") }
+                if s.status == "closed" {
+                    Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
+                } else {
+                    Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
+                    Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
+                }
             }
-        }
-        .listSectionSeparator(.hidden)
     }
 
     // MARK: Actions
@@ -318,7 +320,7 @@ struct ConductorAgentsView: View {
             lastNeeding = now
             if let cue, !cueHandled, let s = next.sessions.first(where: { $0.chatId == cue }) {
                 cueHandled = true
-                if s.status == "closed" { closedOpen = true }
+                if s.status == "closed" { filter = .closed }
                 try? await Task.sleep(for: .milliseconds(250))
                 pulse = AgentCue(chatId: cue)
                 // The pulse first, then the agent itself.
@@ -334,64 +336,50 @@ struct ConductorAgentsView: View {
     }
 }
 
-// MARK: - Group header
+// MARK: - Filter row
 
-/// "NEEDS YOU 1" on a ring on the spine. Closed folds and unfolds.
-struct GroupHead: View {
-    let group: AgentGroup
-    let count: Int
-    /// nil for a group that cannot fold; for Closed, whether it is folded now.
-    var folded: Bool? = nil
-    /// The tree ends at this header (Closed, folded, last).
-    var endsHere = false
-    var toggle: () -> Void = {}
-
+/// Active / Needs you / Closed (N): the Mac's `.cd-seg` filter row, on the spine's root.
+struct AgentFilterRow: View {
+    @Binding var filter: AgentFilter
+    let closed: Int
+    let needs: Int
     var body: some View {
-        let tint = CD.color(group)
-        let label = Text("\(group.label.uppercased())").superFont(11, weight: .semibold).tracking(0.6)
-            .foregroundStyle(group == .needsYou ? CD.needsYou : Theme.textSecondary)
-        let n = Text("\(count)").superFont(11, weight: .medium).foregroundStyle(Theme.textTertiary)
-        Group {
-            if let folded {
-                Button(action: toggle) {
-                    HStack(spacing: 6) {
-                        label; n
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
-                            .rotationEffect(.degrees(folded ? 0 : 90))
-                        Spacer()
-                    }.frame(height: 44).contentShape(Rectangle())
+        HStack(spacing: 2) {
+            ForEach(AgentFilter.allCases, id: \.self) { f in
+                Button { withAnimation(.snappy(duration: 0.2)) { filter = f }; Haptics.tap() } label: {
+                    Text(label(f)).superFont(13, weight: filter == f ? .semibold : .regular)
+                        .foregroundStyle(filter == f ? Theme.textPrimary : Theme.textSecondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background { if filter == f { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.content)
+                            .shadow(color: .black.opacity(0.10), radius: 1.5, y: 0.5) } }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("conductor-closed-toggle")
-                .accessibilityHint(folded ? "Show closed agents" : "Hide closed agents")
-            } else {
-                HStack(spacing: 6) { label; n; Spacer() }.frame(height: 30)
+                .accessibilityIdentifier("conductor-filter-\(f.rawValue)")
+                .accessibilityAddTraits(filter == f ? .isSelected : [])
             }
         }
-        .padding(.leading, Spine.contentX - 14)
-        .background(alignment: .topLeading) {
-            GeometryReader { geo in
-                let mid = geo.size.height / 2
-                ZStack(alignment: .topLeading) {
-                    SpineLine(to: endsHere ? mid : nil).stroke(Theme.textTertiary.opacity(0.4), lineWidth: 1)
-                    Circle().fill(Theme.content).frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(tint, lineWidth: 1.5))
-                        .position(x: Spine.x, y: mid)
-                }
-            }
+        .padding(2)
+        .background(Theme.hover, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 8)
+        .background(alignment: .topLeading) { SpineLine().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5) }
+    }
+    private func label(_ f: AgentFilter) -> String {
+        switch f {
+        case .active: "Active"
+        case .needs: needs > 0 ? "Needs you \(needs)" : "Needs you"
+        case .closed: "Closed (\(closed))"
         }
-        .background(Theme.content)
-        .textCase(nil)
-        .listRowInsets(EdgeInsets())
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
-// MARK: - A row
+// MARK: - A card
 
-/// One agent: a status dot on its elbow, the topic tile, title, review chip, the quiet meta (key · #number · age),
-/// what it is doing, its branch, thumbnails of what it sent. A needs-you agent breathes amber and says what it
-/// wants in a human line with the command behind "Show command", then Approve / Deny.
+/// One agent as its own card: a status dot on the card's edge where the wire lands, the topic tile, title and a
+/// status pill, its words, the live step, chips (account, review, branch), the quiet meta line (key, #number,
+/// messages, age) and thumbnails of what it sent. A needs-you agent's card breathes amber and carries the readable
+/// approval: a human line, the command behind "Show command", Approve / Deny.
 struct AgentRow: View {
     let connection: Connection
     let workspaceId: String
@@ -400,9 +388,9 @@ struct AgentRow: View {
     var showCommand = false
     var toggleCommand: () -> Void = {}
     var answer: (Bool) -> Void = { _ in }
-    /// Pulse this row (the baton lands: a wire pulse, then a bloom).
+    /// Pulse this card (the baton lands: a wire pulse, then a bloom).
     var cue: AgentCue? = nil
-    /// Just started: the wire draws itself in and the row grows out of it.
+    /// Just started: the wire draws itself in and the card grows out of it.
     var fresh = false
     /// The status colour it just left.
     var shiftFrom: Color? = nil
@@ -412,30 +400,36 @@ struct AgentRow: View {
     @State private var cueStart: Date?
     @State private var dotPop = false
 
+    private static let shape = RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
+
     var body: some View {
         let group = session.group
         let needs = session.status == "needs-you"
         let working = session.status == "working"
-        HStack(alignment: .top, spacing: 0) {
-            Color.clear.frame(width: Spine.dotX - 4)
-            dot(group).frame(width: 8, height: 8).padding(.top, Spine.dotY - 4 - 6)
-            Color.clear.frame(width: Spine.contentX - Spine.dotX - 4)
-            VStack(alignment: .leading, spacing: 3) {
-                top
-                line(working: working)
-                chips
-                if needs, let a = session.approval { approval(a) }
-                if !session.localImages.isEmpty {
-                    AgentThumbs(connection: connection, workspaceId: workspaceId, chatId: session.chatId, paths: session.localImages)
-                        .padding(.top, 2)
-                }
+        let closed = session.status == "closed"
+        VStack(alignment: .leading, spacing: 6) {
+            top(group)
+            line(working: working)
+            chips
+            meta
+            if needs, let a = session.approval { approval(a) }
+            if !session.localImages.isEmpty {
+                AgentThumbs(connection: connection, workspaceId: workspaceId, chatId: session.chatId, paths: session.localImages)
+                    .padding(.top, 2)
             }
-            .padding(.trailing, 14)
         }
-        .padding(.vertical, 6)
-        .frame(minHeight: 44, alignment: .topLeading)
-        .background(alignment: .topLeading) { wire(working: working) }
+        .padding(.leading, 16).padding(.trailing, 14).padding(.top, 12).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+        .background(Theme.panel, in: Self.shape)
         .background { breath(needs: needs) }
+        .overlay(Self.shape.stroke(needs ? CD.needsYou.opacity(0.55) : Theme.border, lineWidth: 1))
+        .overlay(alignment: .topLeading) { dot(group).offset(x: -4.5, y: Spine.dotY - 4.5) }
+        .compositingGroup()
+        .shadow(color: .black.opacity(closed ? 0 : 0.06), radius: 1, y: 1)
+        .shadow(color: .black.opacity(closed ? 0 : 0.10), radius: 7, y: 4)
+        .opacity(closed ? 0.8 : 1)
+        .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 10)
+        .background(alignment: .topLeading) { wire(working: working) }
         .overlay { if let cueStart { CueLayer(start: cueStart, reduce: reduceMotion) } }
         .opacity(fresh && !appeared ? 0 : 1)
         .offset(y: fresh && !appeared ? -6 : 0)
@@ -454,12 +448,12 @@ struct AgentRow: View {
         .accessibilityIdentifier("agent-row")
     }
 
-    // The elbow and the spine behind the row (`.cr::before`); a working row sends a light down its elbow.
+    // The spine and the elbow behind the card; a working card sends a light down its elbow into the dot.
     private func wire(working: Bool) -> some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                if !isLast { SpineLine().stroke(Theme.textTertiary.opacity(0.4), lineWidth: 1) }
-                ElbowShape().stroke(Theme.textTertiary.opacity(0.4), lineWidth: 1)
+                SpineLine(to: isLast ? Spine.dotY : nil).stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5)
+                ElbowShape().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5)
                 if working && !reduceMotion { FlowLight() }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -474,12 +468,10 @@ struct AgentRow: View {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
                 let t = ctx.date.timeIntervalSinceReferenceDate
                 let o = reduceMotion ? 1 : 0.25 + 0.75 * (0.5 - 0.5 * cos(t / 2.8 * 2 * .pi))
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(CD.needsYou.opacity(0.10))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(CD.needsYou.opacity(0.38), lineWidth: 1))
+                Self.shape.fill(CD.needsYou.opacity(0.10))
+                    .overlay(Self.shape.stroke(CD.needsYou.opacity(0.38), lineWidth: 1))
                     .opacity(o)
             }
-            .padding(.leading, Spine.elbowEnd).padding(.trailing, 12).padding(.vertical, 1)
         }
     }
 
@@ -487,26 +479,28 @@ struct AgentRow: View {
         let tint = CD.color(group)
         return ZStack {
             if session.status == "closed" {
+                Circle().fill(Theme.content)
                 Circle().stroke(Theme.textTertiary, lineWidth: 1.5)
             } else {
                 Circle().fill(tint)
                 if let shiftFrom { Circle().fill(shiftFrom).opacity(dotPop ? 0 : 1) }
             }
         }
+        .frame(width: 9, height: 9)
+        .padding(3).background(Theme.content, in: Circle()).padding(-3)
         .scaleEffect(dotPop ? 1.7 : 1)
         .accessibilityHidden(true)
     }
 
-    private var top: some View {
-        HStack(alignment: .center, spacing: 7) {
-            AgentTile(topic: session.topic, size: 22)
+    private func top(_ group: AgentGroup) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            AgentTile(topic: session.topic, size: 24)
             Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
-                .superFont(15, weight: .medium)
-                .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary).lineLimit(1)
-                .layoutPriority(1)
-            if let r = session.review { ReviewChip(review: r) }
-            Spacer(minLength: 4)
-            Text(Self.age(session.updatedAt)).superFont(11).foregroundStyle(Theme.textTertiary).lineLimit(1).fixedSize()
+                .superFont(15, weight: .semibold)
+                .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
+            StatusPill(group: group)
         }
     }
 
@@ -514,9 +508,9 @@ struct AgentRow: View {
     private func line(working: Bool) -> some View {
         let text = session.contextLine
         if !text.isEmpty && !(session.status == "needs-you" && session.approval != nil) {
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if working { LiveDot() }
-                Text(text).superFont(12.5).lineLimit(2).foregroundStyle(working ? Theme.textSecondary : Theme.textTertiary)
+                Text(text).superFont(12.5).lineLimit(2).foregroundStyle(Theme.textSecondary)
             }
         }
     }
@@ -524,7 +518,7 @@ struct AgentRow: View {
     @ViewBuilder
     private var chips: some View {
         let showBranch = session.branch != nil && session.status != "closed"
-        if session.trackerKey != nil || session.ticket != nil || showBranch || session.account != nil {
+        if session.account != nil || session.review != nil || showBranch {
             // The full chips when they fit; otherwise the branch alone, and the counts drop out.
             ViewThatFits(in: .horizontal) {
                 chipRow(counts: true)
@@ -538,8 +532,8 @@ struct AgentRow: View {
         let files = session.files?.count ?? 0
         let unmerged = session.unmerged ?? 0
         return HStack(spacing: 6) {
-            if let k = session.trackerKey { CDChip(text: k, strong: true) }
-            if let n = session.numberChip { CDChip(text: n) }
+            if let a = session.account { CDChip(text: a, systemImage: "person.crop.circle") }
+            if let r = session.review { ReviewChip(review: r) }
             if branch, let b = session.branch, session.status != "closed" {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .medium))
@@ -550,7 +544,16 @@ struct AgentRow: View {
                 .superFont(11).foregroundStyle(Theme.textSecondary)
                 .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.hover, in: Capsule())
             }
-            if let a = session.account { CDChip(text: a, systemImage: "person.crop.circle") }
+        }
+    }
+
+    /// WD-212 · #113 · 14 msgs · 5m, after the chips and not before the title.
+    private var meta: some View {
+        HStack(spacing: 6) {
+            if let k = session.trackerKey { CDChip(text: k, strong: true) }
+            if let n = session.numberChip { CDChip(text: n) }
+            Text([session.messages.flatMap { $0 > 0 ? "\($0.formatted()) msgs" : nil }, Self.age(session.updatedAt)].compactMap { $0 }.joined(separator: " · "))
+                .superFont(11.5).foregroundStyle(Theme.textTertiary).lineLimit(1)
         }
     }
 
@@ -592,7 +595,7 @@ struct AgentRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(CD.needsYou.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(CD.needsYou.opacity(0.35)))
-        .padding(.top, 3)
+        .padding(.top, 2)
     }
 
     /// "now", "5m", "2h", "3d".
@@ -602,6 +605,25 @@ struct AgentRow: View {
         if s < 3600 { return "\(Int(s / 60))m" }
         if s < 86_400 { return "\(Int(s / 3600))h" }
         return "\(Int(s / 86_400))d"
+    }
+}
+
+/// The pill top right of a card: blue Working, green Done, grey Idle, amber Needs you (`.cd-pill`).
+struct StatusPill: View {
+    let group: AgentGroup
+    var body: some View {
+        let tint = CD.color(group)
+        let quiet = group == .idle || group == .closed
+        HStack(spacing: 5) {
+            Circle().fill(tint).frame(width: 6, height: 6)
+            Text(group.label).superFont(11.5, weight: .medium)
+        }
+        .foregroundStyle(quiet ? Theme.textSecondary : tint)
+        .padding(.horizontal, 8).frame(height: 22)
+        .background(quiet ? Color.gray.opacity(0.14) : tint.opacity(0.14), in: Capsule())
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(group.label)
     }
 }
 
@@ -658,11 +680,11 @@ struct CueLayer: View {
             let bloomO = reduce ? (e < 2.6 ? 1 : 0) : lerp(b, [(0, 0), (0.12, 1), (0.22, 1), (0.7, 0.75), (1, 0)])
             let bloomS = reduce ? 1 : lerp(b, [(0, 0.97), (0.12, 1.015), (0.22, 1), (1, 1)])
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
                     .fill(CD.cue.opacity(0.10))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(CD.cue.opacity(0.45), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: Spine.radius, style: .continuous).stroke(CD.cue.opacity(0.45), lineWidth: 1))
                     .scaleEffect(bloomS).opacity(bloomO)
-                    .padding(.leading, Spine.elbowEnd).padding(.trailing, 8).padding(.vertical, 1)
+                    .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 10)
                 if !reduce && e < 0.7 {
                     let p = ElbowShape().path(in: .zero).trimmedPath(from: 0, to: max(0.001, travel)).currentPoint ?? CGPoint(x: Spine.x, y: 0)
                     Circle().fill(CD.cue).frame(width: 7, height: 7)
@@ -912,5 +934,18 @@ struct SessionInspectorSheet: View {
 
     private func load() async {
         if let m = try? await connection.conductorMessages(chatId: session.chatId), m != messages { messages = m }
+    }
+}
+
+/// The search field only when the list is long (more than about 8 agents).
+private struct AgentSearch: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search agents")
+        } else {
+            content
+        }
     }
 }
