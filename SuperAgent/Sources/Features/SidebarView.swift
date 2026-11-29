@@ -117,7 +117,10 @@ struct SidebarView: View {
                 if conductorOpen { ForEach(rows) { c in
                     Button {
                         Haptics.tap()
-                        if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
+                        // Main first, full screen like any conversation; the agents are one tap in from its top card.
+                        if let main = connection.chats.first(where: { $0.id == c.mainChatId }) {
+                            open(main)
+                        } else if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
                             path.append(WorkspacePanel(kind: .conductor, workspace: ws))
                         }
                     } label: {
@@ -141,7 +144,7 @@ struct SidebarView: View {
                     .listRowBackground(rowBackground(false))
                     .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
                     .accessibilityElement(children: .combine)
-                    .accessibilityHint("Opens this project's agents")
+                    .accessibilityHint("Opens the Conductor chat")
                     .accessibilityIdentifier("conductor-row")
                 } }
             } header: {

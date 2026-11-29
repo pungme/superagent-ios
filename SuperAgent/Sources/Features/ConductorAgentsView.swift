@@ -40,6 +40,8 @@ struct ConductorAgentsView: View {
     let workspace: WireWorkspace
     /// Open with this agent pulsed (a receipt in Main was tapped).
     var cue: String? = nil
+    /// Go inside an agent: push its own conversation (its transcript and a composer that writes to it).
+    var openChat: (WireChat) -> Void = { _ in }
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -118,7 +120,10 @@ struct ConductorAgentsView: View {
         }
         .sheet(item: $inspecting) { s in
             SessionInspectorSheet(connection: connection, session: s, workspaceId: workspace.id,
-                                  open: { id in inspecting = nil; app.openChatId = id },
+                                  open: { id in
+                                      inspecting = nil
+                                      if let chat = connection.chats.first(where: { $0.id == id }) { openChat(chat) } else { app.openChatId = id }
+                                  },
                                   changed: { Task { await load() } })
                 .presentationDetents([.medium, .large])
         }
@@ -151,21 +156,6 @@ struct ConductorAgentsView: View {
 
     private func mainSection(_ state: WireConductorState) -> some View {
         Group {
-            Button { Haptics.tap(); app.openChatId = state.chatId } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "bubble.left.and.text.bubble.right").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Conductor").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
-                        Text("Your project's orchestrator").superFont(12).foregroundStyle(Theme.textSecondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
-                }
-                .frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .listRowBackground(Theme.content)
-            .accessibilityIdentifier("conductor-talk-to-main")
             HStack(spacing: 12) {
                 Image(systemName: "arrow.triangle.branch").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
                 VStack(alignment: .leading, spacing: 1) {
@@ -238,7 +228,7 @@ struct ConductorAgentsView: View {
                              shiftFrom: shifted[s.chatId])
                         .id(s.chatId)
                         .contentShape(Rectangle())
-                        .onTapGesture { Haptics.tap(); inspecting = s }
+                        .onTapGesture { Haptics.tap(); goInside(s) }
                         .listRowBackground(Theme.content).listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets())
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -249,8 +239,8 @@ struct ConductorAgentsView: View {
                             }
                         }
                         .contextMenu {
-                            Button { inspecting = s } label: { Label("Read and write to it", systemImage: "text.alignleft") }
-                            Button { app.openChatId = s.chatId } label: { Label("Open the conversation", systemImage: "arrow.right") }
+                            Button { goInside(s) } label: { Label("Open", systemImage: "arrow.right") }
+                            Button { inspecting = s } label: { Label("Quick look", systemImage: "text.alignleft") }
                             if s.status == "closed" {
                                 Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
                             } else {
@@ -269,6 +259,11 @@ struct ConductorAgentsView: View {
     }
 
     // MARK: Actions
+
+    /// Inside the agent: its own conversation. A closed one is not in the chat list, so it gets the quick look.
+    private func goInside(_ s: WireConductorSession) {
+        if let chat = connection.chats.first(where: { $0.id == s.chatId }) { openChat(chat) } else { inspecting = s }
+    }
 
     private func toggle(_ id: String) {
         if shownCommands.contains(id) { shownCommands.remove(id) } else { shownCommands.insert(id) }
@@ -331,7 +326,7 @@ struct ConductorAgentsView: View {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-cueHold") { return }
                 #endif
-                inspecting = s
+                goInside(s)
             }
         } catch {
             if state == nil { self.error = "Could not load the agents." }
