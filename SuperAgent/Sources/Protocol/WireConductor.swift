@@ -14,6 +14,18 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var branch: String?
     var unmerged: Int?
     var files: [String]?
+    /// The last thing said in the session, when it has no summary yet. Newer Macs.
+    var preview: String?
+    /// What the agent is about (bug, design, backend, test, release, research, docs, chat): the
+    /// Conductor's own choice; absent, the phone guesses from the title as the Mac does.
+    var icon: String?
+    /// Pictures it sent or saved lately (absolute paths on the Mac, or web addresses), newest first.
+    var images: [String]?
+    var messages: Int?
+    var keptGoing: Int?
+    var keepNote: String?
+    /// Set only when its agent has more than one account.
+    var account: String?
     var id: String { chatId }
     /// The tracker's ticket id at the start of the title ("WD-284 Fix header" -> "WD-284"), if any.
     var trackerKey: String? {
@@ -41,4 +53,170 @@ struct WireMemoryEntry: Codable, Hashable, Sendable, Identifiable {
     var text: String
     var updatedAt: Double
     var id: String { key }
+}
+
+
+/// Where a Conductor routing call went ("Sent to Fix the header #107"), from the tool event.
+struct ToolRoute: Codable, Hashable, Sendable {
+    var ticket: Int?
+    var chatId: String?
+    var title: String?
+}
+
+/// One project's Conductor row (`conductor.overview`): the sidebar's "N agents" / "needs you".
+struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
+    var workspaceId: String
+    var name: String
+    var mainChatId: String
+    var total: Int
+    var needsYou: Int
+    var working: Int
+    var id: String { workspaceId }
+    /// "3 agents", "1 agent", "No agents yet".
+    var agentsLine: String { total == 0 ? "No agents yet" : "\(total) \(total == 1 ? "agent" : "agents")" }
+}
+
+/// The groups the Agents list sorts into, as the Mac's `groupSessions` does.
+enum AgentGroup: String, CaseIterable, Sendable {
+    case needsYou = "needs-you", working, idle, done, closed
+    var label: String {
+        switch self {
+        case .needsYou: "Needs you"
+        case .working: "Working"
+        case .idle: "Idle"
+        case .done: "Done"
+        case .closed: "Closed"
+        }
+    }
+}
+
+extension WireConductorSession {
+    /// A title as a receipt shows it: the same words, one line.
+    static func cleanTitle(_ t: String) -> String { t.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
+
+    /// An idle one that reported back is Done.
+    var group: AgentGroup {
+        switch status {
+        case "needs-you": .needsYou
+        case "working": .working
+        case "closed": .closed
+        default: summary.isEmpty ? .idle : .done
+        }
+    }
+
+    /// "#107": the Conductor's own number, kept quietly beside the tracker key.
+    var numberChip: String? { ticket.map { "#\($0)" } }
+
+    /// The one line under the title: what it asks, what it reported, or its last words, as plain text.
+    var contextLine: String {
+        if let a = approval { return HumanApproval.of(a.preview).line }
+        let text = summary.isEmpty ? (preview ?? "") : summary
+        return PlainText.of(text)
+    }
+
+    var topic: AgentTopic { AgentTopic.of(title: title, icon: icon) }
+
+    /// Pictures on this Mac's disk the phone can ask for (web addresses are left to the Mac's own view).
+    var localImages: [String] { (images ?? []).filter { $0.hasPrefix("/") } }
+
+    func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if q.isEmpty { return true }
+        return "\(title) \(summary) \(branch ?? "") \(ticket.map { "#\($0)" } ?? "")".lowercased().contains(q)
+    }
+}
+
+/// Sessions by group, newest first inside each; empty groups left out (the Mac's `groupSessions`).
+func groupAgents(_ sessions: [WireConductorSession], query: String = "") -> [(group: AgentGroup, items: [WireConductorSession])] {
+    AgentGroup.allCases.compactMap { g in
+        let items = sessions.filter { $0.group == g && $0.matches(query) }.sorted { $0.updatedAt > $1.updatedAt }
+        return items.isEmpty ? nil : (g, items)
+    }
+}
+
+enum AgentTopic: String, CaseIterable, Sendable {
+    case bug, design, backend, test, release, research, docs, chat, `default`
+    var symbol: String {
+        switch self {
+        case .bug: "ladybug"
+        case .design: "paintbrush.pointed"
+        case .backend: "server.rack"
+        case .test: "checkmark.seal"
+        case .release: "shippingbox"
+        case .research: "magnifyingglass"
+        case .docs: "doc.text"
+        case .chat: "bubble.left"
+        case .default: "sparkle"
+        }
+    }
+    /// The Conductor's own choice when it set one, else a guess from the title's words (first match wins).
+    static func of(title: String, icon: String?) -> AgentTopic {
+        if let icon, let t = AgentTopic(rawValue: icon) { return t }
+        var t = title
+        if let r = title.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}[\s:–-]*"#, options: .regularExpression) { t = String(title[r.upperBound...]) }
+        let rules: [(AgentTopic, String)] = [
+            (.bug, #"\b(bug|fix|crash|broken|error|regression|hotfix|wrong|fails?|issue)\b"#),
+            (.test, #"\b(tests?|e2e|spec|coverage|qa|check)\b"#),
+            (.release, #"\b(release|deploy|ship|publish|version|rollout|migration)\b"#),
+            (.design, #"\b(design|ui|ux|layout|style|css|header|button|screen|page|copy|onboarding)\b"#),
+            (.backend, #"\b(api|backend|server|database|db|payout|invoice|payment|wallet|downpayment|queue|endpoint|analytics|monitoring|targeting)\b"#),
+            (.docs, #"\b(docs?|readme|notes|changelog|requirements|specification)\b"#),
+            (.research, #"\b(research|investigate|explore|spike|review|discovery|compare|audit|analy[sz]e)\b"#),
+            (.chat, #"\b(question|how|why|what|help|discuss|chat|idea)\b"#),
+        ]
+        for (topic, re) in rules where t.range(of: re, options: [.regularExpression, .caseInsensitive]) != nil { return topic }
+        return .default
+    }
+}
+
+/// Markdown reduced to the plain words it says, for one line: no **, `, links or images.
+enum PlainText {
+    static func of(_ md: String) -> String {
+        var s = md
+        let steps: [(String, String)] = [
+            (#"```[\s\S]*?```"#, " "),
+            (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),
+            (#"\[([^\]]+)\]\([^)]*\)"#, "$1"),
+            (#"<[^>]+>"#, " "),
+            (#"(?m)^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+"#, ""),
+            (#"(\*\*|__|~~)"#, ""),
+            (#"[*_`]"#, ""),
+            (#"\s+"#, " "),
+        ]
+        for (re, with) in steps { s = s.replacingOccurrences(of: re, with: with, options: .regularExpression) }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// What an open approval asks, in a short human line, with the raw command kept for "Show command"
+/// (the Mac's `humanApproval`). A script is never the line.
+struct HumanApproval: Hashable, Sendable {
+    var line: String
+    var command: String?
+
+    static func of(_ preview: String) -> HumanApproval {
+        let p = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        func first(_ re: String) -> [String]? {
+            guard let r = p.range(of: re, options: .regularExpression) else { return nil }
+            _ = r
+            guard let m = try? NSRegularExpression(pattern: re).firstMatch(in: p, range: NSRange(p.startIndex..., in: p)) else { return nil }
+            return (0..<m.numberOfRanges).map { i in
+                Range(m.range(at: i), in: p).map { String(p[$0]) } ?? ""
+            }
+        }
+        if !p.contains("\n"), let m = first(#"^(Edit|Write)\s+(\S.*)$"#) {
+            let name = m[2].split(separator: "/").last.map(String.init) ?? m[2]
+            return HumanApproval(line: "Wants to \(m[1] == "Edit" ? "edit" : "write") \(name)", command: p)
+        }
+        if p.hasPrefix("Send email") { return HumanApproval(line: "Wants to send an email", command: p) }
+        if p.hasPrefix("Save unsent draft") { return HumanApproval(line: "Wants to save an email draft", command: p) }
+        if p.hasPrefix("Upload to the page") { return HumanApproval(line: "Wants to upload files", command: p) }
+        if !p.contains("\n"), let m = first(#"^((?:mcp__)?[A-Za-z][\w-]*): "#) {
+            var t = m[1]
+            if let r = t.range(of: #"^mcp__[^_]+(?:-[^_]+)*__"#, options: .regularExpression) { t.removeSubrange(r) }
+            return HumanApproval(line: "Wants to use \(t.replacingOccurrences(of: "_", with: " "))", command: p)
+        }
+        if p.isEmpty || p == "(shell command)" { return HumanApproval(line: "Wants to run a command", command: nil) }
+        return HumanApproval(line: "Wants to run a command", command: p)
+    }
 }

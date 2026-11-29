@@ -65,11 +65,88 @@ final class ConductorReceiptTests: XCTestCase {
         XCTAssertEqual(turns.count, 1)
         // The Read folds into steps; the spawn is a row of its own.
         let receipts = turns[0].items.filter {
-            if case let .event(e) = $0, case let .tool(_, name, _, _, _) = e.data { return ConductorReceipt.of(name) != nil }
+            if case let .event(e) = $0, case let .tool(_, name, _, _, _, _) = e.data { return ConductorReceipt.of(name) != nil }
             return false
         }
         XCTAssertEqual(receipts.count, 1)
-        XCTAssertEqual(ConductorReceipt.of("mcp__cove-browser__conductor_spawn_session")?.word, "New session")
+        XCTAssertEqual(ConductorReceipt.of("mcp__cove-browser__conductor_spawn_session")?.word, "New agent")
         XCTAssertNil(ConductorReceipt.of("mcp__cove-browser__browser_navigate"))
+    }
+}
+
+final class ConductorAgentsTests: XCTestCase {
+    private func s(_ title: String, _ status: String, summary: String = "", ticket: Int? = nil, icon: String? = nil, at: Double = 0) -> WireConductorSession {
+        WireConductorSession(chatId: title, title: title, ticket: ticket, summary: summary, status: status, updatedAt: at, icon: icon)
+    }
+
+    func testAgentsGroupByStatusAndAReportedIdleOneIsDone() {
+        let g = groupAgents([s("a", "needs-you"), s("b", "working"), s("c", "idle", summary: "ok"), s("d", "idle"), s("e", "closed")])
+        XCTAssertEqual(g.map(\.group), [.needsYou, .working, .idle, .done, .closed])
+        XCTAssertEqual(groupAgents([s("Fix header", "idle"), s("Pricing", "idle")], query: "pric").flatMap(\.items).map(\.title), ["Pricing"])
+        XCTAssertEqual(groupAgents([s("x", "idle", ticket: 107)], query: "#107").count, 1)
+    }
+
+    func testAnApprovalIsAHumanLineNeverAScript() {
+        XCTAssertEqual(HumanApproval.of("Edit e2e/conductor.spec.ts").line, "Wants to edit conductor.spec.ts")
+        let r = HumanApproval.of("source ~/.nvm/nvm.sh; python3 - <<'E'\nprint(1)\nE")
+        XCTAssertEqual(r.line, "Wants to run a command")
+        XCTAssertTrue(r.command?.contains("python3") == true)
+        XCTAssertEqual(HumanApproval.of("Send email to a@b.c").line, "Wants to send an email")
+        XCTAssertEqual(HumanApproval.of("mcp__cove-browser__app_stop_chat: abc").line, "Wants to use app stop chat")
+        XCTAssertNil(HumanApproval.of("(shell command)").command)
+    }
+
+    func testSummariesLoseTheirMarkdown() {
+        XCTAssertEqual(PlainText.of("**What's live** `npm test` ![image](x.png) and [a link](http://a)"), "What's live npm test image and a link")
+    }
+
+    func testTopicFollowsTheConductorsChoiceThenTheTitle() {
+        XCTAssertEqual(s("WD-1 Fix the header", "idle").topic, .bug)
+        XCTAssertEqual(s("Fix the header", "idle", icon: "design").topic, .design)
+        XCTAssertEqual(s("Plan the trip", "idle").topic, .default)
+    }
+
+    func testANewerMacsSessionFieldsDecodeAndAnOlderMacsDoNot_Break() throws {
+        let json = """
+        {"chatId":"m","routing":"auto","sessions":[
+          {"chatId":"a","title":"Fix","ticket":7,"summary":"","status":"idle","updatedAt":1,"icon":"bug","images":["/tmp/a.png","https://x/y.png"],"preview":"hi","account":"Work","messages":4},
+          {"chatId":"b","title":"Old","ticket":8,"summary":"","status":"idle","updatedAt":1}]}
+        """
+        let st = try JSONDecoder().decode(WireConductorState.self, from: Data(json.utf8))
+        XCTAssertEqual(st.sessions[0].localImages, ["/tmp/a.png"])
+        XCTAssertEqual(st.sessions[0].icon, "bug")
+        XCTAssertNil(st.sessions[1].images)
+        XCTAssertEqual(st.sessions[1].localImages, [])
+    }
+
+    func testReceiptNamesTheAgentItWentTo() throws {
+        let chat = { (id: String, ticket: Int, title: String) in
+            WireChat(id: id, workspaceId: "w", title: title, updatedAt: 0, live: false, preview: nil, conductor: "session", ticket: ticket)
+        }
+        let chats = [chat("c107", 107, "Fix the header")]
+        let send = "mcp__cove-browser__conductor_send_to_session"
+        let said = ConductorReceipt.said(tool: send, route: ToolRoute(ticket: 107), detail: "go on", chats: chats, workspaceId: "w")
+        XCTAssertEqual(said?.head, "Sent to")
+        XCTAssertEqual(said?.tail, "Fix the header #107")
+        // An older Mac sends no route: the plain word and the text, as before.
+        let old = ConductorReceipt.said(tool: send, route: nil, detail: "go on", chats: chats, workspaceId: "w")
+        XCTAssertEqual(old?.head, "Sent to an agent")
+        XCTAssertEqual(old?.tail, "go on")
+    }
+
+    func testTheToolEventCarriesItsRouteAndAnOldOneDecodes() throws {
+        let withRoute = #"{"kind":"tool","id":"t","name":"x","detail":"d","route":{"ticket":107,"chatId":"c"}}"#
+        guard case let .tool(_, _, _, _, _, route) = try JSONDecoder().decode(WireEventData.self, from: Data(withRoute.utf8)) else { return XCTFail() }
+        XCTAssertEqual(route?.ticket, 107)
+        let without = #"{"kind":"tool","id":"t","name":"x","detail":"d"}"#
+        guard case let .tool(_, _, _, _, _, none) = try JSONDecoder().decode(WireEventData.self, from: Data(without.utf8)) else { return XCTFail() }
+        XCTAssertNil(none)
+    }
+
+    func testTheMachineSaysWhichConductorMethodsItAnswers() throws {
+        let m = try JSONDecoder().decode(WireMachine.self, from: Data(#"{"name":"Mac","appVersion":"2","protocol":1,"conductor":2}"#.utf8))
+        XCTAssertEqual(m.conductor, 2)
+        let old = try JSONDecoder().decode(WireMachine.self, from: Data(#"{"name":"Mac","appVersion":"2","protocol":1}"#.utf8))
+        XCTAssertNil(old.conductor)
     }
 }

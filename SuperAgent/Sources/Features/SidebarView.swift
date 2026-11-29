@@ -36,6 +36,8 @@ struct SidebarView: View {
     @Environment(AppState.self) private var app
 
     @State private var routines: [WireRoutine] = []
+    /// Each project's Conductor: how many agents, who needs you. Looked at again every few seconds.
+    @State private var conductors: [WireConductorOverview] = []
     /// Every copy of each git project — the folder itself and the branches cut
     /// from it — keyed by project. The Mac's sidebar is a row per one of these,
     /// asked of git rather than of anything the app recorded.
@@ -91,6 +93,58 @@ struct SidebarView: View {
 
     var body: some View {
         sheetsAndAlerts(listView)
+            .task(id: connection.chats.count) { await pollConductors() }
+    }
+
+    private func pollConductors() async {
+        while !Task.isCancelled {
+            if connection.state == .connected {
+                let next = await connection.conductorOverview()
+                if next != conductors { conductors = next }
+            }
+            try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
+    /// Own section like Pinned and Projects: one row per project that has a Conductor. Amber when
+    /// something there needs you; tapping opens that project's Agents.
+    @ViewBuilder
+    private var conductorSection: some View {
+        let rows = conductors.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { c in
+                    Button {
+                        Haptics.tap()
+                        if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
+                            path.append(WorkspacePanel(kind: .conductor, workspace: ws))
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.stack.3d.up").superFont(15)
+                                .foregroundStyle(c.needsYou > 0 ? Theme.needsYou : Theme.textSecondary).frame(width: 22)
+                            Text(c.name).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                            Spacer(minLength: 8)
+                            if c.needsYou > 0 {
+                                Text("\(c.needsYou) needs you").superFont(13, weight: .semibold).foregroundStyle(Theme.needsYou)
+                            } else if c.working > 0 {
+                                Text("\(c.working) working").superFont(13).foregroundStyle(Theme.working)
+                            } else {
+                                Text(c.agentsLine).superFont(13).foregroundStyle(Theme.textSecondary)
+                            }
+                            Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
+                        }
+                        .frame(minHeight: 40).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.hoverPlain)
+                    .listRowBackground(rowBackground(false))
+                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint("Opens this project's agents")
+                    .accessibilityIdentifier("conductor-row")
+                }
+            } header: { smallCapsHeader("Conductor") }
+        }
     }
 
     /// Two columns: this is the sidebar beside a conversation, not a screen of
@@ -128,6 +182,7 @@ struct SidebarView: View {
                 } else {
                     splitsSection
                     pinnedShortcutsSection
+                    conductorSection
                     chatsSection
                     projectsSection
                     ForEach(groups) { group in groupSection(group) }
@@ -1371,7 +1426,7 @@ struct UnreadDot: View {
 }
 
 struct WorkspacePanel: Hashable {
-    enum Kind: Hashable { case files, board, routines, chats }
+    enum Kind: Hashable { case files, board, routines, chats, conductor }
     let kind: Kind
     let workspace: WireWorkspace
 }

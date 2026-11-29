@@ -82,7 +82,6 @@ struct ChatView: View {
     @State private var pageResized = false
     @State private var showBrowserSheet = false
     @State private var showRemote = false
-    @State private var showSessions = false
     /// Full screen, like a stream: the page or simulator fills the phone, the
     /// conversation floats over it (FloatingChat) and the composer stays.
     @State private var theater = false
@@ -309,12 +308,6 @@ struct ChatView: View {
             .sheet(isPresented: $showBrowserSheet) {
                 BrowserSheet(connection: connection, chat: chat) { data in
                     if let a = Attachment(imageData: data) { attachments.append(a) }
-                }
-            }
-            .sheet(isPresented: $showSessions) {
-                ConductorSessionsView(connection: connection, workspace: workspace) { chatId in
-                    showSessions = false
-                    app.openChatId = chatId
                 }
             }
             .fullScreenCover(isPresented: $showRemote) {
@@ -653,8 +646,8 @@ struct ChatView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             // The Conductor's Main: its numbered sessions, one tap away.
             if connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
-                Button { showSessions = true } label: { Image(systemName: "square.stack.3d.up") }
-                    .accessibilityLabel("Sessions")
+                Button { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) } label: { Image(systemName: "square.stack.3d.up") }
+                    .accessibilityLabel("Agents")
                     .accessibilityIdentifier("conductor-sessions")
             }
             // Pin from inside the conversation, not only by holding its row.
@@ -913,7 +906,7 @@ struct ChatView: View {
             if connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
                 ConductorStrip(connection: connection, workspace: workspace,
                                open: { app.openChatId = $0 },
-                               showAll: { showSessions = true })
+                               showAll: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) })
             }
             // Attached but not on screen: say so, and offer it back. Without
             // this the page simply vanishes when you hide it or start typing,

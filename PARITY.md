@@ -14,6 +14,8 @@ the room; the project bar and the Model/Mode pills scroll sideways rather than t
 
 Legend: ✅ same on the phone · 🟡 partial (says how) · ❌ not on the phone yet · ➖ makes no sense on a phone
 
+Conductor section added 29 Nov 2026 (desktop 2.1.3-beta.78 + the companion additions after it).
+
 Last full pass: 31 Aug 2026 evening (desktop 1.7.16 — the folder's conversation stays
 in the folder: only a chat opened with "+ New chat" cuts a branch, and opening a project
 never creates one. Also new since the pass below: the simulator mirror, file handover
@@ -98,6 +100,33 @@ asked what exists rather than the app trusting what it recorded).
 | Today (calendar, every project's open to-dos, agents, ask box) | ✅ | the Today tab, where Activity was; its Recent list is Activity's feed. `today.get` / `today.hand` / `today.ask`. Needs-you shows which project and opens it; Allow/Deny stays in the chat |
 | Mac battery | ✅ | beside the Live pill (`battery` frame) |
 | Agent's `open_file` opens the viewer | ✅ | `openFile` push frame; opens only while you are in the chat that asked |
+
+## Conductor (`ConductorPanel.tsx`, `ConductorSection`, `ConductorEscalations.tsx`)
+
+Needs a Mac whose `machine.conductor` is ≥ 1 (≥ 2 for the overview, pictures and named receipts). An older
+Mac still works: the sidebar row is read from the chat list (agent count, no "needs you"), thumbnails and
+named receipts are simply absent.
+
+| Desktop | Phone | Notes |
+|---|---|---|
+| Sidebar Conductor section: project, N agents, needs you in amber | ✅ | own "Conductor" section under Pinned; `conductor.overview` polled every 5 s; opens that project's Agents |
+| Start Conductor from a project's menu | ✅ | `conductor.enable` (start clean; "connect existing chats" is ❌) |
+| Main as a normal conversation | ✅ | |
+| Routing receipts name the agent ("Sent to Fix the header #107", "New agent · …", Merged, Closed) | ✅ | `route` on the tool event (desktop builds after 2.1.3-beta.78); older Macs show "Sent to an agent" + the text |
+| Ask blocks as tappable choices, inline images, plain-text summaries | ✅ | |
+| Receipt "Move ▾" (re-send to another agent) | ❌ | |
+| Agents list: groups Needs you / Working / Idle / Done / Closed (folded) | ✅ | one 44 pt+ row per agent; search matches title, summary, branch, #number |
+| Topic icon, tracker key + #number chips, live context line | ✅ | topic guess ported from `agentTopic`; the Conductor's own `icon` wins. The live step / to-do bar of the desktop row is ❌ (one context line: the approval, summary or last words) |
+| Thumbnails of pictures an agent sent (strip of 3 + N, tap for full screen) | ✅ | `conductor.image`: only paths in that agent's own list, as a phone-sized JPEG |
+| Approve / Deny with a human line, "Show command" for the raw text | ✅ | `humanApproval` ported; a script is never the line. In the row, the inspector and the strip |
+| Agent view: its transcript and a box that writes to it | ✅ | inspector sheet (`conductor.messages` / `conductor.send`) |
+| Routing Confirm / Auto | ✅ | |
+| Close / reopen / disconnect | ✅ | swipe, long-press, inspector |
+| Merge into main | ✅ | confirmation dialog, then Face ID / passcode; the Mac refuses a working session |
+| Main's memory, forget | ✅ | |
+| Needs-you notification | ✅ | the chat's own push; plus a haptic when an agent starts to need you while the list is open |
+| Keep-going switch per agent, accounts per agent | ❌ | the account name shows as a chip |
+| Overlap / long-queue warnings, promises | ❌ | |
 
 ## Computer (`ComputerPanel`, `DesktopBrowser`, `DesktopWindow`, `FolderView`)
 

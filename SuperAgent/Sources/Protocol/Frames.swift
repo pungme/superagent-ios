@@ -126,7 +126,7 @@ enum WireEventData: Hashable, Sendable {
     case thinking(id: String, text: String)
     /// `about`: the step in plain words ("List files") when the agent gave one;
     /// `detail` stays the command or target itself.
-    case tool(id: String, name: String, detail: String, task: TaskInfo?, about: String? = nil)
+    case tool(id: String, name: String, detail: String, task: TaskInfo?, about: String? = nil, route: ToolRoute? = nil)
     /// `images`: a screenshot tool's own picture, or one Claude's Read opened —
     /// fetched over chat.image keyed by this toolId, same store a message's
     /// own sent pictures use.
@@ -166,7 +166,7 @@ enum WireEventData: Hashable, Sendable {
 
 extension WireEventData: Codable {
     private enum K: String, CodingKey {
-        case kind, id, text, images, from, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about
+        case kind, id, text, images, from, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about, route
         case subtype, costUsd, tokens, contextTokens, claudeSessionId, model, commands, models, toolName, preview, approvalKind, expiresAt, outcome, by, task
     }
 
@@ -191,7 +191,8 @@ extension WireEventData: Codable {
                 name: try c.decode(String.self, forKey: .name),
                 detail: try c.decodeIfPresent(String.self, forKey: .detail) ?? "",
                 task: try c.decodeIfPresent(TaskInfo.self, forKey: .task),
-                about: try c.decodeIfPresent(String.self, forKey: .about))
+                about: try c.decodeIfPresent(String.self, forKey: .about),
+                route: try c.decodeIfPresent(ToolRoute.self, forKey: .route))
         case "tool_result":
             self = .toolResult(
                 toolId: try c.decode(String.self, forKey: .toolId),
@@ -256,9 +257,10 @@ extension WireEventData: Codable {
             try c.encodeIfPresent(replyTo, forKey: .replyTo)
         case let .assistant(id, text), let .thinking(id, text):
             try c.encode(id, forKey: .id); try c.encode(text, forKey: .text)
-        case let .tool(id, name, detail, task, about):
+        case let .tool(id, name, detail, task, about, route):
             try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(detail, forKey: .detail)
             try c.encodeIfPresent(task, forKey: .task); try c.encodeIfPresent(about, forKey: .about)
+            try c.encodeIfPresent(route, forKey: .route)
         case let .toolResult(toolId, ok, summary, images):
             try c.encode(toolId, forKey: .toolId); try c.encode(ok, forKey: .ok); try c.encode(summary, forKey: .summary)
             if !images.isEmpty { try c.encode(images, forKey: .images) }
@@ -462,7 +464,10 @@ struct WireMachine: Codable, Hashable, Sendable {
     /// Present, and true, only while Remote control is switched on at the Mac.
     /// A Mac from before, or with it off, leaves it out: no "Control this Mac".
     var remoteControl: Bool?
-    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl }
+    /// Which Conductor methods the Mac answers (2 adds `conductor.overview` and `conductor.image`
+    /// and a receipt's target). nil from a Mac from before: the phone asks nothing of the newer ones.
+    var conductor: Int?
+    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor }
 }
 
 // MARK: - Frames

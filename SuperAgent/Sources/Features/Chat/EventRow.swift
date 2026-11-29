@@ -163,7 +163,7 @@ struct StepGroupRow: View {
     private func result(for e: WireEvent) -> (ok: Bool, summary: String)? {
         let id: String
         switch e.data {
-        case .tool(let i, _, _, _, _): id = i
+        case .tool(let i, _, _, _, _, _): id = i
         case .diff(let i, _, _): id = i
         default: return nil
         }
@@ -180,7 +180,7 @@ struct StepRow: View {
 
     var body: some View {
         switch event.data {
-        case let .tool(_, name, detail, _, about):
+        case let .tool(_, name, detail, _, about, _):
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: result?.ok == false ? "xmark.circle" : icon(for: name))
                     .superFont(11).foregroundStyle(result?.ok == false ? Theme.danger : Theme.textTertiary)
@@ -341,13 +341,15 @@ struct EventRow: View {
     @ViewBuilder
     private var content: some View {
         switch event.data {
-        case let .tool(_, name, detail, _, _):
-            if let r = ConductorReceipt.of(name) {
+        case let .tool(_, name, detail, _, _, route):
+            if let r = ConductorReceipt.of(name),
+               let said = ConductorReceipt.said(tool: name, route: route, detail: detail, chats: connection.chats,
+                                                workspaceId: connection.chats.first { $0.id == event.chatId }?.workspaceId ?? "") {
                 HStack(spacing: 8) {
                     Text(r.mark).superFont(13, weight: .bold).foregroundStyle(r.green ? Theme.working : Theme.textSecondary)
-                    Text(r.word).superFont(13, weight: .semibold).foregroundStyle(r.green ? Theme.working : Theme.textPrimary)
-                    if !detail.isEmpty {
-                        Text(detail).superFont(13).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    Text(said.head).superFont(13, weight: .semibold).foregroundStyle(r.green ? Theme.working : Theme.textPrimary)
+                    if !said.tail.isEmpty {
+                        Text(said.tail).superFont(13).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)

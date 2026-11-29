@@ -1337,21 +1337,43 @@ extension Connection {
     /// (or the Mac is too old to know of it).
     func conductorState(workspaceId: String) async throws -> WireConductorState {
         if machine.id == "harness" {
-            return WireConductorState(chatId: "cm", routing: "confirm", sessions: [
-                WireConductorSession(chatId: "c6", title: "Darken the footer", ticket: 102,
-                                     summary: "", status: "needs-you", updatedAt: 0,
-                                     approval: .init(requestId: "r1", preview: "Run: npm run build"),
-                                     branch: "darken-the-footer", unmerged: nil, files: ["footer.css"]),
-                WireConductorSession(chatId: "c1", title: "WD-284 Tighten the hero copy", ticket: 101,
-                                     summary: "Two lines instead of three; the middle one did nothing.",
-                                     status: "working", updatedAt: 0, approval: nil,
-                                     branch: "tighten-the-hero-copy", unmerged: 2, files: ["hero.tsx", "copy.ts", "hero.css"]),
-                WireConductorSession(chatId: "c2", title: "Fix the flaky auth test", ticket: 103,
-                                     summary: "Frozen the clock; green ten times running.",
-                                     status: "idle", updatedAt: 0, approval: nil, branch: "fix-auth-test", unmerged: 1, files: ["auth.test.ts"])
-            ])
+            return WireConductorState(chatId: "cm", routing: "confirm", sessions: Self.harnessAgents)
         }
         return try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
+    }
+
+    /// What the Mac's Conductor answers: 0 from a Mac from before, 2 with overview and images.
+    var conductorLevel: Int { info?.conductor ?? 0 }
+
+    /// Every project's Conductor row. A Mac that answers it gives agent counts and who needs you;
+    /// an older one is read from its chat list (Main chats and their open sessions, no "needs you").
+    func conductorOverview() async -> [WireConductorOverview] {
+        if machine.id == "harness" {
+            return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: 4, needsYou: 1, working: 2),
+                    WireConductorOverview(workspaceId: "w-api", name: "api", mainChatId: "cm-api", total: 2, needsYou: 0, working: 1)]
+        }
+        if conductorLevel >= 2 {
+            struct R: Decodable { var projects: [WireConductorOverview] }
+            if let r = try? await rpc("conductor.overview", as: R.self) { return r.projects }
+        }
+        let names = Dictionary(tree.flatMap(\.workspaces).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        return chats.filter(\.isConductorMain).map { main in
+            let n = chats.filter { $0.conductor == "session" && $0.workspaceId == main.workspaceId }.count
+            return WireConductorOverview(workspaceId: main.workspaceId, name: names[main.workspaceId] ?? "Project",
+                                         mainChatId: main.id, total: n, needsYou: 0,
+                                         working: chats.filter { $0.conductor == "session" && $0.workspaceId == main.workspaceId && $0.live }.count)
+        }
+    }
+
+    /// A picture an agent sent, as the Mac's phone-sized JPEG; nil when this Mac cannot give it.
+    func conductorImage(workspaceId: String, chatId: String, path: String) async -> Data? {
+        if machine.id == "harness" { return Self.harnessPicture(path) }
+        guard conductorLevel >= 2 else { return nil }
+        if let hit = AgentImageCache.shared.get(path) { return hit }
+        guard let file = try? await rpc("conductor.image", .object(["workspaceId": .string(workspaceId), "chatId": .string(chatId), "path": .string(path)]), as: WireFileContent.self),
+              case let .image(_, _, _, b64) = file, let data = Data(base64Encoded: b64) else { return nil }
+        AgentImageCache.shared.set(path, data)
+        return data
     }
 
     func conductorSetRouting(workspaceId: String, routing: String) async throws {
@@ -2006,6 +2028,8 @@ extension Connection {
             put(.tool(id: "mt1", name: "mcp__cove-browser__conductor_spawn_session", detail: "WD-284 Tighten the hero copy", task: nil))
             put(.toolResult(toolId: "mt1", ok: true, summary: "Started a session.", images: []))
             put(.tool(id: "mt2", name: "mcp__cove-browser__conductor_spawn_session", detail: "Darken the footer", task: nil))
+            put(.tool(id: "mt3", name: "mcp__cove-browser__conductor_send_to_session", detail: "Also check it at 320pt", task: nil, route: ToolRoute(ticket: 101)))
+            put(.assistant(id: "m5", text: "Sent the 320pt check to WD-284 (#101). Want me to merge it when it is done?\n\n```ask\n{\"question\":\"Merge WD-284 when it finishes?\",\"multiple\":false,\"options\":[{\"label\":\"Yes, merge it\",\"hint\":\"Lands in main\"},{\"label\":\"Not yet\"}]}\n```"))
             put(.toolResult(toolId: "mt2", ok: true, summary: "Started a session.", images: []))
             put(.assistant(id: "m3", text: "WD-284 is working on the header. Darken the footer is waiting for you to allow `npm run build`."))
             c.transcripts["cm"] = m
@@ -2304,4 +2328,13 @@ extension Connection {
             if on { UIColor.systemBlue.setFill(); g.fill(CGRect(x: 7, y: 2, width: 2, height: 28)) }
         }.jpegData(compressionQuality: 0.9) ?? Data()
     }
+}
+
+
+/// Pictures agents sent, kept while the app runs so a list does not fetch one twice.
+final class AgentImageCache: @unchecked Sendable {
+    static let shared = AgentImageCache()
+    private let cache = NSCache<NSString, NSData>()
+    func get(_ k: String) -> Data? { cache.object(forKey: k as NSString) as Data? }
+    func set(_ k: String, _ v: Data) { cache.setObject(v as NSData, forKey: k as NSString, cost: v.count) }
 }

@@ -205,14 +205,14 @@ struct FixtureFieldTests {
 @Test func decodesAStepsPlainDescription() throws {
     let json = #"{"chatId":"c1","seq":1,"ts":1,"data":{"kind":"tool","id":"t1","name":"Bash","detail":"ls -la","about":"List files"}}"#
     let event = try JSONDecoder().decode(WireEvent.self, from: Data(json.utf8))
-    guard case let .tool(_, name, detail, _, about) = event.data else {
+    guard case let .tool(_, name, detail, _, about, _) = event.data else {
         Issue.record("expected tool")
         return
     }
     #expect(name == "Bash" && detail == "ls -la" && about == "List files")
     // A Mac that predates `about` still decodes, with no description.
     let old = try JSONDecoder().decode(WireEvent.self, from: Data(#"{"chatId":"c1","seq":1,"ts":1,"data":{"kind":"tool","id":"t1","name":"Bash","detail":"ls"}}"#.utf8))
-    guard case let .tool(_, _, _, _, none) = old.data else { Issue.record("expected tool"); return }
+    guard case let .tool(_, _, _, _, none, _) = old.data else { Issue.record("expected tool"); return }
     #expect(none == nil)
 }
 

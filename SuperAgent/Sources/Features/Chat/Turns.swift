@@ -74,7 +74,7 @@ struct StepGroup: Identifiable, Equatable {
         for e in events {
             let verb: String?
             switch e.data {
-            case .tool(_, let name, _, _, _): verb = StepGroup.verb(for: name)
+            case .tool(_, let name, _, _, _, _): verb = StepGroup.verb(for: name)
             case .diff: verb = "Editing"
             default: verb = nil
             }
@@ -142,7 +142,7 @@ enum TurnBuilder {
                 }
             // Main's routing (a session started, a message sent to one) is what its turn did, so
             // it stands as a receipt of its own instead of folding into "3 steps".
-            case let .tool(_, name, _, _, _) where ConductorReceipt.of(name) != nil:
+            case let .tool(_, name, _, _, _, _) where ConductorReceipt.of(name) != nil:
                 closeGroup()
                 current.items.append(.event(e))
             case .tool, .diff, .thinking:
@@ -173,7 +173,7 @@ extension WireEvent {
     /// The id of a tool call or edit, for pairing it with its result.
     var toolIdIfCall: String? {
         switch data {
-        case .tool(let id, _, _, _, _), .diff(let id, _, _): id
+        case .tool(let id, _, _, _, _, _), .diff(let id, _, _): id
         default: nil
         }
     }
@@ -264,12 +264,35 @@ enum ConductorReceipt {
     static func of(_ tool: String) -> Look? {
         guard tool.hasPrefix("mcp__"), let r = tool.range(of: "__conductor_") else { return nil }
         switch String(tool[r.upperBound...]) {
-        case "spawn_session": return Look(mark: "✦", word: "New session", green: true)
-        case "send_to_session": return Look(mark: "↳", word: "Sent to a session", green: false)
+        case "spawn_session": return Look(mark: "✦", word: "New agent", green: true)
+        case "send_to_session": return Look(mark: "↳", word: "Sent to an agent", green: false)
         case "merge_session": return Look(mark: "⇡", word: "Merged", green: false)
-        case "close_session": return Look(mark: "✕", word: "Closed a session", green: false)
+        case "close_session": return Look(mark: "✕", word: "Closed an agent", green: false)
         case "adopt_session": return Look(mark: "↪", word: "Connected a chat", green: false)
         default: return nil
+        }
+    }
+}
+
+extension ConductorReceipt {
+    /// The receipt's words with the agent it names: ("Sent to", "Fix the header #107"). Without a
+    /// target (an older Mac) the plain word stands and the detail follows, as before.
+    static func said(tool: String, route: ToolRoute?, detail: String, chats: [WireChat], workspaceId: String) -> (head: String, tail: String)? {
+        guard let look = of(tool), let r = tool.range(of: "__conductor_") else { return nil }
+        let kind = String(tool[r.upperBound...])
+        let match = route.flatMap { route in
+            chats.first { $0.workspaceId == workspaceId && $0.conductor == "session"
+                && ((route.chatId != nil && $0.id == route.chatId) || (route.ticket != nil && $0.ticket == route.ticket)) }
+        }
+        let title = (match?.title ?? route?.title).map { WireConductorSession.cleanTitle($0) }
+        let number = (route?.ticket ?? match?.ticket).map { "#\($0)" }
+        let who = [title, number].compactMap { $0 }.joined(separator: " ")
+        switch kind {
+        case "send_to_session": return who.isEmpty ? (look.word, detail) : ("Sent to", who)
+        case "spawn_session": return (look.word, title ?? detail)
+        case "merge_session": return who.isEmpty ? (look.word, detail) : ("Merged", who)
+        case "close_session": return who.isEmpty ? (look.word, detail) : ("Closed", who)
+        default: return (look.word, detail)
         }
     }
 }
