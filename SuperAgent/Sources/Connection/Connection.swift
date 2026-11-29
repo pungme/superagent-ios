@@ -1343,12 +1343,14 @@ extension Connection {
     }
 
     /// What the Mac's Conductor answers: 0 from a Mac from before, 2 with overview and images.
-    var conductorLevel: Int { info?.conductor ?? 0 }
+    var conductorLevel: Int { ConductorGate.support(info)?.level ?? 0 }
 
     /// Every project's Conductor row. A Mac that answers it gives agent counts and who needs you;
     /// an older one is read from its chat list (Main chats and their open sessions, no "needs you").
     func conductorOverview() async -> [WireConductorOverview] {
         if machine.id == "harness" {
+            // A harness Mac has a Conductor project only when asked for one (-withConductor), or once one was started.
+            guard ProcessInfo.processInfo.arguments.contains("-withConductor") else { return conductorRowsFromChats() }
             let many = ProcessInfo.processInfo.arguments.contains("-conductorMany")
             return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 16 : 7, needsYou: many ? 2 : 2, working: many ? 3 : 2),
                     WireConductorOverview(workspaceId: "w-api", name: "api", mainChatId: "cm-api", total: 2, needsYou: 0, working: 1)]
@@ -1357,13 +1359,13 @@ extension Connection {
             struct R: Decodable { var projects: [WireConductorOverview] }
             if let r = try? await rpc("conductor.overview", as: R.self) { return r.projects }
         }
+        return conductorRowsFromChats()
+    }
+
+    /// The rows read from the chat list alone: what the phone knows without asking (and while the Mac is away).
+    func conductorRowsFromChats() -> [WireConductorOverview] {
         let names = Dictionary(tree.flatMap(\.workspaces).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-        return chats.filter(\.isConductorMain).map { main in
-            let n = chats.filter { $0.conductor == "session" && $0.workspaceId == main.workspaceId }.count
-            return WireConductorOverview(workspaceId: main.workspaceId, name: names[main.workspaceId] ?? "Project",
-                                         mainChatId: main.id, total: n, needsYou: 0,
-                                         working: chats.filter { $0.conductor == "session" && $0.workspaceId == main.workspaceId && $0.live }.count)
-        }
+        return ConductorGate.rows(fromChats: chats, names: names)
     }
 
     /// A picture an agent sent, as the Mac's phone-sized JPEG; nil when this Mac cannot give it.
@@ -1429,6 +1431,11 @@ extension Connection {
 
     /// Turns a project's Main on; with `adopt` the project's existing chats become sessions.
     func conductorEnable(workspaceId: String, adopt: [String] = []) async throws {
+        if machine.id == "harness" {
+            chats.append(WireChat(id: "cm-\(workspaceId)", workspaceId: workspaceId, title: nil, updatedAt: Date().timeIntervalSince1970 * 1000,
+                                  live: false, preview: nil, conductor: "main"))
+            return
+        }
         _ = try await rpc("conductor.enable", .object(["workspaceId": .string(workspaceId), "adopt": .array(adopt.map { .string($0) })]))
     }
 
@@ -1734,6 +1741,12 @@ extension Connection {
                                     deviceId: "harness-device", secret: Data(repeating: 7, count: 32),
                                     token: "harness", pairedAt: .now)
         let c = Connection(machine: machine)
+        // The fake Mac's build: `-macVersion 2.1.3-beta.70` and `-macConductor 2` say what it reports (neither: a
+        // current Mac, level 3). Level 0 and 1 are a Mac that reports no level, read from its version.
+        let args = ProcessInfo.processInfo.arguments
+        func arg(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+        c.info = WireMachine(name: "MacBook Pro", appVersion: arg("-macVersion") ?? "2.1.3-beta.79", protocolVersion: 1,
+                             conductor: arg("-macConductor").flatMap(Int.init) ?? (arg("-macVersion") == nil ? 3 : nil))
         let ws: [(String, String, String)] = [
             ("w-site", "landing-page", "app"),
             ("w-ios", "mobile-app", "app"),

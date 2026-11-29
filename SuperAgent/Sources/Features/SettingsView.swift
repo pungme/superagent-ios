@@ -85,6 +85,17 @@ struct SettingsView: View {
                         Text("What the agents on \(c.machine.name) can run, your claude.ai skills included.")
                     }
                     AccountsUsageSection(connection: c)
+                    // What the phone sees of this Mac's Conductor, so a missing section can be explained.
+                    Section {
+                        ForEach(ConductorGate.facts(machine: c.info, rows: c.conductorRowsFromChats(), reachable: c.state == .connected), id: \.0) { fact in
+                            LabeledContent(fact.0) { Text(fact.1).multilineTextAlignment(.trailing) }
+                                .accessibilityIdentifier("conductor-fact")
+                        }
+                    } header: {
+                        Text("Conductor on this Mac")
+                    } footer: {
+                        Text("The Mac installs updates when it restarts. This phone: \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber)).")
+                    }
                 }
                 // What today has cost on the relay. It has a daily ceiling per Mac,
                 // and when it runs out everything simply stops reaching the Mac —

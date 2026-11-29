@@ -39,6 +39,8 @@ struct SidebarView: View {
     /// Each project's Conductor: how many agents, who needs you. Looked at again every few seconds.
     @State private var conductors: [WireConductorOverview] = []
     @AppStorage("sidebar.conductorOpen") private var conductorOpen = true
+    @State private var startingConductor = false
+    @State private var showUpdateMac = false
     /// Every copy of each git project — the folder itself and the branches cut
     /// from it — keyed by project. The Mac's sidebar is a row per one of these,
     /// asked of git rather than of anything the app recorded.
@@ -95,6 +97,31 @@ struct SidebarView: View {
     var body: some View {
         sheetsAndAlerts(listView)
             .task(id: connection.chats.count) { await pollConductors() }
+            .confirmationDialog("Start Conductor on…", isPresented: $startingConductor, titleVisibility: .visible) {
+                ForEach(conductorCandidates) { ws in Button(ws.name) { startConductor(in: ws) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Main starts agents for the project you pick, routes your work to them and checks it.") }
+            .alert("Update Superagent on your Mac", isPresented: $showUpdateMac) {
+                Button("OK") {}
+            } message: {
+                Text("Conductor needs Superagent 2.1.3 beta \(ConductorGate.startBeta) or later on your Mac (beta \(ConductorGate.reportsBeta) for everything). "
+                     + "\(connection.info.map { "This Mac runs \($0.appVersion). " } ?? "")The Mac installs updates when it restarts.")
+            }
+    }
+
+    /// The projects a Conductor can be started on: folders, not browser tabs.
+    private var conductorCandidates: [WireWorkspace] {
+        connection.tree.flatMap(\.workspaces).filter { !$0.isBrowser && $0.id != "computer" }
+    }
+
+    private func startConductor(in ws: WireWorkspace) {
+        Task {
+            do {
+                try await connection.conductorEnable(workspaceId: ws.id)
+                conductors = await connection.conductorOverview()
+                if let main = connection.chats.first(where: { $0.workspaceId == ws.id && $0.isConductorMain }) { open(main) }
+            } catch { self.error = error.localizedDescription }
+        }
     }
 
     private func pollConductors() async {
@@ -107,13 +134,53 @@ struct SidebarView: View {
         }
     }
 
-    /// Own section like Pinned and Projects: one row per project that has a Conductor. Amber when
-    /// something there needs you; tapping opens that project's Agents.
+    /// The rows to show: what the Mac's overview said, else read from the chat list (which the phone already holds,
+    /// so the section is there at launch and while the Mac is away, not only after the first answer).
+    private var conductorRows: [WireConductorOverview] {
+        conductors.isEmpty ? connection.conductorRowsFromChats() : conductors
+    }
+
+    /// Own section like Pinned and Projects. Never silently nothing: a Mac with a Conductor lists its projects, one
+    /// without gets an invitation to start one, an older one is told to update, and one not heard from yet says so.
     @ViewBuilder
     private var conductorSection: some View {
-        let rows = conductors.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
-        if !rows.isEmpty {
+        let rows = conductorRows.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
+        let entry = ConductorGate.entry(machine: connection.info, rows: rows)
+        if case .projects = entry {
+            conductorProjectsSection(rows)
+        } else if let line = ConductorGate.line(for: entry) {
             Section {
+                Button {
+                    Haptics.tap()
+                    switch entry {
+                    case .start: startingConductor = true
+                    case .update: showUpdateMac = true
+                    default: connection.retryNow()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: { if case .update = entry { return "arrow.down.circle" } else { return "square.stack.3d.up" } }())
+                            .superFont(15).foregroundStyle(Theme.textSecondary).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(line.title).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(2)
+                            Text(line.detail).superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.hoverPlain)
+                .listRowBackground(rowBackground(false))
+                .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
+                .accessibilityIdentifier("conductor-entry")
+            } header: { smallCapsHeader("Conductor") }
+        }
+    }
+
+    @ViewBuilder
+    private func conductorProjectsSection(_ rows: [WireConductorOverview]) -> some View {
+        Section {
                 if conductorOpen { ForEach(rows) { c in
                     Button {
                         Haptics.tap()
@@ -166,7 +233,6 @@ struct SidebarView: View {
                 .accessibilityIdentifier("conductor-header")
                 .accessibilityLabel("Conductor, \(conductorOpen ? "expanded" : "folded")\(needs > 0 ? ", \(needs) need you" : "")")
             }
-        }
     }
 
     /// Two columns: this is the sidebar beside a conversation, not a screen of
@@ -1105,9 +1171,8 @@ struct SidebarView: View {
             // a project offered no way to do the main thing you hold it for.
             Button { newChat(in: ws) } label: { Label("New chat", systemImage: "square.and.pencil") }
             if !chats.contains(where: { $0.isConductorMain }) {
-                Button {
-                    Task { try? await connection.conductorEnable(workspaceId: ws.id) }
-                } label: { Label("Start Conductor", systemImage: "square.stack.3d.up") }
+                // The same start as the sidebar's entry, so a refusal is said, not swallowed.
+                Button { startConductor(in: ws) } label: { Label("Start Conductor", systemImage: "square.stack.3d.up") }
             }
             Button { projectName = ws.name; renamingProject = ws } label: { Label("Rename", systemImage: "pencil") }
             Button(role: .destructive) { removing = ws } label: { Label("Remove project", systemImage: "xmark") }

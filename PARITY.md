@@ -113,6 +113,8 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 
 | Desktop | Phone | Notes |
 |---|---|---|
+| Sidebar entry is never silently absent (`ConductorGate`) | ✅ | a Mac with a Conductor: its project rows, from the overview or, failing that (older Mac, Mac away), from the chat list the phone already holds. None started and the Mac can (reports level ≥ 1, or runs ≥ 2.1.3 beta 74): "Start Conductor on a project" (picker of the real projects). A Mac too old: "Update Superagent on your Mac to use Conductor" with its version and what to do. Not heard from yet: "Waiting for your Mac" (tap retries). A Mac before beta.79 reports no level, so the phone reads it from the version (beta.74–78 level 1, older 0) |
+| Settings → Conductor on this Mac | ✅ | the Mac's version, its level (reported or read from the version), the projects with a Conductor, what the sidebar shows and why, what an update would add; the phone's own version and build under it |
 | Sidebar Conductor section (header badge "N needs you", fold caret, project rows with "N agents" / "N working" / "N needs you") | ✅ | own section under Pinned; `conductor.overview` every 5 s; Main and agents are not in the project's chat list (as on the Mac); the sidebar's own green for "working", as the Mac's sidebar |
 | Start Conductor from a project's menu | 🟡 | `conductor.enable`, start clean; "connect the N existing chats" is ❌ |
 | Open Conductor → the Conductor chat first (the Mac's chat on the left, agents on the right: phone shows the chat, the list one tap in) | ✅ | the sidebar row opens Main full screen like any conversation (pushed, Back returns to the sidebar), titled "Conductor" |
