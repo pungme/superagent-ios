@@ -52,9 +52,16 @@ final class PrependKeeper {
         guard let sv = scrollView else { return }
         base = (sv.contentOffset.y, sv.contentSize.height)
         let now = Date()
-        until = now.addingTimeInterval(0.8)
-        hardStop = now.addingTimeInterval(2.5)
+        // NOT a short clock window from here: the rows are laid out in one non-lazy pass of
+        // markdown, code and images that can take longer than 0.8 s on a loaded phone and on a
+        // long real conversation, so the first contentSize change arrived after the keeper had
+        // disarmed and nothing corrected the jump (2392 pt, builds 227/228). It waits for the
+        // layout it asked for (up to `firstChangeWait`), then follows it until it settles.
+        until = now.addingTimeInterval(Self.firstChangeWait)
+        hardStop = now.addingTimeInterval(Self.firstChangeWait + 4)
     }
+
+    private static let firstChangeWait: TimeInterval = 8
 
     private func enforce(_ sv: UIScrollView, sizeChanged: Bool) {
         let h = sv.contentSize.height
@@ -62,8 +69,12 @@ final class PrependKeeper {
         guard !writing, let b = base else { return }
         let now = Date()
         guard let until, let hardStop, now < until, now < hardStop else { base = nil; return }
-        if sizeChanged { self.until = min(now.addingTimeInterval(0.5), hardStop) }
-        if sv.isTracking || sv.isDecelerating {
+        if sizeChanged { self.until = min(now.addingTimeInterval(0.6), hardStop) }
+        // Only a finger on the glass wins. A fling or bounce that is still running (the usual way
+        // to reach the top) animates contentOffset towards where the OLD content's edge was, so it
+        // overwrites the correction on the next frame: that was the 2131 pt jump on the
+        // drag/auto-load path. It is stopped by `write` instead of being treated as the reader's.
+        if sv.isTracking {
             // The reader's own finger wins: growth goes on top of where it put the page, and the
             // target follows the finger from there.
             if sizeChanged, h != lastHeight { write(sv, sv.contentOffset.y + (h - lastHeight)) }
@@ -76,7 +87,13 @@ final class PrependKeeper {
     private func write(_ sv: UIScrollView, _ y: CGFloat) {
         guard abs(sv.contentOffset.y - y) > 0.5 else { return }
         writing = true
-        sv.contentOffset.y = y
+        if sv.isDecelerating {
+            // setContentOffset(animated: false) cancels the running deceleration/bounce; assigning
+            // contentOffset does not, and the animation then pulls the page back.
+            sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: y), animated: false)
+        } else {
+            sv.contentOffset.y = y
+        }
         writing = false
     }
 }
