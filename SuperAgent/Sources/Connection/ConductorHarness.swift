@@ -6,6 +6,7 @@ extension Connection {
     static var harnessAgents: [WireConductorSession] {
         if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [] }
         if ProcessInfo.processInfo.arguments.contains("-conductorMany") { return harnessManyAgents }
+        if ProcessInfo.processInfo.arguments.contains("-conductorThirteen") { return harnessThirteenAgents }
         // `-conductorNineDone`: the user's 2026-11-30 iPad Conductor, nine agents, all done, nothing to answer.
         if ProcessInfo.processInfo.arguments.contains("-conductorNineDone") {
             let now = Date().timeIntervalSince1970 * 1000
@@ -93,6 +94,37 @@ extension Connection {
                           UIColor(hue: hue + 0.1, saturation: 0.7, brightness: 0.6, alpha: 1).cgColor]
             let g = CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 1])!
             ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+        }
+    }
+
+    /// `-conductorThirteen`: the user's 2026-11-30 iPad list, 13 agents (2 working, 9 done, 2 closed), every one on
+    /// "admin@" as a Mac with two accounts sends it. The card must not show the account; only "Message box stops
+    /// growing" is out of usage on every account, and says so in plain words.
+    static var harnessThirteenAgents: [WireConductorSession] {
+        let now = Date().timeIntervalSince1970 * 1000
+        let rows: [(String, Int, String, String, String, Double, Int)] = [
+            ("iOS image viewer cannot close", 205, "working", "bug", "Folded, the file preview's Done works.", 0, 9),
+            ("iOS Conductor scroll-down stuck", 206, "working", "bug", "", 0, 0),
+            ("Simulator shutdown without asking", 204, "idle", "bug", "The fix is on origin/main (commit 3396c968).", 120, 7),
+            ("TestFlight 232 release", 203, "idle", "release", "Build 232 of Superagent iOS (1.0.4) is on TestFlight.", 125, 8),
+            ("iOS: dismiss agent question card", 200, "idle", "chat", "The folded Duo is verified in light and dark.", 130, 48),
+            ("Message box stops growing", 199, "idle", "bug", "I pushed a fix for the ring button on iPad and a refit fix for the desktop text box.", 135, 31),
+            ("Sidebar pinned chats keep their icon", 198, "idle", "design", "Pinned chats show the project's icon.", 160, 22),
+            ("Relay reconnect after sleep", 197, "idle", "backend", "Reconnects within two seconds after wake.", 190, 17),
+            ("Board card images on iPad", 196, "idle", "design", "Card images load on the iPad board.", 220, 12),
+            ("Release notes for 1.9.3-beta.27", 195, "idle", "docs", "Notes are in notes-1.9.3-beta.27.md.", 260, 5),
+            ("Usage popover bars", 194, "idle", "design", "Bars match the Mac's colours.", 300, 14),
+            ("Old landing experiment", 190, "closed", "design", "Merged and closed.", 2000, 30),
+            ("Flaky auth test", 189, "closed", "test", "Froze the clock; green ten times running.", 2400, 11),
+        ]
+        return rows.enumerated().map { i, r in
+            var s = WireConductorSession(chatId: "t\(i)", title: r.0, ticket: r.1, summary: r.4, status: r.2,
+                                         updatedAt: now - r.5 * 60_000, icon: r.3,
+                                         images: i == 2 ? ["/harness/shot-1.png"] : nil, messages: r.6, account: "admin@",
+                                         progress: i == 0 ? WireProgress(pct: 58, approx: true, source: "phase", detail: "a guess")
+                                             : i == 1 ? WireProgress(pct: 12, approx: true, source: "phase", detail: "a guess") : nil)
+            if i == 5 { s.stalledOnLimit = true; s.limitResumeAt = now + 85 * 60_000 }
+            return s
         }
     }
 

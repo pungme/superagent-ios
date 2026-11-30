@@ -390,7 +390,7 @@ struct AgentFilterRow: View {
 // MARK: - A card
 
 /// One agent as its own card: a status dot on the card's edge where the wire lands, the topic tile, title and a
-/// status pill, its words, the live step, chips (account, review, branch), the quiet meta line (key, #number,
+/// status pill, its words, the live step, chips (review, branch), the quiet meta line (key, #number,
 /// messages, age) and thumbnails of what it sent. A needs-you agent's card breathes amber and carries the readable
 /// approval: a human line, the command behind "Show command", Approve / Deny.
 struct AgentRow: View {
@@ -428,6 +428,13 @@ struct AgentRow: View {
             top(group)
             line(working: working)
             if let p = session.progress, working || needs { AgentProgressInline(progress: p, needsYou: needs) }
+            if let until = session.outOfUsageUntil {
+                // The account is the Conductor's to pick and switch, so the card never names it; it
+                // speaks only when every account is out, and then in plain words.
+                Text("Out of usage until \(usageResetLabel(until))")
+                    .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    .accessibilityIdentifier("agent-out-of-usage")
+            }
             chips
             meta
             if needs, let a = session.approval { approval(a) }
@@ -539,7 +546,7 @@ struct AgentRow: View {
     @ViewBuilder
     private var chips: some View {
         let showBranch = session.branch != nil && session.status != "closed"
-        if session.account != nil || session.review != nil || showBranch {
+        if session.review != nil || showBranch {
             // The full chips when they fit; otherwise the branch alone, and the counts drop out.
             ViewThatFits(in: .horizontal) {
                 chipRow(counts: true)
@@ -553,7 +560,6 @@ struct AgentRow: View {
         let files = session.files?.count ?? 0
         let unmerged = session.unmerged ?? 0
         return HStack(spacing: 6) {
-            if let a = session.account { CDChip(text: a, systemImage: "person.crop.circle") }
             if let r = session.review { ReviewChip(review: r) }
             if branch, let b = session.branch, session.status != "closed" {
                 HStack(spacing: 5) {

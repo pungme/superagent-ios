@@ -46,14 +46,24 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var messages: Int?
     var keptGoing: Int?
     var keepNote: String?
-    /// Set only when its agent has more than one account.
+    /// Set only when its agent has more than one account. Not shown on the card: the Conductor
+    /// picks and switches accounts itself (the chat's Account pill is where a person chooses).
     var account: String?
     /// Its independent review (reviewing / verified / needs fixes). nil when never reviewed, and from older Macs.
     var review: WireReview?
     /// Estimated progress ("56%", "~30%" when guessed). nil when there is no honest number, and from older Macs.
     var progress: WireProgress?
     var ask: Ask? = nil
+    /// Its last turn ended on the usage-limit message and nothing was sent since.
+    var stalledOnLimit: Bool? = nil
+    /// Every account it could run on is out: when the first resets (ms). It carries on by itself then.
+    var limitResumeAt: Double? = nil
     var id: String { chatId }
+    /// Stopped with every account out of usage: when it can go on. The only account news a card gives.
+    var outOfUsageUntil: Double? {
+        guard status != "closed", stalledOnLimit == true, let at = limitResumeAt else { return nil }
+        return at
+    }
     /// Something to answer right here: a permission, or a question with options.
     var hasRequest: Bool { approval != nil || ask?.choices != nil }
     /// Needs you only with something to click (the Mac's rule since 43f3e423): an older Mac's
