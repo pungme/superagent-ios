@@ -104,7 +104,7 @@ final class ConductorAgentsTests: XCTestCase {
         guard case let .notice(a) = try event(#","source":"system""#, "Superagent noticed it stopped") else { return XCTFail("flag") }
         XCTAssertEqual(a, "Superagent noticed it stopped")
         guard case let .notice(b) = try event("", "[Superagent] Superagent noticed it stopped") else { return XCTFail("prefix") }
-        XCTAssertEqual(b, "Superagent noticed it stopped")
+        XCTAssertEqual(b, "Looking at something Superagent flagged")
         // A person's own words stay a bubble, and a phone-typed "[Superagent]" stays theirs.
         guard case .user = try event("", "hello") else { return XCTFail("user") }
         guard case .user = try event(#","from":"ios""#, "[Superagent] mine") else { return XCTFail("ios") }

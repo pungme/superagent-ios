@@ -130,7 +130,9 @@ enum SystemNotice {
         // The prefix fallback is for the Mac's own messages only: what you type on the phone stays yours.
         let prefixed = from != .ios && t.hasPrefix(prefix)
         guard flagged || prefixed else { return nil }
-        return t.hasPrefix(prefix) ? String(t.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines) : t
+        // One line in the Conductor's voice, never the instruction itself (QuietTurns).
+        // A short plain line the Mac already worded stays as it is; an instruction never shows.
+        return t.hasPrefix("[") || t.hasPrefix("(") || t.count > 100 ? QuietTurns.line(for: t) : t
     }
 }
 

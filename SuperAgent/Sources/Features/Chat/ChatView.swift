@@ -1582,8 +1582,8 @@ struct ChatView: View {
     /// itself mid-tap as the keyboard went — and that crashed on devices.
     private var floatingChat: some View {
         let stream = connection.stream(chat.id)
-        return FloatingChat(lines: FloatingChat.lines(events: ConversationOrder.arrange(transcript.events).all, outbox: transcript.outbox),
-                            live: stream.active ? stream.text : nil,
+        return FloatingChat(lines: FloatingChat.lines(events: QuietTurns.fold(ConversationOrder.arrange(transcript.events).all), outbox: transcript.outbox),
+                            live: stream.active && !QuietTurns.mayBeQuiet(stream.text) ? stream.text : nil,
                             // Clear of the mirror's own button row.
                             bottomInset: 58) {
             withAnimation(.easeInOut(duration: 0.22)) {
@@ -2130,14 +2130,15 @@ private struct ChatDerived: Sendable {
 
     init(_ all: [WireEvent]) {
         let order = ConversationOrder.arrange(all)
-        let events = order.events
+        // Superagent's check-ins fold into one quiet line; "[quiet]" replies are not drawn.
+        let events = QuietTurns.fold(order.events)
         turns = TurnBuilder.build(events)
-        queued = TurnBuilder.build(order.queued)
+        queued = TurnBuilder.build(QuietTurns.fold(order.queued))
         gallery = ChatGallery.sources(in: events + order.queued)
         tasks = TaskList.build(all)
         timeIds = MessageTimeGroups.visibleIds(events + order.queued)
         askAnswers = AskAnswers.build(all)
-        lastReply = all.last { e in
+        lastReply = events.last { e in
             switch e.data { case .user, .assistant: true; default: false }
         }.flatMap { if case let .assistant(_, t) = $0.data { t } else { nil } }
         var open = Set<String>()
@@ -2186,7 +2187,8 @@ private struct StreamingReply: View {
     @State private var shown = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var target: String { AgentNudge.strip(stream.text) }
+    // "[quiet]" being written is Main's silent answer to a check-in: never drawn.
+    private var target: String { QuietTurns.mayBeQuiet(stream.text) ? "" : AgentNudge.strip(stream.text) }
 
     var body: some View {
         let all = target
