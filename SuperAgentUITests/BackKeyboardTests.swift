@@ -64,6 +64,12 @@ final class BackKeyboardTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 5), .completed, why)
     }
 
+    /// The system Back, which iOS 27 does not always file under a navigation bar.
+    private func backButton(_ app: XCUIApplication) -> XCUIElement {
+        let bar = app.navigationBars.buttons.firstMatch
+        return bar.waitForExistence(timeout: 5) ? bar : app.buttons["Back"].firstMatch
+    }
+
     private func edgeSwipe(_ app: XCUIApplication, to dx: CGFloat, hold: TimeInterval = 0.05) {
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: 0.5))
@@ -77,7 +83,7 @@ final class BackKeyboardTests: XCTestCase {
         _ = try type("half a thought", in: app)
         shot(app, "agent-typing")
 
-        app.navigationBars.buttons["Back"].firstMatch.tap()
+        backButton(app).tap()
         assertKeyboardGone(app, "the keyboard went with the agent")
         let row = agentRow(app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))

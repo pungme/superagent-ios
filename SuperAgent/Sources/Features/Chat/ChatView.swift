@@ -125,6 +125,9 @@ struct ChatView: View {
     /// Seen once already: coming back to it (Back from an agent) is not
     /// opening it, and does not call the keyboard up again.
     @State private var openedOnce = false
+    /// Conversations left at least once this run: a new ChatView is built each time one is
+    /// pushed again, so the memory has to outlive the view.
+    @MainActor private static var visited = Set<String>()
     /// On screen, not under another screen in the stack.
     @State private var onScreen = false
 
@@ -972,12 +975,14 @@ struct ChatView: View {
             onScreen = true
             // Opening a conversation, not coming back to it: back from an
             // agent, the keyboard is yours to call up again with a tap.
-            if !openedOnce { openedOnce = true; focusForKeyboard() }
+            if !openedOnce, !Self.visited.contains(chat.id) { openedOnce = true; focusForKeyboard() }
         }
         // Leaving takes the cursor out of the box (the draft stays). A swipe
         // back let go of halfway never disappears, so it keeps the keyboard.
         .onDisappear {
             onScreen = false
+            openedOnce = true
+            Self.visited.insert(chat.id)
             if composerFocused { composerFocused = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in
