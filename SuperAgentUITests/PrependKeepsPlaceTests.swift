@@ -11,7 +11,7 @@ import XCTest
 final class PrependKeepsPlaceTests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-longTranscript"]
+        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-longTranscript", "-noKeyboard"]
         app.launch()
         return app
     }
@@ -52,12 +52,14 @@ final class PrependKeepsPlaceTests: XCTestCase {
         _ = scrollToEarlierButton(app)
         Thread.sleep(forTimeInterval: 1.5)
         let before = try XCTUnwrap(anchor(app))
+        do { let a = XCTAttachment(screenshot: app.screenshot()); a.name = "prepend-before"; a.lifetime = .keepAlways; add(a) }
         // A short drag down while already near the top: it asks for the next page.
         let list = app.scrollViews.firstMatch
         let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
         let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35 + 0.04))
         from.press(forDuration: 0.1, thenDragTo: to)
         Thread.sleep(forTimeInterval: 2)
+        do { let a = XCTAttachment(screenshot: app.screenshot()); a.name = "prepend-after"; a.lifetime = .keepAlways; add(a) }
         let after = try XCTUnwrap(yOf(before.label, near: before.y, app), "the row you were reading is still on screen")
         // The finger moved it ~40 pt down; adding older rows above must add nothing.
         XCTAssertEqual(after - before.y, 0, accuracy: 70, "the row jumped \(after - before.y) pt")
