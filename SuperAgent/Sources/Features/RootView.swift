@@ -136,6 +136,17 @@ struct RootView: View {
         .onChange(of: activityPath.count) { _, _ in rememberOpen() }
         .onChange(of: chatPath.count) { _, _ in rememberOpen() }
         .onChange(of: searchPath.count) { _, _ in rememberOpen() }
+        // Going anywhere takes the keyboard with it: in, out, across tabs, to
+        // another agent. A swipe back that is let go of halfway changes none of
+        // these, so the keyboard stays for the conversation you never left.
+        .onChange(of: tab) { _, _ in KeyboardRoom.dismiss() }
+        .onChange(of: shown?.id) { _, _ in KeyboardRoom.dismiss() }
+        .onChange(of: projectsPath) { _, _ in KeyboardRoom.dismiss() }
+        .onChange(of: activityPath) { _, _ in KeyboardRoom.dismiss() }
+        .onChange(of: chatPath) { _, _ in KeyboardRoom.dismiss() }
+        .onChange(of: searchPath) { _, _ in KeyboardRoom.dismiss() }
+        .onChange(of: path) { _, _ in KeyboardRoom.dismiss() }
+        .onChange(of: agentsPath) { _, _ in KeyboardRoom.dismiss() }
         // Folded or unfolded, turned or split: the conversation comes along.
         .onChange(of: width) { was, now in carryOver(from: was, to: now) }
         // Another Mac: what was open belonged to the old one's projects.

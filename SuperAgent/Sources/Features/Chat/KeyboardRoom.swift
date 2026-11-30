@@ -50,3 +50,16 @@ enum KeyboardRoom {
         hardwareAttached && !onScreen
     }
 }
+
+extension KeyboardRoom {
+    /// Put the keyboard away: whatever field holds it lets go.
+    ///
+    /// Going somewhere else (Back, a swipe back, another tab, another agent)
+    /// is leaving the message box. Without this the keyboard stayed up over the
+    /// screen you arrived on, covering it: the field it belonged to was gone
+    /// from view, so there was nothing left to tap away from.
+    @MainActor
+    static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}

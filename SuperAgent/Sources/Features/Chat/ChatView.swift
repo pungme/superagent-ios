@@ -122,6 +122,11 @@ struct ChatView: View {
     @State private var showBranches = false
     @State private var creating = false
     @FocusState private var composerFocused: Bool
+    /// Seen once already: coming back to it (Back from an agent) is not
+    /// opening it, and does not call the keyboard up again.
+    @State private var openedOnce = false
+    /// On screen, not under another screen in the stack.
+    @State private var onScreen = false
 
     private var transcript: Transcript { connection.transcripts[chat.id] ?? Transcript() }
     /// Rebuilt when the transcript actually changes — not on every layout pass.
@@ -964,11 +969,21 @@ struct ChatView: View {
         }
         .onAppear {
             hardwareKeyboardAttached = KeyboardRoom.hardwareAttached
-            focusForKeyboard()
+            onScreen = true
+            // Opening a conversation, not coming back to it: back from an
+            // agent, the keyboard is yours to call up again with a tap.
+            if !openedOnce { openedOnce = true; focusForKeyboard() }
+        }
+        // Leaving takes the cursor out of the box (the draft stays). A swipe
+        // back let go of halfway never disappears, so it keeps the keyboard.
+        .onDisappear {
+            onScreen = false
+            if composerFocused { composerFocused = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in
             hardwareKeyboardAttached = true
-            focusForKeyboard()
+            // A conversation under another one in the stack hears this too.
+            if onScreen { focusForKeyboard() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in
             hardwareKeyboardAttached = KeyboardRoom.hardwareAttached
@@ -1409,6 +1424,8 @@ struct ChatView: View {
             // The composer may still be mounting as the conversation appears.
             for wait in [0, 120, 400] {
                 if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
+                // Gone already (Back straight away): not from off screen.
+                if !onScreen { return }
                 if !composerFocused { composerFocused = true }
             }
         }
