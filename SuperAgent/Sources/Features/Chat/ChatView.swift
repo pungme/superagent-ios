@@ -28,6 +28,7 @@ struct ChatView: View {
     @State private var error: String?
     @State private var attachments: [Attachment] = []
     @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var photosLoading = 0
     @State private var files: [PickedFile] = []
     @State private var backgroundTasks: [WireBackgroundTask] = []
     @State private var dictation = Dictation()
@@ -759,7 +760,7 @@ struct ChatView: View {
 
     private var composerBar: some View {
         Composer(
-            chatID: chat.id, attachments: $attachments, pickerItems: $pickerItems, files: $files,
+            chatID: chat.id, attachments: $attachments, pickerItems: $pickerItems, photosLoading: photosLoading, files: $files,
             remoteDraft: connection.remoteDrafts[chat.id],
             pushDraft: { [connection, id = chat.id] text in await connection.pushDraft(chatId: id, text: text) },
             dictation: dictation, connected: connection.state == .connected,
@@ -1579,10 +1580,17 @@ struct ChatView: View {
         }
     }
 
+    /// Photos come off the library asynchronously (an iCloud original can take
+    /// seconds to download). The composer shows a spinner chip meanwhile, and a
+    /// photo that cannot be read says so, instead of silently vanishing.
     private func loadPicked(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
+        pickerItems = []
+        photosLoading += items.count
         Task {
+            var failed = 0
             for item in items {
+                defer { photosLoading -= 1 }
                 // A video goes to the Mac as a file (the agent gets its path);
                 // a picture stays an image attachment, as before.
                 if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
@@ -1593,12 +1601,22 @@ struct ChatView: View {
                     }
                     continue
                 }
-                if let data = try? await item.loadTransferable(type: Data.self), let a = Attachment(imageData: data) {
-                    attachments.append(a)
-                }
+                if let a = await Self.attachment(from: item) { attachments.append(a) } else { failed += 1 }
             }
-            pickerItems = []
+            if failed > 0 {
+                error = failed == 1 ? "That photo could not be read. If it is stored in iCloud, wait for it to download and try again."
+                    : "\(failed) photos could not be read. If they are stored in iCloud, wait for them to download and try again."
+            }
         }
+    }
+
+    /// Raw bytes first; failing that, the system's own image decode (some
+    /// HEIC/RAW items do not hand over `Data`).
+    static func attachment(from item: PhotosPickerItem) async -> Attachment? {
+        if let data = try? await item.loadTransferable(type: Data.self), let a = Attachment(imageData: data) { return a }
+        if let img = try? await item.loadTransferable(type: PickedUIImage.self),
+           let data = img.image.jpegData(compressionQuality: 0.9), let a = Attachment(imageData: data) { return a }
+        return nil
     }
 
     /// The desktop's rule, carried over: the window is what the session
@@ -1648,6 +1666,17 @@ struct ChatView: View {
         else { position.scrollTo(edge: .bottom) }
     }
 
+}
+
+/// A photo decoded by the system, for items that will not give raw `Data`.
+struct PickedUIImage: Transferable {
+    let image: UIImage
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { data in
+            guard let i = UIImage(data: data) else { throw CocoaError(.fileReadCorruptFile) }
+            return PickedUIImage(image: i)
+        }
+    }
 }
 
 /// A picked photo, downscaled the way the desktop pastes them.

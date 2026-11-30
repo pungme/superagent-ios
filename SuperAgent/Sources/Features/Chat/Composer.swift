@@ -31,6 +31,8 @@ struct Composer: View {
     let chatID: String
     @Binding var attachments: [Attachment]
     @Binding var pickerItems: [PhotosPickerItem]
+    /// Photos still being read from the library; each shows a spinner chip.
+    var photosLoading = 0
     /// Files on their way to the agent — anything, not just pictures.
     @Binding var files: [PickedFile]
     /// What the Mac's composer holds for this chat, and how to tell the Mac
@@ -743,9 +745,14 @@ struct Composer: View {
                     .padding(.horizontal, 12)
                 }
             }
-            if !attachments.isEmpty {
+            if !attachments.isEmpty || photosLoading > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
+                        ForEach(0..<photosLoading, id: \.self) { _ in
+                            ProgressView().frame(width: 64, height: 64)
+                                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .accessibilityLabel("Loading photo")
+                        }
                         ForEach(attachments) { a in
                             ZStack(alignment: .topTrailing) {
                                 Image(uiImage: a.thumbnail).resizable().scaledToFill()
