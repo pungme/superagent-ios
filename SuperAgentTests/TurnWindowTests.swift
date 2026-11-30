@@ -100,4 +100,13 @@ struct TurnWindowTests {
         #expect(backAtEnd.following == true)
         #expect(backAtEnd.floor == nil)
     }
+
+    /// 2026-11-30 (iPhone Duo, build 232): a drag through the Conductor's chat did nothing while it
+    /// streamed, because every word put the transcript back at its end under the finger.
+    @Test func noAutoScrollWhileTheReaderScrolls() {
+        #expect(ScrollFollowPolicy.autoScrolls(following: true, fingerScrolling: false, chatFloats: false))
+        #expect(!ScrollFollowPolicy.autoScrolls(following: true, fingerScrolling: true, chatFloats: false))
+        #expect(!ScrollFollowPolicy.autoScrolls(following: false, fingerScrolling: false, chatFloats: false))
+        #expect(!ScrollFollowPolicy.autoScrolls(following: true, fingerScrolling: false, chatFloats: true))
+    }
 }

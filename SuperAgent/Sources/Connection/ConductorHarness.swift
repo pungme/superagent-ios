@@ -208,7 +208,10 @@ final class ConductorHarnessMac {
             }
             let start = after == 0 && tail != nil ? max(0, lastSeq - tail!) : after
             let rows = log.filter { ($0["seq"] as? Int ?? 0) > start && ($0["seq"] as? Int) != hole }
-            Task { @MainActor in for r in rows { feed(r) } }
+            Task { @MainActor in
+                for r in rows { feed(r) }
+                if ProcessInfo.processInfo.arguments.contains("-conductorStreaming") { startStreaming() }
+            }
         case .unsubscribe(let chatId):
             if chatId == "cm" { watching = false }
         case let .req(id, "chat.send", params):
@@ -238,6 +241,24 @@ final class ConductorHarnessMac {
         try? await Task.sleep(for: .milliseconds(600))
         write(["kind": "assistant", "id": "ans-\(lastSeq)", "text": "Got it: \(text)"])
         write(["kind": "turn_end", "ok": true, "subtype": "success"])
+    }
+
+    private var streaming = false
+
+    /// `-conductorStreaming`: the Conductor never stops writing — a word every tenth of a second, the
+    /// way it reads out routing receipts on a busy afternoon. The 2026-11-30 bug: a drag through the
+    /// history while this ran was pulled back to the bottom by every word.
+    private func startStreaming() {
+        guard !streaming else { return }
+        streaming = true
+        Task { @MainActor in
+            var n = 0
+            while streaming {
+                n += 1
+                connection?.stream("cm").append(n == 1 ? "Checking on the agents: " : "#\(100 + n % 17) fine, ")
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
     }
 
     private func write(_ data: [String: Any]) {

@@ -9,10 +9,10 @@ import XCTest
 final class ConductorChatUITests: XCTestCase {
     private var real: String? { ProcessInfo.processInfo.environment["CONDUCTOR_EVENTS"] }
 
-    private func launch(dark: Bool = false) -> XCUIApplication {
+    private func launch(dark: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects"]
-            + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
+            + (dark ? ["-AppleInterfaceStyle", "Dark"] : []) + extra
         if let real { app.launchEnvironment["CONDUCTOR_EVENTS"] = real }
         app.launch()
         return app
@@ -93,5 +93,39 @@ final class ConductorChatUITests: XCTestCase {
         XCTAssertLessThan(finishing.frame.minY, sent.frame.minY, "the reply being written stays above your message")
         XCTAssertLessThan(sent.frame.minY, answer.frame.minY, "and the answer to it comes under it")
         shot(app, "conductor-send-answered")
+    }
+
+    /// 2026-11-30, iPhone Duo, build 232: "sometimes when I'm trying to scroll on the Conductor view it
+    /// doesn't work". The Conductor was writing (it nearly always is), and every word put the chat
+    /// back at its end under the finger. A slow drag down through the history must move it and keep it
+    /// there, with the reply still streaming and the needs-you card above.
+    func testDraggingThroughTheHistoryWhileTheConductorWrites() {
+        for dark in [false, true] {
+            let app = launch(dark: dark, extra: ["-conductorStreaming", "-noKeyboard"]
+                             // The user's real log: with the many-agents strip (17+), as on their phone.
+                             + (real == nil ? ["-conductorLongAsk"] : ["-conductorMany"]))
+            openConductor(app)
+            let streaming = app.descendants(matching: .any).matching(identifier: "streaming-reply").firstMatch
+            XCTAssertTrue(streaming.waitForExistence(timeout: 20), "the Conductor is writing")
+            sleep(2)
+            XCTAssertTrue(streaming.isHittable, "the chat opens at its end")
+            shot(app, "conductor-scroll-start-\(dark ? "dark" : "light")")
+            let tail = streaming.frame.minY
+
+            // Slow drags, finger held at the end of each, the way a reader goes back up a page.
+            let window = app.windows.firstMatch
+            for _ in 0..<2 {
+                // Inside the transcript, under however tall the card above it is.
+                let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.55))
+                let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85))
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: 150, thenHoldForDuration: 0.6)
+            }
+            sleep(2)
+            shot(app, "conductor-scroll-dragged-\(dark ? "dark" : "light")")
+            XCTAssertTrue(!streaming.exists || streaming.frame.minY > tail + 200,
+                          "the drag moved the chat back through its history, and it stayed there (tail \(tail) -> \(streaming.exists ? streaming.frame.minY : -1))")
+            XCTAssertTrue(app.buttons["scroll-to-latest"].waitForExistence(timeout: 3), "and offers the way back to the end")
+            app.terminate()
+        }
     }
 }

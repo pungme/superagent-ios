@@ -1703,13 +1703,25 @@ struct ChatView: View {
 
     /// Coalesced scroll-to-end off the current layout commit so geometry callbacks
     /// never mutate `ScrollPosition` synchronously inside `CA::Transaction::commit`.
+    ///
+    /// Never while the reader's finger is on the transcript or it is still gliding from a flick:
+    /// `following` only turns off when the gesture comes to rest, so until then every streamed word,
+    /// arriving batch or resize of the card above (the Conductor's chat has all three, all the time)
+    /// put the transcript back at the end under the finger, and a drag up through it did nothing
+    /// (2026-11-30, iPhone Duo, build 232). Where the gesture rests decides: at the end it follows
+    /// again (`ScrollFollowPolicy.onFingerRest`), and the next update catches up.
     private func scheduleScrollToEnd() {
         let metrics = scrollMetrics
-        guard !metrics.scrollEndPending else { return }
+        guard !metrics.scrollEndPending,
+              ScrollFollowPolicy.autoScrolls(following: following, fingerScrolling: metrics.fingerScrolling,
+                                             chatFloats: chatFloats) else { return }
         metrics.scrollEndPending = true
         Task { @MainActor in
             metrics.scrollEndPending = false
-            if following, !chatFloats { scrollToEnd(animated: false) }
+            if ScrollFollowPolicy.autoScrolls(following: following, fingerScrolling: metrics.fingerScrolling,
+                                              chatFloats: chatFloats) {
+                scrollToEnd(animated: false)
+            }
         }
     }
 
@@ -1871,6 +1883,12 @@ enum ScrollFollowPolicy {
     struct State: Equatable {
         var following: Bool
         var floor: String?
+    }
+
+    /// Whether an update (a streamed word, an arriving batch, the column changing height) may put
+    /// the transcript back at its end. Not while the reader is scrolling it: see `scheduleScrollToEnd`.
+    static func autoScrolls(following: Bool, fingerScrolling: Bool, chatFloats: Bool) -> Bool {
+        following && !fingerScrolling && !chatFloats
     }
 
     static func onFingerRest(atEnd: Bool, currentFloor: String?, firstVisibleId: String?) -> State {
