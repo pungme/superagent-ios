@@ -12,7 +12,7 @@ final class AttachPhotoTests: XCTestCase {
         let attach = app.buttons["Attach"]
         XCTAssertTrue(attach.waitForExistence(timeout: 15))
         attach.tap()
-        app.buttons["Photo Library"].tap()
+        app.buttons["Photos & Videos"].tap()
 
         // The picker is out of process: its photos are images in its own sheet.
         let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'")).firstMatch
