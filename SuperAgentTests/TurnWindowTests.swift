@@ -109,4 +109,14 @@ struct TurnWindowTests {
         #expect(!ScrollFollowPolicy.autoScrolls(following: false, fingerScrolling: false, chatFloats: false))
         #expect(!ScrollFollowPolicy.autoScrolls(following: true, fingerScrolling: false, chatFloats: true))
     }
+
+    /// 2026-11-30: a scroll-to-end asked for while the view already showed the end overshot it by
+    /// the top inset and sprang back: a jump on every open of the Conductor.
+    @Test func noScrollToEndWhenAlreadyThere() {
+        #expect(ScrollFollowPolicy.alreadyAtEnd(gap: 0))
+        #expect(ScrollFollowPolicy.alreadyAtEnd(gap: -0.5))
+        #expect(!ScrollFollowPolicy.alreadyAtEnd(gap: 258))
+        #expect(!ScrollFollowPolicy.alreadyAtEnd(gap: -257))
+        #expect(!ScrollFollowPolicy.alreadyAtEnd(gap: nil), "no layout yet: ask")
+    }
 }

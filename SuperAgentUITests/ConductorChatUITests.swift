@@ -131,4 +131,87 @@ final class ConductorChatUITests: XCTestCase {
             app.terminate()
         }
     }
+
+    /// Back one screen, whatever the layout puts the Back button in (an iPhone Duo's rail has it
+    /// outside the navigation bar): the button by its name, else the edge swipe.
+    private func goBack(_ app: XCUIApplication) {
+        let back = app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch
+        if back.exists && back.isHittable { back.tap() } else {
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+            edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        }
+        sleep(1)
+    }
+
+    /// "When I open the Conductor it should default scrolled to the bottom (don't scroll animate, just
+    /// show the last message)" (2026-11-30). The app's `-scrollProbe` writes every scroll-geometry
+    /// change after each open to `SCROLL_PROBE_OUT`: every one of them, from the first, must be at the
+    /// end. Opens cold, comes back from the sidebar, and comes back from an opened agent; with pictures
+    /// (the real log has 200 picture events) and, on it, the many-agents strip.
+    func testOpensAtTheNewestMessageOnTheFirstFrame() throws {
+        let out = ProcessInfo.processInfo.environment["SCROLL_PROBE_OUT"]
+            ?? NSTemporaryDirectory() + "scroll-probe-\(UUID().uuidString).json"
+        for dark in [false, true] {
+            try? FileManager.default.removeItem(atPath: out)
+            let app = XCUIApplication()
+            app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects",
+                                   "-sidebar.mode", "projects", "-scrollProbe", "-noKeyboard"]
+                + (real == nil ? [] : ["-conductorMany"]) + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
+            if let real { app.launchEnvironment["CONDUCTOR_EVENTS"] = real }
+            app.launchEnvironment["SCROLL_PROBE_OUT"] = out
+            app.launch()
+            let tag = dark ? "dark" : "light"
+
+            // 1. Cold open: a few screenshots straight after the tap, then settled.
+            openConductor(app)
+            for i in 0..<4 { shot(app, "bottom-\(tag)-open-\(i)") }
+            XCTAssertTrue(text(app, lastReply).waitForExistence(timeout: 20))
+            sleep(3)
+            shot(app, "bottom-\(tag)-open-settled")
+
+            // 2. Away to the sidebar and back.
+            goBack(app)
+            openConductor(app)
+            for i in 0..<3 { shot(app, "bottom-\(tag)-back-\(i)") }
+            sleep(3)
+
+            // 3. Into an agent and back.
+            let summary = app.descendants(matching: .any)["conductor-summary"].firstMatch
+            if summary.waitForExistence(timeout: 5) {
+                summary.tap()
+                let row = app.descendants(matching: .any).matching(identifier: "agent-row").firstMatch
+                if row.waitForExistence(timeout: 8) {
+                    row.tap()
+                    // The row opens the agent's card; Open goes into its conversation.
+                    let open = app.buttons["Open"].firstMatch
+                    if open.waitForExistence(timeout: 3) { open.tap() }
+                    sleep(2)
+                    shot(app, "bottom-\(tag)-in-agent")
+                    // Back until the Conductor's own chat is on screen again.
+                    for _ in 0..<3 where !text(app, lastReply).exists { goBack(app) }
+                    for i in 0..<3 { shot(app, "bottom-\(tag)-from-agent-\(i)") }
+                    sleep(3)
+                    shot(app, "bottom-\(tag)-from-agent-settled")
+                }
+            }
+
+            // The probe: every sample after each open of the Conductor's chat at its end.
+            let data = try XCTUnwrap(FileManager.default.contents(atPath: out), "the probe wrote \(out)")
+            let opens = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+            let mine = opens.filter { $0["chat"] as? String == "cm" }
+            XCTAssertGreaterThanOrEqual(mine.count, 3, "the Conductor was opened, came back from the sidebar and from an agent")
+            for (n, o) in mine.enumerated() {
+                // What was on screen: the app marks a layout drawn once the transcript is visible.
+                let samples = (o["samples"] as? [[String: Any]] ?? []).filter { $0["drawn"] as? Bool == true }
+                let off = samples.filter { abs($0["gap"] as? Int ?? 0) > 2 }
+                print("BOTTOM \(tag) open \(n): \(samples.count) samples, first gap \(samples.first?["gap"] ?? "-"), \(off.count) off the end \(off.prefix(5))")
+                XCTAssertFalse(samples.isEmpty, "open \(n) laid out the transcript")
+                XCTAssertTrue(off.isEmpty, "open \(n): every frame at the newest message, not \(off.prefix(5))")
+            }
+            if let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"] {
+                try? data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("bottom-\(tag)-probe.json"))
+            }
+            app.terminate()
+        }
+    }
 }

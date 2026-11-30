@@ -72,6 +72,14 @@ struct ChatView: View {
     /// following it would strand a cold open halfway up the transcript — the
     /// bug this exists to stop. Only the reader's own scrolling changes it.
     @State private var following = true
+    /// The transcript has been laid out at its end once: until then it is not drawn. When the rows
+    /// first land (the transcript is built off the main thread, after the view appears) the bottom
+    /// anchor put them one top inset (258 pt on an iPhone Duo) above the end for a frame and then
+    /// corrected itself: a flash of older messages on every open of the Conductor. Flips once per
+    /// open; a short fallback in `events` shows it whatever happens.
+    @State private var landed = false
+    /// Which view the probe's samples come from (a foldable can hold two of one chat).
+    @State private var probeView = String(UUID().uuidString.prefix(4))
     /// A reference, not a value: flipping it must not itself redraw the view.
     @State private var rebuildGate = RebuildGate()
     /// Scroll measurements that actions read but `body` never does. Keeping them
@@ -372,6 +380,16 @@ struct ChatView: View {
     private func events(_ view: some View) -> some View {
         askPolling(view)
             .onAppear {
+                // Each appearance: a view made earlier (a foldable's column) may have shown long ago,
+                // with nothing in it. Already laid out at its end: drawn at once.
+                let m = scrollMetrics
+                if m.contentHeight > 40 && ScrollFollowPolicy.alreadyAtEnd(gap: m.gapToEnd) { landed = true }
+                else { hideUntilLanded() }
+                ScrollProbe.open(chat.id, view: probeView)
+                // What shows on appearing, before any layout changes (coming back: often none does).
+                if m.contentHeight > 0 {
+                    ScrollProbe.note(chat.id, view: probeView, m.gapToEnd ?? 0, m.contentHeight, m.top, drawn: landed)
+                }
                 connection.subscribe(chatId: chat.id)
                 safeMode = HangGuard.recentHangs(in: chat.id) > 0
                 HangGuard.shared.setOpen(chat.id)
@@ -587,19 +605,32 @@ struct ChatView: View {
         // the watchdog killed the app (0x8BADF00D, build 211).
         .defaultScrollAnchor(.bottom)
         .scrollPosition($position)
+        .opacity(landed ? 1 : 0)
         .onScrollGeometryChange(for: ScrollSnapshot.self) { geo in
             ScrollSnapshot(
                 width: geo.containerSize.width.rounded(),
                 height: geo.containerSize.height.rounded(),
                 offsetY: geo.contentOffset.y.rounded(),
                 contentHeight: geo.contentSize.height.rounded(),
+                endOffset: max(geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height,
+                               -geo.contentInsets.top).rounded(),
                 atEnd: geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height - 40
             )
         } action: { old, new in
+            if ScrollProbe.on {
+                // Drawn: before `landed` the transcript is invisible, unless this very layout lands it.
+                ScrollProbe.note(chat.id, view: probeView, new.endOffset - new.offsetY, new.contentHeight, new.offsetY,
+                                 drawn: landed || (new.contentHeight > 40 && abs(new.endOffset - new.offsetY) <= 1))
+            }
             let metrics = scrollMetrics
             metrics.top = new.offsetY
             metrics.contentHeight = new.contentHeight
             metrics.atBottom = new.atEnd
+            metrics.gapToEnd = new.endOffset - new.offsetY
+            if !landed, new.contentHeight > 40, abs(new.endOffset - new.offsetY) <= 1 { landed = true }
+            // Emptied (the Mac told the phone to drop its copy and is sending it again): the refill
+            // lands like a first open, so it is hidden until it is at its end, as then.
+            if landed, new.contentHeight <= 40, old.contentHeight > 40 { hideUntilLanded() }
             if new.width != old.width { settle(width: new.width) }
             // The transcript's own height changing (tab bar hiding, keyboard,
             // banner) moves where the end is. Defer off this layout commit so
@@ -1783,7 +1814,8 @@ struct ChatView: View {
         Task { @MainActor in
             metrics.scrollEndPending = false
             if ScrollFollowPolicy.autoScrolls(following: following, fingerScrolling: metrics.fingerScrolling,
-                                              chatFloats: chatFloats) {
+                                              chatFloats: chatFloats),
+               !ScrollFollowPolicy.alreadyAtEnd(gap: metrics.gapToEnd) {
                 scrollToEnd(animated: false)
             }
         }
@@ -1802,6 +1834,16 @@ struct ChatView: View {
         Task {
             try? await Task.sleep(for: .seconds(4))
             withAnimation(.easeOut(duration: 0.6)) { highlightRequest = false }
+        }
+    }
+
+    /// The transcript is not drawn until a layout shows it at its end (see `landed`), and at most
+    /// for a moment: whatever happens, it shows after 1.5 s.
+    private func hideUntilLanded() {
+        landed = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            if !landed { landed = true }
         }
     }
 
@@ -1926,7 +1968,45 @@ private struct ScrollSnapshot: Equatable {
     var height: CGFloat
     var offsetY: CGFloat
     var contentHeight: CGFloat
+    /// The offset that shows the end (content and its bottom inset, less the view; never above
+    /// the top when everything fits).
+    var endOffset: CGFloat
     var atEnd: Bool
+}
+
+/// `-scrollProbe` (UI tests only): every scroll-geometry change of an open chat, as the distance
+/// from its end, written to `SCROLL_PROBE_OUT`. A geometry change is every layout that could move
+/// what is on screen, so "every sample after the open is at the end" is "no frame showed anything
+/// but the newest message". Off in the app: one Bool read per geometry change.
+@MainActor
+enum ScrollProbe {
+    static let on = ProcessInfo.processInfo.arguments.contains("-scrollProbe")
+    private static var opens: [[String: Any]] = []
+    private static var start = Date()
+
+    static func open(_ chatId: String, view: String) {
+        guard on else { return }
+        start = Date()
+        opens.append(["chat": chatId, "view": view, "samples": [[String: Any]]()])
+        write()
+    }
+
+    static func note(_ chatId: String, view: String, _ gap: CGFloat, _ content: CGFloat, _ offset: CGFloat, drawn: Bool) {
+        guard on, var last = opens.last, last["chat"] as? String == chatId else { return }
+        // Another view of the same chat (not the one that just appeared) is noted as such.
+        if last["view"] as? String != view { last["others"] = (last["others"] as? Int ?? 0) + 1; opens[opens.count - 1] = last; write(); return }
+        var samples = last["samples"] as? [[String: Any]] ?? []
+        samples.append(["t": Int(Date().timeIntervalSince(start) * 1000), "gap": Int(gap), "content": Int(content), "offset": Int(offset), "drawn": drawn])
+        last["samples"] = samples
+        opens[opens.count - 1] = last
+        write()
+    }
+
+    private static func write() {
+        guard let out = ProcessInfo.processInfo.environment["SCROLL_PROBE_OUT"],
+              let data = try? JSONSerialization.data(withJSONObject: opens) else { return }
+        try? data.write(to: URL(fileURLWithPath: out))
+    }
 }
 
 /// Non-observed reference storage for scroll values read only by actions, never
@@ -1938,6 +2018,9 @@ private final class ScrollMetrics: @unchecked Sendable {
     var fingerScrolling = false
     var atBottom = true
     var scrollEndPending = false
+    /// Points between the view and the transcript's very end (negative: past it). Nil until the
+    /// first layout.
+    var gapToEnd: CGFloat?
 }
 
 /// Pure decision rule for locking/clearing the transcript's `windowFloor` when
@@ -1953,6 +2036,15 @@ enum ScrollFollowPolicy {
     /// the transcript back at its end. Not while the reader is scrolling it: see `scheduleScrollToEnd`.
     static func autoScrolls(following: Bool, fingerScrolling: Bool, chatFloats: Bool) -> Bool {
         following && !fingerScrolling && !chatFloats
+    }
+
+    /// Already showing the end: no scroll-to-end. The bottom anchor keeps a growing transcript at
+    /// its end by itself, and `ScrollPosition.scrollTo(edge: .bottom)` asked again on top of that
+    /// overshot the end by the top inset and sprang back, so every open of the Conductor showed a
+    /// 257 pt jump at its newest message (2026-11-30, iPhone Duo, measured with `-scrollProbe`).
+    static func alreadyAtEnd(gap: CGFloat?) -> Bool {
+        guard let gap else { return false }
+        return abs(gap) <= 1
     }
 
     static func onFingerRest(atEnd: Bool, currentFloor: String?, firstVisibleId: String?) -> State {
