@@ -140,6 +140,8 @@ struct ChatView: View {
     /// A reply that has just finished streaming, shown in the tail until the
     /// rebuilt transcript has its own row for it (see `tail`).
     @State private var finished: String?
+    /// Sent while the agent was still answering; see ConversationOrder.
+    @State private var queuedTurns: [Turn] = []
     /// How many earlier turns have been asked for, beyond the newest ones.
     @State private var extraTurns = 0
     /// A conversation that froze the app lately (HangGuard) lays out far less,
@@ -509,13 +511,23 @@ struct ChatView: View {
                              reply: beginReply)
                         .equatable()
                 }
+                // The reply still being written is the end of the turn before: what you send
+                // meanwhile goes under it, sent or still on its way (ConversationOrder).
+                streamingTail
+                ForEach(queuedTurns) { turn in
+                    TurnView(connection: connection, turn: turn, pendingApprovals: pendingApprovals,
+                             timeIds: timeIds, answer: answer,
+                             choose: { pick($0) },
+                             reply: beginReply)
+                        .equatable()
+                }
                 ForEach(transcript.outbox) { msg in
                     OutgoingRow(message: msg,
                                 retry: { connection.retry(chatId: chat.id, id: msg.id) },
                                 discard: { connection.discard(chatId: chat.id, id: msg.id) })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                tail
+                workingTail
                 Color.clear.frame(height: 8)
             }
             .padding(.horizontal, 12)
@@ -841,9 +853,9 @@ struct ChatView: View {
         return .now
     }
 
-    /// What sits under the last turn: the text streaming in, or the working row.
+    /// What sits under the last turn: the text streaming in...
     @ViewBuilder
-    private var tail: some View {
+    private var streamingTail: some View {
         let live = connection.stream(chat.id)
         if live.active {
             // A reply streams in without adding an event, so it grows the tail
@@ -872,7 +884,13 @@ struct ChatView: View {
             }
                 .accessibilityIdentifier("finished-reply")
                 .id("streaming")
-        } else if isWorking {
+        }
+    }
+
+    /// ...or, under your latest message, the working row.
+    @ViewBuilder
+    private var workingTail: some View {
+        if !connection.stream(chat.id).active, finished == nil, isWorking {
             WorkingRow(since: lastUserAt).id("working")
         }
     }
@@ -913,6 +931,7 @@ struct ChatView: View {
         turns = d.turns
         // Its own row is in these turns now (or the turn ended without one).
         if finished != nil { finished = nil }
+        queuedTurns = d.queued
         gallerySources = d.gallery
         tasks = d.tasks
         timeIds = d.timeIds
@@ -1455,7 +1474,7 @@ struct ChatView: View {
     /// itself mid-tap as the keyboard went — and that crashed on devices.
     private var floatingChat: some View {
         let stream = connection.stream(chat.id)
-        return FloatingChat(lines: FloatingChat.lines(events: transcript.events, outbox: transcript.outbox),
+        return FloatingChat(lines: FloatingChat.lines(events: ConversationOrder.arrange(transcript.events).all, outbox: transcript.outbox),
                             live: stream.active ? stream.text : nil,
                             // Clear of the mirror's own button row.
                             bottomInset: 58) {
@@ -1910,6 +1929,9 @@ private struct ChatTasksButton: View, Equatable {
 /// Everything ChatView derives from the events, computed off the main thread.
 private struct ChatDerived: Sendable {
     let turns: [Turn]
+    /// Messages sent while the agent was still answering, waiting for its turn to end
+    /// (ConversationOrder): shown under the reply it is writing.
+    let queued: [Turn]
     let gallery: [ChatImageSource]
     let tasks: [TaskItem]
     let timeIds: Set<String>
@@ -1919,13 +1941,16 @@ private struct ChatDerived: Sendable {
     /// What the freeze log says about this conversation (HangGuard.note).
     let stats: [String: String]
 
-    init(_ events: [WireEvent]) {
+    init(_ all: [WireEvent]) {
+        let order = ConversationOrder.arrange(all)
+        let events = order.events
         turns = TurnBuilder.build(events)
-        gallery = ChatGallery.sources(in: events)
-        tasks = TaskList.build(events)
-        timeIds = MessageTimeGroups.visibleIds(events)
-        askAnswers = AskAnswers.build(events)
-        lastReply = events.last { e in
+        queued = TurnBuilder.build(order.queued)
+        gallery = ChatGallery.sources(in: events + order.queued)
+        tasks = TaskList.build(all)
+        timeIds = MessageTimeGroups.visibleIds(events + order.queued)
+        askAnswers = AskAnswers.build(all)
+        lastReply = all.last { e in
             switch e.data { case .user, .assistant: true; default: false }
         }.flatMap { if case let .assistant(_, t) = $0.data { t } else { nil } }
         var open = Set<String>()

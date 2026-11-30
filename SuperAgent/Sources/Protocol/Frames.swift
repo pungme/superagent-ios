@@ -204,9 +204,11 @@ extension WireEventData: Codable {
                 from: from,
                 replyTo: try c.decodeIfPresent(ReplyQuote.self, forKey: .replyTo))
         case "assistant":
-            self = .assistant(id: try c.decode(String.self, forKey: .id), text: WireText.clip(try c.decode(String.self, forKey: .text)))
+            // No id is allowed: the Mac's Conductor wrote its own lines ("Cleaned up the folders of 6
+            // finished agents…") without one, and requiring it lost the whole frame (see WireEvent).
+            self = .assistant(id: try c.decodeIfPresent(String.self, forKey: .id) ?? "", text: WireText.clip(try c.decodeIfPresent(String.self, forKey: .text) ?? ""))
         case "thinking":
-            self = .thinking(id: try c.decode(String.self, forKey: .id), text: WireText.clip(try c.decode(String.self, forKey: .text)))
+            self = .thinking(id: try c.decodeIfPresent(String.self, forKey: .id) ?? "", text: WireText.clip(try c.decodeIfPresent(String.self, forKey: .text) ?? ""))
         case "tool":
             self = .tool(
                 id: try c.decode(String.self, forKey: .id),
@@ -322,6 +324,30 @@ struct WireEvent: Codable, Hashable, Sendable, Identifiable {
     var ts: Double
     var data: WireEventData
     var id: String { "\(chatId)#\(seq)" }
+
+    init(chatId: String, seq: Int, ts: Double, data: WireEventData) {
+        self.chatId = chatId; self.seq = seq; self.ts = ts; self.data = data
+    }
+
+    private enum K: String, CodingKey { case chatId, seq, ts, data }
+    private struct KindOnly: Decodable { var kind: String? }
+
+    /// An event whose body this build cannot read still arrives, as `.unknown`, keeping its place.
+    /// When the whole frame failed instead, the event never landed, every event after it was a
+    /// gap, and asking again brought the same event back: the Conductor's chat on the phone froze
+    /// at an assistant line the Mac wrote without an id, its replies after it never came, and
+    /// your own messages sat unconfirmed (2026-11-30, builds 227/228).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        chatId = try c.decode(String.self, forKey: .chatId)
+        seq = try c.decode(Int.self, forKey: .seq)
+        ts = try c.decodeIfPresent(Double.self, forKey: .ts) ?? 0
+        do {
+            data = try c.decode(WireEventData.self, forKey: .data)
+        } catch {
+            data = .unknown(kind: (try? c.decode(KindOnly.self, forKey: .data))?.kind ?? "unreadable")
+        }
+    }
 }
 
 // MARK: - Summaries
@@ -498,6 +524,8 @@ struct RpcError: Codable, Hashable, Sendable, LocalizedError {
     var code: String
     var message: String
     var errorDescription: String? { message }
+    /// The phone's own: the socket closed before the answer came.
+    static let dropped = "dropped"
 }
 
 /// Mac → phone. `res` carries its result as raw JSON so each call site decodes what it expects.

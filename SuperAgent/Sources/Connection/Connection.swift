@@ -45,9 +45,50 @@ struct Transcript: Sendable {
     /// what comes after `lastSeq`), and says the same thing. Its time can be
     /// off by a moment: a live event is stamped just after its stored copy.
     func holds(_ e: WireEvent) -> Bool {
-        let i = events.count - 1 - (lastSeq - e.seq)
-        guard events.indices.contains(i), events[i].seq == e.seq else { return false }
+        guard let i = index(ofSeq: e.seq) else { return false }
         return events[i].data == e.data || abs(events[i].ts - e.ts) <= 2000
+    }
+
+    /// Where the event with this number is held. Straight from the end while the numbers run
+    /// without a hole (the usual case), else searched: a hole the Mac could not fill (see
+    /// `jumpGap`) shifted every older one, and a repeat of one of them read as a cleared chat.
+    func index(ofSeq seq: Int) -> Int? {
+        let i = events.count - 1 - (lastSeq - seq)
+        if events.indices.contains(i), events[i].seq == seq { return i }
+        var lo = 0, hi = events.count - 1
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            if events[mid].seq == seq { return mid }
+            if events[mid].seq < seq { lo = mid + 1 } else { hi = mid - 1 }
+        }
+        return nil
+    }
+
+    /// An event that belongs in a hole left by `jumpGap`, put in its place. False when it is
+    /// not one (older than what is held, or no hole there).
+    mutating func fillHole(_ e: WireEvent) -> Bool {
+        guard let first = events.first, e.seq > first.seq, e.seq < lastSeq, index(ofSeq: e.seq) == nil else { return false }
+        let at = events.firstIndex { $0.seq > e.seq } ?? events.count
+        events.insert(e, at: at)
+        return true
+    }
+
+    /// Take an event past a gap the Mac has no events for: it was asked again from `lastSeq`
+    /// and answered with the same gap. Before, the chat waited for the missing ones for good,
+    /// and nothing said after them ever showed.
+    mutating func jumpGap(_ e: WireEvent) -> Bool {
+        guard e.seq > lastSeq + 1 else { return false }
+        startsAnywhere = true
+        let wasEmpty = events.isEmpty
+        if !wasEmpty {
+            // apply() takes a first event anywhere only into an empty copy: append by hand.
+            events.append(e)
+            lastSeq = e.seq
+            startsAnywhere = false
+            return applyEffects(e)
+        }
+        lastSeq = 0
+        return apply(e)
     }
 
     /// Forget what was said, keeping what is still waiting to be sent — from
@@ -70,6 +111,10 @@ struct Transcript: Sendable {
         // The phone shows and caches the last few hundred events; holding thousands more only made
         // every catch-up and every screen rebuild bigger (a chat of 8 800 events was kept whole).
         if events.count > Self.keep + 200 { events.removeFirst(events.count - Self.keep) }
+        return applyEffects(e)
+    }
+
+    private mutating func applyEffects(_ e: WireEvent) -> Bool {
         switch e.data {
         case let .turnEnd(_, _, _, _, ctx):
             if let ctx { contextTokens = ctx }
@@ -200,6 +245,7 @@ final class Connection {
     /// The harness: what was sent to each Conductor agent (an answer from its card).
     var harnessConductorSent: [String: String] = [:]
     @ObservationIgnored var harnessFeeder: Task<Void, Never>?
+    @ObservationIgnored var harnessConductorMac: ConductorHarnessMac?
     /// Whether to offer "Control this Mac": the Mac has it switched on, and is reachable.
     /// Hidden for a Mac from before, and for one with it off.
     var remoteAvailable: Bool {
@@ -286,6 +332,13 @@ final class Connection {
     }
     @ObservationIgnored private var deltaFlush: Task<Void, Never>?
     @ObservationIgnored private var pendingEvents: [WireEvent] = []
+    /// Where each chat was last asked again from, and when: a gap still there once the answer
+    /// has had time to come is one the Mac cannot fill (see Transcript.jumpGap).
+    @ObservationIgnored private var gapAsked: [String: (lastSeq: Int, at: Date)] = [:]
+    /// Long enough for the Mac's answer to the ask to arrive; live events sent before it saw
+    /// the ask can still be gaps until then.
+    static var gapPatience: TimeInterval = 2
+    @ObservationIgnored private var gapRetry: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var eventFlush: Task<Void, Never>?
 
     /// Show streamed text collected since the last frame — one chat's, or all.
@@ -318,6 +371,7 @@ final class Connection {
         // cleared on a Mac too old to say so. Start over; the gap below asks
         // for the new one from the beginning.
         if e.seq <= transcripts[e.chatId]!.lastSeq, !transcripts[e.chatId]!.holds(e) {
+            if transcripts[e.chatId]!.fillHole(e) { return }
             resetTranscript(e.chatId)
         }
         // Read in place, not through a copy: a `let t` held the events buffer
@@ -331,9 +385,19 @@ final class Connection {
         Connection.trail?("event \(e.data.kind) seq \(e.seq)")
         if transcripts[e.chatId]!.apply(e) {
             resubscribing.remove(e.chatId)
+            // Moved on (a repeat of something held is not moving on).
+            if gapAsked[e.chatId]?.lastSeq != transcripts[e.chatId]!.lastSeq { gapAsked[e.chatId] = nil }
+        } else if let asked = gapAsked[e.chatId], asked.lastSeq == transcripts[e.chatId]!.lastSeq,
+                  Date().timeIntervalSince(asked.at) >= Self.gapPatience, transcripts[e.chatId]!.jumpGap(e) {
+            // Asked again from here and the gap came back: the Mac has nothing for it.
+            Connection.trail?("gap jumped to seq \(e.seq)")
+            resubscribing.remove(e.chatId)
+            gapAsked[e.chatId] = nil
         } else if watching.contains(e.chatId), resubscribing.insert(e.chatId).inserted {
             // Gap: ask again from what we have, once.
             resubscribe(e.chatId)
+        } else if watching.contains(e.chatId), e.seq > transcripts[e.chatId]!.lastSeq + 1 {
+            askAgainIfStuck(e.chatId)
         }
         // The finished message replaces what was typing it out. Also when it came again (a
         // resubscribe replays the newest event): only as the next one, a reply that landed that
@@ -346,6 +410,20 @@ final class Connection {
         }
     }
 
+    /// The answer to the ask brought the gap back. Ask once more after the patience: if the gap
+    /// comes again it is jumped (see apply(event:)), instead of the chat waiting for good.
+    private func askAgainIfStuck(_ chatId: String) {
+        guard gapRetry[chatId] == nil, let asked = gapAsked[chatId] else { return }
+        let wait = max(0.1, Self.gapPatience - Date().timeIntervalSince(asked.at) + 0.1)
+        gapRetry[chatId] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            self.gapRetry[chatId] = nil
+            guard self.watching.contains(chatId), self.gapAsked[chatId]?.lastSeq == self.transcripts[chatId]?.lastSeq else { return }
+            self.resubscribe(chatId)
+        }
+    }
+
     /// Ask the Mac for everything after what is held for this chat.
     private func resubscribe(_ chatId: String) {
         guard let t = transcripts[chatId] else { return }
@@ -353,6 +431,8 @@ final class Connection {
         // What is kept between launches is the same length (OfflineCache).
         let fresh = t.lastSeq == 0 && t.events.isEmpty
         if fresh { transcripts[chatId]?.startsAnywhere = true }
+        // Timed from the FIRST ask at this point, so the answer to a second one can be judged.
+        if gapAsked[chatId]?.lastSeq != t.lastSeq { gapAsked[chatId] = (t.lastSeq, Date()) }
         send(.subscribe(chatId: chatId, afterSeq: t.lastSeq, afterTs: t.lastTs,
                         tail: fresh ? OfflineCache.transcriptLimit : nil))
     }
@@ -472,6 +552,11 @@ final class Connection {
     /// Let go of the socket in use, if any, and stop listening to it.
     private func closeTransport() {
         generation += 1
+        // Nothing sent on this socket will be answered now: say so at once rather than after
+        // the 30 s time-out (a message cut off mid-send goes again on the next welcome).
+        let cut = pending
+        pending.removeAll()
+        for (_, c) in cut { c.resume(throwing: RpcError(code: RpcError.dropped, message: "the link dropped")) }
         eventTask?.cancel()
         eventTask = nil
         handshakeTask?.cancel()
@@ -591,6 +676,16 @@ final class Connection {
 
     /// Tests: a frame as if it had arrived from the Mac.
     func _applyForTests(_ frame: ServerFrame) { apply(frame) }
+    /// Tests and the harness's stand-in Mac: what would go to the Mac, and the link dropping under it.
+    @ObservationIgnored var frameHook: ((ClientFrame) -> Void)?
+    func _connectForTests() {
+        state = .connected
+        flushOutbox()
+    }
+    func _dropForTests() {
+        closeTransport()
+        state = .connecting
+    }
 
     private func clearChangedAgentMetadata(_ incoming: [WireChat]) {
         let previous = Dictionary(chats.map { ($0.id, $0.provider ?? "claude") }, uniquingKeysWith: { _, last in last })
@@ -743,6 +838,7 @@ final class Connection {
     // MARK: Sending
 
     func send(_ frame: ClientFrame) {
+        if let hook = frameHook { hook(frame); return }
         guard let transport, let json = try? JSONEncoder().encode(frame), let text = String(data: json, encoding: .utf8) else { return }
         guard let sealed = try? sealer.seal(text) else { return }
         transport.send(sealed)
@@ -884,7 +980,9 @@ final class Connection {
 
     private func deliver(chatId: String, id: String) async {
         // Not connected: it stays queued and goes out on the next welcome.
-        guard state == .connected, let msg = transcripts[chatId]?.outbox.first(where: { $0.id == id }) else { return }
+        // Queued only: the welcome's flush and the send's own task can both reach here.
+        guard state == .connected, let msg = transcripts[chatId]?.outbox.first(where: { $0.id == id }),
+              msg.status == .queued else { return }
         setOutgoing(chatId: chatId, id: id, status: .sending)
         var params: [String: JSONValue] = [
             "chatId": .string(chatId),
@@ -909,9 +1007,15 @@ final class Connection {
                watching.contains(chatId) {
                 resubscribe(chatId)
             }
+        } catch let e as RpcError where e.code == RpcError.dropped || e.code == "unavailable" {
+            // The link went mid-send. The Mac may have taken it or not; either way it goes again
+            // once the link is back, under the same id, and the Mac takes it once (it answers a
+            // repeat id with "already have it"). Before, it sat as "Not delivered" with a Retry,
+            // or "Sending" for half a minute, while the link had long come back.
+            setOutgoing(chatId: chatId, id: id, status: .queued)
+            if state == .connected { await deliver(chatId: chatId, id: id) }
         } catch {
-            // The Mac may or may not have taken it if the link dropped mid-flight,
-            // so never resend on our own — leave the choice to the person.
+            // The Mac answered no, or did not answer on a live link: the person decides.
             setOutgoing(chatId: chatId, id: id, status: .failed(error.localizedDescription))
         }
     }
@@ -2059,7 +2163,12 @@ extension Connection {
             put(.assistant(id: "m5", text: "Sent the 320pt check to WD-284 (#101). Want me to merge it when it is done?\n\n```ask\n{\"question\":\"Merge WD-284 when it finishes?\",\"multiple\":false,\"options\":[{\"label\":\"Yes, merge it\",\"hint\":\"Lands in main\"},{\"label\":\"Not yet\"}]}\n```"))
             put(.toolResult(toolId: "mt2", ok: true, summary: "Started a session.", images: []))
             put(.assistant(id: "m3", text: "WD-284 is working on the header. Darken the footer is waiting for you to allow `npm run build`."))
-            c.transcripts["cm"] = m
+            // `-conductorMac`: the chat comes from a stand-in Mac, over the wire's decoder.
+            if ProcessInfo.processInfo.arguments.contains("-conductorMac") {
+                c.harnessConductorMac = ConductorHarnessMac(connection: c)
+            } else {
+                c.transcripts["cm"] = m
+            }
         }
         c.transcripts["c2"] = Transcript(models: [
             .init(id: "gpt-5.6-codex", label: "GPT-5.6 Codex", hint: "Best coding model"),

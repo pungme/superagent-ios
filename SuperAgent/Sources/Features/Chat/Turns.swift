@@ -309,3 +309,57 @@ extension ConductorReceipt {
         return t.title == nil && t.number == nil ? nil : t
     }
 }
+
+/// The conversation in the order it was had, not the order the Mac logged it.
+///
+/// A message sent while the agent is still answering is logged the moment it is sent, but the
+/// agent reads it only once its turn ends: the rest of the answer it was writing is logged after
+/// it. Shown by number, your message jumped above the reply you had watched being written (the
+/// Conductor, which is nearly always mid-turn, did it on almost every send; real log: your message
+/// seq 2410, the end of the previous answer 2411, its turn_end 2412). It belongs after that turn.
+///
+/// Numbers only, never times: the phone's clock can be minutes off the Mac's.
+enum ConversationOrder {
+    struct Result: Equatable {
+        /// Everything settled, in conversation order.
+        var events: [WireEvent]
+        /// Messages waiting for the turn still running to end: shown under its streaming reply.
+        var queued: [WireEvent]
+        var all: [WireEvent] { events + queued }
+    }
+
+    static func arrange(_ events: [WireEvent]) -> Result {
+        var out: [WireEvent] = []
+        out.reserveCapacity(events.count)
+        var held: [WireEvent] = []
+        // Whether the agent has done anything since the last turn ended: a message arriving
+        // then waits for this turn. A quiet chat, or one whose agent stopped, holds nothing.
+        var answering = false
+        for e in events {
+            switch e.data {
+            // A notice too: "[Superagent] … just finished a turn" is a message to the agent. One
+            // about it (stopped, model fallback) held to the turn's end still lands at the end.
+            case .user where answering, .notice where answering:
+                held.append(e)
+                continue
+            case .turnEnd:
+                out.append(e)
+                out += held
+                held.removeAll()
+                answering = false
+                continue
+            case .session:
+                // A new run starts: whatever was waiting is what it was started for.
+                out += held
+                held.removeAll()
+                answering = false
+            case .assistant, .thinking, .tool, .toolResult, .diff, .approval, .approvalEnd, .file:
+                answering = true
+            case .user, .notice, .unknown:
+                break
+            }
+            out.append(e)
+        }
+        return Result(events: out, queued: held)
+    }
+}

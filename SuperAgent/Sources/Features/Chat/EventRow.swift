@@ -880,7 +880,8 @@ struct OutgoingRow: View {
                     case .sending:
                         Label("Sending", systemImage: "arrow.up.circle")
                     case .sent:
-                        Label("Sent · syncing conversation", systemImage: "checkmark")
+                        // The Mac has it; the bubble gives way to the conversation's own copy as it arrives.
+                        Label("Delivered", systemImage: "checkmark")
                     case .failed(let why):
                         Text("Not delivered · \(why)").lineLimit(1)
                         Button("Retry", action: retry).foregroundStyle(Theme.textPrimary)

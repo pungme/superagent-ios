@@ -92,3 +92,120 @@ extension Connection {
         return out
     }
 }
+
+/// `-conductorMac`: the Conductor's chat served by a stand-in Mac, frame by frame, the way the real
+/// one serves it: the last events on a first open, everything after `lastSeq` on coming back, live
+/// events as they are written. Its log has what broke the phone on 2026-11-30: assistant lines with
+/// no id, and one number its catch-up never sends (the Mac's memory skipped it). Sending answers
+/// like a Conductor that is still finishing its previous reply.
+///
+/// `CONDUCTOR_EVENTS=<file>` in the environment: the log is that file instead (the Conductor's
+/// `chat_events` exported from a read-only copy of the Mac's store), for real-data screenshots.
+@MainActor
+final class ConductorHarnessMac {
+    private weak var connection: Connection?
+    private(set) var log: [[String: Any]] = []
+    /// The number the catch-up never sends.
+    private var hole: Int?
+    private var watching = false
+
+    init(connection: Connection) {
+        self.connection = connection
+        if let path = ProcessInfo.processInfo.environment["CONDUCTOR_EVENTS"],
+           let data = FileManager.default.contents(atPath: path),
+           let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            log = rows.map { var r = $0; r["chatId"] = "cm"; return r }
+        } else {
+            log = Self.synthetic()
+        }
+        hole = log.last(where: { ($0["data"] as? [String: Any])?["kind"] as? String == "assistant"
+            && ($0["data"] as? [String: Any])?["id"] == nil })?["seq"] as? Int
+        connection.frameHook = { [weak self] frame in self?.receive(frame) }
+    }
+
+    private var lastSeq: Int { log.last?["seq"] as? Int ?? 0 }
+
+    private func receive(_ frame: ClientFrame) {
+        switch frame {
+        case let .subscribe(chatId, afterSeq, _, tail):
+            guard chatId == "cm" else { return }
+            watching = true
+            var after = afterSeq
+            // A phone holding more than this log has (what the Mac's own logDiverged answers with):
+            // tell it to drop its copy, then send from the tail.
+            if after > lastSeq {
+                connection?._applyForTests(.reset(chatId: "cm"))
+                after = 0
+            }
+            let start = after == 0 && tail != nil ? max(0, lastSeq - tail!) : after
+            let rows = log.filter { ($0["seq"] as? Int ?? 0) > start && ($0["seq"] as? Int) != hole }
+            Task { @MainActor in for r in rows { feed(r) } }
+        case .unsubscribe(let chatId):
+            if chatId == "cm" { watching = false }
+        case let .req(id, "chat.send", params):
+            guard case let .object(o)? = params, case let .string(chatId)? = o["chatId"], chatId == "cm",
+                  case let .string(text)? = o["text"], case let .string(localId)? = o["localId"] else { return }
+            connection?._applyForTests(.res(id: id, result: .success(Data("{}".utf8))))
+            Task { @MainActor in await answer(localId: localId, text: text) }
+        default:
+            break
+        }
+    }
+
+    /// The Conductor is mid-turn (a notice woke it): your message is logged the moment it is sent,
+    /// the rest of that reply after it, then the turn ends and yours is answered. The real shape
+    /// (log seq 2410-2412 of 2026-11-30).
+    private func answer(localId: String, text: String) async {
+        write(["kind": "user", "id": "n-\(lastSeq)", "text": "[Superagent] \"Fix header wrap\" just finished a turn.", "source": "superagent", "from": "desktop"])
+        write(["kind": "session", "claudeSessionId": "s", "commands": []])
+        write(["kind": "tool", "id": "tw\(lastSeq)", "name": "mcp__cove-browser__conductor_send_to_session", "detail": "x", "route": ["ticket": 101, "title": "Fix header wrap"]])
+        connection?._applyForTests(.delta(chatId: "cm", text: "Still finishing the last one: "))
+        try? await Task.sleep(for: .milliseconds(1200))
+        write(["kind": "user", "id": localId, "text": text, "from": "ios"])
+        try? await Task.sleep(for: .milliseconds(900))
+        write(["kind": "assistant", "id": "fin-\(lastSeq)", "text": "Still finishing the last one: #170 runs only its own test now."])
+        write(["kind": "turn_end", "ok": true, "subtype": "success"])
+        write(["kind": "session", "claudeSessionId": "s", "commands": []])
+        try? await Task.sleep(for: .milliseconds(600))
+        write(["kind": "assistant", "id": "ans-\(lastSeq)", "text": "Got it: \(text)"])
+        write(["kind": "turn_end", "ok": true, "subtype": "success"])
+    }
+
+    private func write(_ data: [String: Any]) {
+        let row: [String: Any] = ["chatId": "cm", "seq": lastSeq + 1, "ts": Date().timeIntervalSince1970 * 1000, "data": data]
+        log.append(row)
+        if watching { feed(row) }
+    }
+
+    /// Through the same decoder a frame off the socket goes through.
+    private func feed(_ row: [String: Any]) {
+        guard let body = try? JSONSerialization.data(withJSONObject: ["t": "event", "event": row]),
+              let frame = try? JSONDecoder().decode(ServerFrame.self, from: body) else { return }
+        connection?._applyForTests(frame)
+    }
+
+    /// A Conductor afternoon: requests, routing receipts, notices, long replies, an ask block,
+    /// and the cleanup lines the Mac wrote without an id.
+    private static func synthetic() -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        let start = Date().timeIntervalSince1970 * 1000 - 3_600_000
+        func put(_ d: [String: Any]) { rows.append(["chatId": "cm", "seq": rows.count + 1, "ts": start + Double(rows.count) * 4_000, "data": d]) }
+        let long = (1...6).map { "Paragraph \($0): the agent checked the header at 320, 375 and 430 points, light and dark, and the copy holds at two lines everywhere." }.joined(separator: "\n\n")
+        for i in 0..<40 {
+            put(i % 3 == 0
+                ? ["kind": "user", "id": "u\(i)", "text": "[Superagent] \"Fix header wrap\" (#10\(i % 7)) just finished a turn.", "source": "superagent", "from": "desktop"]
+                : ["kind": "user", "id": "u\(i)", "text": "Request \(i): how are the agents doing?", "from": "ios"])
+            put(["kind": "session", "claudeSessionId": "s", "commands": []])
+            put(["kind": "tool", "id": "t\(i)", "name": "mcp__cove-browser__conductor_send_to_session", "detail": "From the user: request \(i)", "route": ["ticket": 101 + i % 7, "title": "Fix header wrap"]])
+            put(["kind": "tool_result", "toolId": "t\(i)", "ok": true, "summary": "Sent to #\(101 + i % 7)."])
+            if i == 25 || i == 37 {
+                put(["kind": "assistant", "text": "Cleaned up the folders of \(i / 5) finished agents. They keep their chats; a new message gives them a fresh folder from main."])
+            }
+            put(["kind": "assistant", "id": "a\(i)", "text": i == 39 ? "Reply \(i). Merge WD-284 when it finishes?\n\n```ask\n{\"question\":\"Merge WD-284 when it finishes?\",\"multiple\":false,\"options\":[{\"label\":\"Yes, merge it\"},{\"label\":\"Not yet\"}]}\n```"
+                 : i % 5 == 4 ? "Reply \(i), the long one.\n\n" + long
+                 : "Reply \(i): #\(101 + i % 7) is working; nothing needs you."])
+            put(["kind": "turn_end", "ok": true, "subtype": "success", "costUsd": 0.4])
+        }
+        return rows
+    }
+}
