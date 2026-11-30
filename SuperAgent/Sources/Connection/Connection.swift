@@ -2031,32 +2031,6 @@ extension Connection {
                 text: "Check the hero on a phone and tighten anything that wraps\n\n(/loop 5m: this repeats on a timer until it is stopped. Each round, do the next useful thing.)",
                 images: [], from: .desktop, replyTo: nil)))
         }
-        // `-realChat`: the conversation is a real one exported from the Mac
-        // (`realchat.json` in Documents, see realTranscript), with whatever
-        // the flags below add on the end of it.
-        if ProcessInfo.processInfo.arguments.contains("-realChat"), let real = Self.realTranscript(), !real.isEmpty {
-            t = Transcript()
-            for e in real { _ = t.apply(WireEvent(chatId: "c1", seq: e.seq, ts: e.ts, data: e.data)) }
-            seq = t.lastSeq
-        }
-        // `-withImages`: every way a picture reaches a conversation — two the
-        // phone sent, a screenshot the agent wrote into its reply, and one it
-        // handed over as a file — to open each one full screen and leave again.
-        if ProcessInfo.processInfo.arguments.contains("-withImages") {
-            seq += 1
-            let sent = [Self.harnessPicture(tall: false), Self.harnessPicture(tall: true)]
-            SentImages.keep(messageId: "u\(seq)", images: sent)
-            t.events.append(WireEvent(chatId: "c1", seq: seq, ts: at, data: .user(
-                id: "u\(seq)", text: "This is what it looks like on my phone.",
-                images: sent.map { ImageMeta(mediaType: "image/png", size: $0.count) }, from: .ios, replyTo: nil)))
-            seq += 1
-            t.events.append(WireEvent(chatId: "c1", seq: seq, ts: at, data: .assistant(
-                id: "a\(seq)", text: "Here is the hero after the fix:\n\n![The hero at 390pt](/Users/you/landing-page/.superagent/hero.png)\n\nThe headline holds at two lines.")))
-            seq += 1
-            t.events.append(WireEvent(chatId: "c1", seq: seq, ts: at, data: .file(
-                id: "f\(seq)", path: "/Users/you/landing-page/.superagent/full-page.png", name: "full-page.png",
-                workspaceId: "w-site", size: 120_000, mediaType: "image/png")))
-        }
         // `-withAsk`: the agent's last word is a question with options, and it
         // is waiting on the answer. `-askLate`: it is at work on something
         // else by now, so an answer arrives out of place.
@@ -2206,6 +2180,24 @@ extension Connection {
             for e in real { _ = r.apply(e) }
             r.models = t.models
             t = r
+        }
+        // `-withImages`: every way a picture reaches a conversation — two the
+        // phone sent, a screenshot the agent wrote into its reply, and one it
+        // handed over as a file — to open each one full screen and leave again.
+        if ProcessInfo.processInfo.arguments.contains("-withImages") {
+            seq = t.lastSeq + 1
+            let sent = [Self.harnessPicture(tall: false), Self.harnessPicture(tall: true)]
+            SentImages.keep(messageId: "u\(seq)", images: sent)
+            _ = t.apply(WireEvent(chatId: "c1", seq: seq, ts: at, data: .user(
+                id: "u\(seq)", text: "This is what it looks like on my phone.",
+                images: sent.map { ImageMeta(mediaType: "image/png", size: $0.count) }, from: .ios, replyTo: nil)))
+            seq = t.lastSeq + 1
+            _ = t.apply(WireEvent(chatId: "c1", seq: seq, ts: at, data: .assistant(
+                id: "a\(seq)", text: "Here is the hero after the fix:\n\n![The hero at 390pt](/Users/you/landing-page/.superagent/hero.png)\n\nThe headline holds at two lines.")))
+            seq = t.lastSeq + 1
+            _ = t.apply(WireEvent(chatId: "c1", seq: seq, ts: at, data: .file(
+                id: "f\(seq)", path: "/Users/you/landing-page/.superagent/full-page.png", name: "full-page.png",
+                workspaceId: "w-site", size: 120_000, mediaType: "image/png")))
         }
         c.transcripts["c1"] = t
         // `-withConductor`: Main's own conversation: a request, its routing, a status.
