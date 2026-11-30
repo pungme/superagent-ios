@@ -880,7 +880,11 @@ struct Composer: View {
                         // text changes from outside (dictation, restored draft, paste);
                         // asking for its ideal height makes it re-measure.
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 9)
+                        // One line is exactly as tall as the logo and mic wells (it was 4 pt
+                        // taller, so the bottom-aligned logo sat low against the text);
+                        // more lines grow from there.
+                        .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 7)
+                        .frame(minHeight: well, alignment: .center)
                     Button {
                         Task { if dictation.listening { dictation.stop() } else { await dictation.start() } }
                     } label: {
