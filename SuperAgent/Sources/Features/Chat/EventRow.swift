@@ -633,6 +633,9 @@ struct ChoicesView: View {
     /// Picked already, as the conversation says (nil: still open).
     var answered: Set<String>? = nil
     let choose: (String) -> Void
+    /// "Not now": put the question aside without answering. Nothing is sent and the agent keeps
+    /// asking; nil where the question cannot be put aside (inside the chat's own history).
+    var dismiss: (() -> Void)? = nil
     @State private var picked: Set<String> = []
     /// Sent from here, before the conversation has caught up with it.
     @State private var sent: Set<String>?
@@ -662,6 +665,16 @@ struct ChoicesView: View {
                 .disabled(picked.isEmpty)
                 .padding(.top, 2)
                 .accessibilityIdentifier("ask-send")
+            }
+            if done == nil, let dismiss {
+                Button { Haptics.tap(); dismiss() } label: {
+                    Text("Not now").superFont(14, weight: .medium).foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Hides this question. Nothing is sent; the agent keeps waiting and you can answer it later from the agent.")
+                .accessibilityIdentifier("ask-dismiss")
             }
             if let done {
                 Label(done.isEmpty ? "Answered" : "Sent", systemImage: "checkmark")

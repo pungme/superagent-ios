@@ -19,7 +19,17 @@ extension Connection {
                                  images: images, messages: 14, account: account, review: review, progress: progress, ask: ask)
         }
         typealias O = WireConductorSession.Ask.Option
-        return [
+        // `-conductorLongAsk`: the user's #116 question (2026-11-30): a long title, a long question,
+        // four multi-select options with two-line descriptions. First, so it is the card under the title.
+        let longAsk: [WireConductorSession] = !ProcessInfo.processInfo.arguments.contains("-conductorLongAsk") ? [] : [
+            s("c14", "Sunday panel: Teresa Klamert replaces the jury host in every printed piece", 116, "needs-you", ago: 0,
+              preview: "Should the same line also go from the Saturday card, the booklet, the website panel pages and the caption?", icon: "design",
+              ask: .init(question: "Should the same line also go from the Saturday card, the booklet, the website panel pages and the caption?", multiple: true,
+                         options: [O(label: "Saturday Instagram card", hint: "Same line on card 1.jpg"),
+                                   O(label: "Caption ending", hint: "'Both days at KiM Kino im Einstein, with the filmmakers of the day and our jury...'"),
+                                   O(label: "Website panel pages", hint: "'With the day's filmmakers and the jury...' EN and DE"),
+                                   O(label: "Booklet p20", hint: "'After film 0X, one hour' on both days; rebuild PDFs again")]))]
+        return longAsk + [
             s("c6", "Darken the footer", 102, "needs-you", ago: 1, icon: "design",
               approval: "source ~/.nvm/nvm.sh; python3 - <<'E'\nimport shutil\nshutil.rmtree('dist')\nE", branch: "darken-the-footer"),
             s("c7", "WD-301 Fix the invoice rounding", 107, "needs-you", ago: 3, approval: "Edit src/billing/invoice.ts", progress: WireProgress(pct: 38, source: "tasks", detail: "3 of 8 tasks", needsYou: true)),

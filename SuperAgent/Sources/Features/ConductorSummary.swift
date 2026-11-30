@@ -19,10 +19,38 @@ struct ConductorSummary: View {
             SessionLook.rank($0) != SessionLook.rank($1) ? SessionLook.rank($0) < SessionLook.rank($1) : $0.updatedAt > $1.updatedAt
         }
     }
-    private var asking: [WireConductorSession] { ordered.filter { $0.status == "needs-you" && $0.hasRequest } }
+    private var asking: [WireConductorSession] {
+        ordered.filter {
+            guard $0.status == "needs-you" && $0.hasRequest else { return false }
+            // A question put aside with "Not now" leaves this card (a permission never can).
+            if $0.approval == nil, let c = $0.ask?.choices, AskDismissals.shared.isDismissed($0.chatId, c) { return false }
+            return true
+        }
+    }
 
+    /// The card is as tall as its words (a question's two-line options used to be cut off by their
+    /// borders), up to 60% of the screen; past that it scrolls inside, so it never pushes the
+    /// title off the page or leaves the chat no room.
     var body: some View {
-        // A real container: modifiers on an empty Group never run (the load never started).
+        let cap = UIScreen.main.bounds.height * 0.6
+        ViewThatFits(in: .vertical) {
+            stack
+            ScrollView { stack }.scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxHeight: cap)
+        .animation(.snappy(duration: 0.25), value: live.map(\.chatId))
+        // Per project: a reused view that is handed another Conductor forgets the last one's agents at once.
+        .task(id: workspace.id) {
+            state = nil
+            let id = workspace.id
+            while !Task.isCancelled {
+                if let next = try? await connection.conductorState(workspaceId: id), !Task.isCancelled, next != state { state = next }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private var stack: some View {
         VStack(spacing: 8) {
             if state != nil {
                 card
@@ -38,16 +66,6 @@ struct ConductorSummary: View {
         }
         .padding(.horizontal, 14).padding(.vertical, state == nil ? 0 : 8)
         .background(Theme.content)
-        .animation(.snappy(duration: 0.25), value: live.map(\.chatId))
-        // Per project: a reused view that is handed another Conductor forgets the last one's agents at once.
-        .task(id: workspace.id) {
-            state = nil
-            let id = workspace.id
-            while !Task.isCancelled {
-                if let next = try? await connection.conductorState(workspaceId: id), !Task.isCancelled, next != state { state = next }
-                try? await Task.sleep(for: .seconds(3))
-            }
-        }
     }
 
     // MARK: The card
@@ -137,20 +155,37 @@ struct ConductorSummary: View {
     /// Fix the header #101 wants to run a command · Approve · Deny — the Mac's escalation card, in the chat.
     private func escalation(_ s: WireConductorSession) -> some View {
         let human = HumanApproval.of(s.approval?.preview ?? "")
+        let asked = s.approval == nil ? s.ask?.choices : nil
         return VStack(alignment: .leading, spacing: 4) {
-            Button { showAgents(s.chatId) } label: {
-                HStack(spacing: 8) {
-                    AgentTile(topic: s.topic, size: 22)
-                    Text(s.titleWithoutKey.isEmpty ? "Untitled" : s.titleWithoutKey).superFont(14, weight: .semibold)
-                        .foregroundStyle(Theme.textPrimary).lineLimit(1)
-                    if let n = s.numberChip { Text(n).superFont(11).foregroundStyle(Theme.textSecondary) }
-                    Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                Button { showAgents(s.chatId) } label: {
+                    HStack(spacing: 8) {
+                        AgentTile(topic: s.topic, size: 22)
+                        Text(s.titleWithoutKey.isEmpty ? "Untitled" : s.titleWithoutKey).superFont(14, weight: .semibold)
+                            .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        if let n = s.numberChip { Text(n).superFont(11).foregroundStyle(Theme.textSecondary) }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 26).contentShape(Rectangle())
                 }
-                .frame(minHeight: 26).contentShape(Rectangle())
+                .buttonStyle(.plain)
+                // Always in view, however long the question: put it aside without answering.
+                if let asked {
+                    Button { Haptics.tap(); AskDismissals.shared.dismiss(s.chatId, asked) } label: {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, -10)
+                    .accessibilityLabel("Not now")
+                    .accessibilityHint("Hides this question. Nothing is sent; the agent keeps waiting and you can answer it later from the agent.")
+                    .accessibilityIdentifier("ask-close")
+                }
             }
-            .buttonStyle(.plain)
             if s.approval == nil, let c = s.ask?.choices {
-                ChoicesView(choices: c, choose: { text in send(s, text) })
+                ChoicesView(choices: c, choose: { text in send(s, text) },
+                            dismiss: { AskDismissals.shared.dismiss(s.chatId, c) })
                     .id("\(s.chatId):\(c.question)")
                 if c.fromText {
                     Button { showAgents(s.chatId) } label: {
@@ -211,5 +246,24 @@ struct ConductorSummary: View {
             try? await connection.answerApproval(id: id, approve: approve)
             if let next = try? await connection.conductorState(workspaceId: workspace.id) { state = next }
         }
+    }
+}
+
+/// Questions the person put aside with "Not now", per agent and question. Local to this phone:
+/// nothing is sent, the agent still waits, and the agent's own card offers the question again.
+@MainActor @Observable
+final class AskDismissals {
+    static let shared = AskDismissals()
+    private let store = "askDismissed"
+    private(set) var keys: Set<String>
+    private init() { keys = Set(UserDefaults.standard.stringArray(forKey: "askDismissed") ?? []) }
+    static func key(_ chatId: String, _ c: AskChoices) -> String { "\(chatId):\(c.question):\(c.options.count)" }
+    func isDismissed(_ chatId: String, _ c: AskChoices) -> Bool { keys.contains(Self.key(chatId, c)) }
+    func dismiss(_ chatId: String, _ c: AskChoices) { set(Self.key(chatId, c), true) }
+    func restore(_ chatId: String, _ c: AskChoices) { set(Self.key(chatId, c), false) }
+    private func set(_ k: String, _ on: Bool) {
+        if on { keys.insert(k) } else { keys.remove(k) }
+        // Keep it short: only the latest hundred.
+        UserDefaults.standard.set(Array(keys.suffix(100)), forKey: store)
     }
 }

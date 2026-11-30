@@ -981,8 +981,26 @@ struct AgentAskBox: View {
     let reply: () -> Void
 
     var body: some View {
+        if AskDismissals.shared.isDismissed(chatId, choices) {
+            // Put aside with "Not now": nothing was sent, the agent still waits. One tap brings it back.
+            Button { AskDismissals.shared.restore(chatId, choices) } label: {
+                HStack(spacing: 6) {
+                    Text("Question set aside").superFont(13).foregroundStyle(Theme.textSecondary)
+                    Spacer(minLength: 4)
+                    Text("Show").superFont(13, weight: .semibold).foregroundStyle(CD.needsYou)
+                }
+                .frame(minHeight: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows the agent's question again")
+            .accessibilityIdentifier("agent-ask-restore")
+        } else { card }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ChoicesView(choices: choices, choose: answer)
+            ChoicesView(choices: choices, choose: answer,
+                        dismiss: { AskDismissals.shared.dismiss(chatId, choices) })
                 .id("\(chatId):\(choices.question):\(choices.options.count)")
             if choices.fromText {
                 Button(action: reply) {
