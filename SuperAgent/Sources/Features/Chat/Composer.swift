@@ -876,6 +876,10 @@ struct Composer: View {
                             submit()
                             return .handled
                         }
+                        // A vertical-axis field in a row can keep its first height when the
+                        // text changes from outside (dictation, restored draft, paste);
+                        // asking for its ideal height makes it re-measure.
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 9)
                     Button {
                         Task { if dictation.listening { dictation.stop() } else { await dictation.start() } }
