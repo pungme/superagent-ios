@@ -7,9 +7,12 @@ struct ConductorSummary: View {
     let connection: Connection
     let workspace: WireWorkspace
     /// Push the Agents list (cued on an agent, when one is named).
+    /// The tallest the card may be (the chat column's height, mostly); nil: 60% of the screen.
+    var maxHeight: CGFloat? = nil
     let showAgents: (String?) -> Void
     @State private var state: WireConductorState?
     @State private var expandedCommand: Set<String> = []
+    @State private var contentHeight: CGFloat = 0
 
     private var live: [WireConductorSession] { (state?.sessions ?? []).filter { $0.status != "closed" } }
     private func count(_ g: AgentGroup) -> Int { live.filter { $0.group == g }.count }
@@ -28,16 +31,11 @@ struct ConductorSummary: View {
         }
     }
 
-    /// The card is as tall as its words (a question's two-line options used to be cut off by their
-    /// borders), up to 60% of the screen; past that it scrolls inside, so it never pushes the
-    /// title off the page or leaves the chat no room.
+    /// The header strip, the agent's title row with its ✕ and the "more waiting" line always stay
+    /// in view; only the question and its options scroll (escalation), so a long question never
+    /// cuts the card off or hides the ✕.
     var body: some View {
-        let cap = UIScreen.main.bounds.height * 0.6
-        ViewThatFits(in: .vertical) {
-            stack
-            ScrollView { stack }.scrollBounceBehavior(.basedOnSize)
-        }
-        .frame(maxHeight: cap)
+        stack
         .animation(.snappy(duration: 0.25), value: live.map(\.chatId))
         // Per project: a reused view that is handed another Conductor forgets the last one's agents at once.
         .task(id: workspace.id) {
@@ -184,9 +182,28 @@ struct ConductorSummary: View {
                 }
             }
             if s.approval == nil, let c = s.ask?.choices {
-                ChoicesView(choices: c, choose: { text in send(s, text) },
-                            dismiss: { AskDismissals.shared.dismiss(s.chatId, c) })
-                    .id("\(s.chatId):\(c.question)")
+                // A ScrollView is greedy: left to the column it split the height with the chat and cut
+                // the card at half. So its height is stated: its content's, up to what is left of the cap
+                // (two thirds of the chat column, less the header strip and the title row).
+                let room = max(180, (maxHeight ?? UIScreen.main.bounds.height * 0.6) - 150)
+                ScrollView {
+                    ChoicesView(choices: c, choose: { text in send(s, text) },
+                                dismiss: { AskDismissals.shared.dismiss(s.chatId, c) })
+                        .id("\(s.chatId):\(c.question)")
+                        .padding(.bottom, contentHeight > room ? 22 : 0)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { contentHeight = $1 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.visible)
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(height: min(max(contentHeight, 1), room))
+                .mask(alignment: .top) {
+                    VStack(spacing: 0) {
+                        Rectangle()
+                        if contentHeight > room { LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22) }
+                    }
+                }
+                .accessibilityIdentifier("conductor-card-scroll")
                 if c.fromText {
                     Button { showAgents(s.chatId) } label: {
                         Text("Reply…").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary).frame(minHeight: 30)

@@ -27,6 +27,8 @@ struct ChatView: View {
     // The draft lives in the Composer now, so a keystroke never re-renders this
     // view (and with it the whole transcript). See Composer.draft.
     @State private var error: String?
+    /// The conversation column's height, so the Conductor card can take most of it, not of the screen.
+    @State private var columnHeight: CGFloat = 0
     @State private var attachments: [Attachment] = []
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var photosLoading = 0
@@ -973,6 +975,7 @@ struct ChatView: View {
             // way in to them: with the agents column already beside the chat it would say the same thing twice.
             if !agentsBeside, connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
                 ConductorSummary(connection: connection, workspace: workspace,
+                                 maxHeight: columnHeight > 0 ? columnHeight * 0.66 : nil,
                                  showAgents: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: $0)) })
             }
             // Attached but not on screen: say so, and offer it back. Without
@@ -1019,6 +1022,7 @@ struct ChatView: View {
                 // stays, an empty strip under the pills.
                 .padding(.bottom, regular ? 6 : 0)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { columnHeight = $1 }
         .ignoresSafeArea(.container, edges: regular ? .bottom : [])
         // See hardwareKeyboardAttached: with one connected, ignoring the
         // keyboard's safe area stops SwiftUI reserving room for a software
