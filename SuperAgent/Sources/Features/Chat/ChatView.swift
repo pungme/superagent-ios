@@ -136,6 +136,9 @@ struct ChatView: View {
     /// SwiftUI evaluates `body` constantly (a keystroke, a streamed word, a
     /// scroll); regrouping every event each time froze long conversations.
     @State private var turns: [Turn] = []
+    /// A reply that has just finished streaming, shown in the tail until the
+    /// rebuilt transcript has its own row for it (see `tail`).
+    @State private var finished: String?
     /// How many earlier turns have been asked for, beyond the newest ones.
     @State private var extraTurns = 0
     /// A conversation that froze the app lately (HangGuard) lays out far less,
@@ -371,6 +374,18 @@ struct ChatView: View {
             // Both move on every appended event, so this ran rebuild — a full
             // pass over every event in the conversation — twice per event.
             .onChange(of: [transcript.lastSeq, transcript.events.count]) { _, _ in scheduleRebuild() }
+            // The stream ends in the same update as the message that replaces
+            // it lands; hold the words on screen until that message has a row.
+            .onChange(of: connection.stream(chat.id).active) { was, now in
+                if was, !now {
+                    let text = rebuildGate.streamed
+                    rebuildGate.streamed = ""
+                    finished = text.isEmpty ? nil : text
+                    scheduleRebuild()
+                } else if now {
+                    finished = nil
+                }
+            }
             // Another agent has other accounts.
             .onChange(of: connection.chats.first(where: { $0.id == chat.id })?.provider) { _, _ in
                 if connection.state == .connected { Task { await connection.loadAccounts(chatId: chat.id) } }
@@ -824,7 +839,19 @@ struct ChatView: View {
             // A reply streams in without adding an event, so it grows the tail
             // without going through rebuild(). Follow it too — from inside the
             // bubble, so a word redraws the bubble and not this whole view.
-            StreamingReply(stream: live) { if following { scheduleScrollToEnd() } }
+            StreamingReply(stream: live, onText: { [gate = rebuildGate] in gate.streamed = $0 }) {
+                if following { scheduleScrollToEnd() }
+            }
+                .accessibilityIdentifier("streaming-reply")
+                .id("streaming")
+        } else if let finished {
+            // Finished, and its row is not built yet (rebuild is off the main
+            // thread). The reply stays where it was, whole and still, rather
+            // than vanishing for a few frames, flashing "Working" in its place
+            // and coming back as the row: that jump is what read as indicators
+            // moving about the moment a reply ended.
+            AssistantBubble(text: finished, streaming: false)
+                .accessibilityIdentifier("finished-reply")
                 .id("streaming")
         } else if isWorking {
             WorkingRow(since: lastUserAt).id("working")
@@ -865,6 +892,8 @@ struct ChatView: View {
         for (k, v) in d.stats { HangGuard.shared.note(k, v) }
         HangGuard.shared.mark("rebuilt: \(d.turns.count) turns")
         turns = d.turns
+        // Its own row is in these turns now (or the turn ended without one).
+        if finished != nil { finished = nil }
         gallerySources = d.gallery
         tasks = d.tasks
         timeIds = d.timeIds
@@ -1712,6 +1741,9 @@ private final class RebuildGate: @unchecked Sendable {
     var pending = false
     /// Bumped by every rebuild; a result that is not the newest is dropped.
     var generation = 0
+    /// The whole of the reply streaming in right now, as it will read once
+    /// finished. Kept here, not in state, so a word does not redraw the chat.
+    var streamed = ""
 }
 
 /// Snapshot of scroll geometry reported by the single `.onScrollGeometryChange`
@@ -1858,6 +1890,8 @@ private struct ChatDerived: Sendable {
 /// is the only one a streamed word redraws.
 private struct StreamingReply: View {
     let stream: LiveStream
+    /// The whole reply so far, each time it grows.
+    var onText: (String) -> Void = { _ in }
     let onGrow: () -> Void
     /// How many characters of the reply are on screen. It arrives in bursts;
     /// this follows it at an even pace (StreamPace), as the Mac does.
@@ -1871,6 +1905,7 @@ private struct StreamingReply: View {
         let said = reduceMotion || shown >= all.count ? all : String(all.prefix(shown))
         AssistantBubble(text: said, streaming: true, arriving: !reduceMotion)
             .onChange(of: said) { _, _ in onGrow() }
+            .onChange(of: all, initial: true) { _, now in onText(now) }
             .task {
                 // From where the reply is now: one already part-written when
                 // this row appears is not played again from its first word.

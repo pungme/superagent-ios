@@ -536,13 +536,32 @@ struct AssistantBubble: View {
     }
 }
 
+/// The dot in the corner of a reply that is still being written.
+///
+/// Its pulse is read off the clock, not animated. It used to be a
+/// `repeatForever` animation started in onAppear, and SwiftUI hands that
+/// animation to EVERY change made to the dot in the same update, its place
+/// included. The bubble grows (and the transcript re-anchors) in the very
+/// update the dot appears in, so the dot's move from where it was laid out
+/// first to where it belongs repeated forever too: a dot sliding up and down
+/// on its own beside the reply, mostly noticed as the reply finished. A
+/// TimelineView puts no animation in any transaction, so the dot can only
+/// ever be where the bubble's corner is.
 struct StreamingDot: View {
-    @State private var on = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        Circle().fill(Theme.textSecondary).frame(width: 6, height: 6)
-            .opacity(on ? 1 : 0.25)
-            .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: on)
-            .onAppear { on = true }
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
+            Circle().fill(Theme.textSecondary).frame(width: 6, height: 6)
+                .opacity(reduceMotion ? 0.7 : Self.opacity(at: ctx.date.timeIntervalSinceReferenceDate))
+        }
+        .frame(width: 6, height: 6)
+        .transaction { $0.animation = nil }
+        .accessibilityHidden(true)
+    }
+
+    /// 0.25 → 1 → 0.25 over 1.2 s, eased, as the old 0.6 s autoreversing pulse.
+    static func opacity(at t: TimeInterval) -> Double {
+        0.25 + 0.75 * (0.5 - 0.5 * cos(t / 1.2 * 2 * .pi))
     }
 }
 

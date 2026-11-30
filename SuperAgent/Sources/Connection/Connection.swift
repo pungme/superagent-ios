@@ -2088,6 +2088,56 @@ extension Connection {
                 WireSavedPrompt(id: "s2", text: "Check the sign-up form on a phone", at: 1)
             ]
         }
+        // `-finishTurn`: a whole turn, the way the Mac sends one, over and
+        // over: text streams in, the agent works with tools, streams again,
+        // and the turn ends — every other round on an ask block. The moment a
+        // reply finishes is what this is for (a stray dot moved on it).
+        if ProcessInfo.processInfo.arguments.contains("-finishTurn") {
+            c.watching.insert("c1")
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1500))
+                for round in 0..<(ProcessInfo.processInfo.arguments.contains("-once") ? 1 : 1000) {
+                    @MainActor func event(_ data: WireEventData) {
+                        let seq = (c.transcripts["c1"]?.lastSeq ?? 0) + 1
+                        c.apply(.event(WireEvent(chatId: "c1", seq: seq, ts: Date().timeIntervalSince1970 * 1000, data: data)))
+                    }
+                    @MainActor func live(_ on: Bool) {
+                        if let i = c.chats.firstIndex(where: { $0.id == "c1" }) { c.chats[i].live = on }
+                    }
+                    @MainActor func stream(_ text: String) async {
+                        var rest = Substring(text)
+                        for size in [18, 7, 70, 5, 40, 400] where !rest.isEmpty {
+                            c.apply(.delta(chatId: "c1", text: String(rest.prefix(size))))
+                            rest = rest.dropFirst(size)
+                            try? await Task.sleep(for: .milliseconds(260))
+                        }
+                    }
+                    event(.user(id: "fu\(round)", text: "Round \(round + 1): check the header on a phone.", images: [], from: .ios, replyTo: nil))
+                    live(true)
+                    try? await Task.sleep(for: .milliseconds(700))
+                    let first = "Looking at the header first. It wraps below 400 points because the nav links do not shrink."
+                    await stream(first)
+                    event(.assistant(id: "fa\(round)", text: first))
+                    for (n, tool) in ["Read", "Edit", "Bash"].enumerated() {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        event(.tool(id: "ft\(round)-\(n)", name: tool, detail: "Sources/Features/Home/Header.swift", task: nil))
+                    }
+                    try? await Task.sleep(for: .milliseconds(600))
+                    let ask = round % 2 == 1
+                    let last = "Fixed: the logo has a fixed width now and the links shrink instead, so the header holds one line down to 320 points."
+                        + (ask ? "\n\n```ask\n{\"question\":\"Ship it tonight?\",\"multiple\":false,\"options\":[{\"label\":\"Ship it\"},{\"label\":\"Wait\"}]}\n```" : "")
+                    await stream(last)
+                    event(.assistant(id: "fb\(round)", text: last))
+                    // The Mac sends the turn's end a moment after its last
+                    // message, and says the process stopped after that.
+                    try? await Task.sleep(for: .milliseconds(300))
+                    event(.turnEnd(ok: true, subtype: "success", costUsd: 0.02, tokens: 1200, contextTokens: 52_000))
+                    try? await Task.sleep(for: .milliseconds(200))
+                    live(false)
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
+        }
         // `-withSim`: and the simulator, for its picture in picture.
         if ProcessInfo.processInfo.arguments.contains("-withSim") {
             c.simulators["c1"] = WireSimulator(chatId: "c1", open: true,
