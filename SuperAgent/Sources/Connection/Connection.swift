@@ -1445,6 +1445,16 @@ extension Connection {
     /// (or the Mac is too old to know of it).
     func conductorState(workspaceId: String) async throws -> WireConductorState {
         if machine.id == "harness" {
+            // `CONDUCTOR_STATES`: a JSON file of real agents per harness project ({"w-site": [...], "w-api": [...]}),
+            // taken read-only from a Mac's store, so the page can be checked against real titles, counts and states.
+            if let real = Self.harnessRealAgents?[workspaceId] {
+                return WireConductorState(chatId: workspaceId == "w-api" ? "cm-api" : "cm", routing: "confirm",
+                                          sessions: real.map { $0.normalized() })
+            }
+            // The second project has its own, different agents: switching Conductor must show them, not the first's.
+            if workspaceId == "w-api" {
+                return WireConductorState(chatId: "cm-api", routing: "auto", sessions: Self.harnessApiAgents.map { $0.normalized() })
+            }
             let sessions = Self.harnessAgents.map { s in
                 var s = s
                 if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
@@ -1923,6 +1933,8 @@ extension Connection {
             }
             c.chats.append(WireChat(id: "cm", workspaceId: "w-site", title: "Conductor", updatedAt: now - 5_000,
                                     live: false, preview: "Started #102 for the footer.", conductor: "main"))
+            c.chats.append(WireChat(id: "cm-api", workspaceId: "w-api", title: "Conductor", updatedAt: now - 9_000,
+                                    live: false, preview: "Started #201 for the rate limiter.", conductor: "main"))
         }
         // `-withLoop`: the first conversation has a /loop running, for its bar.
         if ProcessInfo.processInfo.arguments.contains("-withLoop"), let i = c.chats.firstIndex(where: { $0.id == "c1" }) {

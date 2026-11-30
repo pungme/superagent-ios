@@ -39,9 +39,12 @@ struct ConductorSummary: View {
         .padding(.horizontal, 14).padding(.vertical, state == nil ? 0 : 8)
         .background(Theme.content)
         .animation(.snappy(duration: 0.25), value: live.map(\.chatId))
-        .task {
+        // Per project: a reused view that is handed another Conductor forgets the last one's agents at once.
+        .task(id: workspace.id) {
+            state = nil
+            let id = workspace.id
             while !Task.isCancelled {
-                if let next = try? await connection.conductorState(workspaceId: workspace.id), next != state { state = next }
+                if let next = try? await connection.conductorState(workspaceId: id), !Task.isCancelled, next != state { state = next }
                 try? await Task.sleep(for: .seconds(3))
             }
         }

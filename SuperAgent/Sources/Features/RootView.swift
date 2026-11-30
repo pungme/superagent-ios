@@ -234,6 +234,9 @@ extension RootView {
                     }
                     setTiles([])
                     path = NavigationPath()
+                    // Another Conductor: its agents column starts from its own list, in the same update, so the
+                    // last project's pushed agent or cue never shows over it.
+                    if shown?.id != chat.id { agentsPath = NavigationPath(); agentsCue = nil }
                     shown = chat
                 },
                 openId: tiles.indices.contains(focusedTile) ? tiles[focusedTile].id : shown?.id,
@@ -273,7 +276,9 @@ extension RootView {
         // sidebar button still brings it back by hand.
         // A beat after the chat is selected, and only the latest wish counts:
         // set in the same update, the split view took the old visibility back.
-        .task(id: conductorOpen(c)) {
+        // Keyed by which Conductor, not only whether one is open: switching to another project's from the
+        // sidebar steps the sidebar aside again, so its agents column comes back beside it.
+        .task(id: conductorOpen(c) ? shown?.id : nil) {
             let open = conductorOpen(c)
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
@@ -314,17 +319,22 @@ extension RootView {
                         .id(chat.id),
                     c, $path)
             }
+            .environment(\.agentsBeside, true)
             .frame(minWidth: 320)
             Rectangle().fill(Theme.border).frame(width: 0.5)
             NavigationStack(path: $agentsPath) {
                 destinations(
+                    // Keyed by the project too: switching Conductor is a new list (its counts, filter, search,
+                    // open card), never the last project's agents kept in its state.
                     ConductorAgentsView(connection: c, workspace: ws, cue: agentsCue) { agentsPath.append($0) }
-                        .id(agentsCue ?? ""),
+                        .id("\(ws.id)|\(agentsCue ?? "")"),
                     c, $agentsPath)
             }
             .frame(minWidth: 320)
         }
         .background(Theme.panel)
+        // Any other way the Conductor changes under it (a restore, a fold): drop the last project's stack.
+        .onChange(of: chat.id) { _, _ in agentsPath = NavigationPath(); agentsCue = nil }
         }
         }
     }
@@ -518,6 +528,7 @@ extension RootView {
                 case .board: BoardView(connection: c, workspace: panel.workspace)
                 case .routines: RoutinesView(connection: c, workspace: panel.workspace)
                 case .conductor: ConductorAgentsView(connection: c, workspace: panel.workspace, cue: panel.cue) { chat in path.wrappedValue.append(chat) }
+                    .id(panel.workspace.id)
                 case .chats: ChatsListView(connection: c, workspace: panel.workspace) { chat in path.wrappedValue.append(chat) }
                 }
             }

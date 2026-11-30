@@ -1725,6 +1725,9 @@ extension EnvironmentValues {
     /// The chat is a window of the iPad's split: no navigation bar of its
     /// own, so its ⋯ menu sits in the window's corner.
     @Entry var inSplitTile: Bool = false
+    /// The Conductor's agents column is on screen beside this chat (iPad, an unfolded foldable, a wide landscape):
+    /// the chat's own "Conducting N agents" card would only repeat it, so it steps aside.
+    @Entry var agentsBeside: Bool = false
 }
 
 /// The Mac's battery, small, beside its name: a glyph (a bolt while it is on the

@@ -47,6 +47,24 @@ extension Connection {
         ]
     }
 
+    static var harnessRealAgents: [String: [WireConductorSession]]? {
+        guard let path = ProcessInfo.processInfo.environment["CONDUCTOR_STATES"],
+              let data = FileManager.default.contents(atPath: path) else { return nil }
+        return try? JSONDecoder().decode([String: [WireConductorSession]].self, from: data)
+    }
+
+    /// The `api` project's Conductor: two agents of its own, named so a test can tell them from the first project's.
+    static var harnessApiAgents: [WireConductorSession] {
+        let now = Date().timeIntervalSince1970 * 1000
+        return [
+            WireConductorSession(chatId: "a1", title: "API rate limiter", ticket: 201, summary: "", status: "working",
+                                 updatedAt: now, preview: "Adding a token bucket per key", messages: 9,
+                                 progress: WireProgress(pct: 40, source: "tasks", detail: "2 of 5 tasks")),
+            WireConductorSession(chatId: "a2", title: "API schema migration", ticket: 202,
+                                 summary: "Migrated and verified on staging.", status: "idle", updatedAt: now - 30 * 60_000, messages: 21),
+        ]
+    }
+
     /// A gradient standing in for a screenshot an agent sent.
     static func harnessPicture(_ path: String) -> Data? {
         let size = CGSize(width: 240, height: 160)

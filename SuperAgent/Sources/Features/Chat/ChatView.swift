@@ -13,6 +13,7 @@ struct ChatView: View {
     /// How this chat opens Files or Todo on its own stack (from the ⋯ menu).
     var openPanel: ((WorkspacePanel) -> Void)?
     @Environment(\.inSplitTile) private var inSplitTile
+    @Environment(\.agentsBeside) private var agentsBeside
     /// The round icon buttons hold a glyph that grows with the text size;
     /// the well has to grow with it or the glyph spills over the circle.
     @ScaledMetric(relativeTo: .subheadline) private var well: CGFloat = 34
@@ -968,8 +969,9 @@ struct ChatView: View {
     @ViewBuilder
     private var conversation: some View {
         VStack(spacing: 0) {
-            // The Conductor's Main: its sessions on this same page, above the conversation.
-            if connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
+            // The Conductor's Main: its sessions on this same page, above the conversation. Only where it is the
+            // way in to them: with the agents column already beside the chat it would say the same thing twice.
+            if !agentsBeside, connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
                 ConductorSummary(connection: connection, workspace: workspace,
                                  showAgents: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: $0)) })
             }
