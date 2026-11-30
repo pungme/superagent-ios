@@ -378,7 +378,6 @@ struct MarkdownImage: View {
     @Environment(\.markdownImageLoader) private var loader
     @State private var image: UIImage?
     @State private var failed = false
-    @State private var showFull = false
     @Environment(\.chatGallery) private var gallery
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -408,11 +407,8 @@ struct MarkdownImage: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border))
                     .contentShape(Rectangle())
-                    .onTapGesture { showFull = true }
+                    .onTapGesture { ImageViewer.present([image], gallery: gallery, sources: [.markdown(src)]) }
                     .draggable(Image(uiImage: image))
-                    .fullScreenCover(isPresented: $showFull) {
-                        ImageViewerSheet(images: [image], index: 0, gallery: gallery, sources: [.markdown(src)])
-                    }
                     .accessibilityLabel(alt.isEmpty ? "Image" : alt)
             } else if failed {
                 // One failed read (the connection was busy or just coming back)

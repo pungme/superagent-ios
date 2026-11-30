@@ -731,12 +731,15 @@ struct AgentThumbs: View {
     let workspaceId: String
     let chatId: String
     let paths: [String]
-    @State private var shown: String?
 
     var body: some View {
         HStack(spacing: 6) {
             ForEach(Array(paths.prefix(3)), id: \.self) { path in
-                AgentThumb(connection: connection, workspaceId: workspaceId, chatId: chatId, path: path) { shown = path }
+                AgentThumb(connection: connection, workspaceId: workspaceId, chatId: chatId, path: path) {
+                    ImageViewer.present(loading: { [connection, workspaceId, chatId] in
+                        await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: path).flatMap(UIImage.init(data:))
+                    })
+                }
             }
             if paths.count > 3 {
                 Text("+\(paths.count - 3)").superFont(11).foregroundStyle(Theme.textTertiary)
@@ -744,11 +747,7 @@ struct AgentThumbs: View {
             }
             Spacer(minLength: 0)
         }
-        .fullScreenCover(item: Binding(get: { shown.map { Shown(path: $0) } }, set: { shown = $0?.path })) { s in
-            AgentPicture(connection: connection, workspaceId: workspaceId, chatId: chatId, path: s.path)
-        }
     }
-    private struct Shown: Identifiable { var path: String; var id: String { path } }
 }
 
 private struct AgentThumb: View {
@@ -786,29 +785,6 @@ private struct AgentThumb: View {
 }
 
 /// A picture an agent sent, full screen.
-private struct AgentPicture: View {
-    let connection: Connection
-    let workspaceId: String
-    let chatId: String
-    let path: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            if let image { Image(uiImage: image).resizable().scaledToFit().ignoresSafeArea(edges: .bottom) } else { ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity) }
-            Button { dismiss() } label: {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 30)).foregroundStyle(.white.opacity(0.85)).padding(16)
-            }
-            .accessibilityLabel("Close")
-        }
-        .task {
-            if let d = await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: path) { image = UIImage(data: d) }
-        }
-    }
-}
-
 // MARK: - Inspector
 
 /// What an agent has been doing, and a box to write to it: the Mac's inspector. Merging asks first,

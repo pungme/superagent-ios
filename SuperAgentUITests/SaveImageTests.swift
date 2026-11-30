@@ -61,4 +61,26 @@ final class SaveImageTests: XCTestCase {
         app.swipeRight()
         XCTAssertTrue(app.staticTexts["1 of 2"].waitForExistence(timeout: 5), "and back")
     }
+
+    /// However it was opened, the viewer can be left: the × in the corner, or a
+    /// swipe down. (A foldable that opened it folded and closes it unfolded
+    /// is the case this guards: the viewer no longer belongs to the row.)
+    func testAPictureOpenedFullScreenCanAlwaysBeClosed() {
+        let picture = app.images["The app on a phone"]
+        XCTAssertTrue(picture.waitForExistence(timeout: 20), "the reply should show its picture")
+
+        picture.tap()
+        let close = app.buttons["image-viewer-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the viewer should show its ×")
+        XCTAssertTrue(close.isHittable, "and the × should be on screen, not under anything")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "× closes it")
+        XCTAssertTrue(picture.waitForExistence(timeout: 5), "back on the conversation")
+
+        picture.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let middle = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 400)))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "a swipe down closes it")
+    }
 }

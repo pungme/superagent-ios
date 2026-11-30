@@ -1042,7 +1042,6 @@ struct SentImagesRow: View {
     let messageId: String
     let count: Int
     @State private var shots: [UIImage] = []
-    @State private var viewerIndex: Int?
     @Environment(\.chatGallery) private var gallery
 
     var body: some View {
@@ -1073,19 +1072,15 @@ struct SentImagesRow: View {
                                 }
                                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .accessibilityLabel("Sent photo")
-                                .onTapGesture { viewerIndex = i }
+                                .onTapGesture {
+                                    ImageViewer.present(shots, at: i, gallery: gallery,
+                                                        sources: shots.indices.map { .sent(messageId: messageId, index: $0) })
+                                }
                                 .draggable(Image(uiImage: image))
                         }
                     }
                     .frame(maxWidth: shots.count == 1 ? 132 : 270)
                     .accessibilityLabel("\(count) image\(count == 1 ? "" : "s")")
-                    .fullScreenCover(item: Binding(
-                        get: { viewerIndex.map { IdentifiedInt(value: $0) } },
-                        set: { viewerIndex = $0?.value }
-                    )) { start in
-                        ImageViewerSheet(images: shots, index: start.value, gallery: gallery,
-                                         sources: shots.indices.map { .sent(messageId: messageId, index: $0) })
-                    }
                 }
             }
         }
@@ -1226,7 +1221,6 @@ private struct FileImagePreview<Fallback: View>: View {
     let name: String
     @ViewBuilder let fallback: () -> Fallback
     @State private var image: UIImage?
-    @State private var viewing = false
     @Environment(\.chatGallery) private var gallery
 
     private var key: String { "\(workspaceId)|\(chatId)|\(path)" }
@@ -1247,7 +1241,10 @@ private struct FileImagePreview<Fallback: View>: View {
                                 .stroke(Theme.border, lineWidth: 1)
                         }
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .onTapGesture { viewing = true }
+                        .onTapGesture {
+                            ImageViewer.present([image], gallery: gallery,
+                                                sources: [.file(workspaceId: workspaceId, path: path, chatId: chatId)])
+                        }
                         .draggable(Image(uiImage: image))
                         .contextMenu {
                             NavigationLink(value: FileRef(workspaceId: workspaceId, path: path, chatId: chatId)) {
@@ -1264,10 +1261,6 @@ private struct FileImagePreview<Fallback: View>: View {
                         .padding(.horizontal, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .fullScreenCover(isPresented: $viewing) {
-                    ImageViewerSheet(images: [image], index: 0, gallery: gallery,
-                                     sources: [.file(workspaceId: workspaceId, path: path, chatId: chatId)])
-                }
             } else {
                 NavigationLink(value: FileRef(workspaceId: workspaceId, path: path, chatId: chatId)) {
                     fallback()
