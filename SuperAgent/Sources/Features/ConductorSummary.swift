@@ -163,7 +163,11 @@ struct ConductorSummary: View {
                         AgentTile(topic: s.topic, size: 22)
                         Text(s.titleWithoutKey.isEmpty ? "Untitled" : s.titleWithoutKey).superFont(14, weight: .semibold)
                             .foregroundStyle(Theme.textPrimary).lineLimit(1)
-                        if let n = s.numberChip { Text(n).superFont(11).foregroundStyle(Theme.textSecondary) }
+                        // The Conductor's number is never cut: the title gives way first.
+                        if let n = s.numberChip {
+                            Text(n).superFont(11).monospacedDigit().foregroundStyle(Theme.textSecondary)
+                                .fixedSize().accessibilityIdentifier("escalation-number")
+                        }
                         Spacer(minLength: 0)
                     }
                     .frame(minHeight: 26).contentShape(Rectangle())
