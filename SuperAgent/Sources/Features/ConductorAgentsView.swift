@@ -410,6 +410,7 @@ struct AgentRow: View {
         VStack(alignment: .leading, spacing: 6) {
             top(group)
             line(working: working)
+            if let p = session.progress, working || needs { AgentProgressInline(progress: p, needsYou: needs) }
             chips
             meta
             if needs, let a = session.approval { approval(a) }

@@ -28,6 +28,8 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var account: String?
     /// Its independent review (reviewing / verified / needs fixes). nil when never reviewed, and from older Macs.
     var review: WireReview?
+    /// Estimated progress ("56%", "~30%" when guessed). nil when there is no honest number, and from older Macs.
+    var progress: WireProgress?
     var id: String { chatId }
     /// The tracker's ticket id at the start of the title ("WD-284 Fix header" -> "WD-284"), if any.
     var trackerKey: String? {
@@ -39,6 +41,19 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         let rest = title.replacingOccurrences(of: k, with: "", options: .anchored).trimmingCharacters(in: CharacterSet(charactersIn: " :–-"))
         return rest.isEmpty ? title : rest
     }
+}
+
+/// An agent's estimated progress (`shared/agent-progress.ts`): 0–100, a guess when `approx`.
+struct WireProgress: Codable, Hashable, Sendable {
+    var pct: Int
+    var approx: Bool?
+    var source: String?
+    var detail: String?
+    var needsYou: Bool?
+    /// "56%", "~56%" — the Mac's `progressLabel`.
+    var label: String { "\(approx == true ? "~" : "")\(min(100, max(0, pct)))%" }
+    /// Its tooltip, as the Mac words it.
+    var words: String { detail == "done" ? "Done" : "\(label) done" }
 }
 
 struct WireConductorState: Codable, Hashable, Sendable {
@@ -75,6 +90,10 @@ struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
     var working: Int
     var reviewing: Int?
     var needsFixes: Int?
+    /// The honest states (newer Macs); absent, what is left over is idle, as the Mac does.
+    var waiting: Int?
+    var idle: Int?
+    var done: Int?
     var id: String { workspaceId }
     /// "3 agents", "1 agent", "No agents yet".
     var agentsLine: String { total == 0 ? "No agents yet" : "\(total) \(total == 1 ? "agent" : "agents")" }

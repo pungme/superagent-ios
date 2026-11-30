@@ -191,21 +191,7 @@ struct SidebarView: View {
                             path.append(WorkspacePanel(kind: .conductor, workspace: ws))
                         }
                     } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "folder").superFont(15)
-                                .foregroundStyle(Theme.textSecondary).frame(width: 22)
-                            Text(c.name).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                            Spacer(minLength: 8)
-                            if c.needsYou > 0 {
-                                Text("\(c.needsYou) needs you").superFont(13, weight: .semibold).foregroundStyle(Theme.needsYou)
-                            } else if c.working > 0 {
-                                Text("\(c.working) working").superFont(13).foregroundStyle(Theme.working)
-                            } else {
-                                Text(c.agentsLine).superFont(13).foregroundStyle(Theme.textSecondary)
-                            }
-                            Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
-                        }
-                        .frame(minHeight: 40).contentShape(Rectangle())
+                        ConductorSidebarRow(connection: connection, row: c, workspace: connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }))
                     }
                     .buttonStyle(.hoverPlain)
                     .listRowBackground(rowBackground(false))
@@ -1660,10 +1646,13 @@ private func glyphSystemName(for kind: String) -> String {
 
 /// A project's icon, as the sidebar shows it — also used by search results.
 struct ProjectGlyph: View {
-    @ScaledMetric(relativeTo: .footnote) private var box: CGFloat = 19
+    @ScaledMetric(relativeTo: .footnote) private var scaledBox: CGFloat = 19
 
     let connection: Connection
     let workspace: WireWorkspace
+    /// A fixed side (the Conductor rows' 30 pt tile); nil is the sidebar's small, scaled glyph.
+    var size: CGFloat? = nil
+    private var box: CGFloat { size ?? scaledBox }
     /// Kept across rows, screens and launches (ProjectIconCache): fetching it
     /// afresh for every row that appeared is why icons went missing and came
     /// back slowly, or not at all on a slow link.
@@ -1688,8 +1677,9 @@ struct ProjectGlyph: View {
                 }
             }
         }
-        .superFont(15).foregroundStyle(Theme.textSecondary)
+        .superFont(size.map { $0 * 0.55 } ?? 15).foregroundStyle(Theme.textSecondary)
         .frame(width: box, height: box)
+        .clipShape(RoundedRectangle(cornerRadius: size == nil ? 0 : 8, style: .continuous))
         .task(id: key) {
             guard !workspace.isBrowser, !workspace.isComputer else { return }
             let c = connection, ws = workspace

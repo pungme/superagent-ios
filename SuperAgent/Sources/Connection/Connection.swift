@@ -1352,7 +1352,8 @@ extension Connection {
             // A harness Mac has a Conductor project only when asked for one (-withConductor), or once one was started.
             guard ProcessInfo.processInfo.arguments.contains("-withConductor") else { return conductorRowsFromChats() }
             let many = ProcessInfo.processInfo.arguments.contains("-conductorMany")
-            return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 16 : 7, needsYou: many ? 2 : 2, working: many ? 3 : 2),
+            if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: 0, needsYou: 0, working: 0)] }
+            return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 18 : 8, needsYou: 2, working: many ? 3 : 2, waiting: many ? 4 : 2, idle: 0, done: many ? 9 : 2),
                     WireConductorOverview(workspaceId: "w-api", name: "api", mainChatId: "cm-api", total: 2, needsYou: 0, working: 1)]
         }
         if conductorLevel >= 2 {
