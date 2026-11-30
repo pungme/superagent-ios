@@ -761,6 +761,7 @@ struct Composer: View {
                                     Image(systemName: "xmark.circle.fill").superFont(16)
                                         .foregroundStyle(.white, .black.opacity(0.6))
                                 }
+                                .accessibilityLabel("Remove photo")
                                 .offset(x: 5, y: -5)
                             }
                         }

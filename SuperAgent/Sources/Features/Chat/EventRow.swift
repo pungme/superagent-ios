@@ -754,6 +754,7 @@ struct OutgoingRow: View {
                                             .stroke(Theme.border, lineWidth: 1)
                                     }
                                     .opacity(failed ? 0.55 : 1)
+                                    .accessibilityLabel("Sent photo")
                             }
                         }
                     }
@@ -954,6 +955,7 @@ struct SentImagesRow: View {
                                         .stroke(Theme.border, lineWidth: 1)
                                 }
                                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .accessibilityLabel("Sent photo")
                                 .onTapGesture { viewerIndex = i }
                                 .draggable(Image(uiImage: image))
                         }
