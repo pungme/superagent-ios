@@ -206,6 +206,13 @@ struct ChatView: View {
     @State private var highlightRequest = false
     /// Which of the agent's questions have been answered, and with what.
     @State private var askAnswers: AskAnswers.Map = [:]
+    /// The Mac's word on questions settled elsewhere (its card, Main's relayed copy, the agent's own
+    /// chat): laid over `askAnswers` (AskLink, `conductor: 6`).
+    @State private var macAsks: (answers: AskAnswers.Map, notes: AskLink.Notes) = ([:], [:])
+    /// The conversation's own reading with the Mac's laid over it.
+    private var shownAskAnswers: AskAnswers.Map {
+        askAnswers.merging(macAsks.answers) { mine, mac in mine.merging(mac) { a, _ in a } }
+    }
     /// The agent's last finished message, so a stream it replaced is not shown twice.
     @State private var lastReply: String?
     @State private var pendingApprovals: Set<String> = []
@@ -344,8 +351,26 @@ struct ChatView: View {
             }
     }
 
-    private func events(_ view: some View) -> some View {
+    /// Its own function: one more modifier in `events` and the type checker gave up.
+    private func askPolling(_ view: some View) -> some View {
         view
+            // A question answered on the Mac (an agent's card, its chat) adds nothing to THIS chat:
+            // ask the Mac again every 8 s while one here is still open, only on screen and foreground.
+            .task(id: [chat.id, "asks", scenePhase == .active ? "active" : "bg"].joined(separator: "#")) {
+                guard scenePhase == .active, connection.conductorLevel >= 6 else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(8))
+                    let asks = AskLink.asks(in: transcript.events)
+                    let open = asks.contains { a in
+                        shownAskAnswers[a.messageId]?[a.index] == nil
+                    }
+                    if open, connection.state == .connected { refreshMacAsks() }
+                }
+            }
+    }
+
+    private func events(_ view: some View) -> some View {
+        askPolling(view)
             .onAppear {
                 connection.subscribe(chatId: chat.id)
                 safeMode = HangGuard.recentHangs(in: chat.id) > 0
@@ -509,7 +534,7 @@ struct ChatView: View {
                 }
                 ForEach(window.turns) { turn in
                     TurnView(connection: connection, turn: turn, pendingApprovals: pendingApprovals,
-                             timeIds: timeIds, askAnswers: askAnswers, answer: answer,
+                             timeIds: timeIds, askAnswers: shownAskAnswers, askNotes: macAsks.notes, answer: answer,
                              choose: { pick($0) },
                              reply: beginReply)
                         .equatable()
@@ -939,6 +964,7 @@ struct ChatView: View {
         tasks = d.tasks
         timeIds = d.timeIds
         if askAnswers != d.askAnswers { askAnswers = d.askAnswers }
+        refreshMacAsks()
         if lastReply != d.lastReply { lastReply = d.lastReply }
         pendingApprovals = d.openApprovals
         // What is laid out right now, so a freeze report says what was on screen:
@@ -1353,7 +1379,45 @@ struct ChatView: View {
     /// question quoted unless that question is the last thing said and the
     /// agent is waiting on it: sent bare after anything else, it read as an
     /// answer to whatever came last.
+    /// Ask the Mac what each question in this chat shows (answered on a card, in the agent's chat…).
+    private func refreshMacAsks() {
+        let asks = AskLink.asks(in: transcript.events)
+        guard connection.conductorLevel >= 6, !asks.isEmpty else { return }
+        let c = connection
+        let id = chat.id
+        Task {
+            guard let views = await c.askViews(chatId: id, asks: asks) else { return }
+            let merged = AskLink.merge(asks, views)
+            await MainActor.run {
+                if merged.answers != macAsks.answers || merged.notes != macAsks.notes { macAsks = merged }
+            }
+        }
+    }
+
     private func pick(_ p: ChoicePick) {
+        // Claimed on the Mac first (AskLink): a relayed copy goes straight to its agent, and a copy
+        // answered anywhere else sends nothing.
+        if let choices = p.choices, connection.conductorLevel >= 6 {
+            let c = connection
+            let id = chat.id
+            Task {
+                do {
+                    let route = try await c.askAnswer(chatId: id, at: p.at, choices: choices, text: p.answer)
+                    await MainActor.run {
+                        if route == "agent" { Haptics.tap(); refreshMacAsks() } else { sendPick(p) }
+                    }
+                } catch let e as RpcError where e.code == "gone" {
+                    await MainActor.run { error = "Already answered."; refreshMacAsks() }
+                } catch let e {
+                    await MainActor.run { error = e.localizedDescription }
+                }
+            }
+            return
+        }
+        sendPick(p)
+    }
+
+    private func sendPick(_ p: ChoicePick) {
         let last = transcript.events.last { e in
             switch e.data {
             case .user, .assistant: return true

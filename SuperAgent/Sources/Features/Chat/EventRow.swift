@@ -71,6 +71,8 @@ struct TurnView: View, Equatable {
     let timeIds: Set<String>
     /// The questions of this turn's replies that have been answered, and with what (AskAnswers).
     var askAnswers: AskAnswers.Map = [:]
+    /// What the Mac says happened to a question answered elsewhere ("You chose: … on its card").
+    var askNotes: AskLink.Notes = [:]
     let answer: (String, Bool) -> Void
     let choose: (ChoicePick) -> Void
     /// Hold a message to answer that one specifically.
@@ -78,7 +80,7 @@ struct TurnView: View, Equatable {
 
     nonisolated static func == (lhs: TurnView, rhs: TurnView) -> Bool {
         lhs.turn == rhs.turn && lhs.pendingApprovals == rhs.pendingApprovals && lhs.timeIds == rhs.timeIds
-            && lhs.askAnswers == rhs.askAnswers
+            && lhs.askAnswers == rhs.askAnswers && lhs.askNotes == rhs.askNotes
     }
 
     var body: some View {
@@ -91,6 +93,7 @@ struct TurnView: View, Equatable {
                                  pending: pendingApprovals.contains(approvalId(e) ?? ""),
                                  showTime: timeIds.contains(e.id),
                                  answered: askAnswers,
+                                 notes: askNotes,
                                  answer: answer, choose: choose, reply: reply)
                     case .steps(let g):
                         StepGroupRow(connection: connection, group: g)
@@ -308,6 +311,8 @@ struct EventRow: View {
     var showTime: Bool = false
     /// Answered questions by message id and block (AskAnswers).
     var answered: AskAnswers.Map = [:]
+    /// The Mac's line for a question settled elsewhere (AskLink).
+    var notes: AskLink.Notes = [:]
     let answer: (String, Bool) -> Void
     let choose: (ChoicePick) -> Void
     let reply: (ReplyQuote) -> Void
@@ -452,11 +457,12 @@ struct EventRow: View {
                             .superFont(10).foregroundStyle(Theme.textTertiary)
                     }
                 }
-                AskParts(parts: parts, answered: answered[id] ?? [:]) { choices, picked in
+                AskParts(parts: parts, answered: answered[id] ?? [:], notes: notes[id] ?? [:]) { choices, picked in
                     // With what it answers, should it turn out to be
                     // answered late: the question, else what was said.
                     choose(ChoicePick(answer: picked, messageId: id,
-                                      question: choices.question.isEmpty ? body : choices.question))
+                                      question: choices.question.isEmpty ? body : choices.question,
+                                      choices: choices, at: event.ts))
                 }
             }
         case let .file(_, path, name, workspaceId, size, mediaType):
@@ -572,6 +578,10 @@ struct ChoicePick {
     /// The id of the agent's message that asked.
     let messageId: String
     let question: String
+    /// The question itself and when it was asked (the event's ts): the Mac claims it before the
+    /// answer goes, so a copy answered elsewhere never sends a second one (AskLink).
+    var choices: AskChoices? = nil
+    var at: Double? = nil
 }
 
 /// Whether a picked option is sent with its question quoted. Bare, "Yes,
@@ -589,6 +599,7 @@ struct AskParts: View {
     let parts: [AskBlock.Part]
     /// Block index → the labels already picked.
     var answered: [Int: Set<String>] = [:]
+    var notes: [Int: String] = [:]
     let choose: (AskChoices, String) -> Void
 
     var body: some View {
@@ -596,7 +607,7 @@ struct AskParts: View {
         ForEach(Array(asks.enumerated()), id: \.offset) { i, part in
             switch part {
             case let .ask(c):
-                ChoicesView(choices: c, answered: answered[i], choose: { choose(c, $0) })
+                ChoicesView(choices: c, answered: answered[i], note: notes[i], choose: { choose(c, $0) })
             case .pending:
                 AskPlaceholder(text: "Writing a question…")
             case .unreadable:
@@ -632,6 +643,8 @@ struct ChoicesView: View {
     let choices: MarkdownParser.Choices
     /// Picked already, as the conversation says (nil: still open).
     var answered: Set<String>? = nil
+    /// The Mac's words for how it was settled ("You chose: Not yet on its card"); replaces "Sent".
+    var note: String? = nil
     let choose: (String) -> Void
     /// "Not now": put the question aside without answering. Nothing is sent and the agent keeps
     /// asking; nil where the question cannot be put aside (inside the chat's own history).
@@ -679,7 +692,7 @@ struct ChoicesView: View {
                 .accessibilityIdentifier("ask-dismiss")
             }
             if let done {
-                Label(done.isEmpty ? "Answered" : "Sent", systemImage: "checkmark")
+                Label(note ?? (done.isEmpty ? "Answered" : "Sent"), systemImage: "checkmark")
                     .superFont(11.5, weight: .medium).foregroundStyle(Theme.textTertiary)
                     .accessibilityIdentifier("ask-answered")
             }

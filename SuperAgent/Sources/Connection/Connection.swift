@@ -1509,6 +1509,27 @@ extension Connection {
         return data
     }
 
+    // MARK: One question wherever it shows (AskLink, `conductor: 6`)
+
+    /// What each copy of these questions shows, as the Mac knows it; nil from a Mac before it.
+    func askViews(chatId: String, asks: [AskLink.Ask]) async -> [AskLink.View]? {
+        guard conductorLevel >= 6, !asks.isEmpty, machine.id != "harness" else { return nil }
+        struct R: Decodable { var views: [AskLink.View] }
+        let list = JSONValue.array(asks.map { AskLink.request(chatId: chatId, at: $0.at, choices: $0.choices) })
+        return try? await rpc("asks.views", .object(["asks": list]), as: R.self).views
+    }
+
+    /// Answer a question through the Mac, which claims it first. "agent": the Mac sent it to the
+    /// agent (a relayed copy in Main's chat); "self": send it into this chat as before; nil from a
+    /// Mac before it (send as before). Throws RpcError `gone` when any copy was answered already.
+    func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String) async throws -> String? {
+        guard conductorLevel >= 6, machine.id != "harness" else { return nil }
+        struct R: Decodable { var route: String }
+        guard case var .object(o) = AskLink.request(chatId: chatId, at: at, choices: choices) else { return nil }
+        o["text"] = .string(text)
+        return try await rpc("asks.answer", .object(o), as: R.self).route
+    }
+
     func conductorSetRouting(workspaceId: String, routing: String) async throws {
         _ = try await rpc("conductor.routing", .object(["workspaceId": .string(workspaceId), "routing": .string(routing)]))
     }
