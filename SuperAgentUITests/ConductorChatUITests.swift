@@ -115,9 +115,12 @@ final class ConductorChatUITests: XCTestCase {
             // Slow drags, finger held at the end of each, the way a reader goes back up a page.
             let window = app.windows.firstMatch
             for _ in 0..<2 {
-                // Inside the transcript, under however tall the card above it is.
-                let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.55))
-                let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85))
+                // Inside the transcript (the chat's column, wherever the layout puts it), under
+                // however tall the card above it is.
+                let origin = window.coordinate(withNormalizedOffset: .zero)
+                let x = streaming.frame.midX, h = window.frame.height
+                let from = origin.withOffset(CGVector(dx: x, dy: h * 0.55))
+                let to = origin.withOffset(CGVector(dx: x, dy: h * 0.85))
                 from.press(forDuration: 0.05, thenDragTo: to, withVelocity: 150, thenHoldForDuration: 0.6)
             }
             sleep(2)
