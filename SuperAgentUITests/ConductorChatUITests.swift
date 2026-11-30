@@ -43,15 +43,6 @@ final class ConductorChatUITests: XCTestCase {
         real == nil ? "Reply 39" : (ProcessInfo.processInfo.environment["CONDUCTOR_LAST"] ?? "")
     }
 
-    /// Where the chat is scrolled to, read off the last paragraph of a long reply (the harness's, or
-    /// any text for a real log): the same place after leaving and coming back.
-    private func place(_ app: XCUIApplication) -> CGFloat? {
-        let words = real == nil ? "Paragraph 6" : lastReply
-        let hits = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words))
-        let n = hits.count
-        return n > 0 ? hits.element(boundBy: n - 1).frame.minY : nil
-    }
-
     func testRepliesStayWhenYouLeaveAndComeBack() {
         for dark in [false, true] {
             let app = launch(dark: dark)
@@ -59,7 +50,7 @@ final class ConductorChatUITests: XCTestCase {
             XCTAssertTrue(text(app, lastReply).waitForExistence(timeout: 20),
                           "the replies after the id-less line and the hole arrive")
             sleep(4)
-            let before = place(app)
+            XCTAssertTrue(text(app, lastReply).isHittable, "the chat opens at its newest reply")
             shot(app, "conductor-open-\(dark ? "dark" : "light")")
 
             // Away to the sidebar and back.
@@ -68,15 +59,14 @@ final class ConductorChatUITests: XCTestCase {
             XCTAssertTrue(text(app, lastReply).waitForExistence(timeout: 8), "still there on coming back")
             sleep(2)
             shot(app, "conductor-back-\(dark ? "dark" : "light")")
-            if let before, let after = place(app) {
-                XCTAssertEqual(after, before, accuracy: 60, "and where it was")
-            }
+            XCTAssertTrue(text(app, lastReply).isHittable, "and at the end, where it was")
 
             // Away to the background and back.
             XCUIDevice.shared.press(.home)
             sleep(2)
             app.activate()
             XCTAssertTrue(text(app, lastReply).waitForExistence(timeout: 8), "still there after the app was put away")
+            XCTAssertTrue(text(app, lastReply).isHittable, "and in view")
             app.terminate()
         }
     }

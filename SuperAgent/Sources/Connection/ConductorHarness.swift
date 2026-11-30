@@ -201,7 +201,7 @@ final class ConductorHarnessMac {
             if i == 25 || i == 37 {
                 put(["kind": "assistant", "text": "Cleaned up the folders of \(i / 5) finished agents. They keep their chats; a new message gives them a fresh folder from main."])
             }
-            put(["kind": "assistant", "id": "a\(i)", "text": i == 39 ? "Reply \(i). Merge WD-284 when it finishes?\n\n```ask\n{\"question\":\"Merge WD-284 when it finishes?\",\"multiple\":false,\"options\":[{\"label\":\"Yes, merge it\"},{\"label\":\"Not yet\"}]}\n```"
+            put(["kind": "assistant", "id": "a\(i)", "text": i == 39 ? "Reply \(i): all quiet, nothing needs you."
                  : i % 5 == 4 ? "Reply \(i), the long one.\n\n" + long
                  : "Reply \(i): #\(101 + i % 7) is working; nothing needs you."])
             put(["kind": "turn_end", "ok": true, "subtype": "success", "costUsd": 0.4])
