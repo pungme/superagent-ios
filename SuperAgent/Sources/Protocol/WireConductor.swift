@@ -2,7 +2,29 @@ import Foundation
 
 /// A project's Conductor as the Mac sends it (`conductor.get`): its numbered sessions and how Main routes.
 struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
-    struct Approval: Codable, Hashable, Sendable { var requestId: String; var preview: String }
+    struct Approval: Codable, Hashable, Sendable {
+        var requestId: String
+        var preview: String
+        /// What it is about in one line ("Wants to run: git status"). Newer Macs.
+        var line: String? = nil
+        /// Why it deserves a careful look ("force push"), when it does. Newer Macs.
+        var risk: String? = nil
+    }
+    /// The question its last message ended with (an ```ask block, or one the Mac made from a
+    /// plain-text question: `fromText`), while nobody has answered it. Newer Macs.
+    struct Ask: Codable, Hashable, Sendable {
+        struct Option: Codable, Hashable, Sendable { var label: String; var hint: String? }
+        var question: String?
+        var multiple: Bool?
+        var options: [Option]
+        var fromText: Bool?
+        var choices: AskChoices? {
+            let opts = options.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
+                .map { AskChoices.Option(label: $0.label, hint: ($0.hint?.isEmpty ?? true) ? nil : $0.hint) }
+            guard !opts.isEmpty else { return nil }
+            return AskChoices(question: question ?? "", multiple: multiple ?? false, options: opts, fromText: fromText ?? false)
+        }
+    }
     var chatId: String
     var title: String
     var ticket: Int?
@@ -30,7 +52,19 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var review: WireReview?
     /// Estimated progress ("56%", "~30%" when guessed). nil when there is no honest number, and from older Macs.
     var progress: WireProgress?
+    var ask: Ask? = nil
     var id: String { chatId }
+    /// Something to answer right here: a permission, or a question with options.
+    var hasRequest: Bool { approval != nil || ask?.choices != nil }
+    /// Needs you only with something to click (the Mac's rule since 43f3e423): an older Mac's
+    /// needs-you with neither reads as idle, and a pending question reads as needs-you.
+    func normalized() -> WireConductorSession {
+        var s = self
+        if s.status == "closed" { s.ask = nil; return s }
+        if s.approval != nil || (s.ask?.choices != nil && s.status != "working") { s.status = "needs-you" }
+        else if s.status == "needs-you" { s.status = "idle" }
+        return s
+    }
     /// The tracker's ticket id at the start of the title ("WD-284 Fix header" -> "WD-284"), if any.
     var trackerKey: String? {
         guard let r = title.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}\b"#, options: .regularExpression) else { return nil }

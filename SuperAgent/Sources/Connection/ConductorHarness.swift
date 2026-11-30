@@ -10,13 +10,15 @@ extension Connection {
         func s(_ id: String, _ title: String, _ n: Int, _ status: String, ago: Double, summary: String = "",
                preview: String? = nil, icon: String? = nil, approval: String? = nil, branch: String? = nil,
                unmerged: Int? = nil, files: [String]? = nil, images: [String]? = nil,
-               review: WireReview? = nil, account: String? = nil, progress: WireProgress? = nil) -> WireConductorSession {
+               review: WireReview? = nil, account: String? = nil, progress: WireProgress? = nil,
+               ask: WireConductorSession.Ask? = nil) -> WireConductorSession {
             WireConductorSession(chatId: id, title: title, ticket: n, summary: summary, status: status,
                                  updatedAt: now - ago * 60_000,
                                  approval: approval.map { .init(requestId: "r-\(id)", preview: $0) },
                                  branch: branch, unmerged: unmerged, files: files, preview: preview, icon: icon,
-                                 images: images, messages: 14, account: account, review: review, progress: progress)
+                                 images: images, messages: 14, account: account, review: review, progress: progress, ask: ask)
         }
+        typealias O = WireConductorSession.Ask.Option
         return [
             s("c6", "Darken the footer", 102, "needs-you", ago: 1, icon: "design",
               approval: "source ~/.nvm/nvm.sh; python3 - <<'E'\nimport shutil\nshutil.rmtree('dist')\nE", branch: "darken-the-footer"),
@@ -28,7 +30,19 @@ extension Connection {
             s("c2", "Fix the flaky auth test", 103, "idle", ago: 22, summary: "Froze the clock; green ten times running.",
               branch: "fix-auth-test", unmerged: 1, files: ["auth.test.ts"], review: WireReview(state: "verified", verdict: "pass")),
             s("c9", "Release notes for 2.1.4", 109, "idle", ago: 55, summary: "Drafted in **notes-2.1.4.md**; waiting for the version bump.", icon: "docs"),
-            s("c10", "Ask: pricing page questions", 110, "idle", ago: 140),
+            // The user's own #167 question (cove.db, 30 Nov 2026), and a plain-text one the Mac made options for.
+            s("c12", "Design review for beta.83", 167, "idle", ago: 2,
+              preview: "Built the app and passed the checks; stopped to ask before taking screenshots.", icon: "design",
+              ask: .init(question: "#167 Design review for beta.83: Run the capture pass for the beta.83 review?", multiple: false,
+                         options: [O(label: "Yes, run it", hint: "quiet e2e on a clone of the store copy, ~5–10 min"),
+                                   O(label: "Run it without deleting files", hint: "keep the old PNGs"),
+                                   O(label: "Stop the review here")])),
+            s("c10", "Ask: pricing page questions", 110, "needs-you", ago: 140,
+              preview: "Should the annual plan show the monthly price?",
+              ask: .init(question: "Should the annual plan show the monthly price?", multiple: false,
+                         options: [O(label: "Yes"), O(label: "No")], fromText: true)),
+            // Said it needs you, with nothing to answer: must not read as Needs you.
+            s("c13", "TestFlight builds 227/228", 146, "needs-you", ago: 9, preview: "Waiting on the scroll-up fix."),
             s("c11", "Old landing experiment", 100, "closed", ago: 3000, summary: "Merged and closed."),
         ]
     }

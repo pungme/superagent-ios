@@ -152,6 +152,9 @@ final class AppState {
 
     /// A notification was tapped: switch to that Mac and remember where to go.
     var openChatId: String?
+    /// An agent opened from its Needs you card: its conversation shows the open request (the
+    /// question or the permission) at once, highlighted. Cleared by the chat once shown.
+    var focusRequestChatId: String?
     /// Bumped when a connection's chat list changes, so a pending push open can retry.
     var chatsVersion = 0
     func openFromPush(_ info: PushInfo) {

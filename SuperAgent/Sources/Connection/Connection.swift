@@ -197,6 +197,8 @@ final class Connection {
     let remoteScreen = RemoteScreenPipeline()
     /// The harness: what the phone sent a made-up Mac, and the pictures it is shown.
     var harnessRemoteInputs: [RemoteAction] = []
+    /// The harness: what was sent to each Conductor agent (an answer from its card).
+    var harnessConductorSent: [String: String] = [:]
     @ObservationIgnored var harnessFeeder: Task<Void, Never>?
     /// Whether to offer "Control this Mac": the Mac has it switched on, and is reachable.
     /// Hidden for a Mac from before, and for one with it off.
@@ -333,8 +335,10 @@ final class Connection {
             // Gap: ask again from what we have, once.
             resubscribe(e.chatId)
         }
-        // The finished message replaces what was typing it out.
-        if isNext {
+        // The finished message replaces what was typing it out. Also when it came again (a
+        // resubscribe replays the newest event): only as the next one, a reply that landed that
+        // way stayed on screen as if still being typed, its question a code box with nothing to tap.
+        if isNext || e.seq >= transcripts[e.chatId]!.lastSeq {
             switch e.data {
             case .assistant, .notice, .turnEnd: streams[e.chatId]?.clear()
             default: break
@@ -1337,9 +1341,16 @@ extension Connection {
     /// (or the Mac is too old to know of it).
     func conductorState(workspaceId: String) async throws -> WireConductorState {
         if machine.id == "harness" {
-            return WireConductorState(chatId: "cm", routing: "confirm", sessions: Self.harnessAgents)
+            let sessions = Self.harnessAgents.map { s in
+                var s = s
+                if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
+                return s.normalized()
+            }
+            return WireConductorState(chatId: "cm", routing: "confirm", sessions: sessions)
         }
-        return try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
+        var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
+        state.sessions = state.sessions.map { $0.normalized() }
+        return state
     }
 
     /// What the Mac's Conductor answers: 0 from a Mac from before, 2 with overview and images.
@@ -1404,6 +1415,7 @@ extension Connection {
     }
 
     func conductorSend(chatId: String, text: String) async throws {
+        if machine.id == "harness" { harnessConductorSent[chatId] = text; return }
         _ = try await rpc("conductor.send", .object(["chatId": .string(chatId), "text": .string(text)]))
     }
 

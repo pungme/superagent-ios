@@ -233,6 +233,8 @@ struct ConductorAgentsView: View {
                  showCommand: shownCommands.contains(s.chatId),
                  toggleCommand: { toggle(s.chatId) },
                  answer: { approve in answer(s, approve) },
+                 answerAsk: { text in answerAsk(s, text) },
+                 replyToAsk: { goInside(s) },
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
                  shiftFrom: shifted[s.chatId])
@@ -264,6 +266,8 @@ struct ConductorAgentsView: View {
 
     /// Inside the agent: its own conversation. A closed one is not in the chat list, so it gets the quick look.
     private func goInside(_ s: WireConductorSession) {
+        // Opened for what it wants: its conversation shows the request at once, highlighted.
+        if s.hasRequest { app.focusRequestChatId = s.chatId }
         if let chat = connection.chats.first(where: { $0.id == s.chatId }) { openChat(chat) } else { inspecting = s }
     }
 
@@ -275,6 +279,15 @@ struct ConductorAgentsView: View {
         guard let id = s.approval?.requestId else { return }
         Haptics.tap()
         Task { try? await connection.answerApproval(id: id, approve: approve); await load() }
+    }
+
+    /// An option tapped on the card: sent to the agent as your reply, as the Mac's card does.
+    private func answerAsk(_ s: WireConductorSession, _ text: String) {
+        Task {
+            try? await connection.conductorSend(chatId: s.chatId, text: text)
+            Haptics.success()
+            await load()
+        }
     }
 
     private func act(_ s: WireConductorSession, _ action: String) {
@@ -388,6 +401,10 @@ struct AgentRow: View {
     var showCommand = false
     var toggleCommand: () -> Void = {}
     var answer: (Bool) -> Void = { _ in }
+    /// An option of its open question, sent as your reply.
+    var answerAsk: (String) -> Void = { _ in }
+    /// It asked in plain words: open it to write an answer of your own.
+    var replyToAsk: () -> Void = {}
     /// Pulse this card (the baton lands: a wire pulse, then a bloom).
     var cue: AgentCue? = nil
     /// Just started: the wire draws itself in and the card grows out of it.
@@ -414,6 +431,9 @@ struct AgentRow: View {
             chips
             meta
             if needs, let a = session.approval { approval(a) }
+            else if needs, let c = session.ask?.choices {
+                AgentAskBox(chatId: session.chatId, choices: c, answer: answerAsk, reply: replyToAsk)
+            }
             if !session.localImages.isEmpty {
                 AgentThumbs(connection: connection, workspaceId: workspaceId, chatId: session.chatId, paths: session.localImages)
                     .padding(.top, 2)
@@ -948,5 +968,37 @@ private struct AgentSearch: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// What an agent that needs you wants, on its card: its question with the options to tap, the way
+/// the Mac's card shows it (ConductorCardAsk). One tap sends the answer; the card says what went.
+/// For a question it asked in plain words there is always a Reply to write your own.
+struct AgentAskBox: View {
+    let chatId: String
+    let choices: AskChoices
+    let answer: (String) -> Void
+    let reply: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ChoicesView(choices: choices, choose: answer)
+                .id("\(chatId):\(choices.question):\(choices.options.count)")
+            if choices.fromText {
+                Button(action: reply) {
+                    Text("Reply…").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
+                        .frame(minHeight: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("agent-ask-reply")
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CD.needsYou.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(CD.needsYou.opacity(0.35)))
+        .padding(.top, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agent-ask")
     }
 }

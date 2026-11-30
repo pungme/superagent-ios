@@ -19,7 +19,7 @@ struct ConductorSummary: View {
             SessionLook.rank($0) != SessionLook.rank($1) ? SessionLook.rank($0) < SessionLook.rank($1) : $0.updatedAt > $1.updatedAt
         }
     }
-    private var asking: [WireConductorSession] { ordered.filter { $0.status == "needs-you" && $0.approval != nil } }
+    private var asking: [WireConductorSession] { ordered.filter { $0.status == "needs-you" && $0.hasRequest } }
 
     var body: some View {
         // A real container: modifiers on an empty Group never run (the load never started).
@@ -146,6 +146,16 @@ struct ConductorSummary: View {
                 .frame(minHeight: 26).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if s.approval == nil, let c = s.ask?.choices {
+                ChoicesView(choices: c, choose: { text in send(s, text) })
+                    .id("\(s.chatId):\(c.question)")
+                if c.fromText {
+                    Button { showAgents(s.chatId) } label: {
+                        Text("Reply…").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary).frame(minHeight: 30)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
             HStack(spacing: 8) {
                 Text(human.line).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(2)
                 Spacer(minLength: 4)
@@ -172,6 +182,7 @@ struct ConductorSummary: View {
                         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
             }
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -179,6 +190,15 @@ struct ConductorSummary: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CD.needsYou.opacity(0.35)))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conductor-escalation")
+    }
+
+    /// An option of an agent's question, sent to it as your reply.
+    private func send(_ s: WireConductorSession, _ text: String) {
+        Task {
+            try? await connection.conductorSend(chatId: s.chatId, text: text)
+            Haptics.success()
+            if let next = try? await connection.conductorState(workspaceId: workspace.id) { state = next }
+        }
     }
 
     private func answer(_ s: WireConductorSession, _ approve: Bool) {

@@ -145,28 +145,15 @@ enum MarkdownParser {
     }
 
     /// A ```ask block the desktop renders as buttons: `{question, multiple, options:[{label,hint}]}`.
-    struct Choices: Equatable {
-        var question: String
-        var multiple: Bool
-        var options: [(label: String, hint: String?)]
-        static func == (a: Choices, b: Choices) -> Bool { a.question == b.question && a.options.map(\.label) == b.options.map(\.label) }
-    }
+    typealias Choices = AskChoices
 
-    /// Splits trailing choices out of an assistant message. Returns the text without the block.
+    /// The message without its ask blocks, and the last one that reads (what is still open).
     static func extractChoices(_ text: String) -> (text: String, choices: Choices?) {
-        guard let range = text.range(of: "```ask", options: .backwards) else { return (text, nil) }
-        let after = text[range.upperBound...]
-        guard let close = after.range(of: "```") else { return (text, nil) }
-        let json = after[..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let opts = obj["options"] as? [[String: Any]] else { return (text, nil) }
-        let choices = Choices(
-            question: obj["question"] as? String ?? "",
-            multiple: obj["multiple"] as? Bool ?? false,
-            options: opts.compactMap { o in (o["label"] as? String).map { ($0, o["hint"] as? String) } })
-        let stripped = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (stripped, choices.options.isEmpty ? nil : choices)
+        let parts = AskBlock.split(text)
+        let body = parts.compactMap { if case let .text(t) = $0 { t } else { nil } }
+            .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = parts.reversed().lazy.compactMap { if case let .ask(c) = $0 { c } else { nil } }.first
+        return (last == nil ? text : body, last)
     }
 }
 

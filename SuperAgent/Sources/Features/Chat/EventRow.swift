@@ -69,6 +69,8 @@ struct TurnView: View, Equatable {
     /// MessageTimeGroups. A message NOT in here is a quick follow-up to the
     /// next one, so the row that comes after it sits closer, iMessage-style.
     let timeIds: Set<String>
+    /// The questions of this turn's replies that have been answered, and with what (AskAnswers).
+    var askAnswers: AskAnswers.Map = [:]
     let answer: (String, Bool) -> Void
     let choose: (ChoicePick) -> Void
     /// Hold a message to answer that one specifically.
@@ -76,6 +78,7 @@ struct TurnView: View, Equatable {
 
     nonisolated static func == (lhs: TurnView, rhs: TurnView) -> Bool {
         lhs.turn == rhs.turn && lhs.pendingApprovals == rhs.pendingApprovals && lhs.timeIds == rhs.timeIds
+            && lhs.askAnswers == rhs.askAnswers
     }
 
     var body: some View {
@@ -87,6 +90,7 @@ struct TurnView: View, Equatable {
                         EventRow(connection: connection, event: e,
                                  pending: pendingApprovals.contains(approvalId(e) ?? ""),
                                  showTime: timeIds.contains(e.id),
+                                 answered: askAnswers,
                                  answer: answer, choose: choose, reply: reply)
                     case .steps(let g):
                         StepGroupRow(connection: connection, group: g)
@@ -302,6 +306,8 @@ struct EventRow: View {
     /// This message is the last in its burst (or sent alone) — show its own
     /// timestamp. See MessageTimeGroups.
     var showTime: Bool = false
+    /// Answered questions by message id and block (AskAnswers).
+    var answered: AskAnswers.Map = [:]
     let answer: (String, Bool) -> Void
     let choose: (ChoicePick) -> Void
     let reply: (ReplyQuote) -> Void
@@ -423,7 +429,8 @@ struct EventRow: View {
             let answering = text.drop(while: { $0 == " " || $0 == "\n" }).hasPrefix(">")
                 ? AgentReply.replyingTo(text, userTexts: userTexts)
                 : nil
-            let (body, choices) = MarkdownParser.extractChoices(answering?.rest ?? text)
+            let parts = AskBlock.split(answering?.rest ?? text)
+            let body = AskBlock.prose(parts)
             VStack(alignment: .leading, spacing: 8) {
                 if let answering {
                     ReplyQuoteChip(quote: ReplyQuote(role: .user, text: answering.quote))
@@ -436,26 +443,20 @@ struct EventRow: View {
                             Button { UIPasteboard.general.string = body } label: {
                                 Label("Copy", systemImage: "doc.on.doc")
                             }
-                            Button { selecting = SelectedText(text: body) } label: {
-                                Label("Select Text", systemImage: "selection.pin.in.out")
-                            }
                             Button { reply(ReplyQuote(role: .assistant, text: body)) } label: {
                                 Label("Reply", systemImage: "arrowshape.turn.up.left")
                             }
                         }
-                        .swipeToReply { reply(ReplyQuote(role: .assistant, text: body)) }
                     if showTime {
                         Text(messageTimeLabel(timestamp))
                             .superFont(10).foregroundStyle(Theme.textTertiary)
                     }
                 }
-                if let choices {
-                    ChoicesView(choices: choices, choose: { picked in
-                        // With what it answers, should it turn out to be
-                        // answered late: the question, else what was said.
-                        choose(ChoicePick(answer: picked, messageId: id,
-                                          question: choices.question.isEmpty ? body : choices.question))
-                    })
+                AskParts(parts: parts, answered: answered[id] ?? [:]) { choices, picked in
+                    // With what it answers, should it turn out to be
+                    // answered late: the question, else what was said.
+                    choose(ChoicePick(answer: picked, messageId: id,
+                                      question: choices.question.isEmpty ? body : choices.question))
                 }
             }
         case let .file(_, path, name, workspaceId, size, mediaType):
@@ -582,43 +583,76 @@ func answerNeedsQuestion(lastMessageId: String?, questionId: String, working: Bo
     working || lastMessageId != questionId
 }
 
-/// The desktop's ```ask block: a question with tappable options.
+/// A reply's ask blocks, under its words: each question with its options, a quiet line for one
+/// still being written or one that does not read. Never the block's JSON.
+struct AskParts: View {
+    let parts: [AskBlock.Part]
+    /// Block index → the labels already picked.
+    var answered: [Int: Set<String>] = [:]
+    let choose: (AskChoices, String) -> Void
+
+    var body: some View {
+        let asks = AskBlock.asks(parts)
+        ForEach(Array(asks.enumerated()), id: \.offset) { i, part in
+            switch part {
+            case let .ask(c):
+                ChoicesView(choices: c, answered: answered[i], choose: { choose(c, $0) })
+            case .pending:
+                AskPlaceholder(text: "Writing a question…")
+            case .unreadable:
+                AskPlaceholder(text: "A question that could not be read. Answer in the chat.")
+            case .text:
+                EmptyView()
+            }
+        }
+    }
+}
+
+/// Where a question will be once it has been written (or the note that it could not be read).
+struct AskPlaceholder: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "list.bullet.circle").foregroundStyle(Theme.textTertiary)
+            Text(text).superFont(13).foregroundStyle(Theme.textTertiary)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ask-placeholder")
+    }
+}
+
+/// The desktop's ```ask block: a question with tappable options. One tap answers a single-choice
+/// question; several are ticked and sent together. Once answered, the pick stays marked, the rest
+/// dim, and nothing more can be sent from it.
 struct ChoicesView: View {
     let choices: MarkdownParser.Choices
+    /// Picked already, as the conversation says (nil: still open).
+    var answered: Set<String>? = nil
     let choose: (String) -> Void
     @State private var picked: Set<String> = []
+    /// Sent from here, before the conversation has caught up with it.
+    @State private var sent: Set<String>?
+    @Environment(\.highlightRequest) private var highlight
+
+    private var done: Set<String>? { answered ?? sent }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !choices.question.isEmpty {
                 Text(choices.question).superFont(14, weight: .medium).foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
             }
-            ForEach(choices.options, id: \.label) { opt in
-                Button {
-                    Haptics.tap()
-                    if choices.multiple {
-                        if picked.contains(opt.label) { picked.remove(opt.label) } else { picked.insert(opt.label) }
-                    } else { choose(opt.label) }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(opt.label).superFont(14, weight: .medium).foregroundStyle(Theme.textPrimary)
-                            if let h = opt.hint, !h.isEmpty { Text(h).superFont(12).foregroundStyle(Theme.textSecondary) }
-                        }
-                        Spacer()
-                        Image(systemName: choices.multiple ? (picked.contains(opt.label) ? "checkmark.circle.fill" : "circle") : "arrow.right")
-                            .foregroundStyle(picked.contains(opt.label) ? Theme.accent : Theme.textTertiary)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.borderStrong))
-                }
-                .buttonStyle(.hoverPlain)
-            }
-            if choices.multiple {
+            ForEach(choices.options, id: \.label) { opt in option(opt) }
+            if choices.multiple && done == nil {
                 // The one thing left to do once the boxes are ticked, so it
                 // looks like it: as plain text under the options it read as a
                 // caption and was missed.
-                Button { choose(picked.sorted().joined(separator: ", ")) } label: {
+                Button { send(choices.options.map(\.label).filter(picked.contains)) } label: {
                     Text(picked.isEmpty ? "Pick one or more" : "Send \(picked.count) choice\(picked.count == 1 ? "" : "s")")
                         .superFont(15, weight: .semibold)
                         .frame(maxWidth: .infinity)
@@ -627,9 +661,72 @@ struct ChoicesView: View {
                 .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                 .disabled(picked.isEmpty)
                 .padding(.top, 2)
+                .accessibilityIdentifier("ask-send")
+            }
+            if let done {
+                Label(done.isEmpty ? "Answered" : "Sent", systemImage: "checkmark")
+                    .superFont(11.5, weight: .medium).foregroundStyle(Theme.textTertiary)
+                    .accessibilityIdentifier("ask-answered")
             }
         }
         .padding(.leading, 4)
+        .modifier(RequestGlow(on: highlight && done == nil))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ask-block")
+    }
+
+    private func send(_ labels: [String]) {
+        guard done == nil, !labels.isEmpty else { return }
+        sent = Set(labels)
+        choose(labels.joined(separator: ", "))
+    }
+
+    private func option(_ opt: AskChoices.Option) -> some View {
+        let isDone = done != nil
+        let chosen = done?.contains(opt.label) == true
+        let ticked = picked.contains(opt.label)
+        let icon = chosen ? "checkmark.circle.fill"
+            : choices.multiple ? (ticked ? "checkmark.square.fill" : "square") : "arrow.right"
+        return Button {
+            guard !isDone else { return }
+            Haptics.tap()
+            if choices.multiple {
+                if ticked { picked.remove(opt.label) } else { picked.insert(opt.label) }
+            } else {
+                send([opt.label])
+            }
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(opt.label).superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let h = opt.hint, !h.isEmpty {
+                        Text(h).superFont(12).foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 4)
+                if !isDone || chosen {
+                    Image(systemName: icon)
+                        .foregroundStyle(chosen || ticked ? Theme.accent : Theme.textTertiary)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(chosen ? Theme.accent.opacity(0.10) : Theme.card,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(chosen ? Theme.accent.opacity(0.6) : Theme.borderStrong))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .opacity(isDone && !chosen ? 0.45 : 1)
+        .allowsHitTesting(!isDone)
+        .accessibilityLabel(opt.hint.map { "\(opt.label), \($0)" } ?? opt.label)
+        .accessibilityAddTraits(chosen || ticked ? .isSelected : [])
+        .accessibilityHint(isDone ? (chosen ? "Your answer" : "Not chosen")
+                           : choices.multiple ? "Ticks this option" : "Sends this answer")
+        .accessibilityIdentifier("ask-option")
     }
 }
 
@@ -645,8 +742,11 @@ struct ApprovalCard: View {
     /// Face ID before a yes that needs it (`isMacOnly`); true when it passed.
     var verify: () async -> Bool = { true }
 
+    @Environment(\.highlightRequest) private var highlight
+
     var body: some View {
-        if kind == "handoff" { handoff } else { approval }
+        Group { if kind == "handoff" { handoff } else { approval } }
+            .modifier(RequestGlow(on: highlight && pending))
     }
 
     private var handoff: some View {

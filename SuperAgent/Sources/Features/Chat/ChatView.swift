@@ -197,6 +197,12 @@ struct ChatView: View {
     /// WireEvent.id of every message that should show its own timestamp —
     /// see MessageTimeGroups.
     @State private var timeIds: Set<String> = []
+    /// Opened from a Needs you card: the open request glows for a moment.
+    @State private var highlightRequest = false
+    /// Which of the agent's questions have been answered, and with what.
+    @State private var askAnswers: AskAnswers.Map = [:]
+    /// The agent's last finished message, so a stream it replaced is not shown twice.
+    @State private var lastReply: String?
     @State private var pendingApprovals: Set<String> = []
     /// Working while the Mac says this chat's agent process is alive (`live`,
     /// pushed on start/exit), or while text is streaming / a send is in flight.
@@ -342,7 +348,9 @@ struct ChatView: View {
                 rebuild()
                 loadHidden()
                 markRead()
+                showRequestIfAsked()
             }
+            .onChange(of: app.focusRequestChatId) { _, _ in showRequestIfAsked() }
             // Off screen is off the wire: see Connection.watching. Coming back
             // resubscribes from lastSeq and catches up on whatever it missed.
             .onDisappear {
@@ -496,7 +504,7 @@ struct ChatView: View {
                 }
                 ForEach(window.turns) { turn in
                     TurnView(connection: connection, turn: turn, pendingApprovals: pendingApprovals,
-                             timeIds: timeIds, answer: answer,
+                             timeIds: timeIds, askAnswers: askAnswers, answer: answer,
                              choose: { pick($0) },
                              reply: beginReply)
                         .equatable()
@@ -529,6 +537,7 @@ struct ChatView: View {
             // too wide and cut off on the left.
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .environment(\.chatGallery, chatGallery)
+            .environment(\.highlightRequest, highlightRequest)
             .background(PrependKeeperProbe(keeper: prependKeeper))
         }
         // Single scroll-geometry observer. Previously six stacked modifiers wrote
@@ -840,7 +849,8 @@ struct ChatView: View {
             // A reply streams in without adding an event, so it grows the tail
             // without going through rebuild(). Follow it too — from inside the
             // bubble, so a word redraws the bubble and not this whole view.
-            StreamingReply(stream: live, onText: { [gate = rebuildGate] in gate.streamed = $0 }) {
+            StreamingReply(stream: live, onText: { [gate = rebuildGate] in gate.streamed = $0 },
+                           finished: lastReply, choose: { pick($0) }) {
                 if following { scheduleScrollToEnd() }
             }
                 .accessibilityIdentifier("streaming-reply")
@@ -850,8 +860,16 @@ struct ChatView: View {
             // thread). The reply stays where it was, whole and still, rather
             // than vanishing for a few frames, flashing "Working" in its place
             // and coming back as the row: that jump is what read as indicators
-            // moving about the moment a reply ended.
-            AssistantBubble(text: finished, streaming: false)
+            // moving about the moment a reply ended. A question in it is already
+            // its buttons, never the raw block.
+            let parts = AskBlock.split(finished)
+            let body = AskBlock.prose(parts)
+            VStack(alignment: .leading, spacing: 8) {
+                if !body.isEmpty || parts.count == 1 { AssistantBubble(text: body, streaming: false) }
+                AskParts(parts: parts) { c, picked in
+                    pick(ChoicePick(answer: picked, messageId: "", question: c.question.isEmpty ? body : c.question))
+                }
+            }
                 .accessibilityIdentifier("finished-reply")
                 .id("streaming")
         } else if isWorking {
@@ -898,6 +916,8 @@ struct ChatView: View {
         gallerySources = d.gallery
         tasks = d.tasks
         timeIds = d.timeIds
+        if askAnswers != d.askAnswers { askAnswers = d.askAnswers }
+        if lastReply != d.lastReply { lastReply = d.lastReply }
         pendingApprovals = d.openApprovals
         // What is laid out right now, so a freeze report says what was on screen:
         // the two that froze builds 201 and 202 differed in size (54 turns, 5 turns)
@@ -1661,6 +1681,22 @@ struct ChatView: View {
         }
     }
 
+    /// Came here for what the agent is waiting on: its question or permission is the last thing
+    /// it said, so go to the end and make it glow until it has been seen.
+    private func showRequestIfAsked() {
+        guard app.focusRequestChatId == chat.id else { return }
+        app.focusRequestChatId = nil
+        windowFloor = nil
+        following = true
+        atBottom = true
+        scrollToEnd(animated: false)
+        highlightRequest = true
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            withAnimation(.easeOut(duration: 0.6)) { highlightRequest = false }
+        }
+    }
+
     private func scrollToEnd(animated: Bool = true) {
         if animated { withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(edge: .bottom) } }
         else { position.scrollTo(edge: .bottom) }
@@ -1877,6 +1913,8 @@ private struct ChatDerived: Sendable {
     let gallery: [ChatImageSource]
     let tasks: [TaskItem]
     let timeIds: Set<String>
+    let askAnswers: AskAnswers.Map
+    let lastReply: String?
     let openApprovals: Set<String>
     /// What the freeze log says about this conversation (HangGuard.note).
     let stats: [String: String]
@@ -1886,6 +1924,10 @@ private struct ChatDerived: Sendable {
         gallery = ChatGallery.sources(in: events)
         tasks = TaskList.build(events)
         timeIds = MessageTimeGroups.visibleIds(events)
+        askAnswers = AskAnswers.build(events)
+        lastReply = events.last { e in
+            switch e.data { case .user, .assistant: true; default: false }
+        }.flatMap { if case let .assistant(_, t) = $0.data { t } else { nil } }
         var open = Set<String>()
         for e in events {
             switch e.data {
@@ -1921,6 +1963,11 @@ private struct StreamingReply: View {
     let stream: LiveStream
     /// The whole reply so far, each time it grows.
     var onText: (String) -> Void = { _ in }
+    /// The agent's last finished message. A stream that is all of it already is the same reply
+    /// still on screen after it landed (its clearing missed): not shown twice, and its question
+    /// not answerable twice.
+    let finished: String?
+    let choose: (ChoicePick) -> Void
     let onGrow: () -> Void
     /// How many characters of the reply are on screen. It arrives in bursts;
     /// this follows it at an even pace (StreamPace), as the Mac does.
@@ -1932,7 +1979,23 @@ private struct StreamingReply: View {
     var body: some View {
         let all = target
         let said = reduceMotion || shown >= all.count ? all : String(all.prefix(shown))
-        AssistantBubble(text: said, streaming: true, arriving: !reduceMotion)
+        let stale = finished.map { AgentNudge.strip($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            == all.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A question is written into the stream too: its words in the bubble, its options under
+        // it as soon as its block closes, a quiet placeholder while it is still being written.
+        let parts = AskBlock.split(said)
+        let body = AskBlock.prose(parts)
+        VStack(alignment: .leading, spacing: 8) {
+            if !stale {
+                if !body.isEmpty || parts.count == 1 {
+                    AssistantBubble(text: body, streaming: true, arriving: !reduceMotion)
+                }
+                AskParts(parts: parts) { c, picked in
+                    choose(ChoicePick(answer: picked, messageId: "",
+                                      question: c.question.isEmpty ? body : c.question))
+                }
+            }
+        }
             .onChange(of: said) { _, _ in onGrow() }
             .onChange(of: all, initial: true) { _, now in onText(now) }
             .task {
