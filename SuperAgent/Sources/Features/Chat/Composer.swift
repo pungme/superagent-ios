@@ -206,24 +206,22 @@ struct Composer: View {
     /// half and Browser and Memory out of sight.
     @ViewBuilder
     private var pillRow: some View {
-        if sizeClass == .regular {
-            // One line, always: with the words ("Account admin@ 75%") when they fit, without
-            // them ("admin@ 75%") when they do not, and sideways-scrolling past that.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { pills() }
-                HStack(spacing: 8) { pills(labels: false) }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) { pills(labels: false) }
-                }
-            }
-            .padding(.horizontal, 12)
-        } else {
+        // One line, always: with the words ("Account admin@ 75%") when they fit, without them
+        // ("admin@ 75%") when they do not, and sideways-scrolling past that, with a fade at the
+        // edge so a pill is never sliced mid-word at the column's edge.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { pills() }
+            HStack(spacing: 8) { pills(labels: false) }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) { pills() }
+                HStack(spacing: 8) { pills(labels: false) }.padding(.trailing, 20)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .padding(.horizontal, 12)
+            .mask(HStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 20)
+            })
         }
+        .padding(.horizontal, 12)
     }
 
     private var agentName: String {

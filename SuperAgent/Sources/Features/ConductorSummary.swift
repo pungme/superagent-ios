@@ -7,12 +7,14 @@ struct ConductorSummary: View {
     let connection: Connection
     let workspace: WireWorkspace
     /// Push the Agents list (cued on an agent, when one is named).
-    /// The tallest the card may be (the chat column's height, mostly); nil: 60% of the screen.
+    /// The tallest the card may be (40% of the chat column); nil: 40% of the screen.
     var maxHeight: CGFloat? = nil
     let showAgents: (String?) -> Void
     @State private var state: WireConductorState?
     @State private var expandedCommand: Set<String> = []
     @State private var contentHeight: CGFloat = 0
+    /// Agents whose question is opened out; the rest show a one-line row so the chat keeps the room.
+    @State private var openedAsk: Set<String> = []
 
     private var live: [WireConductorSession] { (state?.sessions ?? []).filter { $0.status != "closed" } }
     private func count(_ g: AgentGroup) -> Int { live.filter { $0.group == g }.count }
@@ -168,6 +170,17 @@ struct ConductorSummary: View {
                 }
                 .buttonStyle(.plain)
                 // Always in view, however long the question: put it aside without answering.
+                if asked != nil {
+                    Button { Haptics.tap(); withAnimation(.snappy(duration: 0.2)) { if openedAsk.contains(s.chatId) { openedAsk.remove(s.chatId) } else { openedAsk.insert(s.chatId) } } } label: {
+                        Image(systemName: openedAsk.contains(s.chatId) ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(width: 40, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, -6)
+                    .accessibilityLabel(openedAsk.contains(s.chatId) ? "Collapse the question" : "Show the question")
+                    .accessibilityIdentifier("ask-toggle")
+                }
                 if let asked {
                     Button { Haptics.tap(); AskDismissals.shared.dismiss(s.chatId, asked) } label: {
                         Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
@@ -181,14 +194,27 @@ struct ConductorSummary: View {
                     .accessibilityIdentifier("ask-close")
                 }
             }
-            if s.approval == nil, let c = s.ask?.choices {
+            if s.approval == nil, let c = s.ask?.choices, !openedAsk.contains(s.chatId) {
+                // Collapsed: the question in a line or two; one tap opens it out.
+                Button { Haptics.tap(); withAnimation(.snappy(duration: 0.2)) { _ = openedAsk.insert(s.chatId) } } label: {
+                    HStack(spacing: 6) {
+                        Text(c.question.isEmpty ? "Needs your answer" : c.question).superFont(13).foregroundStyle(Theme.textPrimary)
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                        Spacer(minLength: 4)
+                        Text("Answer").superFont(13, weight: .semibold).foregroundStyle(CD.needsYou)
+                    }
+                    .frame(minHeight: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ask-collapsed")
+            } else if s.approval == nil, let c = s.ask?.choices {
                 // A ScrollView is greedy: left to the column it split the height with the chat and cut
                 // the card at half. So its height is stated: its content's, up to what is left of the cap
-                // (two thirds of the chat column, less the header strip and the title row).
-                let room = max(180, (maxHeight ?? UIScreen.main.bounds.height * 0.6) - 150)
+                // (two fifths of the chat column, less the header strip and the title row).
+                let room = max(130, (maxHeight ?? UIScreen.main.bounds.height * 0.4) - 150)
                 ScrollView {
                     ChoicesView(choices: c, choose: { text in send(s, text) },
-                                dismiss: { AskDismissals.shared.dismiss(s.chatId, c) })
+                                dismiss: { AskDismissals.shared.dismiss(s.chatId, c) }, compact: true)
                         .id("\(s.chatId):\(c.question)")
                         .padding(.bottom, contentHeight > room ? 22 : 0)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { contentHeight = $1 }

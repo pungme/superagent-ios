@@ -636,6 +636,8 @@ struct ChoicesView: View {
     /// "Not now": put the question aside without answering. Nothing is sent and the agent keeps
     /// asking; nil where the question cannot be put aside (inside the chat's own history).
     var dismiss: (() -> Void)? = nil
+    /// The Conductor's small card: a description is one line, cleanly cut, and the rows are tighter.
+    var compact = false
     @State private var picked: Set<String> = []
     /// Sent from here, before the conversation has caught up with it.
     @State private var sent: Set<String>?
@@ -715,6 +717,7 @@ struct ChoicesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let h = opt.hint, !h.isEmpty {
                         Text(h).superFont(12).foregroundStyle(Theme.textSecondary)
+                            .lineLimit(compact ? 1 : nil)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -724,8 +727,8 @@ struct ChoicesView: View {
                         .foregroundStyle(chosen || ticked ? Theme.accent : Theme.textTertiary)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .frame(minHeight: 44)
+            .padding(.horizontal, 12).padding(.vertical, compact ? 7 : 10)
+            .frame(minHeight: compact ? 40 : 44)
             .background(chosen ? Theme.accent.opacity(0.10) : Theme.card,
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)

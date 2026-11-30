@@ -6,6 +6,15 @@ extension Connection {
     static var harnessAgents: [WireConductorSession] {
         if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [] }
         if ProcessInfo.processInfo.arguments.contains("-conductorMany") { return harnessManyAgents }
+        // `-conductorNineDone`: the user's 2026-11-30 iPad Conductor, nine agents, all done, nothing to answer.
+        if ProcessInfo.processInfo.arguments.contains("-conductorNineDone") {
+            let now = Date().timeIntervalSince1970 * 1000
+            return (0..<9).map { i in
+                WireConductorSession(chatId: "d\(i)", title: ["Fix the flaky auth test", "Tighten the hero copy", "Release notes", "Invoice rounding", "Landing shots", "Footer colours", "Search index", "Pricing page", "Crash in flow"][i],
+                                     ticket: 120 + i, summary: "Done, all green.", status: "idle", updatedAt: now - Double(i) * 9 * 60_000,
+                                     icon: ["bug", "design", "docs", "backend", "design", "design", "research", "docs", "bug"][i])
+            }
+        }
         let now = Date().timeIntervalSince1970 * 1000
         func s(_ id: String, _ title: String, _ n: Int, _ status: String, ago: Double, summary: String = "",
                preview: String? = nil, icon: String? = nil, approval: String? = nil, branch: String? = nil,

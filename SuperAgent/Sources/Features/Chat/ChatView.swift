@@ -975,7 +975,7 @@ struct ChatView: View {
             // way in to them: with the agents column already beside the chat it would say the same thing twice.
             if !agentsBeside, connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
                 ConductorSummary(connection: connection, workspace: workspace,
-                                 maxHeight: columnHeight > 0 ? columnHeight * 0.66 : nil,
+                                 maxHeight: columnHeight > 0 ? columnHeight * 0.4 : nil,
                                  showAgents: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: $0)) })
             }
             // Attached but not on screen: say so, and offer it back. Without
@@ -998,6 +998,13 @@ struct ChatView: View {
             transcript(proxyless: true)
                 .frame(maxHeight: chatFloats ? 0 : .infinity)
                 .clipped()
+                // The conversation scrolls under a soft top edge, not a straight cut through a bubble.
+                .mask(alignment: .top) {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                        Rectangle()
+                    }
+                }
                 // Folded away, it isn't there for VoiceOver either — the
                 // floating chat reads out instead.
                 .accessibilityHidden(chatFloats)
