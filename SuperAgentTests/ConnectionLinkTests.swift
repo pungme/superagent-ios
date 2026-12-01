@@ -112,6 +112,32 @@ struct ConnectionLinkTests {
         #expect(sockets.made.count == 2)
     }
 
+    /// The Mac's side of the link came back (wake, unlock, a network change)
+    /// while the relay kept this socket: it now seals with another salt. Every
+    /// frame of it was dropped and the chat sat on "Live" until the ping gave
+    /// up a minute later. One frame that does not open is enough to start over.
+    @Test func framesFromAnotherLinkOfTheMacReconnectAtOnce() async throws {
+        let (c, sockets) = connection()
+        c.connect()
+        sockets.made[0].emit(.opened)
+        sockets.made[0].emit(.text(try welcome(salt: 1)))
+        await settle()
+        #expect(c.state == .connected)
+        #expect(c.everConnected)
+        sockets.made[0].emit(.text(try welcome(salt: 5)))
+        await settle()
+        #expect(sockets.made[0].closed)
+        #expect(c.state == .connecting)
+        // From the shortest wait: a second, not the ping's minute.
+        try await Task.sleep(for: .milliseconds(1400))
+        #expect(sockets.made.count == 2)
+        sockets.made[1].emit(.opened)
+        sockets.made[1].emit(.text(try welcome(salt: 5)))
+        await settle()
+        #expect(c.state == .connected)
+        #expect(ConnectionPill.label(for: .connecting, everConnected: c.everConnected) == "Reconnecting…")
+    }
+
     @Test func aLinkThatDiedWhileAwayIsNoticedOnReturn() async throws {
         let (c, sockets) = connection()
         c._aliveTimeout = .milliseconds(120)

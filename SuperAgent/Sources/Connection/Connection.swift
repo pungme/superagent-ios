@@ -208,6 +208,9 @@ final class Connection {
         didSet { Connection.trail?("connection \(state)") }
     }
     private(set) var info: WireMachine?
+    /// This link has reached the Mac at least once since the app started: a
+    /// drop after that reads "Reconnecting…", not "Connecting".
+    private(set) var everConnected = false
     private(set) var tree: [WireGroup] = []
     private(set) var chats: [WireChat] = []
     /// The Mac's splits, shown on the phone as a grid. Asked for whenever the
@@ -616,7 +619,19 @@ final class Connection {
                 if text.contains("\"usage\"") { readUsage(text) }
                 return
             }
-            guard let plain = opener.open(text) else { return }
+            guard let plain = opener.open(text) else {
+                // Sealed by the Mac but not for this link: another of the Mac's
+                // links (its side came back after sleep, an unlock or a network
+                // change, and the relay kept this socket). Nothing it sends will
+                // open from now on, and what this phone sends may still run
+                // there. Waiting for the ping to give up showed "Live" over a
+                // dead chat for a minute; start again now, from the shortest wait.
+                if state == .connected {
+                    attempt = 0
+                    dropAndRetry("the Mac's side of the link restarted")
+                }
+                return
+            }
             // The Mac's screen: decoded and drawn on its own queue, never parsed here.
             if plain.hasPrefix("{\"t\":\"screen\"") { remoteScreen.ingest(plain); return }
             guard let data = plain.data(using: .utf8), let frame = try? JSONDecoder().decode(ServerFrame.self, from: data) else { return }
@@ -720,6 +735,7 @@ final class Connection {
             Task { await loadSplits() }
             Task { await uploadDiagnostics() }
             state = .connected
+            everConnected = true
             lastError = nil
             handshakeTask?.cancel()
             // Resubscribe to whatever we were watching, from where we left off.

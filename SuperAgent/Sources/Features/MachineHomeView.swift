@@ -74,12 +74,23 @@ struct ProjectIcon: View {
 
 struct ConnectionPill: View {
     let state: Connection.State
+    var everConnected = false
     static func color(for state: Connection.State) -> Color {
         switch state { case .connected: Theme.working; case .connecting: Theme.needsYou; default: Theme.textTertiary }
     }
-    static func label(for state: Connection.State) -> String {
-        switch state { case .connected: "Live"; case .connecting: "Connecting"; case .machineOffline: "Mac asleep"; case .quotaExhausted: "Relay limit hit — back at midnight UTC"; default: "Offline" }
+    static func label(for state: Connection.State, everConnected: Bool = false) -> String {
+        switch state {
+        case .connected: "Live"
+        // A link that was up and dropped (the Mac woke, was unlocked, changed
+        // network) comes back by itself in a second or two: say so.
+        case .connecting: everConnected ? "Reconnecting…" : "Connecting…"
+        case .machineOffline: "Mac asleep"
+        case .quotaExhausted: "Relay limit hit — back at midnight UTC"
+        default: "Offline"
+        }
     }
+    /// How long "Connecting" may spin before Retry is offered beside it.
+    static let retryAfter: Duration = .seconds(6)
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 7, height: 7)
@@ -91,9 +102,7 @@ struct ConnectionPill: View {
     private var color: Color {
         switch state { case .connected: Theme.working; case .connecting: Theme.needsYou; default: Theme.textTertiary }
     }
-    private var label: String {
-        switch state { case .connected: "Live"; case .connecting: "Connecting"; case .machineOffline: "Mac asleep"; case .quotaExhausted: "Relay limit hit — back at midnight UTC"; default: "Offline" }
-    }
+    private var label: String { Self.label(for: state, everConnected: everConnected) }
 }
 
 struct ConnectionBanner: View {
@@ -102,6 +111,8 @@ struct ConnectionBanner: View {
     /// and Retry side by side — "Not connected" comes out as "Not c…". Stack it
     /// instead, which is what the rest of iOS does with a control in a row.
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Connecting for longer than a reconnect takes: offer Retry beside the spinner.
+    @State private var stuck = false
     var body: some View {
         let stacked = typeSize.isAccessibilitySize
         return AnyLayout(stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -120,11 +131,17 @@ struct ConnectionBanner: View {
                 .fixedSize(horizontal: false, vertical: true)
                 if !stacked { Spacer() }
             }
-            if connection.state != .connecting {
+            if connection.state != .connecting || stuck {
                 Button("Retry") { connection.retryNow() }.font(.caption.weight(.semibold)).tint(Theme.textPrimary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: connection.state) {
+            stuck = false
+            guard connection.state == .connecting else { return }
+            try? await Task.sleep(for: ConnectionPill.retryAfter)
+            if !Task.isCancelled { stuck = true }
+        }
     }
     private var icon: String {
         switch connection.state {
@@ -136,7 +153,7 @@ struct ConnectionBanner: View {
     }
     private var title: String {
         switch connection.state {
-        case .connecting: "Connecting…"
+        case .connecting: connection.everConnected ? "Reconnecting…" : "Connecting…"
         case .machineOffline: "\(connection.machine.name) is unreachable"
         case .failed(let r): r == "revoked" || r == "unauthorized" ? "This phone was removed on the Mac" : "Connection failed"
         default: "Not connected"
@@ -146,6 +163,7 @@ struct ConnectionBanner: View {
         switch connection.state {
         case .machineOffline: "Asleep, offline, or Superagent isn't running. You can still read what's here."
         case .failed(let r): r == "version" ? "Update the app to talk to this Mac." : (connection.lastError ?? r)
+        case .connecting where connection.everConnected: "Everything here stays readable meanwhile."
         default: connection.lastError ?? "Through \(connection.machine.relay)"
         }
     }

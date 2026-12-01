@@ -371,7 +371,7 @@ struct SidebarView: View {
     /// Whether it is live, and the Mac's battery beside it (a Mac with none shows only the first).
     private var statusAndBattery: some View {
         HStack(spacing: 8) {
-            ConnectionPill(state: connection.state)
+            ConnectionPill(state: connection.state, everConnected: connection.everConnected)
             if connection.state == .connected { MacBatteryBadge(battery: connection.battery) }
         }
         .fixedSize()

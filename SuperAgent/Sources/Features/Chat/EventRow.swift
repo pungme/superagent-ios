@@ -1015,6 +1015,12 @@ struct ReplyQuoteChip: View {
 
 struct ConnectionFloat: View {
     let connection: Connection
+    /// Shown only once a drop lasts: a reconnect that takes a second (the app
+    /// coming back to the front, the Mac's link coming back) is not news, and
+    /// a pill flashing up and away for it read as something being wrong.
+    @State private var shown = false
+    /// Connecting for longer than a reconnect takes: offer Retry beside the spinner.
+    @State private var stuck = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -1023,10 +1029,10 @@ struct ConnectionFloat: View {
             } else {
                 Circle().fill(Theme.needsYou).frame(width: 7, height: 7)
             }
-            Text(ConnectionPill.label(for: connection.state))
+            Text(ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
                 .superFont(12.5, weight: .medium)
                 .foregroundStyle(Theme.textSecondary)
-            if connection.state != .connecting {
+            if connection.state != .connecting || stuck {
                 Button("Retry") { connection.retryNow() }
                     .superFont(12.5, weight: .semibold)
                     .tint(Theme.textPrimary)
@@ -1037,6 +1043,19 @@ struct ConnectionFloat: View {
         .background(.thinMaterial, in: Capsule())
         .overlay { Capsule().stroke(Theme.border, lineWidth: 1) }
         .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .animation(.easeInOut(duration: 0.2), value: shown)
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { shown = true }
+        }
+        .task(id: connection.state) {
+            stuck = false
+            guard connection.state == .connecting else { return }
+            try? await Task.sleep(for: ConnectionPill.retryAfter)
+            if !Task.isCancelled { stuck = true }
+        }
     }
 }
 
