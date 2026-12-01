@@ -42,7 +42,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Superagent saves a picture to your photos only when you tap Save on it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Your dictation is transcribed on this device when possible, so you can review it before sending.</string>
+	<string>Your dictation is transcribed on this device, so you can review it before sending. Only the words, never the sound, may go to your paired Mac to be tidied.</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
