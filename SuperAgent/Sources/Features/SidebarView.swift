@@ -144,7 +144,11 @@ struct SidebarView: View {
     /// without gets an invitation to start one, an older one is told to update, and one not heard from yet says so.
     @ViewBuilder
     private var conductorSection: some View {
-        let rows = conductorRows.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
+        // The Mac's order is the person's (dragged in its sidebar, ⌃⌥⌘↑/↓): keep it. Rows read from the chat
+        // list alone have no order, so those put who needs you first.
+        let rows = conductors.isEmpty
+            ? conductorRows.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
+            : conductors
         let entry = ConductorGate.entry(machine: connection.info, rows: rows)
         if case .projects = entry {
             conductorProjectsSection(rows)
