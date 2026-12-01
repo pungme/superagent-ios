@@ -247,6 +247,12 @@ final class Connection {
     var harnessRemoteInputs: [RemoteAction] = []
     /// The harness: what was sent to each Conductor agent (an answer from its card).
     var harnessConductorSent: [String: String] = [:]
+    /// A harness Mac's custom groups per project (`CONDUCTOR_GROUPS` seeds them: {"w-site": [groups]}).
+    var harnessGroups: [String: [WireAgentGroup]] = {
+        guard let path = ProcessInfo.processInfo.environment["CONDUCTOR_GROUPS"],
+              let data = FileManager.default.contents(atPath: path) else { return [:] }
+        return (try? JSONDecoder().decode([String: [WireAgentGroup]].self, from: data)) ?? [:]
+    }()
     @ObservationIgnored var harnessFeeder: Task<Void, Never>?
     @ObservationIgnored var harnessConductorMac: ConductorHarnessMac?
     /// Whether to offer "Control this Mac": the Mac has it switched on, and is reachable.
@@ -1465,26 +1471,71 @@ extension Connection {
     /// (or the Mac is too old to know of it).
     func conductorState(workspaceId: String) async throws -> WireConductorState {
         if machine.id == "harness" {
-            // `CONDUCTOR_STATES`: a JSON file of real agents per harness project ({"w-site": [...], "w-api": [...]}),
-            // taken read-only from a Mac's store, so the page can be checked against real titles, counts and states.
-            if let real = Self.harnessRealAgents?[workspaceId] {
-                return WireConductorState(chatId: workspaceId == "w-api" ? "cm-api" : "cm", routing: "confirm",
-                                          sessions: real.map { $0.normalized() })
-            }
-            // The second project has its own, different agents: switching Conductor must show them, not the first's.
-            if workspaceId == "w-api" {
-                return WireConductorState(chatId: "cm-api", routing: "auto", sessions: Self.harnessApiAgents.map { $0.normalized() })
-            }
-            let sessions = Self.harnessAgents.map { s in
-                var s = s
-                if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
-                return s.normalized()
-            }
-            return WireConductorState(chatId: "cm", routing: "confirm", sessions: sessions)
+            var st = try await harnessConductorState(workspaceId: workspaceId)
+            let groups = (harnessGroups[workspaceId] ?? []).filter { g in g.members.contains { m in st.sessions.contains { $0.chatId == m } } }
+            st.groups = groups
+            return st
         }
         var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
         state.sessions = state.sessions.map { $0.normalized() }
         return state
+    }
+
+    private func harnessConductorState(workspaceId: String) async throws -> WireConductorState {
+        // `CONDUCTOR_STATES`: a JSON file of real agents per harness project ({"w-site": [...], "w-api": [...]}),
+        // taken read-only from a Mac's store, so the page can be checked against real titles, counts and states.
+        if let real = Self.harnessRealAgents?[workspaceId] {
+            return WireConductorState(chatId: workspaceId == "w-api" ? "cm-api" : "cm", routing: "confirm",
+                                      sessions: real.map { $0.normalized() })
+        }
+        // The second project has its own, different agents: switching Conductor must show them, not the first's.
+        if workspaceId == "w-api" {
+            return WireConductorState(chatId: "cm-api", routing: "auto", sessions: Self.harnessApiAgents.map { $0.normalized() })
+        }
+        let sessions = Self.harnessAgents.map { s in
+            var s = s
+            if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
+            return s.normalized()
+        }
+        return WireConductorState(chatId: "cm", routing: "confirm", sessions: sessions)
+    }
+
+    /// The Mac answers `conductor.group` (its Conductor level 11 and up).
+    var conductorGroupsSupported: Bool { machine.id == "harness" || conductorLevel >= 11 }
+
+    /// The person's change to the list's custom groups: `create` (name, members), `add` (id, members),
+    /// `remove` (members), `rename` (id, name), `delete` (id). The Mac answers with the groups after it.
+    func conductorGroup(workspaceId: String, action: [String: JSONValue]) async throws {
+        if machine.id == "harness" {
+            harnessGroups[workspaceId] = harnessApply(harnessGroups[workspaceId] ?? [], action)
+            return
+        }
+        _ = try await rpc("conductor.group", .object(["workspaceId": .string(workspaceId), "action": .object(action)]))
+    }
+
+    /// The Mac's `applyGroupAction` for a person, enough for the harness.
+    private func harnessApply(_ groups: [WireAgentGroup], _ a: [String: JSONValue]) -> [WireAgentGroup] {
+        func str(_ k: String) -> String? { if case .string(let v)? = a[k] { return v }; return nil }
+        func list(_ k: String) -> [String] { if case .array(let v)? = a[k] { return v.compactMap { if case .string(let s) = $0 { return s }; return nil } }; return [] }
+        var g = groups
+        let members = list("members")
+        func without(_ ids: [String]) { g = g.map { var x = $0; x.members.removeAll { ids.contains($0) }; return x } }
+        switch str("kind") {
+        case "create":
+            guard let name = str("name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return groups }
+            without(members)
+            if let i = g.firstIndex(where: { $0.name.lowercased() == name.lowercased() }) { g[i].members += members }
+            else { g.append(WireAgentGroup(id: UUID().uuidString.prefix(8).lowercased(), name: String(name.prefix(32)), by: "person", at: Date().timeIntervalSince1970 * 1000, members: members)) }
+        case "add":
+            without(members)
+            if let i = g.firstIndex(where: { $0.id == str("id") }) { g[i].members += members }
+        case "remove": without(members)
+        case "rename":
+            if let i = g.firstIndex(where: { $0.id == str("id") }), let n = str("name"), !n.isEmpty { g[i].name = String(n.prefix(32)) }
+        case "delete": g.removeAll { $0.id == str("id") }
+        default: break
+        }
+        return g.filter { !$0.members.isEmpty }
     }
 
     /// What the Mac's Conductor answers: 0 from a Mac from before, 2 with overview and images.

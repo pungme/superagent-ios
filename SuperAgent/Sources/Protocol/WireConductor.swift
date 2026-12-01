@@ -150,6 +150,34 @@ struct WireConductorState: Codable, Hashable, Sendable {
     var chatId: String
     var routing: String
     var sessions: [WireConductorSession]
+    /// Custom groups in the agents list (Mac level 11; shared/agent-groups.ts). Absent from older Macs.
+    var groups: [WireAgentGroup]? = nil
+}
+
+/// A custom group of agents ("Waiting on Apple", "Beta.89 follow-ups"): made by the Conductor or the person.
+/// The list shows Needs you first (grouped or not), then the groups oldest first, then the other agents.
+struct WireAgentGroup: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    /// A topic key, like an agent's icon.
+    var icon: String? = nil
+    /// "person" or "conductor": the Conductor never dissolves the person's.
+    var by: String
+    var at: Double
+    var members: [String]
+    var byPerson: Bool { by == "person" }
+}
+
+/// Where a card sits: Needs you, a custom group, the rest, or Closed (the Mac's `sectionOf`).
+enum AgentSection: Hashable, Sendable {
+    case needs, group(String), rest, closed
+}
+
+func agentSection(_ s: WireConductorSession, groups: [WireAgentGroup]) -> AgentSection {
+    if s.status == "needs-you" { return .needs }
+    if s.status == "closed" { return .closed }
+    if let g = groups.first(where: { $0.members.contains(s.chatId) }) { return .group(g.id) }
+    return .rest
 }
 
 
@@ -415,9 +443,20 @@ enum AgentFilter: String, CaseIterable, Sendable {
 
 /// The cards list: one flat order, Needs you first, then Working, then the rest; the most recently active first inside each. Active hides Closed;
 /// Needs you and Closed show just those; a search looks through all of them (the Mac's `orderAgents`).
-func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query: String = "") -> [WireConductorSession] {
+func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query: String = "", groups: [WireAgentGroup] = []) -> [WireConductorSession] {
     let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
-    func rank(_ s: WireConductorSession) -> Int { s.status == "needs-you" ? 0 : s.status == "working" ? 1 : s.status == "closed" ? 3 : 2 }
+    let order = groups.sorted { $0.at != $1.at ? $0.at < $1.at : $0.name < $1.name }
+    let place = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1.id, $0) })
+    func state(_ s: WireConductorSession) -> Int { s.status == "needs-you" ? 0 : s.status == "working" ? 1 : s.status == "closed" ? 3 : 2 }
+    // Custom groups (Mac level 11): Needs you, then each group (state order inside), then the rest.
+    func rank(_ s: WireConductorSession) -> Int {
+        switch agentSection(s, groups: groups) {
+        case .needs: return 0
+        case .group(let id): return (1 + (place[id] ?? 0)) * 10 + state(s)
+        case .rest: return (1 + order.count) * 10 + state(s)
+        case .closed: return (2 + order.count) * 10
+        }
+    }
     return sessions
         .filter { s in
             if searching { return s.matches(query) }

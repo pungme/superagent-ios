@@ -31,6 +31,13 @@ struct ElbowShape: Shape {
     }
 }
 
+/// The group name being asked for: a new group for an agent, or a group's new name.
+enum GroupNaming: Equatable {
+    case new(String), rename(String)
+    var isNew: Bool { if case .new = self { return true }; return false }
+    var title: String { isNew ? "New group" : "Rename group" }
+}
+
 /// An agent to pulse in the list, and when (a fresh token each time: tapping the same receipt twice pulses twice).
 struct AgentCue: Equatable { var chatId: String; var token = UUID() }
 
@@ -62,9 +69,15 @@ struct ConductorAgentsView: View {
     @State private var shifted: [String: Color] = [:]
     @State private var pulse: AgentCue?
     @State private var cueHandled = false
+    /// Naming a group: a new one for an agent, or a rename (the alert's text field).
+    @State private var naming: GroupNaming?
+    @State private var groupName = ""
 
     private var sessions: [WireConductorSession] { state?.sessions ?? [] }
-    private var cards: [WireConductorSession] { orderAgents(sessions, filter: filter, query: query) }
+    private var groups: [WireAgentGroup] { state?.groups ?? [] }
+    private var cards: [WireConductorSession] { orderAgents(sessions, filter: filter, query: query, groups: groups) }
+    /// Section labels show only while there are custom groups to set apart, and never in a search.
+    private var showSections: Bool { !groups.isEmpty && !searching && filter == .active }
     private var closedCount: Int { sessions.filter { $0.status == "closed" }.count }
     /// Search shows up once the list is long enough to need it (the Mac's is the same).
     private var searchable: Bool { sessions.count > 8 || searching }
@@ -91,6 +104,9 @@ struct ConductorAgentsView: View {
                                 .padding(.leading, Spine.cardX).listRowBackground(Color.clear).listRowSeparator(.hidden)
                         }
                         ForEach(Array(cards.enumerated()), id: \.element.chatId) { i, s in
+                            if showSections, i == 0 || agentSection(cards[i - 1], groups: groups) != agentSection(s, groups: groups) {
+                                sectionHeader(agentSection(s, groups: groups))
+                            }
                             card(s, isLast: i == cards.count - 1)
                         }
                     }
@@ -133,6 +149,15 @@ struct ConductorAgentsView: View {
                         .accessibilityLabel("Main's memory").accessibilityIdentifier("conductor-memory")
                 }
             }
+        }
+        .alert(naming?.title ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+            TextField("Waiting on Apple", text: $groupName)
+                .accessibilityIdentifier("group-name")
+            Button("Cancel", role: .cancel) { naming = nil }
+            Button(naming?.isNew == true ? "Create" : "Save") { saveName() }
+                .accessibilityIdentifier("group-save")
+        } message: {
+            Text(naming?.isNew == true ? "Agents in a group stay together in the list. Needs you still shows at the top." : "")
         }
         .sheet(isPresented: $showMemory) {
             ConductorMemorySheet(connection: connection, workspaceId: workspace.id)
@@ -272,10 +297,99 @@ struct ConductorAgentsView: View {
                 if s.status == "closed" {
                     Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
                 } else {
+                    if connection.conductorGroupsSupported { groupMenu(s) }
                     Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
                     Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
                 }
             }
+    }
+
+    // MARK: Groups
+
+    /// "Move to group" on a card's long press: the groups, New group…, and Remove from its own.
+    @ViewBuilder
+    private func groupMenu(_ s: WireConductorSession) -> some View {
+        let mine = groups.first { $0.members.contains(s.chatId) }
+        Menu {
+            ForEach(groups.sorted { $0.at < $1.at }) { g in
+                Button {
+                    if g.id != mine?.id { group(["kind": .string("add"), "id": .string(g.id), "members": .array([.string(s.chatId)])]) }
+                } label: {
+                    if g.id == mine?.id { Label(g.name, systemImage: "checkmark") } else { Text(g.name) }
+                }
+            }
+            Button { groupName = ""; naming = .new(s.chatId) } label: { Label("New group…", systemImage: "plus") }
+            if let mine {
+                Button(role: .destructive) { group(["kind": .string("remove"), "members": .array([.string(s.chatId)])]) } label: {
+                    Label("Remove from \(mine.name)", systemImage: "minus.circle")
+                }
+            }
+        } label: { Label("Move to group", systemImage: "square.stack") }
+    }
+
+    /// A thin label where a section starts: Needs you, a custom group (with its ⋯), or the other agents.
+    @ViewBuilder
+    private func sectionHeader(_ sec: AgentSection) -> some View {
+        let n = cards.filter { agentSection($0, groups: groups) == sec }.count
+        HStack(spacing: 6) {
+            switch sec {
+            case .needs:
+                Text("NEEDS YOU").superFont(10.5, weight: .semibold).tracking(0.6).foregroundStyle(CD.needsYou)
+                Text("\(n)").superFont(10.5).foregroundStyle(CD.needsYou.opacity(0.8))
+            case .group(let id):
+                if let g = groups.first(where: { $0.id == id }) {
+                    AgentTile(topic: AgentTopic(rawValue: g.icon ?? "") ?? .default, size: 16)
+                    Text(g.name).superFont(12, weight: .semibold).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    Text("\(n)").superFont(11).foregroundStyle(Theme.textTertiary)
+                    Spacer(minLength: 4)
+                    if connection.conductorGroupsSupported {
+                        Menu {
+                            Text(g.byPerson ? "Made by you" : "Made by the Conductor")
+                            Button { groupName = g.name; naming = .rename(g.id) } label: { Label("Rename…", systemImage: "pencil") }
+                            Button(role: .destructive) { group(["kind": .string("delete"), "id": .string(g.id)]) } label: {
+                                Label("Delete group", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").superFont(13).foregroundStyle(Theme.textTertiary)
+                                .frame(width: 32, height: 26).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("\(g.name): rename or delete")
+                        .accessibilityIdentifier("group-more-\(g.name)")
+                    }
+                }
+            case .rest:
+                Text("OTHER AGENTS").superFont(10.5, weight: .semibold).tracking(0.6).foregroundStyle(Theme.textTertiary)
+                Text("\(n)").superFont(10.5).foregroundStyle(Theme.textTertiary)
+            case .closed:
+                EmptyView()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, Spine.cardX + 4).padding(.trailing, 10).padding(.top, 10).padding(.bottom, 2)
+        .frame(minHeight: 30)
+        .background(alignment: .topLeading) { SpineLine().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5) }
+        .listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agent-section")
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func saveName() {
+        let name = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let n = naming, !name.isEmpty else { naming = nil; return }
+        switch n {
+        case .new(let chatId): group(["kind": .string("create"), "name": .string(name), "members": .array([.string(chatId)])])
+        case .rename(let id): group(["kind": .string("rename"), "id": .string(id), "name": .string(name)])
+        }
+        naming = nil
+    }
+
+    private func group(_ action: [String: JSONValue]) {
+        Haptics.tap()
+        Task {
+            try? await connection.conductorGroup(workspaceId: workspace.id, action: action)
+            await load()
+        }
     }
 
     // MARK: Actions
