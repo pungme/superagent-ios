@@ -840,6 +840,25 @@ struct ChatView: View {
         }
     }
 
+    /// What the Mac's dictation cleanup is told: names to spell right and the last lines of this chat.
+    private func dictationCleanup(_ raw: String) async -> String? {
+        let projects = connection.tree.flatMap(\.workspaces).map(\.name)
+        let chats = connection.chats.filter { $0.workspaceId == chat.workspaceId }.map { (title: $0.title, ticket: $0.ticket) }
+        let messages: [(fromPerson: Bool, text: String)] = turns.flatMap(\.items).compactMap { item in
+            guard case let .event(e) = item else { return nil }
+            switch e.data {
+            case let .user(_, text, _, _, _): return (true, text)
+            case let .assistant(_, text): return (false, text)
+            default: return nil
+            }
+        }
+        return await connection.dictationCleanup(
+            raw: raw,
+            words: DictationWords.vocabulary(projects: projects, chats: chats),
+            before: "",
+            context: DictationWords.context(messages))
+    }
+
     private var composerBar: some View {
         Composer(
             chatID: chat.id, attachments: $attachments, pickerItems: $pickerItems, photosLoading: photosLoading, files: $files,
@@ -1112,6 +1131,8 @@ struct ChatView: View {
             if attached != hardwareKeyboardAttached { hardwareKeyboardAttached = attached }
         }
         .onAppear {
+            // The Mac tidies what is dictated here (see Dictation).
+            dictation.cleaner = { raw in await dictationCleanup(raw) }
             hardwareKeyboardAttached = KeyboardRoom.hardwareAttached
             onScreen = true
             // Opening a conversation, not coming back to it: back from an

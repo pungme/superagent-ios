@@ -160,6 +160,8 @@ struct Composer: View {
     /// a recogniser revises its final result after you stop it, and that
     /// revision used to type the sent message straight back in.
     @State private var dictationSpent = false
+    /// What was in the box when dictation started: the words go after it, not over it.
+    @State private var dictationBase = ""
 
     /// The inline "send now / send when it finishes" menu, opened by a long-press.
     @State private var sendMenu = false
@@ -570,6 +572,31 @@ struct Composer: View {
     /// it's the Mac's turn-end, not this phone, that actually sends it.
     /// Text only — an attachment mid-run is rare and the composer's images live
     /// on ChatView, which send() reads at flush time anyway.
+    /// "Cleaned up what you said · Undo · Keep": the words as heard are one tap away.
+    private func cleanedLine(_ u: Dictation.Undo) -> some View {
+        HStack(spacing: 14) {
+            Text("Cleaned up what you said").superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Undo") { undoCleanup(u) }.superFont(12, weight: .semibold).accessibilityIdentifier("dictation-undo")
+            Button("Keep") { dictation.clearUndo() }.superFont(12, weight: .semibold).accessibilityIdentifier("dictation-keep")
+        }
+        .buttonStyle(.hoverPlain)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Theme.hover, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dictation-cleaned")
+    }
+
+    /// Put back the words as heard, if the box still holds exactly what dictation wrote.
+    private func undoCleanup(_ u: Dictation.Undo) {
+        if draft == DictationWords.joined(base: dictationBase, dictated: u.text) {
+            draft = DictationWords.joined(base: dictationBase, dictated: u.raw)
+            Haptics.tap()
+        }
+        dictation.clearUndo()
+    }
+
     /// Save for later: what is being written goes aside for this chat and the
     /// box is cleared for another prompt (⌘S on a keyboard, or the send menu).
     private func setAside() {
@@ -829,7 +856,7 @@ struct Composer: View {
                         .accessibilityLabel(settingsOpen ? "Hide agent, model and mode" : "Show agent, model and mode")
                         .accessibilityIdentifier("composer-settings")
                     }
-                    TextField(dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, axis: .vertical)
+                    TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, axis: .vertical)
                         .lineLimit(1...6)
                         .superFont(15.5)
                         .textFieldStyle(.plain)
@@ -884,15 +911,29 @@ struct Composer: View {
                         .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 7)
                         .frame(minHeight: well, alignment: .center)
                     Button {
+                        // Tapping while the Mac tidies the words takes them as heard, now.
+                        if dictation.polishing { dictation.skipPolish(); return }
                         Task { if dictation.listening { dictation.stop() } else { await dictation.start() } }
                     } label: {
-                        Image(systemName: dictation.listening ? "waveform.circle.fill" : "mic")
-                            .superFont(15, weight: .medium)
-                            .foregroundStyle(dictation.listening ? Theme.danger : Theme.textTertiary)
-                            .frame(width: well, height: well)
+                        ZStack {
+                            if dictation.polishing || dictation.preparing {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: dictation.listening ? "waveform.circle.fill" : "mic")
+                                    .superFont(15, weight: .medium)
+                                    .foregroundStyle(dictation.listening ? Theme.danger : Theme.textTertiary)
+                            }
+                            // One soft ring at the instant of each cue, so a silent phone sees it too.
+                            if let c = dictation.cue {
+                                DictationRing(cue: c).id(dictation.cueLog.count)
+                            }
+                        }
+                        .frame(width: well, height: well)
                     }
                     .buttonStyle(.hoverPlain)
-                    .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
+                    .accessibilityLabel(dictation.listening ? "Stop dictation" : dictation.polishing ? "Use the words as heard" : "Dictate")
+                    .accessibilityValue(dictation.preparing ? "preparing" : dictation.polishing ? "polishing" : dictation.listening ? "listening" : "idle")
+                    .accessibilityIdentifier("dictation-mic")
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 }
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -954,6 +995,13 @@ struct Composer: View {
             // Mini: never a row of pills under the box; they are in the logo's menu.
             if settingsOpen && !mini { pillRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
             if let e = dictation.error { Text(e).superFont(11).foregroundStyle(Theme.danger).lineLimit(1) }
+            if let u = dictation.undo, !dictationSpent, !dictation.listening { cleanedLine(u) }
+            // UI tests read what cues fired from here (a launch with a test recording or scripted words only).
+            if Dictation.testFile != nil || Dictation.testWords != nil {
+                Text(dictation.cueLog.map(\.rawValue).joined(separator: ","))
+                    .font(.system(size: 1)).foregroundStyle(.clear)
+                    .accessibilityIdentifier("dictation-cues")
+            }
         }
         .padding(.top, 8).padding(.bottom, 8)
         .background(Theme.content)
@@ -990,9 +1038,25 @@ struct Composer: View {
         }
         .onChange(of: dictation.transcript) { _, t in
             guard !dictationSpent else { return }
-            if !t.isEmpty { draft = t }
+            if !t.isEmpty { draft = DictationWords.joined(base: dictationBase, dictated: t) }
         }
-        .onChange(of: dictation.listening) { _, on in if on { dictationSpent = false } }
+        .onChange(of: dictation.listening) { _, on in
+            if on { dictationSpent = false; dictationBase = draft }
+        }
+    }
+}
+
+/// One soft ring round the mic when a dictation cue fires: red for start and a miss, grey for stop.
+private struct DictationRing: View {
+    let cue: DictationCue
+    @State private var grown = false
+    var body: some View {
+        Circle()
+            .stroke(cue == .stop ? Theme.textTertiary : Theme.danger, lineWidth: 2)
+            .scaleEffect(grown ? 1.45 : 0.7)
+            .opacity(grown ? 0 : 0.7)
+            .onAppear { withAnimation(.easeOut(duration: 0.45)) { grown = true } }
+            .accessibilityHidden(true)
     }
 }
 

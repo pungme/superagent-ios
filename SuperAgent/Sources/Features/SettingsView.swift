@@ -8,6 +8,7 @@ struct SettingsView: View {
     /// nothing to close and the button dismissed nothing.
     var showsDone = true
     @AppStorage("accent") private var accentChoice = ""
+    @AppStorage(DictationCues.key) private var dictationSounds = true
 
     var onPair: () -> Void
 
@@ -41,6 +42,16 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.vertical, 4)
+                }
+                .listRowBackground(Theme.card)
+
+                Section {
+                    Toggle("Dictation sounds", isOn: $dictationSounds)
+                        .accessibilityIdentifier("dictation-sounds-toggle")
+                } header: {
+                    Text("Dictation")
+                } footer: {
+                    Text("A soft tone and a light tap when listening starts and when it stops. Silent when the ring/silent switch is down. The mic button shows the same moment either way. Your voice is turned into text on this phone; your Mac tidies the words (no \"um\", your corrections, your project names) and only the text goes.")
                 }
                 .listRowBackground(Theme.card)
 

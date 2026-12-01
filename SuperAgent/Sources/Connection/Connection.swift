@@ -1530,6 +1530,38 @@ extension Connection {
         return try await rpc("asks.answer", .object(o), as: R.self).route
     }
 
+    // MARK: Dictation cleanup (`conductor: 8`)
+
+    /// What the phone heard, tidied by the Mac's Claude Haiku (fillers out, corrections applied,
+    /// punctuation, lists, the names spelled as `words` spell them). Text only, never audio.
+    /// nil when the Mac cannot (a Mac before level 8, no link, no answer) or changed nothing:
+    /// the words stay as heard.
+    func dictationCleanup(raw: String, words: [String], before: String, context: String) async -> String? {
+        if machine.id == "harness" { return Self.harnessTidy(raw) }
+        guard conductorLevel >= 8, !raw.isEmpty else { return nil }
+        struct R: Decodable { var text: String; var cleaned: Bool }
+        let params = JSONValue.object([
+            "raw": .string(raw),
+            "words": .array(words.map { .string($0) }),
+            "before": .string(String(before.suffix(600))),
+            "context": .string(context),
+        ])
+        guard let r = try? await rpc("dictation.cleanup", params, as: R.self), r.cleaned else { return nil }
+        return r.text
+    }
+
+    /// The UI tests' stand-in Mac: a plain tidy (fillers out, capital, full stop) so the dictation
+    /// flow can be seen end to end without a Claude account.
+    nonisolated static func harnessTidy(_ raw: String) -> String? {
+        let fillers: Set<String> = ["um", "uh", "er", "like"]
+        let words = raw.split(separator: " ").filter { !fillers.contains($0.lowercased().trimmingCharacters(in: .punctuationCharacters)) }
+        var out = words.joined(separator: " ")
+        guard !out.isEmpty else { return nil }
+        out = out.prefix(1).uppercased() + out.dropFirst()
+        if let last = out.last, !".?!".contains(last) { out += "." }
+        return out == raw ? nil : out
+    }
+
     func conductorSetRouting(workspaceId: String, routing: String) async throws {
         _ = try await rpc("conductor.routing", .object(["workspaceId": .string(workspaceId), "routing": .string(routing)]))
     }
