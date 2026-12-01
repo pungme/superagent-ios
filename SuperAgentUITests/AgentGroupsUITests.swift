@@ -60,11 +60,13 @@ final class AgentGroupsUITests: XCTestCase {
             XCTAssertTrue(new.waitForExistence(timeout: 5))
             shot(app, "ios-groups-move-menu")
             new.tap()
-            let field = app.textFields["group-name"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            let field = app.alerts.textFields.firstMatch
+            let up = field.waitForExistence(timeout: 5)
+            shot(app, "ios-groups-after-new")
+            XCTAssertTrue(up, "the name prompt")
             field.typeText("Phones")
             shot(app, "ios-groups-new")
-            app.buttons["group-save"].tap()
+            app.alerts.buttons.matching(identifier: "group-save").firstMatch.tap()
             let made = app.staticTexts["Phones"]
             XCTAssertTrue(app.reveal(made, swipes: 10).waitForExistence(timeout: 8), "the new group's header")
             shot(app, "ios-groups-made")

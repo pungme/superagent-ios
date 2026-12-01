@@ -31,6 +31,26 @@ struct ElbowShape: Shape {
     }
 }
 
+/// A custom group's small tile: its topic key's symbol and tint (the Mac's keys, iPhone and speed included).
+struct GroupIcon: View {
+    let key: String?
+    var body: some View {
+        let topic = AgentTopic(rawValue: key ?? "")
+        let symbol = switch key {
+        case "phone": "iphone"
+        case "performance": "gauge.with.dots.needle.67percent"
+        case "feature": "star"
+        default: (topic ?? .default).symbol
+        }
+        let tint = topic?.tint ?? Theme.textSecondary
+        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+            .fill(topic?.tint.map { $0.opacity(0.15) } ?? Theme.hover)
+            .frame(width: 16, height: 16)
+            .overlay(Image(systemName: symbol).font(.system(size: 8.5, weight: .medium)).foregroundStyle(tint))
+            .accessibilityHidden(true)
+    }
+}
+
 /// The group name being asked for: a new group for an agent, or a group's new name.
 enum GroupNaming: Equatable {
     case new(String), rename(String)
@@ -318,7 +338,7 @@ struct ConductorAgentsView: View {
                     if g.id == mine?.id { Label(g.name, systemImage: "checkmark") } else { Text(g.name) }
                 }
             }
-            Button { groupName = ""; naming = .new(s.chatId) } label: { Label("New group…", systemImage: "plus") }
+            Button { ask(.new(s.chatId), "") } label: { Label("New group…", systemImage: "plus") }
             if let mine {
                 Button(role: .destructive) { group(["kind": .string("remove"), "members": .array([.string(s.chatId)])]) } label: {
                     Label("Remove from \(mine.name)", systemImage: "minus.circle")
@@ -338,14 +358,14 @@ struct ConductorAgentsView: View {
                 Text("\(n)").superFont(10.5).foregroundStyle(CD.needsYou.opacity(0.8))
             case .group(let id):
                 if let g = groups.first(where: { $0.id == id }) {
-                    AgentTile(topic: AgentTopic(rawValue: g.icon ?? "") ?? .default, size: 16)
+                    GroupIcon(key: g.icon)
                     Text(g.name).superFont(12, weight: .semibold).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     Text("\(n)").superFont(11).foregroundStyle(Theme.textTertiary)
                     Spacer(minLength: 4)
                     if connection.conductorGroupsSupported {
                         Menu {
                             Text(g.byPerson ? "Made by you" : "Made by the Conductor")
-                            Button { groupName = g.name; naming = .rename(g.id) } label: { Label("Rename…", systemImage: "pencil") }
+                            Button { ask(.rename(g.id), g.name) } label: { Label("Rename…", systemImage: "pencil") }
                             Button(role: .destructive) { group(["kind": .string("delete"), "id": .string(g.id)]) } label: {
                                 Label("Delete group", systemImage: "trash")
                             }
@@ -363,7 +383,7 @@ struct ConductorAgentsView: View {
             case .closed:
                 EmptyView()
             }
-            Spacer(minLength: 0)
+            if case .group = sec {} else { Spacer(minLength: 0) }
         }
         .padding(.leading, Spine.cardX + 4).padding(.trailing, 10).padding(.top, 10).padding(.bottom, 2)
         .frame(minHeight: 30)
@@ -372,6 +392,13 @@ struct ConductorAgentsView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-section")
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The name prompt opens once the menu that asked for it has closed (an alert raised while a context
+    /// menu is still dismissing never shows).
+    private func ask(_ n: GroupNaming, _ name: String) {
+        groupName = name
+        Task { try? await Task.sleep(for: .milliseconds(450)); naming = n }
     }
 
     private func saveName() {
