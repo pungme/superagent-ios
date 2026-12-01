@@ -154,6 +154,8 @@ struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
     var needsFixes: Int?
     /// The honest states (newer Macs); absent, what is left over is idle, as the Mac does.
     var waiting: Int?
+    /// Ready for the person to check (newer Macs).
+    var ready: Int?
     var idle: Int?
     var done: Int?
     var id: String { workspaceId }
@@ -163,15 +165,16 @@ struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
 
 /// The groups the Agents list sorts into, as the Mac's `groupSessions` does.
 enum AgentGroup: String, CaseIterable, Sendable {
-    /// The Mac's order: Needs you · Working · Later · Waiting · Done · Closed. `idle` is the Mac's Waiting
+    /// The Mac's order: Needs you · Working · Later · Waiting · Ready to check · Done · Closed. `idle` is the Mac's Waiting
     /// (stopped but not finished, or waiting on something); its raw value stays for older Macs.
-    case needsYou = "needs-you", working, later, idle, done, closed
+    case needsYou = "needs-you", working, later, idle, ready, done, closed
     var label: String {
         switch self {
         case .needsYou: "Needs you"
         case .working: "Working"
         case .later: "Later"
         case .idle: "Waiting"
+        case .ready: "Ready to check"
         case .done: "Done"
         case .closed: "Closed"
         }
@@ -193,6 +196,7 @@ extension WireConductorSession {
         }
         switch state {
         case "done": return .done
+        case "ready": return .ready
         case "later": return .later
         default: return .idle
         }

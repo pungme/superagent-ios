@@ -7,6 +7,8 @@ enum CD {
     static let needsYou = Color(red: 0.878, green: 0.569, blue: 0.184)  // #e0912f
     static let done = Color(red: 0.243, green: 0.812, blue: 0.557)      // #3ecf8e
     static let idle = Color(red: 0.545, green: 0.561, blue: 0.600)       // #8b8f99
+    /// Ready to check: its side is finished, it needs the person's eyes (the Mac's --agent-ready).
+    static let ready = Color(red: 0.486, green: 0.424, blue: 0.941)      // #7c6cf0
     /// The colour of "just instructed" — the same in light and dark, and not an error colour.
     static let cue = Color(red: 0.561, green: 0.525, blue: 0.949)        // #8f86f2
 
@@ -15,6 +17,7 @@ enum CD {
         case .needsYou: needsYou
         case .working: working
         case .done: done
+        case .ready: ready
         case .idle, .later, .closed: idle
         }
     }

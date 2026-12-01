@@ -15,7 +15,7 @@ struct ConductorSidebarRow: View {
 
     /// The Mac's `overviewParts`: loudest first, empty ones left out.
     struct Part: Identifiable {
-        enum Kind { case ask, busy, wait, idle, done }
+        enum Kind { case ask, busy, wait, ready, idle, done }
         var kind: Kind; var n: Int; var label: String
         var id: Int { kind.hashValue }
         var dot: Color {
@@ -23,6 +23,7 @@ struct ConductorSidebarRow: View {
             case .ask: Color(red: 0.941, green: 0.706, blue: 0.161)    // #f0b429
             case .busy: Color(red: 0.231, green: 0.510, blue: 0.965)   // #3b82f6
             case .done: CD.done
+            case .ready: CD.ready
             case .wait, .idle: Theme.textTertiary.opacity(0.7)
             }
         }
@@ -40,11 +41,13 @@ struct ConductorSidebarRow: View {
         let honest = c.waiting != nil || c.done != nil
         let waiting = max(0, (c.waiting ?? 0) + (honest ? (c.idle ?? 0) : 0))
         let done = max(0, c.done ?? 0)
+        let ready = max(0, c.ready ?? 0)
         let idle = honest ? 0 : max(0, c.total - needs - working)
         var out: [Part] = []
         if needs > 0 { out.append(.init(kind: .ask, n: needs, label: "\(needs) \(needs == 1 ? "needs" : "need") you")) }
         if working > 0 { out.append(.init(kind: .busy, n: working, label: "\(working) working")) }
         if waiting > 0 { out.append(.init(kind: .wait, n: waiting, label: "\(waiting) waiting")) }
+        if ready > 0 { out.append(.init(kind: .ready, n: ready, label: "\(ready) to check")) }
         if idle > 0 { out.append(.init(kind: .idle, n: idle, label: "\(idle) idle")) }
         if done > 0 { out.append(.init(kind: .done, n: done, label: "\(done) done")) }
         return out

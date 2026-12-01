@@ -542,7 +542,7 @@ struct AgentRow: View {
                 .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
-            StatusPill(group: group)
+            StatusPill(group: group, why: session.stateWhy)
         }
     }
 
@@ -650,19 +650,28 @@ struct AgentRow: View {
 /// The pill top right of a card: blue Working, green Done, grey Idle, amber Needs you (`.cd-pill`).
 struct StatusPill: View {
     let group: AgentGroup
+    /// The Mac's reason; shown for Ready to check ("try it in TestFlight 233") and Done ("in beta.87").
+    var why: String? = nil
+    /// "Ready to check · try it in TestFlight 233", "Done · in beta.87", else the group's word.
+    static func words(_ group: AgentGroup, _ why: String?) -> String {
+        guard group == .ready || group == .done, let w = why?.trimmingCharacters(in: .whitespaces), !w.isEmpty,
+              !w.hasPrefix("status line") else { return group.label }
+        let short = w.count > 34 ? String(w.prefix(33)) + "…" : w
+        return "\(group.label) · \(short)"
+    }
     var body: some View {
         let tint = CD.color(group)
         let quiet = group == .idle || group == .later || group == .closed
         HStack(spacing: 5) {
             Circle().fill(tint).frame(width: 6, height: 6)
-            Text(group.label).superFont(11.5, weight: .medium)
+            Text(Self.words(group, why)).superFont(11.5, weight: .medium).lineLimit(1)
         }
         .foregroundStyle(quiet ? Theme.textSecondary : tint)
         .padding(.horizontal, 8).frame(height: 22)
         .background(quiet ? Color.gray.opacity(0.14) : tint.opacity(0.14), in: Capsule())
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(group.label)
+        .accessibilityLabel(Self.words(group, why))
     }
 }
 

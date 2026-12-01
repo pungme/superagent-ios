@@ -25,6 +25,12 @@ final class AgentStatesAgreeTests: XCTestCase {
             let mac = r.group == "waiting" ? "idle" : r.group
             XCTAssertEqual(s.group.rawValue, mac, r.name)
         }
-        XCTAssertEqual(rows.filter { $0.group == "done" }.map(\.name), ["clean DONE", "person marked done"])
+        XCTAssertEqual(rows.filter { $0.group == "done" }.map(\.name), ["clean DONE", "DONE, in a release", "person marked done"])
+        XCTAssertEqual(rows.filter { $0.group == "ready" }.count, 3)
+        XCTAssertEqual(AgentGroup.ready.label, "Ready to check")
+        // The pill reads like the Mac's chip.
+        XCTAssertEqual(StatusPill.words(.ready, "try it in TestFlight 233"), "Ready to check · try it in TestFlight 233")
+        XCTAssertEqual(StatusPill.words(.done, "in beta.87"), "Done · in beta.87")
+        XCTAssertEqual(StatusPill.words(.idle, "not on main yet"), "Waiting")
     }
 }
