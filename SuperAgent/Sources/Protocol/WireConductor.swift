@@ -75,6 +75,21 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     /// A state set by hand (the card's ⋯ menu); only its time is read here. Newer Macs.
     var hand: Hand? = nil
     struct Hand: Codable, Hashable, Sendable { var at: Double? }
+    /// Its sub-agents and background tasks running now, by name (the Mac's live list, the same its opened
+    /// chat's "Running in background" strip shows). nil when nothing runs, and from older Macs.
+    var running: [Running]? = nil
+    struct Running: Codable, Hashable, Sendable, Identifiable {
+        var id: String
+        /// "agent" (a sub-agent) or "task" (a background command or Monitor).
+        var kind: String
+        var label: String
+        /// When it started (ms); 0 when unknown.
+        var startedAt: Double
+        var toolUseId: String? = nil
+        var isAgent: Bool { kind == "agent" }
+    }
+    /// What runs, only while the agent is open (a closed card never shows it).
+    var liveRunning: [Running] { status == "closed" ? [] : (running ?? []) }
     var id: String { chatId }
     /// When it was last active: the newest of its last write, its latest sentence and a hand-set
     /// state (the Mac's `activityAt`). The order inside each group, newest first.

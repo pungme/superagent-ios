@@ -252,7 +252,8 @@ struct ConductorAgentsView: View {
                  replyToAsk: { goInside(s) },
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
-                 shiftFrom: shifted[s.chatId])
+                 shiftFrom: shifted[s.chatId],
+                 openRunning: { Haptics.tap(); goInside(s) })
             .id(s.chatId)
             .contentShape(Rectangle())
             .onTapGesture { Haptics.tap(); goInside(s) }
@@ -426,6 +427,8 @@ struct AgentRow: View {
     var fresh = false
     /// The status colour it just left.
     var shiftFrom: Color? = nil
+    /// A chip of its mini "running" row: open the agent.
+    var openRunning: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
@@ -444,6 +447,10 @@ struct AgentRow: View {
         VStack(alignment: .leading, spacing: 6) {
             top(group)
             line(working: working)
+            if !session.liveRunning.isEmpty {
+                RunningMiniRow(items: session.liveRunning, open: openRunning)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
             if let p = session.progress, working || needs { AgentProgressInline(progress: p, needsYou: needs) }
             if let until = session.outOfUsageUntil {
                 // The account is the Conductor's to pick and switch, so the card never names it; it
@@ -494,6 +501,7 @@ struct AgentRow: View {
             withAnimation(.easeInOut(duration: 0.35)) { dotPop = true }
             Task { try? await Task.sleep(for: .milliseconds(350)); withAnimation(.easeInOut(duration: 0.35)) { dotPop = false } }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: session.liveRunning.map(\.id))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-row")
     }
@@ -653,6 +661,95 @@ struct AgentRow: View {
         if s < 3600 { return "\(Int(s / 60))m" }
         if s < 86_400 { return "\(Int(s / 3600))h" }
         return "\(Int(s / 86_400))d"
+    }
+}
+
+/// The opened chat's "Running in background" strip, mini, on an agent's card (the Mac's RunningMini): its
+/// sub-agents and background tasks by name, up to three chips (two and "+N" when more run), a spinner for a
+/// sub-agent, a dot and its age for a task, in a quiet green. Tapping one opens the agent.
+struct RunningMiniRow: View {
+    let items: [WireConductorSession.Running]
+    var open: () -> Void = {}
+    static let green = Color(red: 0x45 / 255, green: 0xb4 / 255, blue: 0x6a / 255)
+
+    /// Three fit as three; more show two and "+N" (never two and "+1").
+    static func fit(_ n: Int, max: Int = 3) -> (shown: Int, more: Int) {
+        n <= max ? (n, 0) : (max - 1, n - (max - 1))
+    }
+
+    var body: some View {
+        let f = Self.fit(items.count)
+        // As many as fit: the whole set, else one chip and "+N".
+        ViewThatFits(in: .horizontal) {
+            row(shown: f.shown, more: f.more)
+            row(shown: 1, more: items.count - 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agent-running")
+    }
+
+    private func row(shown: Int, more: Int) -> some View {
+        HStack(spacing: 5) {
+            ForEach(items.prefix(shown)) { chip($0) }
+            if more > 0 {
+                Button(action: open) {
+                    Text("+\(more)").superFont(11).monospacedDigit().foregroundStyle(Theme.textTertiary)
+                        .padding(.horizontal, 6).frame(height: 22).background(face)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(more) more running")
+            }
+        }
+    }
+
+    private func chip(_ it: WireConductorSession.Running) -> some View {
+        Button(action: open) {
+            HStack(spacing: 5) {
+                if it.isAgent { RunSpinner() } else { Circle().fill(Self.green.opacity(0.85)).frame(width: 6, height: 6) }
+                Text(it.label).lineLimit(1).truncationMode(.tail)
+                if !it.isAgent, let age = Self.age(it.startedAt) {
+                    Text(age).monospacedDigit().foregroundStyle(Theme.textTertiary).fixedSize()
+                }
+            }
+            .superFont(11).foregroundStyle(Theme.textSecondary)
+            .padding(.horizontal, 7).frame(height: 22).frame(maxWidth: 200, alignment: .leading)
+            .background(face)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(it.isAgent ? "Sub-agent" : "Background task"): \(it.label)")
+        .accessibilityIdentifier("agent-running-chip")
+    }
+
+    private var face: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Self.green.opacity(0.07))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Self.green.opacity(0.25), lineWidth: 1))
+    }
+
+    /// "40s", "4m", "2h", as the Mac's strip says it; nil when unknown.
+    static func age(_ startedAt: Double, now: Date = Date()) -> String? {
+        guard startedAt > 0 else { return nil }
+        let s = max(1, Int((now.timeIntervalSince1970 * 1000 - startedAt) / 1000))
+        if s < 60 { return "\(s)s" }
+        let m = Int((Double(s) / 60).rounded())
+        if m < 60 { return "\(m)m" }
+        return "\(Int((Double(m) / 60).rounded()))h"
+    }
+}
+
+/// A small green ring that turns: a sub-agent at work. Still with Reduce Motion.
+private struct RunSpinner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turn = false
+    var body: some View {
+        Circle().trim(from: 0, to: 0.7)
+            .stroke(RunningMiniRow.green, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+            .background(Circle().stroke(RunningMiniRow.green.opacity(0.25), lineWidth: 1.4))
+            .frame(width: 8, height: 8)
+            .rotationEffect(.degrees(turn ? 360 : 0))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turn = true }
+            }
     }
 }
 
