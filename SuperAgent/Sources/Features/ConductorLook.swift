@@ -40,6 +40,45 @@ extension AgentTopic {
     }
 }
 
+extension EnvironmentValues {
+    /// The longest agent id in the list on screen, in characters: every `AgentRefPill` is that wide,
+    /// so the titles after them line up (the Mac's `--ar-ch`).
+    @Entry var agentRefChars: Int = 0
+}
+
+/// An agent's id as a small pill after its topic tile (the Mac's `AgentRef`): the ticket it belongs
+/// to ("WD-299") tinted like its tile, or the Conductor's own number ("#142") in neutral grey.
+/// Monospaced, never cut: the title gives way.
+struct AgentRefPill: View {
+    let session: WireConductorSession
+    @Environment(\.agentRefChars) private var chars
+    @Environment(\.colorScheme) private var scheme
+    /// One monospaced character of `.caption2`, scaled with Larger Text like the font.
+    @ScaledMetric(relativeTo: .caption2) private var charWidth: CGFloat = 6.7
+
+    var body: some View {
+        if let ref = session.ref {
+            let tint = session.refIsKey ? session.topic.tint : nil
+            Text(ref)
+                .font(.system(.caption2, design: .monospaced, weight: .medium))
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundStyle(tint ?? Theme.textSecondary)
+                .brightness(tint == nil ? 0 : (scheme == .dark ? 0.12 : -0.16))
+                .frame(minWidth: chars > 0 ? CGFloat(chars) * charWidth : nil)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill((tint ?? Color.gray).opacity(tint == nil ? 0.14 : (scheme == .dark ? 0.18 : 0.13)))
+                )
+                .fixedSize()
+                .accessibilityLabel(session.refIsKey ? "Ticket \(ref)" : "Number \(ref.dropFirst())")
+                .accessibilityIdentifier("agent-ref")
+        }
+    }
+}
+
 /// An agent's topic tile, before its title.
 struct AgentTile: View {
     let topic: AgentTopic

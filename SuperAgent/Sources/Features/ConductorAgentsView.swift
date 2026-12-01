@@ -111,6 +111,8 @@ struct ConductorAgentsView: View {
         .navigationTitle("Conductor")
         .navigationBarTitleDisplayMode(.inline)
         .modifier(AgentSearch(enabled: searchable, query: $query))
+        // One pill width for the whole list (its longest id), so the titles line up.
+        .environment(\.agentRefChars, sessions.compactMap { $0.ref?.count }.max() ?? 0)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
@@ -523,6 +525,7 @@ struct AgentRow: View {
     private func top(_ group: AgentGroup) -> some View {
         HStack(alignment: .top, spacing: 8) {
             AgentTile(topic: session.topic, size: 24)
+            AgentRefPill(session: session).frame(minHeight: 24)
             Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
                 .superFont(15, weight: .semibold)
                 .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
@@ -574,11 +577,9 @@ struct AgentRow: View {
         }
     }
 
-    /// WD-212 · #113 · 14 msgs · 5m, after the chips and not before the title.
+    /// 14 msgs · 5m, after the chips (the id is the pill after the tile).
     private var meta: some View {
         HStack(spacing: 6) {
-            if let k = session.trackerKey { CDChip(text: k, strong: true) }
-            if let n = session.numberChip { CDChip(text: n) }
             Text([session.messages.flatMap { $0 > 0 ? "\($0.formatted()) msgs" : nil }, Self.age(session.updatedAt)].compactMap { $0 }.joined(separator: " · "))
                 .superFont(11.5).foregroundStyle(Theme.textTertiary).lineLimit(1)
         }
@@ -808,7 +809,7 @@ struct SessionInspectorSheet: View {
                 AgentTile(topic: session.topic, size: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey).superFont(16, weight: .semibold).lineLimit(2)
-                    Text([session.trackerKey, session.numberChip, SessionLook(session).word].compactMap { $0 }.joined(separator: " · "))
+                    Text([session.ref, SessionLook(session).word].compactMap { $0 }.joined(separator: " · "))
                         .superFont(12).foregroundStyle(Theme.textSecondary)
                 }
                 Spacer()
@@ -946,7 +947,7 @@ private struct AgentSearch: ViewModifier {
     @Binding var query: String
     func body(content: Content) -> some View {
         if enabled {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search agents")
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search agents, #142 or WD-299")
         } else {
             content
         }

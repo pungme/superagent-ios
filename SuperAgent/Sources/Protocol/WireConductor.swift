@@ -28,6 +28,9 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var chatId: String
     var title: String
     var ticket: Int?
+    /// The ticket it belongs to ("WD-299"), from its title or the start of its brief (newer Macs);
+    /// shown in place of #ticket (`ref`).
+    var key: String? = nil
     var summary: String
     /// "working", "needs-you", "idle" or "closed".
     var status: String
@@ -186,10 +189,36 @@ extension WireConductorSession {
     /// Pictures on this Mac's disk the phone can ask for (web addresses are left to the Mac's own view).
     var localImages: [String] { (images ?? []).filter { $0.hasPrefix("/") } }
 
+    /// What a person sees as its id, everywhere (the Mac's `agentRef`): its ticket key ("WD-299"),
+    /// else the Conductor's number ("#142").
+    var ref: String? { (key?.isEmpty == false ? key : nil) ?? trackerKey ?? numberChip }
+    /// The id is a ticket key, not the Conductor's own number.
+    var refIsKey: Bool { ref.map { !$0.hasPrefix("#") } ?? false }
+
     func matches(_ query: String) -> Bool {
+        query.trimmingCharacters(in: .whitespaces).isEmpty || matchScore(query) > 0
+    }
+
+    /// How well a search finds it, as the Mac's `agentMatch` (0 = not at all): its number or key
+    /// exactly ("142", "#142", "WD-299", "wd299") 4, the key's own number ("299") 3, the start of
+    /// the key or number 2, its words (title, summary, branch) 1.
+    func matchScore(_ query: String) -> Int {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        if q.isEmpty { return true }
-        return "\(title) \(summary) \(branch ?? "") \(ticket.map { "#\($0)" } ?? "")".lowercased().contains(q)
+        if q.isEmpty { return 0 }
+        func idText(_ t: String) -> String { String(t.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII }.map(Character.init)) }
+        let id = idText(q)
+        let num = ticket.map(String.init) ?? ""
+        let k = (key?.isEmpty == false ? key : nil) ?? trackerKey ?? ""
+        let keyId = idText(k)
+        let keyNum = k.range(of: #"\d+$"#, options: .regularExpression).map { String(k[$0]) } ?? ""
+        if !id.isEmpty {
+            if id == num || (!keyId.isEmpty && id == keyId) { return 4 }
+            if !keyNum.isEmpty && id == keyNum { return 3 }
+            let numberQuery = q.replacingOccurrences(of: " ", with: "").range(of: #"^#?\d+$"#, options: .regularExpression) != nil
+            if (!num.isEmpty && numberQuery && num.hasPrefix(id))
+                || (!keyId.isEmpty && id.count >= 2 && id.contains(where: \.isLetter) && keyId.hasPrefix(id)) { return 2 }
+        }
+        return "\(title) \(summary) \(branch ?? "")".lowercased().contains(q) ? 1 : 0
     }
 }
 
@@ -330,5 +359,12 @@ func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query:
             case .active: return s.status != "closed"
             }
         }
-        .sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.updatedAt > $1.updatedAt }
+        .sorted {
+            // A search puts an exact number or key first, then the rest by the usual order.
+            if searching {
+                let a = $0.matchScore(query), b = $1.matchScore(query)
+                if a != b { return a > b }
+            }
+            return rank($0) != rank($1) ? rank($0) < rank($1) : $0.updatedAt > $1.updatedAt
+        }
 }

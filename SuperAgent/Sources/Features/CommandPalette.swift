@@ -198,10 +198,20 @@ enum CommandPaletteModel {
             // Where you are likely going: the last few conversations, then actions.
             return newestFirst.prefix(8).map { chatItem($0, .recent) } + actions
         }
+        // A Conductor agent is found by its number or ticket key too ("142", "#142", "WD-299"),
+        // and an exact one comes first (the Mac's `agentMatch`).
+        func idScore(_ c: WireChat) -> Int {
+            guard c.conductor == "session", let t = c.ticket else { return 0 }
+            let s = WireConductorSession(chatId: c.id, title: c.title ?? "", ticket: t, summary: "", status: "idle", updatedAt: c.updatedAt)
+            let n = s.matchScore(query)
+            return n >= 2 ? n : 0
+        }
         let foundChats = newestFirst
-            .filter { matches(query, "\($0.title ?? "New chat") \(name($0.workspaceId))") }
+            .map { ($0, idScore($0)) }
+            .filter { $0.1 > 0 || matches(query, "\($0.0.title ?? "New chat") \(name($0.0.workspaceId))") }
+            .sorted { $0.1 > $1.1 }
             .prefix(20)
-            .map { chatItem($0, .chats) }
+            .map { chatItem($0.0, .chats) }
         let foundProjects = workspaces
             .filter { !$0.isComputer && matches(query, $0.name) }
             .map { ws in
