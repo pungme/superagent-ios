@@ -59,6 +59,26 @@ struct AskBlockTests {
         .user(id: UUID().uuidString, text: t, images: [], from: .ios, replyTo: quote.map { ReplyQuote(role: .assistant, text: $0) })
     }
 
+    /// 2026-12-01, WePush #109: asked A or B, then the person wrote two other messages (one quoting
+    /// the agent). Neither is a pick: the question stays open in the agent's chat, and the Mac's view
+    /// of the Conductor's copy (asks.views) is "open", so the phone shows the options there too.
+    @Test func followUpsAndAQuotedQuestionLeaveItOpen() throws {
+        let ask = "NEEDS YOU: pick the database plan.\n\n```ask\n{\"question\": \"Which database plan with every feature kept?\", \"options\": [{\"label\": \"A: 23 columns\"}, {\"label\": \"B: 27 columns\"}]}\n```"
+        let events = [
+            ev(1, .assistant(id: "a1", text: ask)),
+            ev(2, user("will we spam advertiser with this or we bundle it")),
+            ev(3, .assistant(id: "a2", text: "The mail's own text says \"only once until read\".")),
+            ev(4, user("what are the 27 columns?", quote: "The creator login on Ingenia test works now.")),
+        ]
+        #expect(AskAnswers.build(events)["a1"] == nil)
+        // The relayed copy, as the Mac now answers for it: open, so nothing is merged over it.
+        let open = try JSONDecoder().decode(AskLink.View.self, from: Data(#"{"state":"open"}"#.utf8))
+        let copy = WireEvent(chatId: "main", seq: 9, ts: 9, data: .assistant(id: "m1", text: ask))
+        let merged = AskLink.merge(AskLink.asks(in: [copy]), [open])
+        #expect(merged.answers.isEmpty)
+        #expect(merged.notes.isEmpty)
+    }
+
     @Test func aPickedOptionAnswersItsQuestion() {
         let m = AskAnswers.build([ev(1, .assistant(id: "a1", text: Self.real)), ev(2, user("Yes, run it"))])
         #expect(m["a1"]?[0] == ["Yes, run it"])
