@@ -1,0 +1,30 @@
+import XCTest
+@testable import SuperAgent
+
+/// The same agents the Mac's `conductor-done-strict.test.ts` judges (fixture owned by the desktop repo,
+/// copied by `make fixtures`): the phone must put each one in the group the Mac's card shows. Strict
+/// Done (2026-12-01): Done only when the Mac's state says done, never because an idle agent has a summary.
+final class AgentStatesAgreeTests: XCTestCase {
+    private final class Marker {}
+    private struct Row: Decodable {
+        struct Session: Decodable { var status: String; var state: String; var stateWhy: String?; var summary: String }
+        var name: String
+        var session: Session
+        var group: String
+    }
+
+    func testEveryAgentLandsInTheMacsGroup() throws {
+        let url = try XCTUnwrap(Bundle(for: Marker.self).url(forResource: "agent-states-agree", withExtension: "json"))
+        let rows = try JSONDecoder().decode([Row].self, from: Data(contentsOf: url))
+        XCTAssertGreaterThan(rows.count, 10)
+        for r in rows {
+            var s = WireConductorSession(chatId: r.name, title: r.name, ticket: nil, summary: r.session.summary, status: r.session.status, updatedAt: 0)
+            s.state = r.session.state
+            s.stateWhy = r.session.stateWhy
+            // The Mac's group names; its "waiting" is the phone's .idle (labelled Waiting).
+            let mac = r.group == "waiting" ? "idle" : r.group
+            XCTAssertEqual(s.group.rawValue, mac, r.name)
+        }
+        XCTAssertEqual(rows.filter { $0.group == "done" }.map(\.name), ["clean DONE", "person marked done"])
+    }
+}

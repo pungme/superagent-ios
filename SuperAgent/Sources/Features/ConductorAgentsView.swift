@@ -652,7 +652,7 @@ struct StatusPill: View {
     let group: AgentGroup
     var body: some View {
         let tint = CD.color(group)
-        let quiet = group == .idle || group == .closed
+        let quiet = group == .idle || group == .later || group == .closed
         HStack(spacing: 5) {
             Circle().fill(tint).frame(width: 6, height: 6)
             Text(group.label).superFont(11.5, weight: .medium)

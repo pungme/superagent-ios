@@ -79,9 +79,11 @@ final class ConductorAgentsTests: XCTestCase {
         WireConductorSession(chatId: title, title: title, ticket: ticket, summary: summary, status: status, updatedAt: at, icon: icon)
     }
 
-    func testAgentsGroupByStatusAndAReportedIdleOneIsDone() {
-        let g = groupAgents([s("a", "needs-you"), s("b", "working"), s("c", "idle", summary: "ok"), s("d", "idle"), s("e", "closed")])
-        XCTAssertEqual(g.map(\.group), [.needsYou, .working, .idle, .done, .closed])
+    func testAgentsGroupByTheMacsStateAndASummaryIsNeverDone() {
+        var done = s("c", "idle", summary: "ok"); done.state = "done"
+        var later = s("f", "idle"); later.state = "later"
+        let g = groupAgents([s("a", "needs-you"), s("b", "working"), done, s("d", "idle", summary: "reported"), s("e", "closed"), later])
+        XCTAssertEqual(g.map(\.group), [.needsYou, .working, .later, .idle, .done, .closed])
         XCTAssertEqual(groupAgents([s("Fix header", "idle"), s("Pricing", "idle")], query: "pric").flatMap(\.items).map(\.title), ["Pricing"])
         XCTAssertEqual(groupAgents([s("x", "idle", ticket: 107)], query: "#107").count, 1)
     }
@@ -204,8 +206,10 @@ final class ConductorLookTests: XCTestCase {
             WireConductorSession(chatId: status, title: "t", ticket: 1, summary: summary, status: status, updatedAt: 0)
         }
         XCTAssertEqual(s("needs-you").group, .needsYou)
-        XCTAssertEqual(s("idle", "reported").group, .done)
+        // An idle agent with a report is not Done: only the Mac's state says Done.
+        XCTAssertEqual(s("idle", "reported").group, .idle)
         XCTAssertEqual(s("idle").group, .idle)
+        XCTAssertEqual(AgentGroup.idle.label, "Waiting")
         XCTAssertEqual(s("closed").group, .closed)
         // Working blue, Done green, Needs you amber, Idle grey: the Mac's, not the project status's green.
         XCTAssertNotEqual(CD.color(.working), CD.color(.done))

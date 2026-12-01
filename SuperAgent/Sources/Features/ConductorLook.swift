@@ -15,7 +15,7 @@ enum CD {
         case .needsYou: needsYou
         case .working: working
         case .done: done
-        case .idle, .closed: idle
+        case .idle, .later, .closed: idle
         }
     }
 

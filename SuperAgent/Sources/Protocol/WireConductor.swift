@@ -32,8 +32,13 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     /// shown in place of #ticket (`ref`).
     var key: String? = nil
     var summary: String
-    /// "working", "needs-you", "idle" or "closed".
+    /// "working", "needs-you", "idle" or "closed": the four values older phones decode.
     var status: String
+    /// Where it honestly stands, as the Mac judged it (working, needs-you, later, waiting, idle, done,
+    /// closed). nil from older Macs. Done comes ONLY from here: the phone never guesses it.
+    var state: String? = nil
+    /// The Mac's few words on why ("asks you: …", "left open: …", "stopped on an error").
+    var stateWhy: String? = nil
     var updatedAt: Double
     var approval: Approval?
     var branch: String?
@@ -158,12 +163,15 @@ struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
 
 /// The groups the Agents list sorts into, as the Mac's `groupSessions` does.
 enum AgentGroup: String, CaseIterable, Sendable {
-    case needsYou = "needs-you", working, idle, done, closed
+    /// The Mac's order: Needs you · Working · Later · Waiting · Done · Closed. `idle` is the Mac's Waiting
+    /// (stopped but not finished, or waiting on something); its raw value stays for older Macs.
+    case needsYou = "needs-you", working, later, idle, done, closed
     var label: String {
         switch self {
         case .needsYou: "Needs you"
         case .working: "Working"
-        case .idle: "Idle"
+        case .later: "Later"
+        case .idle: "Waiting"
         case .done: "Done"
         case .closed: "Closed"
         }
@@ -174,13 +182,19 @@ extension WireConductorSession {
     /// A title as a receipt shows it: the same words, one line.
     static func cleanTitle(_ t: String) -> String { t.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces) }
 
-    /// An idle one that reported back is Done.
+    /// The Mac's own judgement (`groupOf` in shared/conductor.ts). Done only when the Mac says done:
+    /// an idle agent with a summary is NOT Done (2026-12-01: the phone showed 36 Done where the Mac had 16).
     var group: AgentGroup {
         switch status {
-        case "needs-you": .needsYou
-        case "working": .working
-        case "closed": .closed
-        default: summary.isEmpty ? .idle : .done
+        case "needs-you": return .needsYou
+        case "working": return .working
+        case "closed": return .closed
+        default: break
+        }
+        switch state {
+        case "done": return .done
+        case "later": return .later
+        default: return .idle
         }
     }
 
