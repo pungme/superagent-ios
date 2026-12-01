@@ -62,6 +62,10 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     /// Estimated progress ("56%", "~30%" when guessed). nil when there is no honest number, and from older Macs.
     var progress: WireProgress?
     var ask: Ask? = nil
+    /// A picture the agent showed with its question (a mockup, before / after), with its alt text.
+    struct AskImage: Codable, Hashable, Sendable { var src: String; var alt: String? }
+    /// The pictures that go with `ask`, in the order the agent wrote them. Newer Macs; nil without.
+    var askImages: [AskImage]? = nil
     /// Its last turn ended on the usage-limit message and nothing was sent since.
     var stalledOnLimit: Bool? = nil
     /// Every account it could run on is out: when the first resets (ms). It carries on by itself then.
@@ -235,6 +239,8 @@ extension WireConductorSession {
 
     /// Pictures on this Mac's disk the phone can ask for (web addresses are left to the Mac's own view).
     var localImages: [String] { (images ?? []).filter { $0.hasPrefix("/") } }
+    /// The question's pictures this phone can ask the Mac for (paths on its disk).
+    var localAskImages: [AskImage] { (askImages ?? []).filter { $0.src.hasPrefix("/") } }
 
     /// What a person sees as its id, everywhere (the Mac's `agentRef`): its ticket key ("WD-299"),
     /// else the Conductor's number ("#142").

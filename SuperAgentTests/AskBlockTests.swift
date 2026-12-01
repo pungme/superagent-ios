@@ -121,4 +121,15 @@ struct AskBlockTests {
         #expect(s.ask?.choices?.fromText == true)
         #expect(s.normalized().status == "needs-you")
     }
+
+    /// The pictures shown with a question (2026-12-01): only the asking message's, with alt text;
+    /// web addresses are left to the Mac; an older Mac sends none.
+    @Test func decodesTheQuestionsPictures() throws {
+        let json = #"{"chatId":"c","title":"t","summary":"","status":"needs-you","updatedAt":1,"images":["/old/1.png","/old/2.png"],"ask":{"question":"Build it?","options":[{"label":"Yes"}]},"askImages":[{"src":"/m/before.png","alt":"Before"},{"src":"/m/after.png"},{"src":"https://x.test/a.png"}]}"#
+        let s = try JSONDecoder().decode(WireConductorSession.self, from: Data(json.utf8))
+        #expect(s.localAskImages.map(\.src) == ["/m/before.png", "/m/after.png"])
+        #expect(s.localAskImages.first?.alt == "Before")
+        let old = #"{"chatId":"c","title":"t","summary":"","status":"needs-you","updatedAt":1,"ask":{"question":"Q?","options":[{"label":"Yes"}]}}"#
+        #expect(try JSONDecoder().decode(WireConductorSession.self, from: Data(old.utf8)).localAskImages.isEmpty)
+    }
 }

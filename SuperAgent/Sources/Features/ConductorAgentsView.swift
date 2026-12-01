@@ -439,6 +439,8 @@ struct AgentRow: View {
         let needs = session.status == "needs-you"
         let working = session.status == "working"
         let closed = session.status == "closed"
+        let asking = needs && session.approval == nil
+            && session.ask?.choices.map { !AskDismissals.shared.isDismissed(session.chatId, $0) } == true
         VStack(alignment: .leading, spacing: 6) {
             top(group)
             line(working: working)
@@ -454,9 +456,14 @@ struct AgentRow: View {
             meta
             if needs, let a = session.approval { approval(a) }
             else if needs, let c = session.ask?.choices {
-                AgentAskBox(chatId: session.chatId, choices: c, answer: answerAsk, reply: replyToAsk)
+                AgentAskBox(chatId: session.chatId, choices: c, answer: answerAsk, reply: replyToAsk,
+                            pictures: session.localAskImages.isEmpty ? nil
+                                : AskPictures(connection: connection, workspaceId: workspaceId,
+                                              chatId: session.chatId, images: session.localAskImages))
             }
-            if !session.localImages.isEmpty {
+            // While its question is open the agent's other pictures stay hidden: older pictures above
+            // a question read as part of it (2026-12-01, #233). The question shows only its own.
+            if !session.localImages.isEmpty && !asking {
                 AgentThumbs(connection: connection, workspaceId: workspaceId, chatId: session.chatId, paths: session.localImages)
                     .padding(.top, 2)
             }
@@ -807,6 +814,137 @@ private struct AgentThumb: View {
     }
 }
 
+/// The pictures an agent showed with its question (a mockup, before / after), inside the question
+/// and large enough to judge while answering, like the Mac's card (AskImages.tsx). A wide column
+/// (iPad) shows up to four side by side, 220-320 pt each, a "+N more" tile for the rest; a narrow
+/// one (iPhone) the first full width and "+N more" under it. Each tile keeps its size while it
+/// loads; a picture the Mac no longer has drops out. A tap opens the viewer on it, swiping through
+/// all of them.
+struct AskPictures: View {
+    let connection: Connection
+    let workspaceId: String
+    let chatId: String
+    let images: [WireConductorSession.AskImage]
+    @State private var gone: Set<String> = []
+
+    private var alive: [WireConductorSession.AskImage] { images.filter { !gone.contains($0.src) } }
+    private var captions: Bool { alive.contains { !($0.alt ?? "").isEmpty } }
+
+    var body: some View {
+        let list = alive
+        if !list.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                if list.count > 1 {
+                    row(list, max: 4)
+                    row(list, max: 3)
+                    row(list, max: 2)
+                }
+                narrow(list)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("agent-ask-pictures")
+        }
+    }
+
+    private func row(_ list: [WireConductorSession.AskImage], max: Int) -> some View {
+        let shown = list.count <= max ? list.count : max - 1
+        return HStack(alignment: .top, spacing: 8) {
+            ForEach(Array(list.prefix(shown).enumerated()), id: \.element.src) { i, im in
+                tile(im, index: i).frame(minWidth: 220, idealWidth: 220, maxWidth: 320)
+            }
+            if list.count > shown {
+                Button { open(at: shown) } label: {
+                    Text("+\(list.count - shown) more").superFont(13, weight: .semibold)
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .aspectRatio(16 / 10, contentMode: .fit)
+                        .background(Theme.hover, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .frame(minWidth: 220, idealWidth: 220, maxWidth: 320)
+                .accessibilityIdentifier("agent-ask-pictures-more")
+            }
+        }
+    }
+
+    private func narrow(_ list: [WireConductorSession.AskImage]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            tile(list[0], index: 0)
+            if list.count > 1 {
+                Button { open(at: 1) } label: {
+                    Text("+\(list.count - 1) more").superFont(12).underline()
+                        .foregroundStyle(Theme.textSecondary).frame(minHeight: 30)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("agent-ask-pictures-more")
+            }
+        }
+    }
+
+    private func tile(_ im: WireConductorSession.AskImage, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            AskPictureTile(connection: connection, workspaceId: workspaceId, chatId: chatId, src: im.src,
+                           alt: im.alt, gone: { gone.insert(im.src) }, tap: { open(at: index) })
+            if captions {
+                Text(im.alt ?? " ").superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            }
+        }
+    }
+
+    /// The viewer on that picture, with every picture of the question to swipe through.
+    private func open(at index: Int) {
+        let list = alive
+        Task { @MainActor in
+            var loaded: [UIImage] = []
+            var at = 0
+            for (i, im) in list.enumerated() {
+                guard let d = await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: im.src),
+                      let img = UIImage(data: d) else { continue }
+                if i == index { at = loaded.count }
+                loaded.append(img)
+            }
+            ImageViewer.present(loaded, at: at)
+        }
+    }
+}
+
+private struct AskPictureTile: View {
+    let connection: Connection
+    let workspaceId: String
+    let chatId: String
+    let src: String
+    let alt: String?
+    let gone: () -> Void
+    let tap: () -> Void
+    @State private var image: UIImage?
+
+    var body: some View {
+        Button(action: tap) {
+            ZStack {
+                // Opaque, and the tile's size set before the picture arrives: nothing moves when it loads.
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(image == nil ? Theme.hover : Theme.panel)
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .aspectRatio(16 / 10, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(alt.map { "Picture: \($0)" } ?? "Picture the agent showed")
+        .accessibilityHint("Opens it full screen")
+        .accessibilityIdentifier("agent-ask-picture")
+        .task(id: src) {
+            if let d = await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: src),
+               let img = UIImage(data: d) { image = img } else { gone() }
+        }
+    }
+}
+
 /// A picture an agent sent, full screen.
 // MARK: - Inspector
 
@@ -990,6 +1128,8 @@ struct AgentAskBox: View {
     let choices: AskChoices
     let answer: (String) -> Void
     let reply: () -> Void
+    /// The pictures the agent showed with the question, above it (nil when there are none).
+    var pictures: AskPictures? = nil
 
     var body: some View {
         if AskDismissals.shared.isDismissed(chatId, choices) {
@@ -1010,6 +1150,7 @@ struct AgentAskBox: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let pictures { pictures }
             ChoicesView(choices: choices, choose: answer,
                         dismiss: { AskDismissals.shared.dismiss(chatId, choices) })
                 .id("\(chatId):\(choices.question):\(choices.options.count)")
