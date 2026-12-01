@@ -1576,6 +1576,28 @@ extension Connection {
         return try await rpc("conductor.memory", .object(params), as: MemoryEntries.self).entries
     }
 
+    private struct RuleList: Decodable { var rules: [WireConductorRule] }
+
+    /// The Mac answers `conductor.rules` (its Conductor level 7 and up).
+    var conductorRulesSupported: Bool { machine.id == "harness" || conductorLevel >= 7 }
+
+    /// The person's Conductor rules for a project (global first, then the project's), after one change if given.
+    func conductorRules(workspaceId: String, action: String? = nil, id: String? = nil, scope: String? = nil,
+                        text: String? = nil, enabled: Bool? = nil) async throws -> [WireConductorRule] {
+        if machine.id == "harness" {
+            return [.init(id: "r1abcd", scope: "global", text: "Always ask before merging", enabled: true, source: "person"),
+                    .init(id: "r2abcd", scope: "global", text: "Never use more than 3 agents at once", enabled: false, source: "person"),
+                    .init(id: "r3abcd", scope: "project", text: "Show me screenshots before landing UI changes", enabled: true, source: "conductor")]
+        }
+        var params: [String: JSONValue] = ["workspaceId": .string(workspaceId)]
+        if let action { params["action"] = .string(action) }
+        if let id { params["id"] = .string(id) }
+        if let scope { params["scope"] = .string(scope) }
+        if let text { params["text"] = .string(text) }
+        if let enabled { params["enabled"] = .bool(enabled) }
+        return try await rpc("conductor.rules", .object(params), as: RuleList.self).rules
+    }
+
     /// Lands a session's commits in the project's main branch; the session stays open.
     func conductorMerge(workspaceId: String, chatId: String) async throws {
         _ = try await rpc("conductor.merge", .object(["workspaceId": .string(workspaceId), "chatId": .string(chatId)]))

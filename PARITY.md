@@ -136,6 +136,7 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 | Close / reopen / disconnect | ✅ | swipe, long-press, inspector |
 | Merge into main | ✅ | confirmation dialog, then Face ID / passcode; the Mac refuses a working agent |
 | Main's memory, forget | ✅ | toolbar brain |
+| Conductor rules (global + project): list, on/off, add, delete | ✅ | toolbar list icon (Mac Conductor level 7); edit words on the Mac or by telling the Conductor |
 | Needs-you notification | ✅ | the chat's own push; plus a haptic when an agent starts to need you while the list is open |
 | Open-agent header (icon, title, status, #number, "Agent 3 of 13 · reporting to Conductor"), fleet strip of the other agents with status dots, swipe between agents | ❌ waiting | desktop has not pushed that design yet (no openagent shots, no code on origin/main `2f398c0c`); build from `conductor.get` once it does |
 | Corrected unmerged counts | ❌ waiting | the phone shows `unmerged` as the Mac sends it and computes nothing; switch when the desktop pushes the corrected field |

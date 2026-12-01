@@ -53,6 +53,7 @@ struct ConductorAgentsView: View {
     @State private var filter: AgentFilter = .active
     @State private var inspecting: WireConductorSession?
     @State private var showMemory = false
+    @State private var showRules = false
     @State private var shownCommands: Set<String> = []
     @State private var lastNeeding = -1
     @State private var known: Set<String>?
@@ -121,12 +122,22 @@ struct ConductorAgentsView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showMemory = true } label: { Image(systemName: "brain") }
-                    .accessibilityLabel("Main's memory").accessibilityIdentifier("conductor-memory")
+                HStack(spacing: 14) {
+                    if connection.conductorRulesSupported {
+                        Button { showRules = true } label: { Image(systemName: "list.bullet.rectangle") }
+                            .accessibilityLabel("Conductor rules").accessibilityIdentifier("conductor-rules")
+                    }
+                    Button { showMemory = true } label: { Image(systemName: "brain") }
+                        .accessibilityLabel("Main's memory").accessibilityIdentifier("conductor-memory")
+                }
             }
         }
         .sheet(isPresented: $showMemory) {
             ConductorMemorySheet(connection: connection, workspaceId: workspace.id)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showRules) {
+            ConductorRulesSheet(connection: connection, workspaceId: workspace.id, projectName: workspace.name)
                 .presentationDetents([.medium, .large])
         }
         .sheet(item: $inspecting) { s in

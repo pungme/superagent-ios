@@ -120,6 +120,16 @@ struct WireMemoryEntry: Codable, Hashable, Sendable, Identifiable {
 }
 
 
+/// One of the person's Conductor rules (`conductor.rules`, Mac level 7): how their Conductor works.
+/// `scope` is "global" (every project) or "project" (this one; wins over global on conflict).
+struct WireConductorRule: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var scope: String
+    var text: String
+    var enabled: Bool
+    var source: String?
+}
+
 /// Where a Conductor routing call went ("Sent to Fix the header #107"), from the tool event.
 struct ToolRoute: Codable, Hashable, Sendable {
     var ticket: Int?

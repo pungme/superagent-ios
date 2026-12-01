@@ -69,3 +69,93 @@ struct ConductorMemorySheet: View {
         }
     }
 }
+
+/// The person's rules for how their Conductor works, as the Mac keeps them (Settings → Conductor →
+/// Rules there). Switch one off, swipe to delete, add one for this project or all of them. The
+/// Conductor itself changes them too when told in chat ("from now on…", "drop the rule about…").
+struct ConductorRulesSheet: View {
+    let connection: Connection
+    let workspaceId: String
+    let projectName: String
+    @State private var rules: [WireConductorRule] = []
+    @State private var loaded = false
+    @State private var draft = ""
+    @State private var draftScope = "project"
+    @State private var failed: String?
+
+    private func run(_ action: String? = nil, id: String? = nil, scope: String? = nil,
+                     text: String? = nil, enabled: Bool? = nil) {
+        Task {
+            do {
+                rules = try await connection.conductorRules(workspaceId: workspaceId, action: action, id: id,
+                                                            scope: scope, text: text, enabled: enabled)
+                failed = nil
+            } catch { failed = "Could not reach the Mac's rules." }
+            loaded = true
+        }
+    }
+
+    @ViewBuilder private func section(_ title: String, _ scope: String, footer: String) -> some View {
+        let list = rules.filter { $0.scope == scope }
+        Section {
+            ForEach(list) { r in
+                Toggle(isOn: Binding(get: { r.enabled }, set: { v in
+                    if let i = rules.firstIndex(of: r) { rules[i].enabled = v }
+                    run("update", id: r.id, enabled: v)
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.text).superFont(14).foregroundStyle(r.enabled ? Theme.textPrimary : Theme.textSecondary)
+                        if r.source == "conductor" {
+                            Text("Added in chat").superFont(11).foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                }
+                .swipeActions {
+                    Button(role: .destructive) { run("remove", id: r.id) } label: { Label("Delete", systemImage: "trash") }
+                }
+            }
+            if loaded && list.isEmpty {
+                Text("No rules yet.").superFont(13).foregroundStyle(Theme.textSecondary)
+            }
+        } header: { Text(title) } footer: { Text(footer) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Label("The Conductor always asks you before releases and deploys, merges to main, deleting or discarding work, sending mail and changing tickets, whatever a rule says.",
+                          systemImage: "checkmark.shield")
+                        .superFont(12).foregroundStyle(Theme.textSecondary)
+                }
+                section("All projects", "global", footer: "")
+                section(projectName, "project", footer: "These win over the rules for all projects.")
+                Section {
+                    TextField("Add a rule, like “always ask before merging”", text: $draft)
+                        .superFont(14)
+                        .submitLabel(.done)
+                        .onSubmit(add)
+                        .accessibilityIdentifier("conductor-rules-add")
+                    Picker("For", selection: $draftScope) {
+                        Text(projectName).tag("project")
+                        Text("All projects").tag("global")
+                    }
+                    .pickerStyle(.segmented)
+                    Button("Add rule", action: add).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                } footer: {
+                    Text(failed ?? "You can also tell the Conductor: “from now on, always…” or “drop the rule about…”.")
+                }
+            }
+            .navigationTitle("Conductor rules")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .task { run() }
+    }
+
+    private func add() {
+        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        draft = ""
+        run("add", scope: draftScope, text: t)
+    }
+}
