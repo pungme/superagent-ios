@@ -739,6 +739,7 @@ struct WelcomeView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Theme.textSecondary)
                 .padding(.horizontal, 28)
+            conductorNote
             Spacer()
             Button(action: onPair) {
                 Text("Pair a Mac")
@@ -770,5 +771,34 @@ struct WelcomeView: View {
                 .foregroundStyle(Theme.textTertiary)
                 .padding(.bottom, 24)
         }
+    }
+
+    /// The Conductor, Superagent's headline feature, in the landing's words: what the phone is for
+    /// once one runs on the Mac.
+    private var conductorNote: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 32, height: 32)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("One conversation. A whole team.")
+                    .superFont(15, weight: .semibold)
+                    .foregroundStyle(Theme.textPrimary)
+                Text("Start a Conductor on your Mac: it plans the work and runs agents side by side. Answer what needs you from here.")
+                    .superFont(13)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.textTertiary.opacity(0.2)))
+        .padding(.horizontal, 24)
+        .padding(.top, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("welcome-conductor")
     }
 }
