@@ -213,6 +213,8 @@ final class Connection {
     private(set) var everConnected = false
     private(set) var tree: [WireGroup] = []
     private(set) var chats: [WireChat] = []
+    /// A Conductor removal Undo can still put back, in the harness (the Mac keeps its own).
+    @ObservationIgnored var harnessRemoved: [String: [(id: String, mark: String?)]] = [:]
     /// The Mac's splits, shown on the phone as a grid. Asked for whenever the
     /// chat list is (the Mac pushes the list when its splits change).
     var splits: [WireSplit] = []
@@ -1551,6 +1553,7 @@ extension Connection {
             if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: 0, needsYou: 0, working: 0)] }
             return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 18 : 8, needsYou: 2, working: many ? 3 : 2, waiting: many ? 4 : 2, idle: 0, done: many ? 9 : 2),
                     WireConductorOverview(workspaceId: "w-api", name: "api", mainChatId: "cm-api", total: 2, needsYou: 0, working: 1)]
+                .filter { harnessRemoved[$0.workspaceId] == nil }
         }
         if conductorLevel >= 2 {
             struct R: Decodable { var projects: [WireConductorOverview] }
@@ -1718,6 +1721,49 @@ extension Connection {
             return
         }
         _ = try await rpc("conductor.enable", .object(["workspaceId": .string(workspaceId), "adopt": .array(adopt.map { .string($0) })]))
+    }
+
+    // MARK: Removing a Conductor (`conductor: 10`)
+
+    /// The Mac removes a Conductor for the phone: offer it only then.
+    var canRemoveConductor: Bool { machine.id == "harness" || conductorLevel >= ConductorRemove.level }
+
+    func conductorRemovePreview(workspaceId: String) async throws -> WireRemovePreview {
+        if machine.id == "harness" {
+            // The same agents the harness's Conductor page shows (real ones with CONDUCTOR_STATES).
+            let name = tree.flatMap(\.workspaces).first { $0.id == workspaceId }?.name ?? "this project"
+            let open = ((try? await conductorState(workspaceId: workspaceId))?.sessions ?? []).filter { $0.status != "closed" && $0.state != "closed" }
+            let running = open.filter { ($0.state ?? $0.status) == "working" }.map {
+                WireRemoveAgent(chatId: $0.chatId, title: $0.title, ref: $0.ref ?? $0.ticket.map { "#\($0)" } ?? "")
+            }
+            return WireRemovePreview(workspaceId: workspaceId, name: name, agents: open.count, running: running)
+        }
+        return try await rpc("conductor.removePreview", .object(["workspaceId": .string(workspaceId)]), as: WireRemovePreview.self)
+    }
+
+    func conductorRemove(workspaceId: String) async throws {
+        if machine.id == "harness" {
+            var was: [(id: String, mark: String?)] = []
+            for i in chats.indices where chats[i].workspaceId == workspaceId && chats[i].conductor != nil {
+                was.append((chats[i].id, chats[i].conductor))
+                chats[i].conductor = nil
+            }
+            harnessRemoved[workspaceId] = was
+            return
+        }
+        _ = try await rpc("conductor.remove", .object(["workspaceId": .string(workspaceId)]))
+    }
+
+    /// Undo. False when the Mac can no longer put it back (a new Conductor was started, or too late).
+    @discardableResult
+    func conductorRestore(workspaceId: String) async throws -> Bool {
+        if machine.id == "harness" {
+            guard let was = harnessRemoved.removeValue(forKey: workspaceId) else { return false }
+            for (id, mark) in was { if let i = chats.firstIndex(where: { $0.id == id }) { chats[i].conductor = mark } }
+            return true
+        }
+        struct R: Decodable { var restored: Bool }
+        return try await rpc("conductor.restore", .object(["workspaceId": .string(workspaceId)]), as: R.self).restored
     }
 
     // MARK: Today

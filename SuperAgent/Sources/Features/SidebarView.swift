@@ -40,6 +40,10 @@ struct SidebarView: View {
     @State private var conductors: [WireConductorOverview] = []
     @AppStorage("sidebar.conductorOpen") private var conductorOpen = true
     @State private var startingConductor = false
+    /// Remove Conductor: the sheet's preview while it asks, then the Undo line for a few seconds.
+    @State private var removePreview: WireRemovePreview?
+    @State private var removedToast: RemovedToast?
+    struct RemovedToast: Equatable { var workspaceId: String; var text: String; var at = Date() }
     @State private var showUpdateMac = false
     /// Every copy of each git project — the folder itself and the branches cut
     /// from it — keyed by project. The Mac's sidebar is a row per one of these,
@@ -96,6 +100,19 @@ struct SidebarView: View {
 
     var body: some View {
         sheetsAndAlerts(listView)
+            .sheet(item: $removePreview) { p in
+                RemoveConductorSheet(preview: p) { await removeConductor(p) }
+            }
+            .overlay(alignment: .bottom) {
+                if let t = removedToast {
+                    RemovedConductorToast(text: t.text) { undoRemove(t) }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .task(id: t.at) {
+                            try? await Task.sleep(for: .seconds(ConductorRemove.undoSeconds))
+                            if removedToast == t { withAnimation { removedToast = nil } }
+                        }
+                }
+            }
             .task(id: connection.chats.count) { await pollConductors() }
             .confirmationDialog("Start Conductor on…", isPresented: $startingConductor, titleVisibility: .visible) {
                 ForEach(conductorCandidates) { ws in Button(ws.name) { startConductor(in: ws) } }
@@ -124,6 +141,47 @@ struct SidebarView: View {
         }
     }
 
+    /// Remove Conductor…: ask the Mac what it would touch, then show the sheet.
+    private func askRemoveConductor(_ workspaceId: String, afterSwipe: Bool = false) {
+        Haptics.tap()
+        Task {
+            if afterSwipe { try? await Task.sleep(for: .milliseconds(350)) }
+            do { removePreview = try await connection.conductorRemovePreview(workspaceId: workspaceId) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
+    /// The sheet's button. nil when done; else why it failed (the sheet shows it).
+    private func removeConductor(_ p: WireRemovePreview) async -> String? {
+        do {
+            try await connection.conductorRemove(workspaceId: p.workspaceId)
+            let text = ConductorRemove.words(name: p.name, agents: p.agents, running: p.running.count).done
+            // The list changes once, after the sheet has gone and the row's swipe has closed: a row taken
+            // away mid-update (swipe open, sheet dismissing, two quick changes) crashed UICollectionView.
+            Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                let next = await connection.conductorOverview()
+                withAnimation(.snappy(duration: 0.25)) {
+                    conductors = next
+                    removedToast = RemovedToast(workspaceId: p.workspaceId, text: text)
+                }
+            }
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    private func undoRemove(_ t: RemovedToast) {
+        withAnimation { removedToast = nil }
+        Task {
+            do {
+                let ok = try await connection.conductorRestore(workspaceId: t.workspaceId)
+                let next = await connection.conductorOverview()
+                withAnimation(.snappy(duration: 0.25)) { conductors = next }
+                if !ok { self.error = "The Conductor can no longer be put back. Start a new one from the project." }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
     private func pollConductors() async {
         while !Task.isCancelled {
             if connection.state == .connected {
@@ -142,6 +200,10 @@ struct SidebarView: View {
 
     /// Own section like Pinned and Projects. Never silently nothing: a Mac with a Conductor lists its projects, one
     /// without gets an invitation to start one, an older one is told to update, and one not heard from yet says so.
+    ///
+    /// ONE Section whatever it shows, its rows switching inside it: two different Sections in its place (the project
+    /// rows, then the "Start Conductor" line once the last Conductor was removed) crashed the list
+    /// ("invalid number of items in section 0", 2026-12-01).
     @ViewBuilder
     private var conductorSection: some View {
         // The Mac's order is the person's (dragged in its sidebar, ⌃⌥⌘↑/↓): keep it. Rows read from the chat
@@ -150,79 +212,109 @@ struct SidebarView: View {
             ? conductorRows.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
             : conductors
         let entry = ConductorGate.entry(machine: connection.info, rows: rows)
-        if case .projects = entry {
-            conductorProjectsSection(rows)
-        } else if let line = ConductorGate.line(for: entry) {
+        let listing: Bool = { if case .projects = entry { return true } else { return false } }()
+        let line = listing ? nil : ConductorGate.line(for: entry)
+        if listing || line != nil {
             Section {
-                Button {
-                    Haptics.tap()
-                    switch entry {
-                    case .start: startingConductor = true
-                    case .update: showUpdateMac = true
-                    default: connection.retryNow()
-                    }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: { if case .update = entry { return "arrow.down.circle" } else { return "square.stack.3d.up" } }())
-                            .superFont(15).foregroundStyle(Theme.textSecondary).frame(width: 22)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(line.title).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(2)
-                            Text(line.detail).superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
-                    }
-                    .frame(minHeight: 44).contentShape(Rectangle())
+                if listing {
+                    conductorProjectRows(rows)
+                } else if let line {
+                    conductorEntryRow(entry, line: line)
                 }
-                .buttonStyle(.hoverPlain)
-                .listRowBackground(rowBackground(false))
-                .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
-                .accessibilityIdentifier("conductor-entry")
-            } header: { smallCapsHeader("Conductor") }
+            } header: {
+                if listing { conductorProjectsHeader(rows) } else { smallCapsHeader("Conductor") }
+            }
         }
     }
 
     @ViewBuilder
-    private func conductorProjectsSection(_ rows: [WireConductorOverview]) -> some View {
-        Section {
-                if conductorOpen { ForEach(rows) { c in
-                    Button {
-                        Haptics.tap()
-                        // Main first, full screen like any conversation; the agents are one tap in from its top card.
-                        if let main = connection.chats.first(where: { $0.id == c.mainChatId }) {
-                            open(main)
-                        } else if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
-                            path.append(WorkspacePanel(kind: .conductor, workspace: ws))
-                        }
-                    } label: {
-                        ConductorSidebarRow(connection: connection, row: c, workspace: connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }))
-                    }
-                    .buttonStyle(.hoverPlain)
-                    .listRowBackground(rowBackground(false))
-                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityHint("Opens the Conductor chat")
-                    .accessibilityIdentifier("conductor-row")
-                } }
-            } header: {
-                // Headed like Projects: the caret folds it, a count stands in when folded, and what needs you shows either way.
-                let needs = rows.reduce(0) { $0 + $1.needsYou }
-                Button { withAnimation(.snappy(duration: 0.2)) { conductorOpen.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Text("Conductor").font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-                            .foregroundStyle(Theme.textSecondary)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
-                            .rotationEffect(.degrees(conductorOpen ? 0 : -90))
-                        if !conductorOpen { Text("\(rows.count)").font(.footnote).foregroundStyle(Theme.textTertiary) }
-                        if needs > 0 { Text("\(needs) needs you").font(.footnote.weight(.medium)).foregroundStyle(Theme.needsYou) }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(minHeight: 36).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).textCase(nil)
-                .accessibilityIdentifier("conductor-header")
-                .accessibilityLabel("Conductor, \(conductorOpen ? "expanded" : "folded")\(needs > 0 ? ", \(needs) need you" : "")")
+    private func conductorEntryRow(_ entry: ConductorGate.Entry, line: (title: String, detail: String)) -> some View {
+        Button {
+            Haptics.tap()
+            switch entry {
+            case .start: startingConductor = true
+            case .update: showUpdateMac = true
+            default: connection.retryNow()
             }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: { if case .update = entry { return "arrow.down.circle" } else { return "square.stack.3d.up" } }())
+                    .superFont(15).foregroundStyle(Theme.textSecondary).frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(line.title).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(2)
+                    Text(line.detail).superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.hoverPlain)
+        .listRowBackground(rowBackground(false))
+        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
+        .accessibilityIdentifier("conductor-entry")
+    }
+
+    @ViewBuilder
+    private func conductorProjectRows(_ rows: [WireConductorOverview]) -> some View {
+        if conductorOpen { ForEach(rows) { c in
+            Button {
+                Haptics.tap()
+                // Main first, full screen like any conversation; the agents are one tap in from its top card.
+                if let main = connection.chats.first(where: { $0.id == c.mainChatId }) {
+                    open(main)
+                } else if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
+                    path.append(WorkspacePanel(kind: .conductor, workspace: ws))
+                }
+            } label: {
+                ConductorSidebarRow(connection: connection, row: c, workspace: connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }))
+            }
+            .buttonStyle(.hoverPlain)
+            .listRowBackground(rowBackground(false))
+            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens the Conductor chat")
+            .accessibilityIdentifier("conductor-row")
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if connection.canRemoveConductor {
+                    // Not `.destructive`: that role deletes the row from the list on its own, before anything
+                    // was confirmed, and the list then crashed when the real change came. The sheet opens once
+                    // the swipe has closed.
+                    Button { askRemoveConductor(c.workspaceId, afterSwipe: true) } label: {
+                        Label("Remove", systemImage: "xmark.circle")
+                    }
+                    .tint(.red)
+                }
+            }
+            .contextMenu {
+                if connection.canRemoveConductor {
+                    Button(role: .destructive) { askRemoveConductor(c.workspaceId) } label: {
+                        Label("Remove Conductor…", systemImage: "xmark.circle")
+                    }
+                }
+            }
+        } }
+    }
+
+    @ViewBuilder
+    private func conductorProjectsHeader(_ rows: [WireConductorOverview]) -> some View {
+        // Headed like Projects: the caret folds it, a count stands in when folded, and what needs you shows either way.
+        let needs = rows.reduce(0) { $0 + $1.needsYou }
+        Button { withAnimation(.snappy(duration: 0.2)) { conductorOpen.toggle() } } label: {
+            HStack(spacing: 6) {
+                Text("Conductor").font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
+                    .foregroundStyle(Theme.textSecondary)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
+                    .rotationEffect(.degrees(conductorOpen ? 0 : -90))
+                if !conductorOpen { Text("\(rows.count)").font(.footnote).foregroundStyle(Theme.textTertiary) }
+                if needs > 0 { Text("\(needs) needs you").font(.footnote.weight(.medium)).foregroundStyle(Theme.needsYou) }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).textCase(nil)
+        .accessibilityIdentifier("conductor-header")
+        .accessibilityLabel("Conductor, \(conductorOpen ? "expanded" : "folded")\(needs > 0 ? ", \(needs) need you" : "")")
     }
 
     /// Two columns: this is the sidebar beside a conversation, not a screen of
@@ -1160,9 +1252,12 @@ struct SidebarView: View {
             // and finding "+ New chat" inside it, so the menu you get by holding
             // a project offered no way to do the main thing you hold it for.
             Button { newChat(in: ws) } label: { Label("New chat", systemImage: "square.and.pencil") }
-            if !chats.contains(where: { $0.isConductorMain }) {
+            // `chats` leaves the Conductor's own chats out: ask the whole list whether it has a Main.
+            if !connection.chats.contains(where: { $0.workspaceId == ws.id && $0.isConductorMain }) {
                 // The same start as the sidebar's entry, so a refusal is said, not swallowed.
                 Button { startConductor(in: ws) } label: { Label("Start Conductor", systemImage: "square.stack.3d.up") }
+            } else if connection.canRemoveConductor {
+                Button(role: .destructive) { askRemoveConductor(ws.id) } label: { Label("Remove Conductor…", systemImage: "xmark.circle") }
             }
             Button { projectName = ws.name; renamingProject = ws } label: { Label("Rename", systemImage: "pencil") }
             Button(role: .destructive) { removing = ws } label: { Label("Remove project", systemImage: "xmark") }
