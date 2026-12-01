@@ -927,6 +927,12 @@ struct SessionInspectorSheet: View {
         .task {
             while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(3)) }
         }
+        // Looking at an agent for a few seconds is reading its report (the Mac closes a finished agent
+        // only after that).
+        .task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { await connection.conductorSeen(chatId: session.chatId) }
+        }
     }
 
     private func answer(_ approve: Bool) {

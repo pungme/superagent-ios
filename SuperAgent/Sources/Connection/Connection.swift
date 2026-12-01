@@ -1558,6 +1558,14 @@ extension Connection {
         _ = try await rpc("conductor.send", .object(["chatId": .string(chatId), "text": .string(text)]))
     }
 
+    /// The person looked at this Conductor chat (an agent they opened or kept open a few seconds, or
+    /// Main): the Mac then lets a finished agent close. Quiet: an older Mac does not know it (conductor < 9).
+    func conductorSeen(chatId: String) async {
+        if machine.id == "harness" { return }
+        guard conductorLevel >= 9 else { return }
+        _ = try? await rpc("conductor.seen", .object(["chatId": .string(chatId)]))
+    }
+
     /// "close", "reopen", "connect" or "disconnect".
     func conductorSession(workspaceId: String, chatId: String, action: String) async throws {
         _ = try await rpc("conductor.session", .object(["workspaceId": .string(workspaceId), "chatId": .string(chatId), "action": .string(action)]))

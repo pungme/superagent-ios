@@ -463,6 +463,8 @@ struct ChatView: View {
                     async let accounts: Void = connection.loadAccounts(chatId: chat.id)
                     async let saved: Void = connection.loadSaved(chatId: chat.id)
                     _ = await (browsers, accounts, saved)
+                    // Opening a chat is looking at it: a finished Conductor agent may close once seen.
+                    await connection.conductorSeen(chatId: chat.id)
                 }
             }
             .onChange(of: pickerItems) { _, items in loadPicked(items) }
