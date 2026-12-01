@@ -62,7 +62,7 @@ final class Dictation {
 
     /// UI tests on a simulator, which has no speech model for SpeechTranscriber: what the engine
     /// "hears", revealed word by word while listening. The engine itself is checked on a Mac
-    /// (scripts/dictation-engine-check in the desktop repo's bench), against real recordings.
+    /// (superagent-desktop/app/scripts/dictation-bench/speechrun-check.swift), against real recordings.
     nonisolated static var testWords: String? {
         #if DEBUG
         ProcessInfo.processInfo.environment["DICTATION_TEST_WORDS"]
