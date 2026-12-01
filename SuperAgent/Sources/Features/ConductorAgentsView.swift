@@ -101,6 +101,8 @@ struct ConductorAgentsView: View {
                 }
             }
             .listStyle(.plain)
+            // A row whose activity moves it glides to its new place instead of jumping.
+            .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: cards.map(\.chatId))
             .listSectionSpacing(0)
             .scrollContentBackground(.hidden)
             .background(Theme.content)

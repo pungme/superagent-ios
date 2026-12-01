@@ -21,7 +21,7 @@ struct ConductorSummary: View {
     /// Who to show first: needs you, then working, then the most recent.
     private var ordered: [WireConductorSession] {
         live.sorted {
-            SessionLook.rank($0) != SessionLook.rank($1) ? SessionLook.rank($0) < SessionLook.rank($1) : $0.updatedAt > $1.updatedAt
+            SessionLook.rank($0) != SessionLook.rank($1) ? SessionLook.rank($0) < SessionLook.rank($1) : WireConductorSession.newerActivity($0, $1)
         }
     }
     private var asking: [WireConductorSession] {

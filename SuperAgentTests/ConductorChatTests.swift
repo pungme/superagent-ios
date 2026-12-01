@@ -97,6 +97,16 @@ final class ConductorAgentsTests: XCTestCase {
         XCTAssertEqual(orderAgents(all, filter: .needs, query: "x").map(\.title), ["x"])
     }
 
+    func testInsideEachGroupTheMostRecentlyActiveComesFirst() {
+        var late = s("late", "idle", ticket: 105, at: 100)
+        late.latestAt = 900
+        var marked = s("marked", "idle", ticket: 103, at: 50)
+        marked.hand = .init(at: 950)
+        let all = [s("139", "idle", ticket: 139, at: 500), late, marked, s("126", "idle", ticket: 126, at: 500), s("w", "working", ticket: 101, at: 1)]
+        XCTAssertEqual(orderAgents(all, filter: .active).map(\.title), ["w", "marked", "late", "139", "126"])
+        XCTAssertEqual(groupAgents(all).first { $0.group == .idle }?.items.map(\.title), ["marked", "late", "139", "126"])
+    }
+
     func testSystemNoticesAreNotTheUsersBubble() throws {
         func event(_ extra: String, _ text: String) throws -> WireEventData {
             let json = #"{"chatId":"c","seq":1,"ts":1,"data":{"kind":"user","id":"u","text":"\#(text)"\#(extra)}}"#

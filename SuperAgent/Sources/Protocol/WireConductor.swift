@@ -66,7 +66,26 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var stalledOnLimit: Bool? = nil
     /// Every account it could run on is out: when the first resets (ms). It carries on by itself then.
     var limitResumeAt: Double? = nil
+    /// When its latest own sentence was written (ms). Newer Macs.
+    var latestAt: Double? = nil
+    /// A state set by hand (the card's ⋯ menu); only its time is read here. Newer Macs.
+    var hand: Hand? = nil
+    struct Hand: Codable, Hashable, Sendable { var at: Double? }
     var id: String { chatId }
+    /// When it was last active: the newest of its last write, its latest sentence and a hand-set
+    /// state (the Mac's `activityAt`). The order inside each group, newest first.
+    var activityAt: Double { max(updatedAt, latestAt ?? 0, hand?.at ?? 0) }
+    /// Most recently active first; a tie by number (#104 above #103), numberless after, then id
+    /// (the Mac's `byActivity`).
+    static func newerActivity(_ a: WireConductorSession, _ b: WireConductorSession) -> Bool {
+        if a.activityAt != b.activityAt { return a.activityAt > b.activityAt }
+        switch (a.ticket, b.ticket) {
+        case let (x?, y?) where x != y: return x > y
+        case (_?, nil): return true
+        case (nil, _?): return false
+        default: return a.chatId < b.chatId
+        }
+    }
     /// Stopped with every account out of usage: when it can go on. The only account news a card gives.
     var outOfUsageUntil: Double? {
         guard status != "closed", stalledOnLimit == true, let at = limitResumeAt else { return nil }
@@ -253,7 +272,7 @@ extension WireConductorSession {
 /// Sessions by group, newest first inside each; empty groups left out (the Mac's `groupSessions`).
 func groupAgents(_ sessions: [WireConductorSession], query: String = "") -> [(group: AgentGroup, items: [WireConductorSession])] {
     AgentGroup.allCases.compactMap { g in
-        let items = sessions.filter { $0.group == g && $0.matches(query) }.sorted { $0.updatedAt > $1.updatedAt }
+        let items = sessions.filter { $0.group == g && $0.matches(query) }.sorted(by: WireConductorSession.newerActivity)
         return items.isEmpty ? nil : (g, items)
     }
 }
@@ -373,7 +392,7 @@ enum AgentFilter: String, CaseIterable, Sendable {
     var label: String { switch self { case .active: "Active"; case .needs: "Needs you"; case .closed: "Closed" } }
 }
 
-/// The cards list: one flat order, Needs you first, then Working, then the rest by recency. Active hides Closed;
+/// The cards list: one flat order, Needs you first, then Working, then the rest; the most recently active first inside each. Active hides Closed;
 /// Needs you and Closed show just those; a search looks through all of them (the Mac's `orderAgents`).
 func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query: String = "") -> [WireConductorSession] {
     let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -393,6 +412,6 @@ func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query:
                 let a = $0.matchScore(query), b = $1.matchScore(query)
                 if a != b { return a > b }
             }
-            return rank($0) != rank($1) ? rank($0) < rank($1) : $0.updatedAt > $1.updatedAt
+            return rank($0) != rank($1) ? rank($0) < rank($1) : WireConductorSession.newerActivity($0, $1)
         }
 }
