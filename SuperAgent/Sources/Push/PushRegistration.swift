@@ -13,7 +13,7 @@ enum NotificationCategory {
     static let deny = "DENY"
 
     static func register() {
-        let approve = UNNotificationAction(identifier: approve, title: "Approve", options: [.authenticationRequired])
+        let approve = UNNotificationAction(identifier: approve, title: "Allow", options: [.authenticationRequired])
         let deny = UNNotificationAction(identifier: deny, title: "Deny", options: [.destructive, .authenticationRequired])
         let approvalCat = UNNotificationCategory(identifier: approval, actions: [approve, deny], intentIdentifiers: [],
                                                  hiddenPreviewsBodyPlaceholder: "Claude wants to act", options: [])

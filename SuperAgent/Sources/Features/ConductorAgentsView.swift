@@ -408,7 +408,7 @@ struct AgentFilterRow: View {
 /// One agent as its own card: a status dot on the card's edge where the wire lands, the topic tile, title and a
 /// status pill, its words, the live step, chips (review, branch), the quiet meta line (key, #number,
 /// messages, age) and thumbnails of what it sent. A needs-you agent's card breathes amber and carries the readable
-/// approval: a human line, the command behind "Show command", Approve / Deny.
+/// approval: a human line, the command behind "Show command", Allow / Deny.
 struct AgentRow: View {
     let connection: Connection
     let workspaceId: String
@@ -613,7 +613,8 @@ struct AgentRow: View {
         }
     }
 
-    // Needs you: a short human line, the command behind a toggle, Approve and Deny.
+    // Needs you: a short human line, the command behind a toggle, Allow and Deny (the Mac's words
+    // and order: Allow first, filled; Deny outlined).
     private func approval(_ a: WireConductorSession.Approval) -> some View {
         let human = HumanApproval.of(a.preview)
         return VStack(alignment: .leading, spacing: 8) {
@@ -635,7 +636,7 @@ struct AgentRow: View {
                 }
                 Spacer(minLength: 4)
                 Button { answer(true) } label: {
-                    Text("Approve").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
+                    Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
                         .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
                 }
                 .accessibilityIdentifier("agent-approve")
@@ -1086,15 +1087,18 @@ struct SessionInspectorSheet: View {
                                 .lineLimit(14).textSelection(.enabled)
                         }
                     }
+                    // Allow first, then Deny: the Mac's order and words everywhere a permission shows.
                     HStack(spacing: 8) {
+                        Button { answer(true) } label: {
+                            Text("Allow").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
+                                .background(CD.accent, in: Capsule())
+                        }
+                        .accessibilityIdentifier("agent-open-approve")
                         Button { answer(false) } label: {
                             Text("Deny").superFont(14, weight: .semibold).frame(maxWidth: .infinity, minHeight: 38)
                                 .background(Theme.panel, in: Capsule())
                         }
-                        Button { answer(true) } label: {
-                            Text("Approve").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
-                                .background(CD.accent, in: Capsule())
-                        }
+                        .accessibilityIdentifier("agent-open-deny")
                     }
                     .buttonStyle(.plain)
                 }

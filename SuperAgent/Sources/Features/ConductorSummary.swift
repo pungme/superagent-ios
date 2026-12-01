@@ -152,7 +152,7 @@ struct ConductorSummary: View {
 
     // MARK: An agent that needs you, inline
 
-    /// Fix the header #101 wants to run a command · Approve · Deny — the Mac's escalation card, in the chat.
+    /// Fix the header #101 wants to run a command · Allow · Deny — the Mac's escalation card, in the chat.
     private func escalation(_ s: WireConductorSession) -> some View {
         let human = HumanApproval.of(s.approval?.preview ?? "")
         let asked = s.approval == nil ? s.ask?.choices : nil
@@ -242,7 +242,7 @@ struct ConductorSummary: View {
                 Text(human.line).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(2)
                 Spacer(minLength: 4)
                 Button { answer(s, true) } label: {
-                    Text("Approve").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
+                    Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
                         .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
                 }
                 Button { answer(s, false) } label: {

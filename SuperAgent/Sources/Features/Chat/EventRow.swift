@@ -484,7 +484,7 @@ struct EventRow: View {
                              return true
                          })
         case let .approvalEnd(_, outcome, by):
-            Text("\(outcome == .approved ? "Approved" : outcome == .denied ? "Denied" : "Expired") · \(by == .ios ? "from \(thisDevice)" : "on the Mac")")
+            Text("\(outcome == .approved ? "Allowed" : outcome == .denied ? "Denied" : "Expired") · \(by == .ios ? "from \(thisDevice)" : "on the Mac")")
                 .superFont(11).foregroundStyle(Theme.textTertiary)
                 .frame(maxWidth: .infinity, alignment: .center)
         default:
@@ -809,19 +809,20 @@ struct ApprovalCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             if pending {
+                // Allow first, then Deny: the Mac's words and order wherever a permission shows.
                 HStack(spacing: 8) {
-                    Button { answer(id, false) } label: { Text("Deny").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered).tint(Theme.danger)
                     Button {
                         Task {
                             if Self.isMacOnly(toolName) { guard await verify() else { return } }
                             answer(id, true)
                         }
                     } label: {
-                        Label("Approve", systemImage: Self.isMacOnly(toolName) ? "faceid" : "checkmark")
+                        Label("Allow", systemImage: Self.isMacOnly(toolName) ? "faceid" : "checkmark")
                             .labelStyle(.titleOnly).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
+                    Button { answer(id, false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).tint(Theme.danger)
                 }
                 // Control of the Mac's mouse and keyboard: this phone's Face ID
                 // comes first, and ⌥Esc at the Mac stops it at any time.
