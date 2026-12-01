@@ -82,8 +82,12 @@ final class ConductorAgentsTests: XCTestCase {
     func testAgentsGroupByTheMacsStateAndASummaryIsNeverDone() {
         var done = s("c", "idle", summary: "ok"); done.state = "done"
         var later = s("f", "idle"); later.state = "later"
-        let g = groupAgents([s("a", "needs-you"), s("b", "working"), done, s("d", "idle", summary: "reported"), s("e", "closed"), later])
-        XCTAssertEqual(g.map(\.group), [.needsYou, .working, .later, .idle, .done, .closed])
+        var waiting = s("d", "idle", summary: "reported"); waiting.state = "waiting"
+        // Stopped (the Mac's idle: no report, nothing it waits on) is its own group below Done, never Waiting.
+        var stopped = s("g", "idle", summary: "no status"); stopped.state = "idle"
+        let g = groupAgents([s("a", "needs-you"), s("b", "working"), done, waiting, s("e", "closed"), later, stopped])
+        XCTAssertEqual(g.map(\.group), [.needsYou, .working, .later, .idle, .done, .stopped, .closed])
+        XCTAssertEqual(AgentGroup.stopped.label, "Stopped")
         XCTAssertEqual(groupAgents([s("Fix header", "idle"), s("Pricing", "idle")], query: "pric").flatMap(\.items).map(\.title), ["Pricing"])
         XCTAssertEqual(groupAgents([s("x", "idle", ticket: 107)], query: "#107").count, 1)
     }
@@ -104,7 +108,7 @@ final class ConductorAgentsTests: XCTestCase {
         marked.hand = .init(at: 950)
         let all = [s("139", "idle", ticket: 139, at: 500), late, marked, s("126", "idle", ticket: 126, at: 500), s("w", "working", ticket: 101, at: 1)]
         XCTAssertEqual(orderAgents(all, filter: .active).map(\.title), ["w", "marked", "late", "139", "126"])
-        XCTAssertEqual(groupAgents(all).first { $0.group == .idle }?.items.map(\.title), ["marked", "late", "139", "126"])
+        XCTAssertEqual(groupAgents(all).first { $0.group == .stopped }?.items.map(\.title), ["marked", "late", "139", "126"])
     }
 
     func testSystemNoticesAreNotTheUsersBubble() throws {

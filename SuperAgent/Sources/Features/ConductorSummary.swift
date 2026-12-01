@@ -113,7 +113,7 @@ struct ConductorSummary: View {
     private var counts: some View {
         let parts: [(Int, String, Color)] = [
             (count(.needsYou), "needs you", CD.needsYou), (count(.working), "working", CD.working),
-            (count(.idle), "waiting", CD.idle), (count(.later), "later", CD.idle), (count(.ready), "to check", CD.ready), (count(.done), "done", CD.done),
+            (count(.idle), "waiting", CD.idle), (count(.later), "later", CD.idle), (count(.ready), "to check", CD.ready), (count(.done), "done", CD.done), (count(.stopped), "stopped", CD.idle),
         ].filter { $0.0 > 0 }
         var t = Text("")
         for (i, p) in parts.enumerated() {
@@ -123,7 +123,7 @@ struct ConductorSummary: View {
         return t.superFont(12).lineLimit(1)
     }
     private var countWords: String {
-        [(count(.needsYou), "needs you"), (count(.working), "working"), (count(.idle), "waiting"), (count(.later), "later"), (count(.ready), "to check"), (count(.done), "done")]
+        [(count(.needsYou), "needs you"), (count(.working), "working"), (count(.idle), "waiting"), (count(.later), "later"), (count(.ready), "to check"), (count(.done), "done"), (count(.stopped), "stopped")]
             .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
     }
 

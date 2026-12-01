@@ -95,7 +95,13 @@ struct ConductorAgentsView: View {
 
     private var sessions: [WireConductorSession] { state?.sessions ?? [] }
     private var groups: [WireAgentGroup] { state?.groups ?? [] }
-    private var cards: [WireConductorSession] { orderAgents(sessions, filter: filter, query: query, groups: groups) }
+    private var allCards: [WireConductorSession] { orderAgents(sessions, filter: filter, query: query, groups: groups) }
+    /// Stopped agents (no report, nothing they wait on) sit in a quiet section below the rest, folded until opened;
+    /// a search shows them (rules v10, as the Mac's list does).
+    @AppStorage("cove.stoppedOpen") private var stoppedOpen = false
+    private var stopped: [WireConductorSession] { allCards.filter { agentSection($0, groups: groups) == .stopped } }
+    private var stoppedFolded: Bool { !stoppedOpen && filter == .active && !searching && !stopped.isEmpty }
+    private var cards: [WireConductorSession] { stoppedFolded ? allCards.filter { agentSection($0, groups: groups) != .stopped } : allCards }
     /// Section labels show only while there are custom groups to set apart, and never in a search.
     private var showSections: Bool { !groups.isEmpty && !searching && filter == .active }
     private var closedCount: Int { sessions.filter { $0.status == "closed" }.count }
@@ -119,16 +125,19 @@ struct ConductorAgentsView: View {
                             AgentFilterRow(filter: $filter, closed: closedCount, needs: needing)
                         }
                         .listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
-                        if cards.isEmpty {
+                        if cards.isEmpty && !stoppedFolded {
                             Text(emptyLine).superFont(13).foregroundStyle(Theme.textTertiary)
                                 .padding(.leading, Spine.cardX).listRowBackground(Color.clear).listRowSeparator(.hidden)
                         }
                         ForEach(Array(cards.enumerated()), id: \.element.chatId) { i, s in
-                            if showSections, i == 0 || agentSection(cards[i - 1], groups: groups) != agentSection(s, groups: groups) {
-                                sectionHeader(agentSection(s, groups: groups))
+                            let sec = agentSection(s, groups: groups)
+                            if (showSections || (sec == .stopped && filter == .active && !searching)),
+                               i == 0 || agentSection(cards[i - 1], groups: groups) != sec {
+                                sectionHeader(sec)
                             }
-                            card(s, isLast: i == cards.count - 1)
+                            card(s, isLast: i == cards.count - 1 && !stoppedFolded)
                         }
+                        if stoppedFolded { stoppedToggle }
                     }
                 } else if let error {
                     Text(error).superFont(13).foregroundStyle(Theme.textSecondary).listRowBackground(Color.clear)
@@ -309,6 +318,9 @@ struct ConductorAgentsView: View {
                     Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }.tint(CD.working)
                 } else {
                     Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
+                    if s.group == .stopped {
+                        Button { askForReport(s) } label: { Label("Ask for a report", systemImage: "text.bubble") }.tint(CD.working)
+                    }
                 }
             }
             .contextMenu {
@@ -317,6 +329,7 @@ struct ConductorAgentsView: View {
                 if s.status == "closed" {
                     Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
                 } else {
+                    if s.group == .stopped { Button { askForReport(s) } label: { Label("Ask for a report", systemImage: "text.bubble") } }
                     if connection.conductorGroupsSupported { groupMenu(s) }
                     Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
                     Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
@@ -347,9 +360,58 @@ struct ConductorAgentsView: View {
         } label: { Label("Move to group", systemImage: "square.stack") }
     }
 
+    /// The folded Stopped section: one quiet row, "STOPPED 6", a tap opens it.
+    private var stoppedToggle: some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { stoppedOpen = true }; Haptics.tap() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").superFont(9, weight: .semibold)
+                Text("STOPPED").superFont(10.5, weight: .semibold).tracking(0.6)
+                Text("\(stopped.count)").superFont(10.5)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.leading, Spine.cardX + 4).padding(.trailing, 10).padding(.top, 10).padding(.bottom, 8)
+            .frame(minHeight: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(alignment: .topLeading) { SpineLine().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5) }
+        .listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
+        .accessibilityLabel("Stopped, \(stopped.count) agents. Opens the list")
+        .accessibilityIdentifier("conductor-stopped-toggle")
+    }
+
     /// A thin label where a section starts: Needs you, a custom group (with its ⋯), or the other agents.
     @ViewBuilder
     private func sectionHeader(_ sec: AgentSection) -> some View {
+        if sec == .stopped {
+            stoppedHeader(cards.filter { agentSection($0, groups: groups) == .stopped }.count)
+        } else {
+            plainSectionHeader(sec)
+        }
+    }
+
+    /// The opened Stopped section's header: "STOPPED 6", a tap folds it again.
+    private func stoppedHeader(_ n: Int) -> some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { stoppedOpen = false }; Haptics.tap() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down").superFont(9, weight: .semibold)
+                Text("STOPPED").superFont(10.5, weight: .semibold).tracking(0.6)
+                Text("\(n)").superFont(10.5)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.leading, Spine.cardX + 4).padding(.trailing, 10).padding(.top, 10).padding(.bottom, 2)
+            .frame(minHeight: 30).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(alignment: .topLeading) { SpineLine().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5) }
+        .listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
+        .accessibilityLabel("Stopped, \(n) agents. Folds the list")
+        .accessibilityIdentifier("conductor-stopped-fold")
+    }
+
+    @ViewBuilder
+    private func plainSectionHeader(_ sec: AgentSection) -> some View {
         let n = cards.filter { agentSection($0, groups: groups) == sec }.count
         HStack(spacing: 6) {
             switch sec {
@@ -380,6 +442,8 @@ struct ConductorAgentsView: View {
             case .rest:
                 Text("OTHER AGENTS").superFont(10.5, weight: .semibold).tracking(0.6).foregroundStyle(Theme.textTertiary)
                 Text("\(n)").superFont(10.5).foregroundStyle(Theme.textTertiary)
+            case .stopped:
+                EmptyView()
             case .closed:
                 EmptyView()
             }
@@ -440,6 +504,20 @@ struct ConductorAgentsView: View {
 
     /// An option tapped on the card: sent to the agent as your reply, as the Mac's card does.
     private func answerAsk(_ s: WireConductorSession, _ text: String) {
+        Task {
+            try? await connection.conductorSend(chatId: s.chatId, text: text)
+            Haptics.success()
+            await load()
+        }
+    }
+
+    /// A stopped agent's "Ask for a report": the Mac's own short note (a reviewer is asked for its verdict).
+    private func askForReport(_ s: WireConductorSession) {
+        let review = s.title.lowercased().hasPrefix("review")
+        let text = review
+            ? "[Conductor] Your review ended without a verdict. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed. Do not start new work."
+            : "[Conductor] Your last turn ended without a status. Reply with one short report ending with exactly one line: DONE, READY TO CHECK: <what to look at>, WAITING ON <what>, or NEEDS YOU: <what> (with an ask block). Do not start new work."
+        Haptics.tap()
         Task {
             try? await connection.conductorSend(chatId: s.chatId, text: text)
             Haptics.success()
@@ -902,6 +980,11 @@ struct StatusPill: View {
     var why: String? = nil
     /// "Ready to check · try it in TestFlight 233", "Done · in beta.87", else the group's word.
     static func words(_ group: AgentGroup, _ why: String?) -> String {
+        if group == .stopped {
+            let w = why?.trimmingCharacters(in: .whitespaces) ?? ""
+            let word = w.isEmpty || ["not finished", "no report", "no report yet"].contains(w.lowercased()) ? "no report" : w
+            return "Stopped · \(word.count > 34 ? String(word.prefix(33)) + "…" : word)"
+        }
         guard group == .ready || group == .done, let w = why?.trimmingCharacters(in: .whitespaces), !w.isEmpty,
               !w.hasPrefix("status line") else { return group.label }
         let short = w.count > 34 ? String(w.prefix(33)) + "…" : w
@@ -909,7 +992,7 @@ struct StatusPill: View {
     }
     var body: some View {
         let tint = CD.color(group)
-        let quiet = group == .idle || group == .later || group == .closed
+        let quiet = group == .idle || group == .later || group == .stopped || group == .closed
         HStack(spacing: 5) {
             Circle().fill(tint).frame(width: 6, height: 6)
             Text(Self.words(group, why)).superFont(11.5, weight: .medium).lineLimit(1)

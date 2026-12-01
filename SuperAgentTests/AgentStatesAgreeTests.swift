@@ -21,16 +21,25 @@ final class AgentStatesAgreeTests: XCTestCase {
             var s = WireConductorSession(chatId: r.name, title: r.name, ticket: nil, summary: r.session.summary, status: r.session.status, updatedAt: 0)
             s.state = r.session.state
             s.stateWhy = r.session.stateWhy
-            // The Mac's group names; its "waiting" is the phone's .idle (labelled Waiting).
-            let mac = r.group == "waiting" ? "idle" : r.group
+            // The Mac's group names; its "waiting" is the phone's .idle (labelled Waiting) and its "idle" the phone's
+            // .stopped (rules v10, 2026-12-01: Stopped is its own section below Done, never Waiting).
+            let mac = r.group == "waiting" ? "idle" : r.group == "idle" ? "stopped" : r.group
             XCTAssertEqual(s.group.rawValue, mac, r.name)
+            XCTAssertEqual(StatusPill.words(s.group, r.session.stateWhy).hasPrefix(s.group.label), true, r.name)
         }
         XCTAssertEqual(rows.filter { $0.group == "done" }.map(\.name), ["clean DONE", "DONE, in a release", "person marked done"])
         XCTAssertEqual(rows.filter { $0.group == "ready" }.count, 3)
+        // Stopped: no report, nothing it waits on. Never Waiting.
+        XCTAssertEqual(rows.filter { $0.group == "idle" }.map(\.name), ["no DONE line", "stopped on an error"])
+        XCTAssertEqual(AgentGroup.stopped.label, "Stopped")
+        XCTAssertEqual(AgentGroup.allCases.map(\.rawValue), ["needs-you", "working", "later", "idle", "ready", "done", "stopped", "closed"])
         XCTAssertEqual(AgentGroup.ready.label, "Ready to check")
         // The pill reads like the Mac's chip.
         XCTAssertEqual(StatusPill.words(.ready, "try it in TestFlight 233"), "Ready to check · try it in TestFlight 233")
         XCTAssertEqual(StatusPill.words(.done, "in beta.87"), "Done · in beta.87")
         XCTAssertEqual(StatusPill.words(.idle, "not on main yet"), "Waiting")
+        XCTAssertEqual(StatusPill.words(.stopped, "not finished"), "Stopped · no report")
+        XCTAssertEqual(StatusPill.words(.stopped, "no DONE line"), "Stopped · no DONE line")
+        XCTAssertEqual(StatusPill.words(.stopped, nil), "Stopped · no report")
     }
 }

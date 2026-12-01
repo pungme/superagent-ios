@@ -170,14 +170,14 @@ struct WireAgentGroup: Codable, Hashable, Sendable, Identifiable {
 
 /// Where a card sits: Needs you, a custom group, the rest, or Closed (the Mac's `sectionOf`).
 enum AgentSection: Hashable, Sendable {
-    case needs, group(String), rest, closed
+    case needs, group(String), rest, stopped, closed
 }
 
 func agentSection(_ s: WireConductorSession, groups: [WireAgentGroup]) -> AgentSection {
     if s.status == "needs-you" { return .needs }
     if s.status == "closed" { return .closed }
     if let g = groups.first(where: { $0.members.contains(s.chatId) }) { return .group(g.id) }
-    return .rest
+    return s.group == .stopped ? .stopped : .rest
 }
 
 
@@ -218,7 +218,7 @@ struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
     var working: Int
     var reviewing: Int?
     var needsFixes: Int?
-    /// The honest states (newer Macs); absent, what is left over is idle, as the Mac does.
+    /// The honest states (newer Macs); absent, what is left over is idle, as the Mac does. `idle` is Stopped (rules v10).
     var waiting: Int?
     /// Ready for the person to check (newer Macs).
     var ready: Int?
@@ -231,9 +231,10 @@ struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
 
 /// The groups the Agents list sorts into, as the Mac's `groupSessions` does.
 enum AgentGroup: String, CaseIterable, Sendable {
-    /// The Mac's order: Needs you · Working · Later · Waiting · Ready to check · Done · Closed. `idle` is the Mac's Waiting
-    /// (stopped but not finished, or waiting on something); its raw value stays for older Macs.
-    case needsYou = "needs-you", working, later, idle, ready, done, closed
+    /// The Mac's order: Needs you · Working · Later · Waiting · Ready to check · Done · Stopped · Closed. `idle` stays the
+    /// raw value of Waiting (a real, checkable wait); `stopped` is the Mac's `idle` (rules v10, 2026-12-01: the turn ended
+    /// with no status and nothing it waits on: "Not finished", "No DONE line", "Access"), its own quiet section below Done.
+    case needsYou = "needs-you", working, later, idle, ready, done, stopped, closed
     var label: String {
         switch self {
         case .needsYou: "Needs you"
@@ -242,6 +243,7 @@ enum AgentGroup: String, CaseIterable, Sendable {
         case .idle: "Waiting"
         case .ready: "Ready to check"
         case .done: "Done"
+        case .stopped: "Stopped"
         case .closed: "Closed"
         }
     }
@@ -264,7 +266,10 @@ extension WireConductorSession {
         case "done": return .done
         case "ready": return .ready
         case "later": return .later
-        default: return .idle
+        // The Mac's `idle` is Stopped (rules v10); no state at all (an older Mac) reads its status: idle is Stopped too,
+        // as the Mac's `groupOf` does. A real wait ("waiting") stays Waiting.
+        case "waiting": return .idle
+        default: return .stopped
         }
     }
 
@@ -447,13 +452,14 @@ func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query:
     let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
     let order = groups.sorted { $0.at != $1.at ? $0.at < $1.at : $0.name < $1.name }
     let place = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1.id, $0) })
-    func state(_ s: WireConductorSession) -> Int { s.status == "needs-you" ? 0 : s.status == "working" ? 1 : s.status == "closed" ? 3 : 2 }
+    func state(_ s: WireConductorSession) -> Int { s.status == "needs-you" ? 0 : s.status == "working" ? 1 : s.status == "closed" ? 4 : s.group == .stopped ? 3 : 2 }
     // Custom groups (Mac level 11): Needs you, then each group (state order inside), then the rest.
     func rank(_ s: WireConductorSession) -> Int {
         switch agentSection(s, groups: groups) {
         case .needs: return 0
         case .group(let id): return (1 + (place[id] ?? 0)) * 10 + state(s)
         case .rest: return (1 + order.count) * 10 + state(s)
+        case .stopped: return (1 + order.count) * 10 + 3
         case .closed: return (2 + order.count) * 10
         }
     }

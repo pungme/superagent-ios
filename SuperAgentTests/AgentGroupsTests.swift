@@ -26,6 +26,29 @@ final class AgentGroupsTests: XCTestCase {
         XCTAssertEqual(agentSection(list[1], groups: groups), .rest)
     }
 
+    func testStoppedAgentsFormTheirOwnSectionAfterTheRest() {
+        var stopped = WireConductorSession(chatId: "s1", title: "s1", ticket: nil, summary: "", status: "idle", updatedAt: 2000)
+        stopped.state = "idle"
+        var waiting = WireConductorSession(chatId: "wa", title: "wa", ticket: nil, summary: "", status: "idle", updatedAt: 1)
+        waiting.state = "waiting"
+        var done = WireConductorSession(chatId: "dn", title: "dn", ticket: nil, summary: "", status: "idle", updatedAt: 2)
+        done.state = "done"
+        let all = [stopped, waiting, done]
+        // Stopped is newest but sits last, in a section of its own; Waiting and Done stay in the rest.
+        XCTAssertEqual(orderAgents(all, filter: .active).map(\.chatId), ["dn", "wa", "s1"])
+        XCTAssertEqual(agentSection(stopped, groups: []), .stopped)
+        XCTAssertEqual(agentSection(waiting, groups: []), .rest)
+        XCTAssertEqual(agentSection(done, groups: []), .rest)
+        // A custom group still holds its member, whatever its state.
+        XCTAssertEqual(agentSection(stopped, groups: [WireAgentGroup(id: "g", name: "G", by: "person", at: 1, members: ["s1"])]), .group("g"))
+    }
+
+    func testOverviewCountsStoppedApartFromWaiting() {
+        let row = WireConductorOverview(workspaceId: "w", name: "mff", mainChatId: "m", total: 19, needsYou: 2, working: 0, waiting: 0, ready: 5, idle: 7, done: 10)
+        let parts = ConductorSidebarRow.parts(row)
+        XCTAssertEqual(parts.map(\.label), ["2 need you", "5 to check", "10 done", "7 stopped"])
+    }
+
     func testNoGroupsKeepsTheOrder() {
         XCTAssertEqual(orderAgents(list, filter: .active).map(\.chatId), ["n1", "w2", "w1", "d1", "wt1", "wt2"])
     }

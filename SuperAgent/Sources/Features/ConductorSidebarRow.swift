@@ -39,7 +39,8 @@ struct ConductorSidebarRow: View {
     static func parts(_ c: WireConductorOverview) -> [Part] {
         let needs = max(0, c.needsYou), working = max(0, c.working)
         let honest = c.waiting != nil || c.done != nil
-        let waiting = max(0, (c.waiting ?? 0) + (honest ? (c.idle ?? 0) : 0))
+        let waiting = max(0, c.waiting ?? 0)
+        let stopped = honest ? max(0, c.idle ?? 0) : 0
         let done = max(0, c.done ?? 0)
         let ready = max(0, c.ready ?? 0)
         let idle = honest ? 0 : max(0, c.total - needs - working)
@@ -50,6 +51,7 @@ struct ConductorSidebarRow: View {
         if ready > 0 { out.append(.init(kind: .ready, n: ready, label: "\(ready) to check")) }
         if idle > 0 { out.append(.init(kind: .idle, n: idle, label: "\(idle) idle")) }
         if done > 0 { out.append(.init(kind: .done, n: done, label: "\(done) done")) }
+        if stopped > 0 { out.append(.init(kind: .idle, n: stopped, label: "\(stopped) stopped")) }
         return out
     }
 
