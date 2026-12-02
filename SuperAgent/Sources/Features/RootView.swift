@@ -32,6 +32,10 @@ struct RootView: View {
     /// with the room to do the same, do the same.
     @Environment(\.horizontalSizeClass) private var width
     @State private var columns = NavigationSplitViewVisibility.all
+    /// The split view's own width. Wide enough (an iPad in landscape) the sidebar stays beside the
+    /// Conductor; narrower (portrait, Split View) it steps aside as before.
+    @State private var splitWidth: CGFloat = 0
+    static let sidebarBesideConductorMinWidth: CGFloat = 1100
     /// The conversation the second column is showing.
     ///
     /// Two columns select; they do not push. Appending to the detail stack put
@@ -55,6 +59,8 @@ struct RootView: View {
     /// The Conductor split (a wide screen with the Conductor's chat open): the
     /// agents' own stack on the right, and the agent a receipt asked to pulse.
     @State private var agentsPath = NavigationPath()
+    /// The agent whose session is open in the Conductor's right pane (iPad): the Conductor chat stays on the left.
+    @State private var agentChat: WireChat?
     @State private var agentsCue: String?
     /// The split comes back after a relaunch, by its conversations' ids.
     @AppStorage("splitTileIds") private var savedTileIds = ""
@@ -271,6 +277,7 @@ extension RootView {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { splitWidth = $1 }
         // The Conductor wants the whole width, like the Mac's: the sidebar
         // steps aside while it is open and returns when you leave it. The
         // sidebar button still brings it back by hand.
@@ -278,16 +285,20 @@ extension RootView {
         // set in the same update, the split view took the old visibility back.
         // Keyed by which Conductor, not only whether one is open: switching to another project's from the
         // sidebar steps the sidebar aside again, so its agents column comes back beside it.
-        .task(id: conductorOpen(c) ? shown?.id : nil) {
-            let open = conductorOpen(c)
+        .task(id: ConductorSidebarKey(id: conductorOpen(c) ? shown?.id : nil, roomy: splitWidth >= Self.sidebarBesideConductorMinWidth)) {
+            // Roomy (landscape iPad): the sidebar stays; only a narrow window needs the whole width.
+            let isConductor = conductorOpen(c)
+            let open = isConductor && splitWidth < Self.sidebarBesideConductorMinWidth
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             withAnimation(.snappy(duration: 0.25)) { columns = open ? .detailOnly : .all }
-            if !open { agentsPath = NavigationPath(); agentsCue = nil }
+            if !isConductor { agentsPath = NavigationPath(); agentsCue = nil }
         }
         .onChange(of: app.chatsVersion) { _, _ in restoreTiles(c) }
         .onAppear { restoreTiles(c) }
     }
+
+    private struct ConductorSidebarKey: Equatable { let id: String?; let roomy: Bool }
 
     private func conductorOpen(_ c: Connection) -> Bool {
         guard tiles.count < 2, let chat = shown else { return false }
@@ -320,22 +331,55 @@ extension RootView {
                     c, $path)
             }
             .environment(\.agentsBeside, true)
-            .frame(minWidth: 320)
+            // A fixed share, not "at least 320": an agent's conversation opened on the right has a wider
+            // natural width than the pane, and without a fixed left it pushed the Conductor chat off screen.
+            .frame(width: max(320, min(geo.size.width * 0.45, 560)))
+            .clipped()
             Rectangle().fill(Theme.border).frame(width: 0.5)
             NavigationStack(path: $agentsPath) {
                 destinations(
                     // Keyed by the project too: switching Conductor is a new list (its counts, filter, search,
                     // open card), never the last project's agents kept in its state.
-                    ConductorAgentsView(connection: c, workspace: ws, cue: agentsCue) { agentsPath.append($0) }
+                    ConductorAgentsView(connection: c, workspace: ws, cue: agentsCue) { chat in
+                        withAnimation(.snappy(duration: 0.25)) { agentChat = chat }
+                    }
                         .id("\(ws.id)|\(agentsCue ?? "")"),
                     c, $agentsPath)
             }
-            .frame(minWidth: 320)
+            .frame(minWidth: 320, maxWidth: .infinity)
+            .overlay { agentSession(c, ws) }
+            .clipped()
         }
         .background(Theme.panel)
         // Any other way the Conductor changes under it (a restore, a fold): drop the last project's stack.
-        .onChange(of: chat.id) { _, _ in agentsPath = NavigationPath(); agentsCue = nil }
+        .onChange(of: chat.id) { _, _ in agentsPath = NavigationPath(); agentsCue = nil; agentChat = nil }
         }
+        }
+    }
+
+    /// An agent's own conversation in the Conductor's right pane, with a way back to the agents list.
+    @ViewBuilder
+    private func agentSession(_ c: Connection, _ ws: WireWorkspace) -> some View {
+        if let a = agentChat {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Button { withAnimation(.snappy(duration: 0.25)) { agentChat = nil } } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                    }
+                    .accessibilityLabel("Back to agents")
+                    Text(a.title ?? "Agent").font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                Divider()
+                ChatView(push: { agentsPath.append($0) }, openPanel: { agentsPath.append($0) },
+                         connection: c, chat: a, workspace: workspace(c, for: a))
+                    .onAppear { lastOpened = a }
+                    .id(a.id)
+            }
+            .background(Theme.panel)
+            .transition(.move(edge: .trailing))
         }
     }
 
