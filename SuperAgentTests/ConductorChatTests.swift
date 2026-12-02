@@ -220,9 +220,10 @@ final class ConductorLookTests: XCTestCase {
             WireConductorSession(chatId: status, title: "t", ticket: 1, summary: summary, status: status, updatedAt: 0)
         }
         XCTAssertEqual(s("needs-you").group, .needsYou)
-        // An idle agent with a report is not Done: only the Mac's state says Done.
-        XCTAssertEqual(s("idle", "reported").group, .idle)
-        XCTAssertEqual(s("idle").group, .idle)
+        // An idle agent with a report is not Done: only the Mac's state says Done. With no state (an older Mac)
+        // idle is Stopped, as the Mac's `groupOf` (rules v10); only a real wait is Waiting.
+        XCTAssertEqual(s("idle", "reported").group, .stopped)
+        XCTAssertEqual(s("idle").group, .stopped)
         XCTAssertEqual(AgentGroup.idle.label, "Waiting")
         XCTAssertEqual(s("closed").group, .closed)
         // Working blue, Done green, Needs you amber, Idle grey: the Mac's, not the project status's green.
