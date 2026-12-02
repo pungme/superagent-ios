@@ -1293,6 +1293,8 @@ struct SessionInspectorSheet: View {
     var changed: () -> Void = {}
     @State private var messages: [Connection.ConductorMessage] = []
     @State private var text = ""
+    @State private var selection: TextSelection?
+    @FocusState private var typing: Bool
     @State private var mergeNote: String?
     @State private var merging = false
     @State private var confirmMerge = false
@@ -1381,14 +1383,14 @@ struct SessionInspectorSheet: View {
             }
             Divider()
             HStack(spacing: 8) {
-                TextField("Write to this agent", text: $text, axis: .vertical)
+                TextField("Write to this agent", text: $text, selection: $selection, axis: .vertical)
                     .lineLimit(1...3).padding(10)
                     .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .focused($typing)
+                    // Return sends and Shift+Return breaks the line, as in a chat's composer.
+                    .hardwareReturn(text: $text, selection: $selection, focused: $typing) { sendText() }
                 Button {
-                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !t.isEmpty else { return }
-                    text = ""; Haptics.tap()
-                    Task { try? await connection.conductorSend(chatId: session.chatId, text: t); await load() }
+                    sendText()
                 } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)) }
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -1409,6 +1411,13 @@ struct SessionInspectorSheet: View {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { await connection.conductorSeen(chatId: session.chatId) }
         }
+    }
+
+    private func sendText() {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        text = ""; Haptics.tap()
+        Task { try? await connection.conductorSend(chatId: session.chatId, text: t); await load() }
     }
 
     private func answer(_ approve: Bool) {

@@ -26,6 +26,8 @@ struct Composer: View {
     /// character — so typing crawled in long chats. Owned by the composer, a
     /// keystroke invalidates only this small view; the transcript never sees it.
     @State private var draft: String = ""
+    /// Where the cursor is, so Shift+Return can put its line break there.
+    @State private var selection: TextSelection?
     /// Which conversation's draft this is, for load/save and to reload when the
     /// composer is reused across a chat switch.
     let chatID: String
@@ -889,7 +891,7 @@ struct Composer: View {
                         .hidden()
                         .accessibilityHidden(true)
                         .overlay(alignment: .topLeading) {
-                        TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, axis: .vertical)
+                        TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, selection: $selection, axis: .vertical)
                             .lineLimit(1...6)
                             .superFont(15.5)
                             .textFieldStyle(.plain)
@@ -904,10 +906,13 @@ struct Composer: View {
                             .autocorrectionDisabled()
                             .focused(focused)
                             // A hardware keyboard's Return sends, as it does on the
-                            // Mac. A vertical-axis TextField treats Return as a
-                            // newline and never fires onSubmit, so on an iPad with
-                            // a keyboard there was NO way to send by key at all.
-                            // Shift+Return keeps the newline, same as the desktop.
+                            // Mac; Shift+Return starts a new line (see HardwareReturn).
+                            // A vertical-axis TextField treats Return as a newline
+                            // and never fires onSubmit, so without this an iPad with
+                            // a keyboard had no way to send by key at all.
+                            .hardwareReturn(text: $draft, selection: $selection, focused: focused) {
+                                submit()
+                            }
                             // ⌘V with an image on the clipboard (a hardware
                             // keyboard on iPad): attach it, as on the Mac. Text
                             // still pastes the normal way.
@@ -925,13 +930,6 @@ struct Composer: View {
                                       !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 else { return .ignored }
                                 setAside()
-                                return .handled
-                            }
-                            .onKeyPress(.return, phases: .down) { press in
-                                if press.modifiers.contains(.shift) { return .ignored }
-                                guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                else { return .ignored }
-                                submit()
                                 return .handled
                             }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
