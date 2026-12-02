@@ -1551,9 +1551,28 @@ extension Connection {
             guard ProcessInfo.processInfo.arguments.contains("-withConductor") else { return conductorRowsFromChats() }
             let many = ProcessInfo.processInfo.arguments.contains("-conductorMany")
             if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: 0, needsYou: 0, working: 0)] }
-            return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 18 : 8, needsYou: 2, working: many ? 3 : 2, waiting: many ? 4 : 2, idle: 0, done: many ? 9 : 2),
-                    WireConductorOverview(workspaceId: "w-api", name: "api", mainChatId: "cm-api", total: 2, needsYou: 0, working: 1)]
+            var rows = [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 18 : 8, needsYou: 2, working: many ? 3 : 2, waiting: many ? 4 : 2, idle: 0, done: many ? 9 : 2),
+                        WireConductorOverview(workspaceId: "w-api", name: "api", mainChatId: "cm-api", total: 2, needsYou: 0, working: 1)]
                 .filter { harnessRemoved[$0.workspaceId] == nil }
+            // The row's stack of agent cards, as the Mac sends it; with real agents (CONDUCTOR_STATES) the counts too.
+            for i in rows.indices {
+                let open = ((try? await harnessConductorState(workspaceId: rows[i].workspaceId))?.sessions ?? [])
+                    .filter { $0.status != "closed" && $0.state != "closed" }
+                let agents = open.map { a in
+                    let state = a.status == "needs-you" || a.status == "working" ? a.status : (a.state ?? "idle")
+                    return (WireOverviewAgent(chatId: a.chatId, title: a.title, ticket: a.ticket, key: a.key, state: state, icon: a.icon), a.updatedAt)
+                }
+                let order = ["needs-you", "working", "later", "waiting", "ready", "done", "idle"]
+                let rank = { (s: String) in order.firstIndex(of: s) ?? order.count }
+                rows[i].agents = Array(agents.sorted { (rank($0.0.state), -$0.1) < (rank($1.0.state), -$1.1) }.map(\.0).prefix(24))
+                if Self.harnessRealAgents?[rows[i].workspaceId] != nil {
+                    let n = { (k: String) in agents.filter { $0.0.state == k }.count }
+                    rows[i].total = agents.count; rows[i].needsYou = n("needs-you"); rows[i].working = n("working")
+                    rows[i].waiting = n("waiting"); rows[i].later = n("later"); rows[i].ready = n("ready")
+                    rows[i].idle = n("idle"); rows[i].done = n("done")
+                }
+            }
+            return rows
         }
         if conductorLevel >= 2 {
             struct R: Decodable { var projects: [WireConductorOverview] }
@@ -2441,6 +2460,8 @@ extension Connection {
         // Connected, without a socket: the harness is for looking at the app as
         // it is when everything is working.
         c.state = .connected
+        // `-macAsleep`: the Mac is not answering (asleep, off the network), for the offline states.
+        if ProcessInfo.processInfo.arguments.contains("-macAsleep") { c.state = .machineOffline }
         // `-withPage` puts a page on that conversation, to see the mirror
         // beside it rather than only reasoning about the layout.
         if ProcessInfo.processInfo.arguments.contains("-withPage") {

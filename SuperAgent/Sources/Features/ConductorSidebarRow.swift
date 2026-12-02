@@ -1,39 +1,29 @@
 import SwiftUI
 
-/// One project's row in the sidebar's Conductor section, as the Mac draws it (Sidebar.tsx `ConductorRow`,
-/// main.css `.sidebar-conductor-*`): the project's own icon as a 30 pt tile with a status dot on its corner, the
-/// name over a breakdown of its agents ("2 need you · 3 working"), the total quiet on the name's line, and a short
-/// light running along a wire while something works. When the words do not fit the line steps down: the loud
-/// "needs you" stays in words, the rest become dots with numbers (the Mac's `data-fit`).
+/// One project's card in the sidebar's Conductor section, as the Mac draws it (Sidebar.tsx `ConductorRow`,
+/// main.css `.sidebar-conductor-row`): a soft raised card with the project's tile beside the name and the total,
+/// a ⋯ button with the card's menu, one line on the state ("Needs you · 1 working", only as many counts as fit
+/// whole), and the agents themselves as a fanned stack of small cards that each open their agent. Selected (its
+/// Main is the open chat): a solid face with a thin accent ring. Needs you: a quiet amber edge on the left.
 struct ConductorSidebarRow: View {
     let connection: Connection
     let row: WireConductorOverview
     let workspace: WireWorkspace?
+    var selected = false
+    var open: () -> Void = {}
+    var openAgent: (String) -> Void = { _ in }
+    /// The card's menu (the Mac's `conductorCardMenu`): Open Conductor · Remove Conductor…; nil leaves Remove out.
+    var remove: (() -> Void)? = nil
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 32
+    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 34
+    @State private var hovering = false
 
     /// The Mac's `overviewParts`: loudest first, empty ones left out.
     struct Part: Identifiable {
-        enum Kind { case ask, busy, wait, ready, idle, done }
+        enum Kind { case ask, busy, later, wait, ready, idle, done }
         var kind: Kind; var n: Int; var label: String
-        var id: Int { kind.hashValue }
-        var dot: Color {
-            switch kind {
-            case .ask: Color(red: 0.941, green: 0.706, blue: 0.161)    // #f0b429
-            case .busy: Color(red: 0.231, green: 0.510, blue: 0.965)   // #3b82f6
-            case .done: CD.done
-            case .ready: CD.ready
-            case .wait, .idle: Theme.textTertiary.opacity(0.7)
-            }
-        }
-        var text: Color {
-            switch kind {
-            case .ask: Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.961, green: 0.753, blue: 0.290, alpha: 1) : UIColor(red: 0.718, green: 0.475, blue: 0, alpha: 1) })
-            case .busy: Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.431, green: 0.659, blue: 1, alpha: 1) : UIColor(red: 0.184, green: 0.435, blue: 0.859, alpha: 1) })
-            default: Theme.textTertiary
-            }
-        }
+        var id: String { label }
     }
 
     static func parts(_ c: WireConductorOverview) -> [Part] {
@@ -42,11 +32,13 @@ struct ConductorSidebarRow: View {
         let waiting = max(0, c.waiting ?? 0)
         let stopped = honest ? max(0, c.idle ?? 0) : 0
         let done = max(0, c.done ?? 0)
+        let later = max(0, c.later ?? 0)
         let ready = max(0, c.ready ?? 0)
         let idle = honest ? 0 : max(0, c.total - needs - working)
         var out: [Part] = []
         if needs > 0 { out.append(.init(kind: .ask, n: needs, label: "\(needs) \(needs == 1 ? "needs" : "need") you")) }
         if working > 0 { out.append(.init(kind: .busy, n: working, label: "\(working) working")) }
+        if later > 0 { out.append(.init(kind: .later, n: later, label: "\(later) later")) }
         if waiting > 0 { out.append(.init(kind: .wait, n: waiting, label: "\(waiting) waiting")) }
         if ready > 0 { out.append(.init(kind: .ready, n: ready, label: "\(ready) to check")) }
         if idle > 0 { out.append(.init(kind: .idle, n: idle, label: "\(idle) idle")) }
@@ -55,88 +47,288 @@ struct ConductorSidebarRow: View {
         return out
     }
 
-    private var parts: [Part] { Self.parts(row) }
+    /// The Mac's `leadLine`: the state only, loudest first ("Needs you", "2 need you", "Working"), then the rest.
+    static func leadLine(_ c: WireConductorOverview) -> (ask: Bool, parts: [String]) {
+        let parts = Self.parts(c)
+        guard let first = parts.first else { return (false, ["No agents"]) }
+        let bare = first.n == 1 && first.kind == .ask ? "Needs you"
+            : first.n == 1 && first.kind == .busy ? "Working" : first.label
+        return (first.kind == .ask, [bare] + parts.dropFirst().map(\.label))
+    }
+
+    /// The whole line in words, for VoiceOver (the Mac's `overviewText`, its tooltip).
+    static func overviewText(_ c: WireConductorOverview) -> String {
+        var words = parts(c).map(\.label)
+        if let r = c.reviewing, r > 0 { words.append("\(r) in review") }
+        if let f = c.needsFixes, f > 0 { words.append("\(f) \(f == 1 ? "needs" : "need") fixes") }
+        words.append("\(c.total) \(c.total == 1 ? "agent" : "agents")")
+        return words.joined(separator: " · ")
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            icon
+        HStack(alignment: .top, spacing: 10) {
+            ProjectTileView(connection: connection, workspace: workspace, size: tile)
+                .padding(.top, 2)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(row.name).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Text(row.name).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text("\(row.total)").superFont(12).monospacedDigit().foregroundStyle(Theme.textTertiary)
+                    // The total, quiet; ⋯ takes its place under the pointer or on the open card, as on the Mac.
+                    // Touch has the same menu on a long press.
+                    ZStack(alignment: .trailing) {
+                        Text("\(row.total)").superFont(12).monospacedDigit().foregroundStyle(Theme.textTertiary)
+                            .opacity(hovering || selected ? 0 : 1)
+                            .accessibilityIdentifier("sidebar-conductor-total")
+                        moreMenu.opacity(hovering || selected ? 1 : 0)
+                            .allowsHitTesting(hovering || selected)
+                    }
                 }
-                summary
+                lead
+                AgentStack(agents: row.agents ?? [], total: row.total, openAgent: openAgent)
+                    .padding(.top, 5)
             }
-            Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
         }
-        .frame(minHeight: 46).contentShape(Rectangle())
+        .padding(.leading, 11).padding(.trailing, 6).padding(.vertical, 9)
+        .background(card)
+        .overlay(alignment: .leading) {
+            if row.needsYou > 0 {
+                UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3)
+                    .fill(Self.amberEdge.opacity(scheme == .dark ? 0.7 : 0.75))
+                    .frame(width: 3).padding(.vertical, 14)
+            }
+        }
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .hoverEffect(.highlight)
+        .onHover { hovering = $0 }
+        .contentShape(Rectangle())
+        .onTapGesture { Haptics.tap(); open() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel("\(row.name) Conductor")
+        .accessibilityValue(Self.overviewText(row))
+        .accessibilityAction { open() }
     }
 
-    private var icon: some View {
-        ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.hover)
-                .frame(width: tile, height: tile)
-                .overlay {
-                    if let workspace { ProjectGlyph(connection: connection, workspace: workspace, size: tile) }
-                    else { Image(systemName: "folder").superFont(16).foregroundStyle(Theme.textSecondary) }
-                }
-            if row.needsYou > 0 || row.working > 0 {
-                Circle().fill(row.needsYou > 0 ? parts.first?.dot ?? .clear : Part(kind: .busy, n: 0, label: "").dot)
-                    .frame(width: 11, height: 11)
-                    .overlay(Circle().stroke(Theme.panel, lineWidth: 2))
-                    .offset(x: 3, y: 3)
-            }
-        }
-        .frame(width: tile, height: tile)
-        .accessibilityHidden(true)
+    // MARK: Card face (`.sidebar-conductor-row`, `.active`, `[data-needs]`)
+
+    static let amberEdge = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.961, green: 0.722, blue: 0.239, alpha: 1) : UIColor(red: 0.910, green: 0.639, blue: 0.090, alpha: 1) })
+
+    private var card: some View {
+        let dark = scheme == .dark
+        let face: Color = selected ? (dark ? .white.opacity(0.095) : .white) : (dark ? .white.opacity(0.045) : .white.opacity(0.55))
+        let line: Color = selected ? Theme.accent.opacity(dark ? 0.34 : 0.38) : (dark ? .white.opacity(0.07) : .black.opacity(0.07))
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return shape.fill(face)
+            .overlay { if row.needsYou > 0 { shape.fill(Self.amberEdge.opacity(dark ? 0.05 : 0.045)) } }
+            .overlay(shape.strokeBorder(line, lineWidth: selected ? 1 : 0.5))
+            .shadow(color: .black.opacity(dark ? 0.3 : (selected ? 0.08 : 0.05)), radius: selected ? 4 : 1, y: selected ? 2 : 1)
     }
 
-    @ViewBuilder
-    private var summary: some View {
-        if parts.isEmpty {
-            Text("No agents").superFont(12).foregroundStyle(Theme.textTertiary).lineLimit(1)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                line(fit: 0)
-                line(fit: 1)
-                line(fit: 2)
-            }
-        }
-    }
+    // MARK: The state line (`.sidebar-conductor-count`)
 
-    /// 0: every count in words · 1: "needs you" in words, the rest dots with numbers · 2: all dots.
-    private func line(fit: Int) -> some View {
-        HStack(spacing: 8) {
-            if row.working > 0 { WorkingWire(reduceMotion: reduceMotion) }
-            ForEach(parts) { p in
-                HStack(spacing: 4) {
-                    Circle().fill(p.dot).frame(width: 6, height: 6)
-                    if fit == 0 || (fit == 1 && p.kind == .ask) { Text(p.label) } else { Text("\(p.n)") }
-                }
-                .foregroundStyle(p.text)
-                .fontWeight(p.kind == .ask ? .semibold : .regular)
+    /// The loudest state always shows; each next one only when it fits whole, never ending in an ellipsis.
+    private var lead: some View {
+        let line = Self.leadLine(row)
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: line.parts.count, through: 1, by: -1)), id: \.self) { n in
+                leadText(line, count: n)
             }
         }
-        .superFont(12).monospacedDigit().lineLimit(1).fixedSize(horizontal: true, vertical: false)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("sidebar-conductor-count")
+    }
+
+    private func leadText(_ line: (ask: Bool, parts: [String]), count: Int) -> some View {
+        let askTint = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.961, green: 0.753, blue: 0.290, alpha: 1) : UIColor(red: 0.718, green: 0.475, blue: 0, alpha: 1) })
+        var t = Text(line.parts[0]).foregroundColor(line.ask ? askTint : Theme.textTertiary)
+        if line.ask { t = t.fontWeight(.semibold) }
+        for p in line.parts.dropFirst().prefix(count - 1) { t = t + Text(" · \(p)").foregroundColor(Theme.textTertiary) }
+        return t.superFont(12.5).monospacedDigit().lineLimit(1)
+            .fixedSize(horizontal: count > 1, vertical: false)
+    }
+
+    // MARK: ⋯ (`.sidebar-conductor-more`)
+
+    private var moreMenu: some View {
+        Menu {
+            Button { open() } label: { Label("Open Conductor", systemImage: "arrow.up.right.square") }
+            if let remove {
+                Button(role: .destructive) { remove() } label: { Label("Remove Conductor…", systemImage: "xmark.circle") }
+            }
+        } label: {
+            Image(systemName: "ellipsis").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary)
+                .frame(width: 28, height: 22).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel("More for \(row.name)'s Conductor")
+        .accessibilityIdentifier("sidebar-conductor-more")
     }
 }
 
-/// Something works: a light runs along a short wire, as on the Conductor's own spine (`.sidebar-conductor-live`).
-private struct WorkingWire: View {
-    let reduceMotion: Bool
+/// The project's picture as the Mac's `ProjectTile`: one size and radius, a hairline edge so a white icon on a
+/// light sidebar keeps its weight; a project with no picture shows its glyph on a neutral fill.
+private struct ProjectTileView: View {
+    let connection: Connection
+    let workspace: WireWorkspace?
+    let size: CGFloat
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        let blue = Color(red: 0.231, green: 0.510, blue: 0.965)
-        Capsule().fill(blue.opacity(0.22)).frame(width: 12, height: 2)
-            .overlay(alignment: .leading) {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
-                    let t = reduceMotion ? 0.5 : ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
-                    Capsule().fill(blue).frame(width: 5, height: 2).shadow(color: blue, radius: 2)
-                        .offset(x: -5 + 17 * t)
+        let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+        shape.fill(Theme.hover)
+            .frame(width: size, height: size)
+            .overlay {
+                if let workspace { ProjectGlyph(connection: connection, workspace: workspace, size: size) }
+                else { Image(systemName: "folder").superFont(16).foregroundStyle(Theme.textSecondary) }
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.12), lineWidth: 0.5))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A project's agents as a stack of small cards fanned left to right (the Mac's `AgentStack`): each its topic icon,
+/// an amber ring when it needs you (the only colour), a small breathing dot when it works, a darker edge for Later,
+/// faded when done. As many as fit (at most 8), then "+N". A tap opens that agent.
+struct AgentStack: View {
+    let agents: [WireOverviewAgent]
+    let total: Int
+    let openAgent: (String) -> Void
+    @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 22
+    @Environment(\.colorScheme) private var scheme
+
+    /// The Mac's `stripFit`: how many cards fit `width`, leaving room for "+N" when not all show.
+    static func fit(count: Int, width: CGFloat, cell: CGFloat, step: CGFloat, plus: CGFloat, max: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let span = { (n: Int) in cell + CGFloat(n - 1) * step }
+        if count <= max && span(count) <= width { return count }
+        let withPlus = { (n: Int) in Swift.max(span(n), CGFloat(n) * step + plus) }
+        var n = min(max, count - 1)
+        while n > 1 && withPlus(n) > width { n -= 1 }
+        return Swift.max(1, n)
+    }
+
+    var body: some View {
+        let step = cell * 0.8, plus = cell * 1.6
+        GeometryReader { geo in
+            let count = Swift.max(total, agents.count)
+            let shown = Self.fit(count: count, width: geo.size.width, cell: cell, step: step, plus: plus, max: 8)
+            let visible = Array(agents.prefix(shown))
+            let more = count - visible.count
+            HStack(spacing: step - cell) {
+                ForEach(Array(visible.enumerated()), id: \.element.id) { i, a in
+                    Button { openAgent(a.chatId) } label: { StackCard(agent: a, size: cell) }
+                        .buttonStyle(.plain)
+                        .hoverEffect(.lift)
+                        .zIndex(Double(visible.count - i))
+                        .accessibilityLabel("\(a.title) (\(a.stateWord))")
+                        .accessibilityIdentifier("sidebar-conductor-agent")
+                }
+                if more > 0 {
+                    Text("+\(more)").superFont(11, weight: .semibold).monospacedDigit()
+                        .foregroundStyle(Theme.textSecondary)
+                        .padding(.horizontal, 5).frame(minWidth: cell, minHeight: cell)
+                        .background(Theme.hover, in: RoundedRectangle(cornerRadius: cell * 0.3, style: .continuous))
+                        .padding(.leading, cell - step + 4)
+                }
+                if count == 0 {
+                    RoundedRectangle(cornerRadius: cell * 0.3, style: .continuous)
+                        .strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.12), lineWidth: 1)
+                        .frame(width: cell, height: cell)
                 }
             }
-            .clipShape(Capsule())
-            .accessibilityHidden(true)
+            .frame(maxHeight: .infinity, alignment: .leading)
+        }
+        .frame(height: cell + 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sidebar-conductor-strip")
+    }
+}
+
+private struct StackCard: View {
+    let agent: WireOverviewAgent
+    let size: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let dark = scheme == .dark
+        let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+        let face = dark ? Color(red: 0.173, green: 0.176, blue: 0.204) : Theme.content
+        let ring: (Color, CGFloat) = switch agent.state {
+        case "needs-you": (ConductorSidebarRow.amberEdge, 1.5)
+        case "later": (dark ? .white.opacity(0.3) : .black.opacity(0.28), 1)
+        default: (dark ? .white.opacity(0.14) : .black.opacity(0.14), 0.5)
+        }
+        shape.fill(face)
+            .overlay {
+                AgentTile(topic: agent.topic, size: size)
+                    .opacity(agent.state == "done" ? 0.45 : agent.state == "later" ? 0.7 : 1)
+                    .saturation(agent.state == "done" ? 0.2 : 1)
+            }
+            .overlay(shape.strokeBorder(ring.0, lineWidth: ring.1))
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(dark ? 0.45 : 0.1), radius: 1.5, x: 1.5)
+            .overlay(alignment: .bottomTrailing) {
+                if agent.state == "working" { BusyDot(face: face, reduceMotion: reduceMotion).offset(x: 1, y: 1) }
+            }
+    }
+}
+
+/// Working: a small dot in the card's corner that breathes (`.sc-card.busy::after`).
+private struct BusyDot: View {
+    let face: Color
+    let reduceMotion: Bool
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 1.6
+            let o = reduceMotion ? 1 : 1 - 0.65 * (t <= 1 ? t : 2 - t)
+            Circle().fill(Theme.textPrimary).opacity(o)
+                .frame(width: 7, height: 7)
+                .background(Circle().fill(face).padding(-1.5))
+        }
+        .frame(width: 7, height: 7)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The Conductor's mark: a root with three agents branching off it (the Mac's `ConductorMark`, 12 × 12).
+struct ConductorMark: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let k = size.width / 12
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
+            func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
+                ctx.fill(Path(ellipseIn: CGRect(x: (x - r) * k, y: (y - r) * k, width: 2 * r * k, height: 2 * r * k)), with: .foreground)
+            }
+            dot(2.4, 6, 1.7)
+            var p = Path()
+            p.move(to: pt(4.1, 6)); p.addLine(to: pt(8.7, 6))
+            p.move(to: pt(5.5, 6)); p.addCurve(to: pt(8.7, 2.6), control1: pt(5.5, 3.4), control2: pt(6.5, 2.6))
+            p.move(to: pt(5.5, 6)); p.addCurve(to: pt(8.7, 9.4), control1: pt(5.5, 8.6), control2: pt(6.5, 9.4))
+            ctx.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 1.1 * k, lineCap: .round))
+            dot(10.1, 2.6, 1.1); dot(10.1, 6, 1.1); dot(10.1, 9.4, 1.1)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// "3 need you" as a quiet amber pill on the header's right (`.sidebar-conductor-needs`); just the number when the
+/// sidebar is narrow.
+struct ConductorNeedsBadge: View {
+    let needs: Int
+    var body: some View {
+        let tint = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.961, green: 0.753, blue: 0.290, alpha: 1) : UIColor(red: 0.659, green: 0.435, blue: 0, alpha: 1) })
+        let fill = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.961, green: 0.722, blue: 0.239, alpha: 0.16) : UIColor(red: 0.910, green: 0.639, blue: 0.090, alpha: 0.14) })
+        ViewThatFits(in: .horizontal) {
+            Text("\(needs) \(needs == 1 ? "needs" : "need") you")
+            Text("\(needs)")
+        }
+        .font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+        .foregroundStyle(tint).lineLimit(1)
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .background(fill, in: Capsule())
+        .accessibilityIdentifier("sidebar-conductor-needs")
     }
 }

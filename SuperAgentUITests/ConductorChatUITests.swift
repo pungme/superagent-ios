@@ -35,7 +35,7 @@ final class ConductorChatUITests: XCTestCase {
     private func openConductor(_ app: XCUIApplication) {
         let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
         XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10), "the Conductor row is listed")
-        row.tap()
+        row.tapConductorRow()
     }
 
     /// The newest reply in the log, which sits past both id-less lines and the hole.

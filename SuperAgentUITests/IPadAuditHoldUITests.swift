@@ -35,7 +35,7 @@ final class IPadAuditHoldUITests: XCTestCase {
     private func openConductor(_ app: XCUIApplication) {
         let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
         XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 15))
-        row.tap()
+        row.tapConductorRow()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "conductor-agents").firstMatch.waitForExistence(timeout: 15))
         sleep(2)
     }
@@ -82,5 +82,14 @@ final class IPadAuditHoldUITests: XCTestCase {
         // Memory and rules.
         let memory = app.buttons["conductor-memory"].firstMatch
         if memory.waitForExistence(timeout: 3) { memory.tap(); sleep(2); shot("09-memory"); app.swipeDown(velocity: .fast) }
+    }
+
+    /// The Conductor with the Mac asleep (`AUDIT_ARGS=-macAsleep`), or with no agents (`-conductorNone`).
+    func testStates() throws {
+        let app = try launch()
+        openConductor(app)
+        shot("10-state")
+        let field = app.composerField
+        if field.waitForExistence(timeout: 5) { field.tap(); sleep(1); shot("11-state-typing") }
     }
 }

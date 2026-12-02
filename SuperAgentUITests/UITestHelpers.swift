@@ -1,5 +1,13 @@
 import XCTest
 
+extension XCUIElement {
+    /// A Conductor card in the sidebar opens its Conductor from anywhere but its agent stack (each little card
+    /// there opens that agent, as on the Mac): tap the name's line.
+    func tapConductorRow() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).tap()
+    }
+}
+
 extension XCUIApplication {
     /// The message box. iOS 27 reports it as a TextField without the placeholder
     /// as its identifier, so it is found by the identifier the app gives it.

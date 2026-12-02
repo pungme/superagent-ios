@@ -49,6 +49,39 @@ final class AgentGroupsTests: XCTestCase {
         XCTAssertEqual(parts.map(\.label), ["2 need you", "5 to check", "10 done", "7 stopped"])
     }
 
+    /// The Mac's `leadLine`: one alone reads as the state itself, more as a count, the rest after it.
+    func testSidebarLeadLineReadsLikeTheMac() {
+        var row = WireConductorOverview(workspaceId: "w", name: "x", mainChatId: "m", total: 9, needsYou: 1, working: 1, waiting: 5, idle: 0, done: 2)
+        XCTAssertEqual(ConductorSidebarRow.leadLine(row).parts, ["Needs you", "1 working", "5 waiting", "2 done"])
+        XCTAssertTrue(ConductorSidebarRow.leadLine(row).ask)
+        row.needsYou = 0; row.working = 3
+        XCTAssertEqual(ConductorSidebarRow.leadLine(row).parts.first, "3 working")
+        XCTAssertFalse(ConductorSidebarRow.leadLine(row).ask)
+        row.working = 1; row.later = 2
+        XCTAssertEqual(ConductorSidebarRow.leadLine(row).parts, ["Working", "2 later", "5 waiting", "2 done"])
+        let empty = WireConductorOverview(workspaceId: "w", name: "x", mainChatId: "m", total: 0, needsYou: 0, working: 0, waiting: 0, idle: 0, done: 0)
+        XCTAssertEqual(ConductorSidebarRow.leadLine(empty).parts, ["No agents"])
+    }
+
+    /// The Mac's `stripFit` with its own numbers (cell 20, step 16, plus 32, max 8).
+    func testAgentStackFitsLikeTheMac() {
+        let f = { (count: Int, width: CGFloat) in AgentStack.fit(count: count, width: width, cell: 20, step: 16, plus: 32, max: 8) }
+        XCTAssertEqual(f(0, 200), 0)
+        XCTAssertEqual(f(3, 200), 3)
+        XCTAssertEqual(f(8, 132), 8)          // 20 + 7 × 16 = 132
+        XCTAssertEqual(f(20, 200), 8)         // capped, "+12" after
+        XCTAssertEqual(f(20, 100), 4)         // 4 × 16 + 32 = 96
+        XCTAssertEqual(f(5, 10), 1)           // always at least one
+    }
+
+    func testDecodesTheOverviewAgents() throws {
+        let json = #"{"workspaceId":"w","name":"wepush","mainChatId":"m","total":2,"needsYou":1,"working":1,"later":0,"agents":[{"chatId":"a","title":"Fix login","ticket":3,"key":"WD-1","state":"needs-you","icon":"bug"},{"chatId":"b","title":"Ship","ticket":null,"state":"idle"}]}"#
+        let o = try JSONDecoder().decode(WireConductorOverview.self, from: Data(json.utf8))
+        XCTAssertEqual(o.agents?.map(\.chatId), ["a", "b"])
+        XCTAssertEqual(o.agents?.first?.topic, .bug)
+        XCTAssertEqual(o.agents?.last?.stateWord, "Stopped")
+    }
+
     func testNoGroupsKeepsTheOrder() {
         XCTAssertEqual(orderAgents(list, filter: .active).map(\.chatId), ["n1", "w2", "w1", "d1", "wt1", "wt2"])
     }

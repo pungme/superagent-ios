@@ -18,7 +18,7 @@ final class QuietTurnsUITests: XCTestCase {
             app.launch()
             let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
             XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
-            row.tap()
+            row.tapConductorRow()
             let folded = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Checked on the agents")).firstMatch
             XCTAssertTrue(folded.waitForExistence(timeout: 20), "the 23:46 heartbeat reads as one quiet line")
             sleep(3)

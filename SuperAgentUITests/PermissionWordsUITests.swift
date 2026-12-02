@@ -43,7 +43,7 @@ final class PermissionWordsUITests: XCTestCase {
             // 1. The Conductor's chat: the card of an agent that asks.
             let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
             XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10), "the Conductor row is listed")
-            row.tap()
+            row.tapConductorRow()
             // On an iPhone the chat carries the request as its own card (conductor-escalation); on an
             // iPad the agents column sits beside the chat and the request is on the agent's card there
             // (ConductorSummary is left out then: it would say the same thing twice).

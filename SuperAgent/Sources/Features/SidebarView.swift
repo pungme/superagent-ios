@@ -255,24 +255,34 @@ struct SidebarView: View {
         .accessibilityIdentifier("conductor-entry")
     }
 
+    private func openConductor(_ c: WireConductorOverview) {
+        // Main first, like any conversation; on an iPad its agents sit beside it.
+        if let main = connection.chats.first(where: { $0.id == c.mainChatId }) {
+            open(main)
+        } else if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
+            path.append(WorkspacePanel(kind: .conductor, workspace: ws))
+        }
+    }
+
+    /// A card in the row's stack: that agent's own conversation (the Mac's `openAgent`).
+    private func openConductorAgent(_ c: WireConductorOverview, chatId: String) {
+        Haptics.tap()
+        if let chat = connection.chats.first(where: { $0.id == chatId }) { open(chat) } else { openConductor(c) }
+    }
+
     @ViewBuilder
     private func conductorProjectRows(_ rows: [WireConductorOverview]) -> some View {
         if conductorOpen { ForEach(rows) { c in
-            Button {
-                Haptics.tap()
-                // Main first, full screen like any conversation; the agents are one tap in from its top card.
-                if let main = connection.chats.first(where: { $0.id == c.mainChatId }) {
-                    open(main)
-                } else if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
-                    path.append(WorkspacePanel(kind: .conductor, workspace: ws))
-                }
-            } label: {
-                ConductorSidebarRow(connection: connection, row: c, workspace: connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }))
-            }
-            .buttonStyle(.hoverPlain)
-            .listRowBackground(rowBackground(false))
-            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
-            .accessibilityElement(children: .combine)
+            ConductorSidebarRow(
+                connection: connection, row: c,
+                workspace: connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }),
+                selected: openId == c.mainChatId,
+                open: { openConductor(c) },
+                openAgent: { openConductorAgent(c, chatId: $0) },
+                remove: connection.canRemoveConductor ? { askRemoveConductor(c.workspaceId) } : nil)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 3, leading: asSidebar ? 10 : 16, bottom: 3, trailing: asSidebar ? 10 : 12))
             .accessibilityHint("Opens the Conductor chat")
             .accessibilityIdentifier("conductor-row")
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -287,6 +297,7 @@ struct SidebarView: View {
                 }
             }
             .contextMenu {
+                Button { openConductor(c) } label: { Label("Open Conductor", systemImage: "arrow.up.right.square") }
                 if connection.canRemoveConductor {
                     Button(role: .destructive) { askRemoveConductor(c.workspaceId) } label: {
                         Label("Remove Conductor…", systemImage: "xmark.circle")
@@ -298,17 +309,19 @@ struct SidebarView: View {
 
     @ViewBuilder
     private func conductorProjectsHeader(_ rows: [WireConductorOverview]) -> some View {
-        // Headed like Projects: the caret folds it, a count stands in when folded, and what needs you shows either way.
+        // Headed exactly like the Mac's: the Conductor's mark, the title, the caret, the count when folded, and a
+        // quiet amber "N need you" badge on the right either way.
         let needs = rows.reduce(0) { $0 + $1.needsYou }
         Button { withAnimation(.snappy(duration: 0.2)) { conductorOpen.toggle() } } label: {
             HStack(spacing: 6) {
+                ConductorMark().frame(width: 12, height: 12).foregroundStyle(Theme.textTertiary)
                 Text("Conductor").font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
                     .foregroundStyle(Theme.textSecondary)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
                     .rotationEffect(.degrees(conductorOpen ? 0 : -90))
-                if !conductorOpen { Text("\(rows.count)").font(.footnote).foregroundStyle(Theme.textTertiary) }
-                if needs > 0 { Text("\(needs) needs you").font(.footnote.weight(.medium)).foregroundStyle(Theme.needsYou) }
-                Spacer(minLength: 0)
+                if !conductorOpen { Text("\(rows.count)").font(.footnote).monospacedDigit().foregroundStyle(Theme.textTertiary) }
+                Spacer(minLength: 4)
+                if needs > 0 { ConductorNeedsBadge(needs: needs) }
             }
             .frame(minHeight: 36).contentShape(Rectangle())
         }
@@ -376,6 +389,21 @@ struct SidebarView: View {
         // of the screen. A phone keeps it: there is a tab bar under its list.
         .scrollEdgeEffectHidden(asSidebar, for: .bottom)
         .background(Theme.panel)
+        // Same treatment as the conversation: a status, not an obstruction. A
+        // band across the top pushed every project down and drew the eye to the
+        // one thing you cannot act on; floating it at the bottom keeps it
+        // visible without taking the space the list is for. The chat hides its
+        // own copy when the sidebar is on screen, so this one is not
+        // conditional — on an iPad it is the only one left. Above the usage
+        // foot, not over it: hung after the foot's inset it covered the bar.
+        .overlay(alignment: .bottom) {
+            if connection.state != .connected {
+                ConnectionFloat(connection: connection)
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: connection.state == .connected)
         // How much allowance is left, at the foot as on the Mac's sidebar.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             UsageFooter(connection: connection, chatId: openId)
@@ -385,20 +413,6 @@ struct SidebarView: View {
         // foot rode up with an iPad's keyboard and sat over the middle of the
         // list while the rows carried on under it.
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        // Same treatment as the conversation: a status, not an obstruction. A
-        // band across the top pushed every project down and drew the eye to the
-        // one thing you cannot act on; floating it at the bottom keeps it
-        // visible without taking the space the list is for. The chat hides its
-        // own copy when the sidebar is on screen, so this one is not
-        // conditional — on an iPad it is the only one left.
-        .overlay(alignment: .bottom) {
-            if connection.state != .connected {
-                ConnectionFloat(connection: connection)
-                    .padding(.bottom, 10)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: connection.state == .connected)
         .navigationTitle(connection.machine.name)
         // A large title needs a phone's width to breathe; in an iPad's sidebar
         // column it truncates the Mac's name to make room for itself. Keep the
@@ -1831,6 +1845,9 @@ extension EnvironmentValues {
     /// the Conductor's chat, so this one draws its own header (Back, title, pin, ⋯) and adds nothing to that bar.
     /// The action is the header's Back.
     @Entry var conductorPaneBack: (() -> Void)? = nil
+    /// The sidebar is on screen beside this column (iPad): it already says when the Mac is away, so a
+    /// conversation does not float a second "Mac asleep" of its own.
+    @Entry var sidebarBeside: Bool = false
 }
 
 /// The Mac's battery, small, beside its name: a glyph (a bolt while it is on the

@@ -15,7 +15,7 @@ final class IPadConductorPaneUITests: XCTestCase {
         app.launch()
         let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
         XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 15))
-        row.tap()
+        row.tapConductorRow()
         let agents = app.descendants(matching: .any).matching(identifier: "conductor-agents").firstMatch
         XCTAssertTrue(agents.waitForExistence(timeout: 15), "the agents column shows")
         sleep(2)

@@ -224,9 +224,35 @@ struct WireConductorOverview: Codable, Hashable, Sendable, Identifiable {
     var ready: Int?
     var idle: Int?
     var done: Int?
+    /// Set aside by hand (Later). Absent on an older Mac.
+    var later: Int? = nil
+    /// The live agents for the row's stack of cards, in the list's order, at most 24 (`stripAgents`). Absent on an older Mac.
+    var agents: [WireOverviewAgent]? = nil
     var id: String { workspaceId }
     /// "3 agents", "1 agent", "No agents yet".
     var agentsLine: String { total == 0 ? "No agents yet" : "\(total) \(total == 1 ? "agent" : "agents")" }
+}
+
+/// One agent as a small card in its project's sidebar row (the Mac's `OverviewAgent`).
+struct WireOverviewAgent: Codable, Hashable, Sendable, Identifiable {
+    var chatId: String
+    var title: String
+    var ticket: Int?
+    var key: String?
+    /// needs-you, working, later, waiting, ready, idle, done.
+    var state: String
+    var icon: String?
+    var id: String { chatId }
+    var topic: AgentTopic { AgentTopic.of(title: title, icon: icon) }
+    /// "Needs you", "Working", "Ready to check", "Stopped"… (the Mac's `stripStateWord`).
+    var stateWord: String {
+        switch state {
+        case "needs-you": "Needs you"
+        case "ready": "Ready to check"
+        case "idle": "Stopped"
+        default: state.prefix(1).uppercased() + state.dropFirst()
+        }
+    }
 }
 
 /// The groups the Agents list sorts into, as the Mac's `groupSessions` does.
