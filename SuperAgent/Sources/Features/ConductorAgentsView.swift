@@ -770,15 +770,22 @@ struct AgentRow: View {
     }
 
     private func top(_ group: AgentGroup) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            AgentTile(topic: session.topic, size: 24)
-            AgentRefPill(session: session).frame(minHeight: 24)
-            Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
-                .superFont(15, weight: .semibold)
-                .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
-            StatusPill(group: group, why: session.stateWhy)
+        // A pill with a reason ("Ready to check · Not checked yet: …") is as wide as a sentence: beside
+        // the title it squeezed the title to a letter a line, or (fixed size) made the card wider than
+        // the screen. A long one gets the row under the title and shortens with an ellipsis there.
+        let long = StatusPill.isLong(group, session.stateWhy)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                AgentTile(topic: session.topic, size: 24)
+                AgentRefPill(session: session).frame(minHeight: 24)
+                Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
+                    .superFont(15, weight: .semibold)
+                    .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
+                if !long { StatusPill(group: group, why: session.stateWhy) }
+            }
+            if long { StatusPill(group: group, why: session.stateWhy, fill: true) }
         }
     }
 
@@ -978,6 +985,10 @@ struct StatusPill: View {
     let group: AgentGroup
     /// The Mac's reason; shown for Ready to check ("try it in TestFlight 233") and Done ("in beta.87").
     var why: String? = nil
+    /// On a row of its own: as wide as it needs up to the row, then an ellipsis (never wider than the card).
+    var fill = false
+    /// Too long to sit beside a title on a phone: its row goes under the title.
+    static func isLong(_ group: AgentGroup, _ why: String?) -> Bool { words(group, why).count > 18 }
     /// "Ready to check · try it in TestFlight 233", "Done · in beta.87", else the group's word.
     static func words(_ group: AgentGroup, _ why: String?) -> String {
         if group == .stopped {
@@ -1000,9 +1011,11 @@ struct StatusPill: View {
         .foregroundStyle(quiet ? Theme.textSecondary : tint)
         .padding(.horizontal, 8).frame(height: 22)
         .background(quiet ? Color.gray.opacity(0.14) : tint.opacity(0.14), in: Capsule())
-        .fixedSize()
+        .fixedSize(horizontal: !fill, vertical: true)
+        .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.words(group, why))
+        .accessibilityIdentifier("agent-status-pill")
     }
 }
 
