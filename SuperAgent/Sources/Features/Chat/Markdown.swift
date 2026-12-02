@@ -403,7 +403,12 @@ struct MarkdownImage: View {
                     // fixed 220×160 box with the border drawn round the box, so
                     // a tall screenshot was a sliver on the left of a wide,
                     // empty frame.
-                    .frame(width: size.width, height: size.height)
+                    // At most that size, and smaller when the bubble is narrower: the
+                    // size class says "regular" for a whole iPad, but the Conductor's
+                    // chat is a column of it, and a fixed width pushed the bubble out
+                    // past the column's edge.
+                    .frame(maxWidth: size.width, maxHeight: size.height)
+                    .aspectRatio(size.width / max(size.height, 1), contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border))
                     .contentShape(Rectangle())
