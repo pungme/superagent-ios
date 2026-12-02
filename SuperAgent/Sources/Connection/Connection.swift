@@ -2152,6 +2152,23 @@ extension Connection {
                                     live: false, preview: "Started #102 for the footer.", conductor: "main"))
             c.chats.append(WireChat(id: "cm-api", workspaceId: "w-api", title: "Conductor", updatedAt: now - 9_000,
                                     live: false, preview: "Started #201 for the rate limiter.", conductor: "main"))
+            // `CONDUCTOR_STATES`: the real agents are conversations too (the Mac lists them), so a card opens its
+            // session, not the quick look; `CONDUCTOR_AGENT_EVENTS=<dir>` holds their transcripts (<chatId>.json).
+            for (wsId, sessions) in Self.harnessRealAgents ?? [:] {
+                for s in sessions where !c.chats.contains(where: { $0.id == s.chatId }) {
+                    var chat = WireChat(id: s.chatId, workspaceId: wsId, title: s.title, updatedAt: s.updatedAt,
+                                        live: s.status == "working", preview: s.summary, conductor: "session")
+                    chat.ticket = s.ticket
+                    c.chats.append(chat)
+                    if let dir = ProcessInfo.processInfo.environment["CONDUCTOR_AGENT_EVENTS"],
+                       let data = FileManager.default.contents(atPath: dir + "/" + s.chatId + ".json"),
+                       let events = try? JSONDecoder().decode([WireEvent].self, from: data) {
+                        var t = Transcript()
+                        t.events = events
+                        c.transcripts[s.chatId] = t
+                    }
+                }
+            }
         }
         // `-withLoop`: the first conversation has a /loop running, for its bar.
         if ProcessInfo.processInfo.arguments.contains("-withLoop"), let i = c.chats.firstIndex(where: { $0.id == "c1" }) {
