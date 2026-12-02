@@ -33,6 +33,7 @@ struct SessionLook {
 struct ConductorMemorySheet: View {
     let connection: Connection
     let workspaceId: String
+    @Environment(\.dismiss) private var dismiss
     @State private var entries: [WireMemoryEntry] = []
     @State private var loaded = false
 
@@ -49,9 +50,11 @@ struct ConductorMemorySheet: View {
                         Text(e.text).superFont(13).foregroundStyle(Theme.textSecondary)
                     }
                     .swipeActions {
-                        Button(role: .destructive) {
-                            Task { entries = (try? await connection.conductorMemory(workspaceId: workspaceId, forget: e.key)) ?? entries }
-                        } label: { Label("Forget", systemImage: "trash") }
+                        Button(role: .destructive) { forget(e) } label: { Label("Forget", systemImage: "trash") }
+                    }
+                    // A pointer or a long press: a swipe is not the only way to reach it.
+                    .contextMenu {
+                        Button(role: .destructive) { forget(e) } label: { Label("Forget", systemImage: "trash") }
                     }
                 }
                 if loaded && entries.isEmpty {
@@ -62,11 +65,16 @@ struct ConductorMemorySheet: View {
             .listStyle(.plain)
             .navigationTitle("Main's memory")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .task {
             entries = (try? await connection.conductorMemory(workspaceId: workspaceId)) ?? []
             loaded = true
         }
+    }
+
+    private func forget(_ e: WireMemoryEntry) {
+        Task { entries = (try? await connection.conductorMemory(workspaceId: workspaceId, forget: e.key)) ?? entries }
     }
 }
 
@@ -82,6 +90,7 @@ struct ConductorRulesSheet: View {
     @State private var draft = ""
     @State private var draftScope = "project"
     @State private var failed: String?
+    @Environment(\.dismiss) private var dismiss
 
     private func run(_ action: String? = nil, id: String? = nil, scope: String? = nil,
                      text: String? = nil, enabled: Bool? = nil) {
@@ -111,6 +120,9 @@ struct ConductorRulesSheet: View {
                     }
                 }
                 .swipeActions {
+                    Button(role: .destructive) { run("remove", id: r.id) } label: { Label("Delete", systemImage: "trash") }
+                }
+                .contextMenu {
                     Button(role: .destructive) { run("remove", id: r.id) } label: { Label("Delete", systemImage: "trash") }
                 }
             }
@@ -148,6 +160,7 @@ struct ConductorRulesSheet: View {
             }
             .navigationTitle("Conductor rules")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .task { run() }
     }

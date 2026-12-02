@@ -1360,7 +1360,8 @@ struct SessionInspectorSheet: View {
                 if session.status == "closed" {
                     Button { act("reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward").superFont(13, weight: .medium) }
                 } else {
-                    Button(role: .destructive) { act("close") } label: { Label("Close", systemImage: "xmark.circle").superFont(13, weight: .medium) }
+                    // "Close agent", not "Close": at the top of a sheet "Close" reads as closing the sheet.
+                    Button(role: .destructive) { act("close") } label: { Label("Close agent", systemImage: "xmark.circle").superFont(13, weight: .medium) }
                 }
                 Spacer()
             }
@@ -1373,9 +1374,11 @@ struct SessionInspectorSheet: View {
                             .superFont(m.role == "tool" ? 12 : 14)
                             .foregroundStyle(m.failed == true ? CD.needsYou : m.role == "tool" ? Theme.textTertiary : Theme.textPrimary)
                             .padding(m.role == "tool" ? 0 : 10)
-                            .frame(maxWidth: .infinity, alignment: m.role == "user" ? .trailing : .leading)
+                            // The bubble hugs its words (yours on the right), not a full-width bar with the text pushed to one end.
                             .background(m.role == "agent" ? Theme.panel : m.role == "user" ? Theme.accentSoft : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .padding(m.role == "user" ? .leading : .trailing, m.role == "tool" ? 0 : 40)
+                            .frame(maxWidth: .infinity, alignment: m.role == "user" ? .trailing : .leading)
                     }
                     if messages.isEmpty { Text("Nothing yet.").superFont(13).foregroundStyle(Theme.textTertiary) }
                 }
