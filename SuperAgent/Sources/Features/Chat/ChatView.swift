@@ -2,6 +2,7 @@ import GameController
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// One conversation, rendered the way the desktop renders it: user bubbles in
 /// the accent colour, assistant replies as Markdown, consecutive tool steps
@@ -14,6 +15,7 @@ struct ChatView: View {
     var openPanel: ((WorkspacePanel) -> Void)?
     @Environment(\.inSplitTile) private var inSplitTile
     @Environment(\.conductorPaneBack) private var paneBack
+    @Environment(\.sidebarBeside) private var sidebarBeside
     @Environment(\.agentsBeside) private var agentsBeside
     /// The round icon buttons hold a glyph that grows with the text size;
     /// the well has to grow with it or the glyph spills over the circle.
@@ -34,6 +36,8 @@ struct ChatView: View {
     @State private var conductorState: WireConductorState?
     @State private var attachments: [Attachment] = []
     @State private var pickerItems: [PhotosPickerItem] = []
+    /// A picture dragged over the conversation (from Photos, Files or Safari beside it on an iPad).
+    @State private var dropTargeted = false
     @State private var photosLoading = 0
     @State private var files: [PickedFile] = []
     @State private var backgroundTasks: [WireBackgroundTask] = []
@@ -164,6 +168,9 @@ struct ChatView: View {
     @State private var safeMode = false
     /// How tall the keyboard is while it is up, to know how much room is left above it.
     @State private var keyboardHeight: CGFloat = 0
+    /// How much of the screen a hardware keyboard's strip covers (0: none). The window keeps its full height under
+    /// it (KeyboardStripRoom), so on an iPad the composer steps up by this much to sit just above it.
+    @State private var stripCover: CGFloat = 0
     /// Little room above the keyboard (a Duo's short screen, a phone on its side):
     /// the title bar and the strips above the composer give way to the messages.
     private var squeezed: Bool {
@@ -239,6 +246,40 @@ struct ChatView: View {
 
     var body: some View {
         events(sheets(chrome))
+            // Drop a picture anywhere on the conversation: it joins the message being written, as on the Mac.
+            .onDrop(of: [.image], isTargeted: $dropTargeted) { providers in
+                let images = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+                guard !images.isEmpty else { return false }
+                Task { @MainActor in
+                    for p in images {
+                        let data: Data? = await withCheckedContinuation { done in
+                            _ = p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { d, _ in done.resume(returning: d) }
+                        }
+                        if let data, let a = Attachment(imageData: data) {
+                            attachments.append(a)
+                        }
+                    }
+                    if !images.isEmpty { Haptics.tap() }
+                }
+                return true
+            }
+            .overlay {
+                if dropTargeted {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                        .background(Theme.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay {
+                            Label("Drop to attach", systemImage: "photo.badge.plus")
+                                .superFont(15, weight: .semibold).foregroundStyle(Theme.accent)
+                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                .background(.regularMaterial, in: Capsule())
+                        }
+                        .padding(8)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: dropTargeted)
             .overlay(alignment: .topTrailing) {
                 if inSplitTile {
                     moreMenu
@@ -1146,7 +1187,7 @@ struct ChatView: View {
                 .overlay { pip }
                 .overlay(alignment: .bottom) {
                     ZStack {
-                        if connection.state != .connected, !wide, !chatFloats {
+                        if connection.state != .connected, !wide, !sidebarBeside, !chatFloats {
                             ConnectionFloat(connection: connection)
                                 .padding(.bottom, 10)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1162,7 +1203,7 @@ struct ChatView: View {
                 // rather than a whole home-indicator band above the edge: with
                 // a Magic Keyboard attached the indicator goes and its band
                 // stays, an empty strip under the pills.
-                .padding(.bottom, regular ? 6 : 0)
+                .padding(.bottom, regular ? 6 + stripCover : 0)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { columnHeight = $1 }
         .ignoresSafeArea(.container, edges: regular ? .bottom : [])
@@ -1183,9 +1224,16 @@ struct ChatView: View {
             if kh != keyboardHeight { keyboardHeight = kh }
             let strip = KeyboardRoom.isStrip(frame: frame, screenHeight: screen)
             if strip != keyboardStrip { keyboardStrip = strip }
+            let cover = strip ? KeyboardRoom.covered(frame: frame, screenHeight: screen) : 0
+            if cover != stripCover { stripCover = cover }
             // Asked again now: by the time a keyboard moves, GameController knows.
             let attached = KeyboardRoom.hardwareAttached
             if attached != hardwareKeyboardAttached { hardwareKeyboardAttached = attached }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            // The strip or the keyboard went away: the composer goes back down to the edge.
+            if stripCover != 0 { stripCover = 0 }
+            if keyboardStrip { keyboardStrip = false }
         }
         .onAppear {
             // The Mac tidies what is dictated here (see Dictation).

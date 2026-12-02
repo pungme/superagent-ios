@@ -77,7 +77,9 @@ struct RootView: View {
         Group {
             if let machine = app.selected {
                 let c = app.connection(for: machine)
-                if width == .regular { split(c) } else { tabs(c) }
+                // A hardware keyboard's strip takes no height from the window (KeyboardStripRoom).
+                Group { if width == .regular { split(c) } else { tabs(c) } }
+                    .modifier(KeyboardStripRoom())
             } else {
                 NavigationStack { WelcomeView(onPair: { showPair = true }, onDemo: { app.useHarness() }).toolbar { settingsButton } }
             }
@@ -93,6 +95,11 @@ struct RootView: View {
                     withTransaction(instant) { showPalette.toggle() }
                 }
                     .keyboardShortcut("k", modifiers: .command)
+                    .opacity(0).frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+                // ⌘N: a new chat in the project on screen (the Computer's when none is), as on the Mac.
+                Button("New chat") { newChatFromKeyboard() }
+                    .keyboardShortcut("n", modifiers: .command)
                     .opacity(0).frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
@@ -270,6 +277,7 @@ extension RootView {
                     }
                 }
             }
+            .environment(\.sidebarBeside, columns != .detailOnly)
             // Drag a conversation from the sidebar onto this column: beside.
             .dropDestination(for: String.self) { ids, _ in
                 guard let id = ids.first, let chat = c.chats.first(where: { $0.id == id }) else { return false }
@@ -659,6 +667,14 @@ extension RootView {
         } else {
             startChat(in: ws, c)
         }
+    }
+
+    private func newChatFromKeyboard() {
+        guard let machine = app.selected else { return }
+        let c = app.connection(for: machine)
+        let current = (agentChat ?? shown ?? lastOpened).map { workspace(c, for: $0) }
+        guard let ws = current ?? c.tree.flatMap(\.workspaces).first(where: { $0.isComputer }) else { return }
+        startChat(in: ws, c)
     }
 
     private func startChat(in ws: WireWorkspace, _ c: Connection) {

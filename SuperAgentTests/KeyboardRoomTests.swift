@@ -57,4 +57,15 @@ struct MarkdownImageSizeTests {
         #expect(MarkdownImage.fitted(CGSize(width: 64, height: 32), within: CGSize(width: 240, height: 200))
                 == CGSize(width: 64, height: 32))
     }
+
+    /// The iPad's floating keyboard bar with a hardware keyboard (1.0.5 build 236, "black bar"): about 80 pt is
+    /// a strip, the window keeps its full height, and the composer steps up by exactly what it covers.
+    @Test func theFloatingBarIsAStripTheComposerClears() {
+        let h: CGFloat = 834
+        let bar = CGRect(x: 0, y: h - 80, width: 1194, height: 80)
+        #expect(KeyboardRoom.isStrip(frame: bar, screenHeight: h))
+        #expect(!KeyboardRoom.onScreen(frame: bar, screenHeight: h))
+        #expect(KeyboardRoom.ignoresKeyboard(hardwareAttached: KeyboardRoom.isStrip(frame: bar, screenHeight: h), onScreen: false))
+        #expect(KeyboardRoom.covered(frame: bar, screenHeight: h) == 80)
+    }
 }

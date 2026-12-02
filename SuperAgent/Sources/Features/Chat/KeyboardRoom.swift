@@ -1,4 +1,5 @@
 import GameController
+import SwiftUI
 import UIKit
 
 /// Whether the conversation should make room for the keyboard.
@@ -61,5 +62,37 @@ extension KeyboardRoom {
     @MainActor
     static func dismiss() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+/// The whole window's answer to a hardware keyboard's strip (iPadOS's floating keyboard / dictation bar, about
+/// 80 pt): SwiftUI reports it as a keyboard and every column above it gave up that much height, so the window's
+/// black background showed as a band across the bottom (the iPad Conductor, 1.0.5 build 236). With only the strip
+/// on screen the layout keeps the full height and the composer steps up over it on its own (ChatView); a real
+/// on-screen keyboard is still made room for as usual.
+struct KeyboardStripRoom: ViewModifier {
+    @State private var onScreen = false
+    @State private var strip = false
+    @State private var attached = KeyboardRoom.hardwareAttached
+
+    func body(content: Content) -> some View {
+        content
+            .ignoresSafeArea(.keyboard, edges: KeyboardRoom.ignoresKeyboard(hardwareAttached: attached || strip, onScreen: onScreen) ? .bottom : [])
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                let screen = (note.object as? UIScreen)?.bounds.height ?? UIScreen.main.bounds.height
+                let up = KeyboardRoom.onScreen(frame: frame, screenHeight: screen)
+                if up != onScreen { onScreen = up }
+                let isStrip = KeyboardRoom.isStrip(frame: frame, screenHeight: screen)
+                if isStrip != strip { strip = isStrip }
+                let a = KeyboardRoom.hardwareAttached
+                if a != attached { attached = a }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                if onScreen { onScreen = false }
+                if strip { strip = false }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in attached = true }
+            .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in attached = KeyboardRoom.hardwareAttached }
     }
 }
