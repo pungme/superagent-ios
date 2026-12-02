@@ -13,6 +13,7 @@ struct ChatView: View {
     /// How this chat opens Files or Todo on its own stack (from the ⋯ menu).
     var openPanel: ((WorkspacePanel) -> Void)?
     @Environment(\.inSplitTile) private var inSplitTile
+    @Environment(\.conductorPaneBack) private var paneBack
     @Environment(\.agentsBeside) private var agentsBeside
     /// The round icon buttons hold a glyph that grows with the text size;
     /// the well has to grow with it or the glyph spills over the circle.
@@ -254,6 +255,7 @@ struct ChatView: View {
     /// composer's focus binding threaded through it, the type checker gave up.
     private var chrome: some View {
         VStack(spacing: 0) {
+            if let paneBack { paneHeader(back: paneBack) }
             // With the room, the page goes BESIDE the conversation, which is
             // what the Mac does. On a phone there is no room, so it docks above
             // and the keyboard takes it back.
@@ -315,7 +317,9 @@ struct ChatView: View {
             }
             .navigationTitle(chat.title ?? "Conversation")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { chatToolbar }
+            // An agent in the Conductor's right pane has its own header: its pin and ⋯ in the shared bar sat
+            // beside the Conductor chat's own, two of each with no way to tell them apart.
+            .toolbar { if paneBack == nil { chatToolbar } }
             // Here, not on the title itself: an alert hung on a toolbar item does not
             // reliably run its buttons.
             .alert("Rename conversation", isPresented: $renaming) {
@@ -749,13 +753,8 @@ struct ChatView: View {
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            // The Conductor's Main: its numbered sessions, one tap away.
-            // On a phone the title opens them; this stays where the agents sit beside the chat.
-            if agentsBeside, connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
-                Button { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) } label: { Image(systemName: "square.stack.3d.up") }
-                    .accessibilityLabel("Agents")
-                    .accessibilityIdentifier("conductor-sessions")
-            }
+            // No Agents button here: on a phone the title opens them, and on an iPad they are already beside the chat
+            // (a button that only pulsed a list on screen was one more icon in an already full bar).
             // Pin from inside the conversation, not only by holding its row.
             let pinned = connection.chats.first { $0.id == chat.id }?.isPinned ?? false
             Button {
@@ -774,6 +773,49 @@ struct ChatView: View {
             }
             moreMenu
         }
+    }
+
+    /// The header of an agent opened in the Conductor's right pane: back to the agents, its title (tap to rename),
+    /// and its own pin and ⋯, in the pane they act on.
+    private func paneHeader(back: @escaping () -> Void) -> some View {
+        let live = connection.chats.first { $0.id == chat.id }
+        let pinned = live?.isPinned ?? false
+        let title = live?.title ?? chat.title ?? "Agent"
+        return VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Button(action: back) {
+                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Back to agents")
+                .keyboardShortcut("[", modifiers: .command)
+                .hoverEffect(.highlight)
+                Button { newTitle = title; renaming = true } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(title).superFont(16, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        if let n = live?.ticket { Text("#\(n)").superFont(11).foregroundStyle(Theme.textSecondary) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Rename")
+                Button {
+                    Task {
+                        do { try await connection.pinChat(chatId: chat.id, pinned: !pinned); Haptics.tap() }
+                        catch { self.error = error.localizedDescription }
+                    }
+                } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin").font(.system(size: 16)).frame(width: 40, height: 44)
+                }
+                .accessibilityLabel(pinned ? "Unpin" : "Pin")
+                .accessibilityIdentifier("pane-pin-chat")
+                .hoverEffect(.highlight)
+                moreMenu.font(.system(size: 17)).frame(width: 40, height: 44).hoverEffect(.highlight)
+            }
+            .padding(.leading, 6).padding(.trailing, 10)
+            Divider()
+        }
+        .background(Theme.panel)
     }
 
     /// Files, Todo, the page, the branch and New chat, in one ⋯ instead of a

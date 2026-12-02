@@ -1827,6 +1827,10 @@ extension EnvironmentValues {
     /// The Conductor's agents column is on screen beside this chat (iPad, an unfolded foldable, a wide landscape):
     /// the chat's own "Conducting N agents" card would only repeat it, so it steps aside.
     @Entry var agentsBeside: Bool = false
+    /// The chat is an agent opened in the Conductor's right pane (iPad): the window's one navigation bar belongs to
+    /// the Conductor's chat, so this one draws its own header (Back, title, pin, ⋯) and adds nothing to that bar.
+    /// The action is the header's Back.
+    @Entry var conductorPaneBack: (() -> Void)? = nil
 }
 
 /// The Mac's battery, small, beside its name: a glyph (a bolt while it is on the

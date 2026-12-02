@@ -298,6 +298,11 @@ extension RootView {
         .onAppear { restoreTiles(c) }
     }
 
+    /// Clips what spills to the left or right of a pane, never what reaches below its bottom edge.
+    private struct SidewaysClip: Shape {
+        func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 200)) }
+    }
+
     private struct ConductorSidebarKey: Equatable { let id: String?; let roomy: Bool }
 
     private func conductorOpen(_ c: Connection) -> Bool {
@@ -334,7 +339,9 @@ extension RootView {
             // A fixed share, not "at least 320": an agent's conversation opened on the right has a wider
             // natural width than the pane, and without a fixed left it pushed the Conductor chat off screen.
             .frame(width: max(320, min(geo.size.width * 0.45, 560)))
-            .clipped()
+            // Sideways only: the composer sits down in the home indicator's band (ChatView), and a plain
+            // clip cut its model and mode pills in half there.
+            .clipShape(SidewaysClip())
             Rectangle().fill(Theme.border).frame(width: 0.5)
             NavigationStack(path: $agentsPath) {
                 destinations(
@@ -348,7 +355,7 @@ extension RootView {
             }
             .frame(minWidth: 320, maxWidth: .infinity)
             .overlay { agentSession(c, ws) }
-            .clipped()
+            .clipShape(SidewaysClip())
         }
         .background(Theme.panel)
         // Any other way the Conductor changes under it (a restore, a fold): drop the last project's stack.
@@ -357,29 +364,18 @@ extension RootView {
         }
     }
 
-    /// An agent's own conversation in the Conductor's right pane, with a way back to the agents list.
+    /// An agent's own conversation in the Conductor's right pane, with a way back to the agents list. Its header
+    /// (Back, title, pin, ⋯) is the chat's own (`conductorPaneBack`): the window's bar is the Conductor chat's.
     @ViewBuilder
     private func agentSession(_ c: Connection, _ ws: WireWorkspace) -> some View {
         if let a = agentChat {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Button { withAnimation(.snappy(duration: 0.25)) { agentChat = nil } } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("Back to agents")
-                    Text(a.title ?? "Agent").font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                Divider()
-                ChatView(push: { agentsPath.append($0) }, openPanel: { agentsPath.append($0) },
-                         connection: c, chat: a, workspace: workspace(c, for: a))
-                    .onAppear { lastOpened = a }
-                    .id(a.id)
-            }
-            .background(Theme.panel)
-            .transition(.move(edge: .trailing))
+            ChatView(push: { agentsPath.append($0) }, openPanel: { agentsPath.append($0) },
+                     connection: c, chat: a, workspace: workspace(c, for: a))
+                .environment(\.conductorPaneBack, { withAnimation(.snappy(duration: 0.25)) { agentChat = nil } })
+                .onAppear { lastOpened = a }
+                .id(a.id)
+                .background(Theme.panel)
+                .transition(.move(edge: .trailing))
         }
     }
 
