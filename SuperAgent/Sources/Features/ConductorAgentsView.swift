@@ -146,6 +146,8 @@ struct ConductorAgentsView: View {
                 }
             }
             .listStyle(.plain)
+            // It refreshes every few seconds; a pull asks now (after the Mac wakes, say).
+            .refreshable { await load() }
             // A row whose activity moves it glides to its new place instead of jumping.
             .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: cards.map(\.chatId))
             .listSectionSpacing(0)
@@ -310,6 +312,9 @@ struct ConductorAgentsView: View {
                  openRunning: { Haptics.tap(); goInside(s) })
             .id(s.chatId)
             .contentShape(Rectangle())
+            // A pointer or trackpad over a card lights it, as the Mac's cards do under the mouse.
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 14, style: .continuous).inset(by: 4))
+            .hoverEffect(.highlight)
             .onTapGesture { Haptics.tap(); goInside(s) }
             .listRowBackground(Theme.content).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets())
