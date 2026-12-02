@@ -28,7 +28,7 @@ final class StoppedUITests: XCTestCase {
                 + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
             app.launchEnvironment["CONDUCTOR_STATES"] = real
             app.launch()
-            let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Conducting'")).firstMatch
+            let summary = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
             if summary.waitForExistence(timeout: 20) {
                 // The Conductor card counts them apart from Waiting.
                 XCTAssertTrue(summary.label.contains("\(expect) stopped"), "summary: \(summary.label)")

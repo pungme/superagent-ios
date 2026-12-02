@@ -29,6 +29,8 @@ struct ChatView: View {
     @State private var error: String?
     /// The conversation column's height, so the Conductor card can take most of it, not of the screen.
     @State private var columnHeight: CGFloat = 0
+    /// The Conductor's agents, as ConductorSummary last fetched them, for the navigation bar's summary.
+    @State private var conductorState: WireConductorState?
     @State private var attachments: [Attachment] = []
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var photosLoading = 0
@@ -724,9 +726,16 @@ struct ChatView: View {
             // arriving events, tasks) do not rebuild the UINavigationBar title
             // view and trigger UINavigationBar layout passes.
             let liveChat = connection.chats.first { $0.id == chat.id }
+            if liveChat?.isConductorMain == true && !agentsBeside {
+                // The project and its agents in the bar: the page keeps its height for the chat.
+                ConductorNavTitle(projectName: workspace.name, state: conductorState) {
+                    openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace))
+                }
+                .equatable()
+            } else {
             let title = liveChat?.isConductorMain == true ? "Conductor" : (liveChat?.title ?? chat.title ?? "Conversation")
-            // The Conductor's chat reads just "Conductor": no project line under it.
-            let subtitle = liveChat?.isConductorMain == true ? "" : (workspace.isBrowser ? (workspace.host ?? workspace.name) : workspace.name)
+            // The Conductor's chat reads "Conductor" with its project under it, as every chat does (2026-12-02).
+            let subtitle = workspace.isBrowser ? (workspace.host ?? workspace.name) : workspace.name
             ChatTitleButton(
                 connection: connection,
                 workspace: workspace,
@@ -737,10 +746,12 @@ struct ChatView: View {
                 renaming = true
             }
             .equatable()
+            }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             // The Conductor's Main: its numbered sessions, one tap away.
-            if connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
+            // On a phone the title opens them; this stays where the agents sit beside the chat.
+            if agentsBeside, connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
                 Button { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) } label: { Image(systemName: "square.stack.3d.up") }
                     .accessibilityLabel("Agents")
                     .accessibilityIdentifier("conductor-sessions")
@@ -1054,6 +1065,10 @@ struct ChatView: View {
             if !agentsBeside, connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
                 ConductorSummary(connection: connection, workspace: workspace,
                                  maxHeight: columnHeight > 0 ? columnHeight * 0.4 : nil,
+                                 condensed: columnHeight > 0 && columnHeight < 380,
+                                 // The navigation bar carries the card; a split tile has none, so there it stays.
+                                 showsCard: inSplitTile,
+                                 onState: { conductorState = $0 },
                                  showAgents: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: $0)) })
             }
             // Attached but not on screen: say so, and offer it back. Without

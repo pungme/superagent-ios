@@ -7,6 +7,7 @@ extension Connection {
         if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [] }
         if ProcessInfo.processInfo.arguments.contains("-conductorMany") { return harnessManyAgents }
         if ProcessInfo.processInfo.arguments.contains("-conductorThirteen") { return harnessThirteenAgents }
+        if ProcessInfo.processInfo.arguments.contains("-conductorDuo") { return harnessDuoAgents }
         // `-conductorNineDone`: the user's 2026-11-30 iPad Conductor, nine agents, all done, nothing to answer.
         if ProcessInfo.processInfo.arguments.contains("-conductorNineDone") {
             let now = Date().timeIntervalSince1970 * 1000
@@ -124,6 +125,41 @@ extension Connection {
                                          progress: i == 0 ? WireProgress(pct: 58, approx: true, source: "phase", detail: "a guess")
                                              : i == 1 ? WireProgress(pct: 12, approx: true, source: "phase", detail: "a guess") : nil)
             if i == 5 { s.stalledOnLimit = true; s.limitResumeAt = now + 85 * 60_000 }
+            return s
+        }
+    }
+
+    /// `-conductorDuo`: the user's 2026-12-02 photo of the folded iPhone Duo. 13 agents: 2 need you (both asking),
+    /// 1 waiting, 3 to check, 4 working, 3 done; the first question is #263's, with its long title.
+    static var harnessDuoAgents: [WireConductorSession] {
+        let now = Date().timeIntervalSince1970 * 1000
+        typealias O = WireConductorSession.Ask.Option
+        let rows: [(String, Int, String, String?, String)] = [
+            ("Agent card overlay too wide on the folded Duo", 263, "needs-you", nil, "bug"),
+            ("Pricing page annual toggle", 262, "needs-you", nil, "design"),
+            ("Relay reconnect after sleep", 261, "idle", "waiting", "backend"),
+            ("Board card images on iPad", 260, "idle", "ready", "design"),
+            ("Usage popover bars", 259, "idle", "ready", "design"),
+            ("Release notes for 1.9.4", 258, "idle", "ready", "docs"),
+            ("iOS image viewer cannot close", 257, "working", nil, "bug"),
+            ("Conductor scroll-down stuck", 256, "working", nil, "bug"),
+            ("Search index rebuild", 255, "working", nil, "research"),
+            ("Footer colours", 254, "working", nil, "design"),
+            ("Flaky auth test", 253, "idle", "done", "test"),
+            ("Invoice rounding", 252, "idle", "done", "backend"),
+            ("Sidebar pinned icons", 251, "idle", "done", "design"),
+        ]
+        return rows.enumerated().map { i, r in
+            var s = WireConductorSession(chatId: "u\(i)", title: r.0, ticket: r.1, summary: "", status: r.2,
+                                         updatedAt: now - Double(i) * 7 * 60_000, icon: r.4, messages: 12)
+            s.state = r.3
+            if i == 0 {
+                s.ask = .init(question: "Which did you do right before the white panel showed?", multiple: false,
+                              options: [O(label: "Opened an agent from the card"), O(label: "Folded the phone"), O(label: "Rotated it")])
+            } else if i == 1 {
+                s.ask = .init(question: "Should the annual plan show the monthly price?", multiple: false,
+                              options: [O(label: "Yes"), O(label: "No")])
+            }
             return s
         }
     }

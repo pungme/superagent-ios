@@ -9,12 +9,23 @@ struct ConductorSummary: View {
     /// Push the Agents list (cued on an agent, when one is named).
     /// The tallest the card may be (40% of the chat column); nil: 40% of the screen.
     var maxHeight: CGFloat? = nil
+    /// The column is short (the keyboard up on a folded iPhone Duo's outer screen): only the card, so the message
+    /// box keeps room to grow. Its amber badge still says something needs you; the question is back with the keyboard gone.
+    var condensed: Bool = false
+    /// The "Conducting 13 agents" card in the page. Off where the navigation bar carries it (ConductorNavTitle):
+    /// then this view is only the question that waits for you.
+    var showsCard: Bool = true
+    /// Hands each new state up, for the navigation bar's summary; one poll serves both.
+    var onState: (WireConductorState?) -> Void = { _ in }
     let showAgents: (String?) -> Void
     @State private var state: WireConductorState?
     @State private var expandedCommand: Set<String> = []
     @State private var contentHeight: CGFloat = 0
     /// Agents whose question is opened out; the rest show a one-line row so the chat keeps the room.
     @State private var openedAsk: Set<String> = []
+    /// A column narrower than the composer's `tightWidth` (a folded iPhone Duo's outer screen, an iPhone mini):
+    /// smaller margins, the counts and the agent's title wrap instead of cutting off, Answer goes under the question.
+    @State private var tight = false
 
     private var live: [WireConductorSession] { (state?.sessions ?? []).filter { $0.status != "closed" } }
     private func count(_ g: AgentGroup) -> Int { live.filter { $0.group == g }.count }
@@ -42,9 +53,10 @@ struct ConductorSummary: View {
         // Per project: a reused view that is handed another Conductor forgets the last one's agents at once.
         .task(id: workspace.id) {
             state = nil
+            onState(nil)
             let id = workspace.id
             while !Task.isCancelled {
-                if let next = try? await connection.conductorState(workspaceId: id), !Task.isCancelled, next != state { state = next }
+                if let next = try? await connection.conductorState(workspaceId: id), !Task.isCancelled, next != state { state = next; onState(next) }
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -53,9 +65,9 @@ struct ConductorSummary: View {
     private var stack: some View {
         VStack(spacing: 8) {
             if state != nil {
-                card
-                ForEach(asking.prefix(1)) { s in escalation(s) }
-                if asking.count > 1 {
+                if showsCard { card }
+                if !condensed { ForEach(asking.prefix(1)) { s in escalation(s) } }
+                if !condensed && asking.count > 1 {
                     Button { showAgents(asking[1].chatId) } label: {
                         Text("\(asking.count - 1) more waiting for you").superFont(12, weight: .medium).foregroundStyle(CD.needsYou)
                             .frame(maxWidth: .infinity, minHeight: 28)
@@ -64,16 +76,21 @@ struct ConductorSummary: View {
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, state == nil ? 0 : 8)
+        .padding(.horizontal, tight ? 8 : 14).padding(.vertical, !showsAnything ? 0 : (tight ? 6 : 8))
         .background(Theme.content)
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > 0 && proxy.size.width < Composer.tightWidth
+        } action: { if tight != $0 { tight = $0 } }
     }
+
+    private var showsAnything: Bool { state != nil && (showsCard || (!condensed && !asking.isEmpty)) }
 
     // MARK: The card
 
     private var card: some View {
         let needs = count(.needsYou)
         return Button { Haptics.tap(); showAgents(nil) } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: tight ? 10 : 12) {
                 avatars
                     .overlay(alignment: .topLeading) {
                         if needs > 0 {
@@ -87,7 +104,7 @@ struct ConductorSummary: View {
                     }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(live.isEmpty ? "No agents yet" : "Conducting \(live.count) \(live.count == 1 ? "agent" : "agents")")
-                        .superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        .superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.85)
                     if live.isEmpty {
                         Text("Tell the Conductor what you want done").superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     } else {
@@ -97,7 +114,7 @@ struct ConductorSummary: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
             }
-            .padding(.horizontal, 12).frame(minHeight: 56)
+            .padding(.horizontal, tight ? 10 : 12).padding(.vertical, 6).frame(minHeight: 56)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(needs > 0 ? CD.needsYou.opacity(0.45) : Theme.border))
             .contentShape(Rectangle())
@@ -111,20 +128,26 @@ struct ConductorSummary: View {
 
     /// "1 needs you · 2 working · 6 done", each in its status colour, empty ones left out.
     private var counts: some View {
-        let parts: [(Int, String, Color)] = [
-            (count(.needsYou), "needs you", CD.needsYou), (count(.working), "working", CD.working),
-            (count(.idle), "waiting", CD.idle), (count(.later), "later", CD.idle), (count(.ready), "to check", CD.ready), (count(.done), "done", CD.done), (count(.stopped), "stopped", CD.idle),
-        ].filter { $0.0 > 0 }
+        let parts = Self.parts(live)
         var t = Text("")
         for (i, p) in parts.enumerated() {
             if i > 0 { t = t + Text(" · ").foregroundStyle(Theme.textTertiary) }
             t = t + Text("\(p.0) \(p.1)").foregroundStyle(p.2)
         }
-        return t.superFont(12).lineLimit(1)
+        // Wraps onto a second line rather than cutting "3 to check" off mid-word.
+        return t.superFont(12).lineLimit(2).fixedSize(horizontal: false, vertical: true)
     }
-    private var countWords: String {
-        [(count(.needsYou), "needs you"), (count(.working), "working"), (count(.idle), "waiting"), (count(.later), "later"), (count(.ready), "to check"), (count(.done), "done"), (count(.stopped), "stopped")]
-            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+    private var countWords: String { Self.words(live) }
+    /// "2 needs you", "4 working"…, each with its status colour, empty ones left out: the card's and the navigation bar's.
+    static func parts(_ live: [WireConductorSession]) -> [(Int, String, Color)] {
+        func n(_ g: AgentGroup) -> Int { live.filter { $0.group == g }.count }
+        return [
+            (n(.needsYou), "needs you", CD.needsYou), (n(.working), "working", CD.working),
+            (n(.idle), "waiting", CD.idle), (n(.later), "later", CD.idle), (n(.ready), "to check", CD.ready), (n(.done), "done", CD.done), (n(.stopped), "stopped", CD.idle),
+        ].filter { $0.0 > 0 }
+    }
+    static func words(_ live: [WireConductorSession]) -> String {
+        parts(live).map { "\($0.0) \($0.1)" }.joined(separator: ", ")
     }
 
     /// The first few agents as overlapping topic tiles, each with its status dot; "+N" for the rest.
@@ -141,8 +164,9 @@ struct ConductorSummary: View {
                     .zIndex(Double(shown.count - i))
             }
             if live.count > shown.count {
+                // Its own room past the overlap, so the last tile never covers the "+".
                 Text("+\(live.count - shown.count)").superFont(10.5, weight: .semibold).foregroundStyle(Theme.textSecondary)
-                    .frame(width: 30, height: 30).background(Theme.hover, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .padding(.leading, 8).frame(minWidth: 38).frame(height: 30).background(Theme.hover, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.panel, lineWidth: 2))
             }
         }
@@ -164,7 +188,8 @@ struct ConductorSummary: View {
                         // Its id (ticket key, else #N) after the tile, as on the Mac; the title gives way.
                         AgentRefPill(session: s)
                         Text(s.titleWithoutKey.isEmpty ? "Untitled" : s.titleWithoutKey).superFont(14, weight: .semibold)
-                            .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                            .foregroundStyle(Theme.textPrimary).lineLimit(tight ? 2 : 1)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: tight)
                         Spacer(minLength: 0)
                     }
                     .frame(minHeight: 26).contentShape(Rectangle())
@@ -198,11 +223,25 @@ struct ConductorSummary: View {
             if s.approval == nil, let c = s.ask?.choices, !openedAsk.contains(s.chatId) {
                 // Collapsed: the question in a line or two; one tap opens it out.
                 Button { Haptics.tap(); withAnimation(.snappy(duration: 0.2)) { _ = openedAsk.insert(s.chatId) } } label: {
-                    HStack(spacing: 6) {
-                        Text(c.question.isEmpty ? "Needs your answer" : c.question).superFont(13).foregroundStyle(Theme.textPrimary)
-                            .lineLimit(2).multilineTextAlignment(.leading)
-                        Spacer(minLength: 4)
-                        Text("Answer").superFont(13, weight: .semibold).foregroundStyle(CD.needsYou)
+                    let question = Text(c.question.isEmpty ? "Needs your answer" : c.question).superFont(13).foregroundStyle(Theme.textPrimary)
+                        .multilineTextAlignment(.leading)
+                    let answerWord = Text("Answer").superFont(13, weight: .semibold).foregroundStyle(CD.needsYou)
+                    Group {
+                        if tight {
+                            // Narrow: the question gets the whole width, Answer under it.
+                            VStack(alignment: .leading, spacing: 4) {
+                                question.lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                answerWord.frame(minHeight: 24)
+                            }
+                            .padding(.vertical, 2)
+                        } else {
+                            HStack(spacing: 6) {
+                                question.lineLimit(2)
+                                Spacer(minLength: 4)
+                                answerWord
+                            }
+                        }
                     }
                     .frame(minHeight: 36).contentShape(Rectangle())
                 }
@@ -238,9 +277,11 @@ struct ConductorSummary: View {
                     .buttonStyle(.plain)
                 }
             } else {
-            HStack(spacing: 8) {
-                Text(human.line).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(2)
-                Spacer(minLength: 4)
+            let layout = tight ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Text(human.line).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(tight ? 3 : 2)
+                if !tight { Spacer(minLength: 4) }
+                HStack(spacing: 8) {
                 Button { answer(s, true) } label: {
                     Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
                         .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
@@ -248,6 +289,7 @@ struct ConductorSummary: View {
                 Button { answer(s, false) } label: {
                     Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal, 14).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
+                }
                 }
             }
             .buttonStyle(.plain)
@@ -266,7 +308,7 @@ struct ConductorSummary: View {
             }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, tight ? 10 : 12).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(CD.needsYou.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CD.needsYou.opacity(0.35)))
@@ -309,5 +351,100 @@ final class AskDismissals {
         if on { keys.insert(k) } else { keys.remove(k) }
         // Keep it short: only the latest hundred.
         UserDefaults.standard.set(Array(keys.suffix(100)), forKey: store)
+    }
+}
+
+/// The Conductor's chat on a phone: the project and its agents in the navigation bar, where the page used to hold a
+/// "Conducting 13 agents" card (2026-12-02: the card took a fifth of a folded iPhone Duo's outer screen). The project's
+/// name and how many agents, their states underneath in their colours (words when they fit, else coloured numbers),
+/// the first agents' tiles with an amber badge when one needs you. A tap opens the Agents list.
+struct ConductorNavTitle: View, Equatable {
+    let projectName: String
+    let state: WireConductorState?
+    let showAgents: () -> Void
+
+    nonisolated static func == (a: ConductorNavTitle, b: ConductorNavTitle) -> Bool {
+        a.projectName == b.projectName && a.state == b.state
+    }
+
+    private var live: [WireConductorSession] { (state?.sessions ?? []).filter { $0.status != "closed" } }
+    private var needs: Int { live.filter { $0.group == .needsYou }.count }
+    private var ordered: [WireConductorSession] {
+        live.sorted {
+            SessionLook.rank($0) != SessionLook.rank($1) ? SessionLook.rank($0) < SessionLook.rank($1) : WireConductorSession.newerActivity($0, $1)
+        }
+    }
+    private var agentsLine: String {
+        state == nil ? "Conductor" : live.isEmpty ? "No agents yet" : "\(live.count) \(live.count == 1 ? "agent" : "agents")"
+    }
+
+    var body: some View {
+        Button { Haptics.tap(); showAgents() } label: {
+            // The fullest that fits: the project's name is the last thing to give way.
+            ViewThatFits(in: .horizontal) {
+                content(tiles: true, count: true, words: true)
+                content(tiles: true, count: true, words: false)
+                content(tiles: false, count: true, words: false)
+                content(tiles: false, count: false, words: false)
+                content(tiles: false, count: false, words: false, squeezed: true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.hoverPlain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(projectName) Conductor, \(agentsLine). \(ConductorSummary.words(live))")
+        .accessibilityHint("Opens the list of agents")
+        .accessibilityIdentifier("conductor-summary")
+    }
+
+    private func content(tiles: Bool, count: Bool, words: Bool, squeezed: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            if tiles && !live.isEmpty { self.tiles }
+            VStack(alignment: .leading, spacing: 1) {
+                (Text(projectName).foregroundStyle(Theme.textPrimary)
+                 + Text(count || live.isEmpty ? " · \(agentsLine)" : "").foregroundStyle(Theme.textSecondary))
+                    .superFont(14, weight: .semibold).lineLimit(1).truncationMode(.middle)
+                    .fixedSize(horizontal: !squeezed, vertical: false)
+                if !live.isEmpty { line(words: words) }
+            }
+        }
+    }
+
+    /// "2 needs you · 4 working · …", or where that does not fit "● 2  ● 4  ● 1": the colour says which.
+    private func line(words: Bool) -> some View {
+        let parts = ConductorSummary.parts(live)
+        var t = Text("")
+        for (i, p) in parts.enumerated() {
+            if words {
+                if i > 0 { t = t + Text(" · ").foregroundStyle(Theme.textTertiary) }
+                t = t + Text("\(p.0) \(p.1)").foregroundStyle(p.2)
+            } else {
+                if i > 0 { t = t + Text("  ") }
+                t = t + Text("● ").foregroundStyle(p.2) + Text("\(p.0)").foregroundStyle(p.2)
+            }
+        }
+        return t.superFont(11).lineLimit(1).fixedSize()
+    }
+
+    private var tiles: some View {
+        let shown = Array(ordered.prefix(2))
+        return HStack(spacing: -7) {
+            ForEach(Array(shown.enumerated()), id: \.element.chatId) { i, s in
+                AgentTile(topic: s.topic, size: 20)
+                    .padding(1.5).background(Theme.content, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .zIndex(Double(shown.count - i))
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if needs > 0 {
+                Text("\(needs)").superFont(10, weight: .bold).foregroundStyle(.black)
+                    .frame(minWidth: 16, minHeight: 16).padding(.horizontal, 1)
+                    .background(CD.needsYou, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.content, lineWidth: 1.5))
+                    .offset(x: -7, y: -7)
+                    .accessibilityIdentifier("conductor-badge")
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

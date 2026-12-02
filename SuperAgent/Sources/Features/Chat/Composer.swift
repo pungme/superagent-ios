@@ -115,6 +115,12 @@ struct Composer: View {
     /// layout pass, and on a phone (build 182) that ran into an 8 s hang that
     /// iOS killed the app for.
     @State private var narrow = false
+    /// A column narrower than `tightWidth` on any device (a folded iPhone Duo's outer screen beside its
+    /// rail, an iPhone mini, a slim split): the box gets the row. Margins tighten, the pills fold into the
+    /// logo's menu, the logo steps aside while there is text, and one round button is Stop or Send.
+    /// A yes/no, as `narrow`: it flips only when the column crosses the line.
+    @State private var tight = false
+    static let tightWidth: CGFloat = 390
     /// Narrower than this on an iPad (a Stage Manager window, a column beside
     /// a page) and the pills would wrap onto two lines. Below an 11-inch
     /// iPad's portrait chat column with the sidebar out (about 514 pt) and an
@@ -124,8 +130,19 @@ struct Composer: View {
     /// every setting in the logo's menu. In a split window always; elsewhere
     /// on an iPad when the column is narrow. A phone keeps its own layout.
     private var mini: Bool {
-        compact || (sizeClass == .regular && narrow)
+        compact || (sizeClass == .regular && narrow) || tight
     }
+    /// What the box measures its height on: the draft, or the placeholder; a last empty line counts.
+    private var measuredDraft: String {
+        draft.isEmpty ? "Message" : (draft.hasSuffix("\n") ? draft + " " : draft)
+    }
+    private var hasText: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Tight: the logo (and its usage ring) gives its room to the words once there are some, and comes
+    /// back when the box is empty again. Never while a setting menu could be mid-use: only on text.
+    private var showsLogo: Bool { !(tight && hasText) }
+    /// Tight: Stop while the agent works and there is nothing to send; Send otherwise. Elsewhere both.
+    private var showsStop: Bool { working && !(tight && canSend) }
+    private var showsSend: Bool { !(tight && showsStop) }
 
     /// The agent's logo in the box, with the usage limit as a ring round it.
     private func logoMark(highlighted: Bool) -> some View {
@@ -794,7 +811,7 @@ struct Composer: View {
                     .padding(.horizontal, 12)
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: tight ? 6 : 8) {
                 Menu {
                     Button(action: pasteImage) {
                         Label("Paste Image", systemImage: "doc.on.clipboard")
@@ -826,7 +843,10 @@ struct Composer: View {
                 }
 
                 HStack(alignment: .bottom, spacing: 0) {
-                    if mini {
+                    if !showsLogo {
+                        // The logo stepped aside (tight, with text): only the field's own inset.
+                        Color.clear.frame(width: 8, height: well)
+                    } else if mini {
                         // Mini (a split window, a narrow column): the logo is
                         // the only control, and it opens every setting as a
                         // menu instead of laying pills out under the box.
@@ -856,55 +876,66 @@ struct Composer: View {
                         .accessibilityLabel(settingsOpen ? "Hide agent, model and mode" : "Show agent, model and mode")
                         .accessibilityIdentifier("composer-settings")
                     }
-                    TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, axis: .vertical)
-                        .lineLimit(1...6)
-                        .superFont(15.5)
-                        .textFieldStyle(.plain)
-                        // A stable handle for UI tests: iOS 27 no longer exposes
-                        // the placeholder as the field's identifier.
-                        .accessibilityIdentifier("composer-field")
-                        // Off, not just spellcheck: on iPadOS with a hardware
-                        // keyboard attached, autocorrection is what draws the
-                        // QuickType suggestion strip above the keys. A coding
-                        // agent's prompts are not prose it should be guessing
-                        // at, so leaving it on made the strip is pure clutter.
-                        .autocorrectionDisabled()
-                        .focused(focused)
-                        // A hardware keyboard's Return sends, as it does on the
-                        // Mac. A vertical-axis TextField treats Return as a
-                        // newline and never fires onSubmit, so on an iPad with
-                        // a keyboard there was NO way to send by key at all.
-                        // Shift+Return keeps the newline, same as the desktop.
-                        // ⌘V with an image on the clipboard (a hardware
-                        // keyboard on iPad): attach it, as on the Mac. Text
-                        // still pastes the normal way.
-                        .onKeyPress(characters: ["v"], phases: .down) { press in
-                            guard press.modifiers.contains(.command),
-                                  UIPasteboard.general.hasImages,
-                                  !UIPasteboard.general.hasStrings
-                            else { return .ignored }
-                            pasteImage()
-                            return .handled
-                        }
-                        // ⌘S sets what is written aside, as on the Mac.
-                        .onKeyPress(characters: ["s"], phases: .down) { press in
-                            guard press.modifiers.contains(.command),
-                                  !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            else { return .ignored }
-                            setAside()
-                            return .handled
-                        }
-                        .onKeyPress(.return, phases: .down) { press in
-                            if press.modifiers.contains(.shift) { return .ignored }
-                            guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            else { return .ignored }
-                            submit()
-                            return .handled
-                        }
-                        // A vertical-axis field in a row can keep its first height when the
-                        // text changes from outside (dictation, restored draft, paste);
-                        // asking for its ideal height makes it re-measure.
+                    // The box takes its height from the words themselves, set in the same font and
+                    // width, and the field lies over that. A vertical-axis field can keep an old
+                    // height when its text changes fast (typing on a narrow screen, dictation, a
+                    // restored draft), and its words then ran out over the box's edges (a folded
+                    // iPhone Duo, 2026-12-02); asking it for its ideal height was not enough.
+                    Text(measuredDraft).superFont(15.5).lineLimit(1...6)
+                        // Its whole height, up to six lines: a Text gives way under a squeeze, and
+                        // the box then stopped at three lines with the words scrolled inside.
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .hidden()
+                        .accessibilityHidden(true)
+                        .overlay(alignment: .topLeading) {
+                        TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, axis: .vertical)
+                            .lineLimit(1...6)
+                            .superFont(15.5)
+                            .textFieldStyle(.plain)
+                            // A stable handle for UI tests: iOS 27 no longer exposes
+                            // the placeholder as the field's identifier.
+                            .accessibilityIdentifier("composer-field")
+                            // Off, not just spellcheck: on iPadOS with a hardware
+                            // keyboard attached, autocorrection is what draws the
+                            // QuickType suggestion strip above the keys. A coding
+                            // agent's prompts are not prose it should be guessing
+                            // at, so leaving it on made the strip is pure clutter.
+                            .autocorrectionDisabled()
+                            .focused(focused)
+                            // A hardware keyboard's Return sends, as it does on the
+                            // Mac. A vertical-axis TextField treats Return as a
+                            // newline and never fires onSubmit, so on an iPad with
+                            // a keyboard there was NO way to send by key at all.
+                            // Shift+Return keeps the newline, same as the desktop.
+                            // ⌘V with an image on the clipboard (a hardware
+                            // keyboard on iPad): attach it, as on the Mac. Text
+                            // still pastes the normal way.
+                            .onKeyPress(characters: ["v"], phases: .down) { press in
+                                guard press.modifiers.contains(.command),
+                                      UIPasteboard.general.hasImages,
+                                      !UIPasteboard.general.hasStrings
+                                else { return .ignored }
+                                pasteImage()
+                                return .handled
+                            }
+                            // ⌘S sets what is written aside, as on the Mac.
+                            .onKeyPress(characters: ["s"], phases: .down) { press in
+                                guard press.modifiers.contains(.command),
+                                      !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                else { return .ignored }
+                                setAside()
+                                return .handled
+                            }
+                            .onKeyPress(.return, phases: .down) { press in
+                                if press.modifiers.contains(.shift) { return .ignored }
+                                guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                else { return .ignored }
+                                submit()
+                                return .handled
+                            }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        }
                         // One line is exactly as tall as the logo and mic wells (it was 4 pt
                         // taller, so the bottom-aligned logo sat low against the text);
                         // more lines grow from there.
@@ -938,8 +969,9 @@ struct Composer: View {
                 }
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.border))
+                .animation(.easeOut(duration: 0.15), value: showsLogo)
 
-                if working {
+                if showsStop {
                     Button(action: onStop) {
                         Image(systemName: "stop.fill").superFont(13, weight: .bold)
                             .frame(width: well, height: well)
@@ -949,6 +981,7 @@ struct Composer: View {
                     .accessibilityLabel("Stop")
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 }
+                if showsSend {
                 Button {
                     // A long-press opened the menu; swallow the tap that follows.
                     if didLongPress { didLongPress = false; return }
@@ -982,13 +1015,16 @@ struct Composer: View {
                             onSave: { sendMenu = false; setAside() },
                             onLater: { sendMenu = false; holdForLater() },
                             onNow: { sendMenu = false; submit() },
+                            // Tight and working, Send stands where Stop was: Stop is in its menu.
+                            onStop: tight && working ? { sendMenu = false; onStop() } : nil,
                             onDismiss: { sendMenu = false }
                         )
                         .offset(y: -(well + 8))
                     }
                 }
+                }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, tight ? 8 : 12)
 
             // Every pill belongs to the same strip. Memory used to sit outside
             // this ScrollView and stay pinned over Model/Mode on narrow phones.
@@ -1005,10 +1041,13 @@ struct Composer: View {
         }
         .padding(.top, 8).padding(.bottom, 8)
         .background(Theme.content)
-        // Only an iPad folds by width; a phone never measures at all.
+        // Only an iPad folds to mini by width.
         .onGeometryChange(for: Bool.self) { proxy in
             sizeClass == .regular && proxy.size.width > 0 && proxy.size.width < Self.miniWidth
         } action: { if narrow != $0 { narrow = $0 } }
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > 0 && proxy.size.width < Self.tightWidth
+        } action: { if tight != $0 { tight = $0 } }
         .onAppear { loadDraft(); pasteboardHasImages = UIPasteboard.general.hasImages }
         .onDisappear { saveDraft() }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
@@ -1141,6 +1180,7 @@ private struct SendMenu: View {
     let onSave: () -> Void
     let onLater: () -> Void
     let onNow: () -> Void
+    var onStop: (() -> Void)? = nil
     let onDismiss: () -> Void
 
     var body: some View {
@@ -1162,6 +1202,15 @@ private struct SendMenu: View {
                 Label("Send now", systemImage: "arrow.up")
                     .superFont(14).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, 10)
+            }
+            if let onStop {
+                Divider()
+                Button(action: onStop) {
+                    Label("Stop the agent", systemImage: "stop.fill")
+                        .superFont(14).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                }
+                .accessibilityIdentifier("send-menu-stop")
             }
         }
         .buttonStyle(.hoverPlain)

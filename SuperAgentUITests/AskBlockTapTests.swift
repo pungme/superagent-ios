@@ -64,8 +64,8 @@ final class AskBlockTapTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-openChat", "cm", "-tab", "projects"]
         app.launch()
-        // The summary card opens the Agents list, where each agent that needs you carries its request.
-        let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Conducting'")).firstMatch
+        // The project and its agents in the title open the Agents list, where each agent that needs you carries its request.
+        let summary = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 20))
         summary.tap()
         // An option with a hint is read "label, hint" (VoiceOver), so match on how the label begins.

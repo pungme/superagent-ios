@@ -25,7 +25,7 @@ final class AgentGroupsUITests: XCTestCase {
         app.launchEnvironment["CONDUCTOR_STATES"] = try XCTUnwrap(env["CONDUCTOR_STATES"], "set TEST_RUNNER_CONDUCTOR_STATES")
         app.launchEnvironment["CONDUCTOR_GROUPS"] = try XCTUnwrap(env["CONDUCTOR_GROUPS"], "set TEST_RUNNER_CONDUCTOR_GROUPS")
         app.launch()
-        let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Conducting'")).firstMatch
+        let summary = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
         if summary.waitForExistence(timeout: 20) { summary.tap() }
         return app
     }

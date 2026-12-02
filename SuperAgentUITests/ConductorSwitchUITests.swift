@@ -50,7 +50,16 @@ final class ConductorSwitchUITests: XCTestCase {
         toggle.tap()
     }
 
-    private func strip(_ app: XCUIApplication) -> XCUIElement { text(app, "Conducting") }
+    /// The project and its agents: in the navigation bar on a phone (was a "Conducting N agents" card above the chat).
+    private func wait(_ seconds: TimeInterval, until check: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline { if check() { return true }; usleep(200_000) }
+        return check()
+    }
+
+    private func strip(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
+    }
 
     func testTheStripOnlyShowsWhereItIsTheWayToTheAgents() {
         for dark in [false, true] {
@@ -61,9 +70,9 @@ final class ConductorSwitchUITests: XCTestCase {
             if isPad {
                 XCTAssertTrue(text(app, firstAgent).waitForExistence(timeout: 10), "the agents column is beside the chat")
                 sleep(1)
-                XCTAssertFalse(strip(app).exists, "no Conducting card above the chat when the column already shows the agents")
+                XCTAssertFalse(strip(app).exists, "no agents summary when the column already shows the agents")
             } else {
-                XCTAssertTrue(strip(app).waitForExistence(timeout: 10), "on a phone the card is the way into the agents")
+                XCTAssertTrue(strip(app).waitForExistence(timeout: 10), "on a phone the title is the way into the agents")
             }
             shot(app, "strip-\(isPad ? "pad" : "phone")-\(dark ? "dark" : "light")")
             app.terminate()
@@ -104,7 +113,8 @@ final class ConductorSwitchUITests: XCTestCase {
         XCTAssertTrue(app.reveal(second).waitForExistence(timeout: 10))
         second.tap()
         if !isPad {
-            XCTAssertTrue(text(app, real == nil ? "Conducting 2 agents" : "Conducting").waitForExistence(timeout: 10), "the card counts api's agents")
+            XCTAssertTrue(strip(app).waitForExistence(timeout: 10), "the title holds api's agents")
+            if real == nil { XCTAssertTrue(wait(10) { strip(app).label.contains("2 agents") }, "and counts them: \(strip(app).label)") }
             strip(app).tap()
         }
         XCTAssertTrue(text(app, secondAgent).waitForExistence(timeout: 10), "api's agents arrive")

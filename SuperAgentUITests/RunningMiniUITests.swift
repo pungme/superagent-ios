@@ -30,7 +30,7 @@ final class RunningMiniUITests: XCTestCase {
                 + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
             app.launchEnvironment["CONDUCTOR_STATES"] = real
             app.launch()
-            let summary = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Conducting'")).firstMatch
+            let summary = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
             if summary.waitForExistence(timeout: 20) { summary.tap() }
             let title = app.reveal(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", agent)).firstMatch, swipes: 14)
             XCTAssertTrue(title.exists, "the agent's card is in the list")
