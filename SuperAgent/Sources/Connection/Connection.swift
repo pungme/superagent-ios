@@ -1483,6 +1483,25 @@ extension Connection {
         return state
     }
 
+    /// A real harness agent after the person's moves: an answered question makes it work, and the entries in the
+    /// file `CONDUCTOR_MOVE_FILE` (comma separated, written while the app runs: `id` reads as finished, `id:waiting`
+    /// / `id:ready` / `id:working`… as that state) so the list's glide between sections can be seen on real-shaped data.
+    private func harnessMoved(_ s: WireConductorSession) -> WireConductorSession {
+        var s = s
+        if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working"; s.state = "working" } }
+        if let f = ProcessInfo.processInfo.environment["CONDUCTOR_MOVE_FILE"], let text = try? String(contentsOfFile: f, encoding: .utf8) {
+            for entry in text.split(separator: ",") {
+                let parts = entry.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                guard parts.first == s.chatId else { continue }
+                let to = parts.count > 1 ? parts[1] : "done"
+                s.status = to == "working" ? "working" : "idle"
+                s.state = to
+                if to == "working" { s.ask = nil }  // an answered ask: the agent carries on
+            }
+        }
+        return s
+    }
+
     private func harnessConductorState(workspaceId: String) async throws -> WireConductorState {
         // `CONDUCTOR_STATES`: a JSON file of real agents per harness project ({"w-site": [...], "w-api": [...]}),
         // taken read-only from a Mac's store, so the page can be checked against real titles, counts and states.
@@ -1490,7 +1509,7 @@ extension Connection {
             // `CONDUCTOR_CLEANUP_DAYS` / `CONDUCTOR_CLEANUP_ASKS`: the Mac's "delete closed agents after" setting.
             let env = ProcessInfo.processInfo.environment
             return WireConductorState(chatId: workspaceId == "w-api" ? "cm-api" : "cm", routing: "confirm",
-                                      sessions: real.map { $0.normalized() },
+                                      sessions: real.map { harnessMoved($0).normalized() },
                                       cleanupDays: env["CONDUCTOR_CLEANUP_DAYS"].flatMap { Int($0) },
                                       cleanupAsks: env["CONDUCTOR_CLEANUP_ASKS"] == "1" ? true : nil)
         }

@@ -702,16 +702,15 @@ struct AgentRow: View {
 
     private static let shape = RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
 
-    /// "→ Working": where the card is about to go, quiet, on the card's top right while it lingers.
-    @ViewBuilder private var lingerTag: some View {
-        if let to = lingerTo {
-            Text("→ \(to.label)").superFont(11, weight: .semibold).foregroundStyle(CD.working)
-                .padding(.horizontal, 9).padding(.vertical, 2)
-                .background(CD.working.opacity(0.12), in: Capsule())
-                .padding(.top, 9).padding(.trailing, 26)
-                .transition(.opacity)
-                .accessibilityIdentifier("agent-linger-tag")
-        }
+    /// "→ Working": where the card is about to go, quiet, in the status pill's place while it lingers.
+    private func lingerTag(_ to: AgentGroup) -> some View {
+        Text("→ \(to.label)").superFont(11, weight: .semibold).foregroundStyle(CD.working)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 9).padding(.vertical, 3)
+            .background(CD.working.opacity(0.12), in: Capsule())
+            .frame(minHeight: 24)
+            .transition(.opacity)
+            .accessibilityIdentifier("agent-linger-tag")
     }
 
     /// The soft highlight the eye lands on when the card arrives (a fade on reduced motion).
@@ -773,7 +772,6 @@ struct AgentRow: View {
         .shadow(color: .black.opacity(closed ? 0 : 0.06), radius: 1, y: 1)
         .shadow(color: .black.opacity(closed ? 0 : 0.10), radius: 7, y: 4)
         .opacity(closed ? 0.8 : lingerTo != nil ? 0.62 : 1)
-        .overlay(alignment: .topTrailing) { lingerTag }
         .overlay { arrivalGlow }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: lingerTo)
         .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 10)
@@ -856,9 +854,11 @@ struct AgentRow: View {
                     .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
-                if !long { StatusPill(group: group, why: session.stateWhy) }
+                // While it lingers the pill's slot says where it goes, so the title ends before it (never under it).
+                if let to = lingerTo { lingerTag(to) }
+                else if !long { StatusPill(group: group, why: session.stateWhy) }
             }
-            if long { StatusPill(group: group, why: session.stateWhy, fill: true) }
+            if long && lingerTo == nil { StatusPill(group: group, why: session.stateWhy, fill: true) }
         }
     }
 
