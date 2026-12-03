@@ -1487,8 +1487,12 @@ extension Connection {
         // `CONDUCTOR_STATES`: a JSON file of real agents per harness project ({"w-site": [...], "w-api": [...]}),
         // taken read-only from a Mac's store, so the page can be checked against real titles, counts and states.
         if let real = Self.harnessRealAgents?[workspaceId] {
+            // `CONDUCTOR_CLEANUP_DAYS` / `CONDUCTOR_CLEANUP_ASKS`: the Mac's "delete closed agents after" setting.
+            let env = ProcessInfo.processInfo.environment
             return WireConductorState(chatId: workspaceId == "w-api" ? "cm-api" : "cm", routing: "confirm",
-                                      sessions: real.map { $0.normalized() })
+                                      sessions: real.map { $0.normalized() },
+                                      cleanupDays: env["CONDUCTOR_CLEANUP_DAYS"].flatMap { Int($0) },
+                                      cleanupAsks: env["CONDUCTOR_CLEANUP_ASKS"] == "1" ? true : nil)
         }
         // The second project has its own, different agents: switching Conductor must show them, not the first's.
         if workspaceId == "w-api" {

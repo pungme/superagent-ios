@@ -123,6 +123,14 @@ struct ConductorAgentsView: View {
                         VStack(spacing: 0) {
                             agentsRoot
                             AgentFilterRow(filter: $filter, closed: closedCount, needs: needing)
+                            if filter == .closed, let days = state.cleanupDays {
+                                // The Mac's rule for closed agents, as its Closed list says it.
+                                Text(ConductorCleanupWords.closedRuleLine(days: days, asks: state.cleanupAsks == true))
+                                    .superFont(12).foregroundStyle(Theme.textTertiary).lineLimit(2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 8)
+                                    .accessibilityIdentifier("closed-rule")
+                            }
                         }
                         .listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
                         if cards.isEmpty && !stoppedFolded {
@@ -309,6 +317,7 @@ struct ConductorAgentsView: View {
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
                  shiftFrom: shifted[s.chatId],
+                 cleanupWord: ConductorCleanupWords.word(for: s, days: state?.cleanupDays, asks: state?.cleanupAsks == true),
                  openRunning: { Haptics.tap(); goInside(s) })
             .id(s.chatId)
             .contentShape(Rectangle())
@@ -651,6 +660,8 @@ struct AgentRow: View {
     var fresh = false
     /// The status colour it just left.
     var shiftFrom: Color? = nil
+    /// A closed card: when the Mac's cleanup deletes it, or why it keeps it.
+    var cleanupWord: String? = nil
     /// A chip of its mini "running" row: open the agent.
     var openRunning: () -> Void = {}
 
@@ -841,6 +852,11 @@ struct AgentRow: View {
         HStack(spacing: 6) {
             Text([session.messages.flatMap { $0 > 0 ? "\($0.formatted()) msgs" : nil }, Self.age(session.updatedAt)].compactMap { $0 }.joined(separator: " · "))
                 .superFont(11.5).foregroundStyle(Theme.textTertiary).lineLimit(1)
+            if let w = cleanupWord {
+                Spacer(minLength: 8)
+                Text(w).superFont(11.5).foregroundStyle(Theme.textTertiary).lineLimit(1).fixedSize()
+                    .accessibilityIdentifier("agent-cleanup-word")
+            }
         }
     }
 

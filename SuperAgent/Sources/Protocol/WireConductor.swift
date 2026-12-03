@@ -88,6 +88,11 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var toolUseId: String? = nil
         var isAgent: Bool { kind == "agent" }
     }
+    /// A closed agent: when the Mac's automatic cleanup deletes it (ms; `ConductorCleanupWords`).
+    /// nil when the cleanup is Off, the agent is kept or pinned, and from older Macs.
+    var deletesAt: Double? = nil
+    /// Why the cleanup keeps it ("kept: unmerged work"). nil from older Macs.
+    var keptReason: String? = nil
     /// What runs, only while the agent is open (a closed card never shows it).
     var liveRunning: [Running] { status == "closed" ? [] : (running ?? []) }
     var id: String { chatId }
@@ -152,6 +157,11 @@ struct WireConductorState: Codable, Hashable, Sendable {
     var sessions: [WireConductorSession]
     /// Custom groups in the agents list (Mac level 11; shared/agent-groups.ts). Absent from older Macs.
     var groups: [WireAgentGroup]? = nil
+    /// "Delete closed agents after N days" on the Mac (0 is Off). Absent from older Macs: then the
+    /// Closed list says nothing about it.
+    var cleanupDays: Int? = nil
+    /// The Mac's first automatic clean-up still waits for the person's OK.
+    var cleanupAsks: Bool? = nil
 }
 
 /// A custom group of agents ("Waiting on Apple", "Beta.89 follow-ups"): made by the Conductor or the person.
