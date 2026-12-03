@@ -9,12 +9,13 @@ final class TodayUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
 
     private func shot(_ app: XCUIApplication, _ name: String) {
-        let a = XCTAttachment(screenshot: app.screenshot())
+        let picture = XCUIScreen.main.screenshot()
+        let a = XCTAttachment(screenshot: picture)
         a.name = name
         a.lifetime = .keepAlways
         add(a)
         if let dir = env["SHOTS_DIR"] {
-            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+            try? picture.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
         }
     }
 
@@ -37,6 +38,9 @@ final class TodayUITests: XCTestCase {
                     + (dark && !viaDevice ? ["-AppleInterfaceStyle", "Dark"] : [])
                 app.launchEnvironment["CONDUCTOR_STATES"] = real
                 app.launch()
+                // Turn after the launch too: a device turned before it can hand back a half-turned picture.
+                XCUIDevice.shared.orientation = orientation
+                Thread.sleep(forTimeInterval: 2)
                 let mode = dark ? "dark" : "light"
                 let name = "ios-today-\(tag)-\(device)-\(oname)-\(mode)"
                 // The old Today has no agent rows: wait for the screen itself, then a moment for the agents.

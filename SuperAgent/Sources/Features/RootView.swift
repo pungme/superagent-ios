@@ -530,6 +530,9 @@ extension RootView {
                 // A different conversation is a different screen, not the same
                 // one with new contents.
                 .id(chat.id)
+        } else if width == .regular {
+            // An iPad with nothing open: the day and the agents, as the Mac's Today, in place of an empty pane.
+            TodayTab(connection: c, path: $path)
         } else {
             nothingOpen
         }

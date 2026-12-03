@@ -170,7 +170,10 @@ struct TodayTab: View {
     @State private var projects: [TodayAgents.Project] = []
     @State private var allMoving = false
     @State private var allLanded = false
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The width this screen really has (an iPad's pane, a phone, Split View), not the device's size class.
+    @State private var paneWidth: CGFloat = 0
+    private var twoColumns: Bool { paneWidth >= 760 }
+    private var narrow: Bool { paneWidth < 600 }
 
     private static func ymd(_ d: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
@@ -195,8 +198,8 @@ struct TodayTab: View {
         let now = Date()
         let nowMin = Calendar.current.component(.hour, from: now) * 60 + Calendar.current.component(.minute, from: now)
         Group {
-            if sizeClass == .regular {
-                // An iPad: the agents on the left, the day on the right, each its own scroll.
+            if twoColumns {
+                // A wide pane: the agents on the left, the day on the right, each its own scroll.
                 HStack(alignment: .top, spacing: 0) {
                     List { agentSections }
                         .scrollContentBackground(.hidden)
@@ -213,6 +216,7 @@ struct TodayTab: View {
                 .scrollContentBackground(.hidden)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { paneWidth = $1 }
         .background(Theme.panel)
         .navigationTitle("Today")
         .toolbar {
@@ -364,15 +368,15 @@ struct TodayTab: View {
     /// and under it its project and where it stands. The whole row opens the agent.
     private func agentRow(_ a: TodayAgent, line: String, landed: Bool = false) -> some View {
         let s = a.session
-        // On a phone the title gets the row and its pill goes under it; an iPad keeps them side by side.
-        let long = sizeClass == .compact || StatusPill.isLong(a.group, s.stateWhy)
+        // In a narrow pane the title gets the row and its pill goes under it; a wide one keeps them side by side.
+        let long = narrow || StatusPill.isLong(a.group, s.stateWhy)
         return Button { openAgent(a) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     AgentTile(topic: s.topic, size: 24)
                     AgentRefPill(session: s)
                     Text(s.titleWithoutKey.isEmpty ? s.title : s.titleWithoutKey)
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary).lineLimit(sizeClass == .compact ? 2 : 1)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary).lineLimit(narrow ? 2 : 1)
                     Spacer(minLength: 4)
                     if let r = s.review { ReviewChip(review: r) }
                     if !long { StatusPill(group: a.group, why: s.stateWhy) }
