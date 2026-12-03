@@ -154,3 +154,24 @@ struct AgentProgressInline: View {
         .accessibilityIdentifier("agent-progress")
     }
 }
+
+
+/// A card is exactly as wide as the column it is offered, whatever it holds (2026-12-03, the Duo's split view:
+/// a Ready to check card whose fixed-size pill was a sentence wide grew past the column and out of it on both
+/// sides, while its neighbours stayed inside). The content is proposed the column's width and the card reports that
+/// width, never the content's own: what does not fit truncates or is clipped inside the card, it cannot widen it.
+struct BoundedWidth: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? child.sizeThatFits(.unspecified).width
+        return CGSize(width: width, height: child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)).height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+extension View {
+    /// Never wider than the width offered (see `BoundedWidth`); clipped to it.
+    func boundedWidth() -> some View { BoundedWidth { self.clipped() } }
+}

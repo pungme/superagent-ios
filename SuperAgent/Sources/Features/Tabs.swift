@@ -389,6 +389,7 @@ struct TodayTab: View {
                     AgentProgressInline(progress: p, needsYou: false).padding(.leading, 32)
                 }
             }
+            .boundedWidth()
             .contentShape(Rectangle())
         }
         .buttonStyle(.hoverPlain)

@@ -762,6 +762,7 @@ struct AgentRow: View {
                     .padding(.top, 2)
             }
         }
+        .boundedWidth()
         .padding(.leading, 16).padding(.trailing, 14).padding(.top, 12).padding(.bottom, 12)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
         .background(Theme.panel, in: Self.shape)

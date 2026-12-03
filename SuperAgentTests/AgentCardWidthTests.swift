@@ -31,6 +31,15 @@ struct AgentCardWidthTests {
             make("c", "Fix ticket start times", state: "done", why: "the corrected email in your w.mandatory-inbox", status: "idle"),
             make("d", "Stopped one", state: "stopped", why: "the Android 8.2.18 draft is waiting in Play Console for you to press Send for review"),
         ]
+        // The Duo screenshot of 2026-12-03 20:19: research icon, long reason, 191 files / 20 unmerged, a Waiting card under it.
+        var duo = make("f", "Per-person party scanning for the guest QR codes", state: "ready",
+                       why: "Per-person party scanning built and tested, but it is not deployed")
+        duo.ticket = 197; duo.icon = "research"; duo.branch = "guest-qr-7-4"; duo.files = Array(repeating: "a.ts", count: 191)
+        duo.unmerged = 20; duo.summary = "The party door change is built and tested, but it is not deployed."; duo.images = nil; duo.messages = 10
+        var untitled = duo; untitled.chatId = "g"; untitled.title = ""; untitled.ticket = 189
+        var waiting = make("h", "Rottmann cinema still image", state: "waiting", why: nil)
+        waiting.ticket = 196; waiting.icon = "design"; waiting.branch = "pung-needs-quick-still"; waiting.files = Array(repeating: "a.ts", count: 185); waiting.unmerged = 19
+        out += [duo, untitled, waiting]
         var asking = make("e", "Which build first?", state: nil, why: nil, status: "needs-you")
         asking.ask = .init(question: "Which of the builds should go first?", multiple: false,
                            options: (1...4).map { .init(label: "Option number \($0) with a long label", hint: "a hint that is long enough to wrap onto a second line") })
@@ -75,16 +84,29 @@ struct AgentCardWidthTests {
         let c = connection()
         for (mode, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             let column = VStack(spacing: 0) {
-                ForEach(sessions().prefix(5), id: \.chatId) { s in
+                ForEach(sessions().prefix(9), id: \.chatId) { s in
                     AgentRow(connection: c, workspaceId: "w", session: s, isLast: false).environment(\.agentRefChars, 6)
                 }
             }
-            .frame(width: 400).background(Theme.content).environment(\.colorScheme, scheme)
+            .frame(width: 450).background(Theme.content).environment(\.colorScheme, scheme)
             let r = ImageRenderer(content: column)
             r.scale = 2
             if let png = r.uiImage?.pngData() {
-                try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("cards-\(tag)-unit-400pt-\(mode).png"))
+                try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("cards-\(tag)-unit-450pt-\(mode).png"))
             }
         }
+    }
+
+    /// The old pill (a fixed-size sentence beside the ID) cannot widen a card that is bounded.
+    @Test("a fixed-size pill inside a bounded card stays inside it", arguments: [340.0, 450.0])
+    func boundedCardIgnoresItsContentsWidth(width: Double) {
+        let pill = Text(String(repeating: "Ready to check · Per-person party scanning built a… ", count: 2)).lineLimit(1).fixedSize()
+        let card = VStack(alignment: .leading) { HStack { Text("#197"); Text("Title").frame(maxWidth: .infinity, alignment: .leading); pill } }
+        let grown = UIHostingController(rootView: card.padding(12).frame(maxWidth: .infinity))
+            .sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        #expect(grown.width > width, "without the bound the card grows")
+        let bounded = UIHostingController(rootView: card.boundedWidth().padding(12).frame(maxWidth: .infinity))
+            .sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        #expect(bounded.width <= width + 0.5, "with the bound it is the column's width")
     }
 }
