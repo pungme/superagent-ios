@@ -7,7 +7,7 @@ import XCTest
 final class RemoveConductorUITests: XCTestCase {
     private func launch(dark: Bool) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withConductor", "-tab", "projects", "-sidebar.mode", "projects"]
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-tab", "projects", "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES"]
             + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
         // Real agents (desktop e2e conductor-remove-real.spec.ts REMOVE_DUMP), so the sheet lists real ones.
         if let real = ProcessInfo.processInfo.environment["CONDUCTOR_STATES"] { app.launchEnvironment["CONDUCTOR_STATES"] = real }

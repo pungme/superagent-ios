@@ -11,7 +11,7 @@ final class ConductorChatUITests: XCTestCase {
 
     private func launch(dark: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects"]
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES", "-draft:cm", ""]
             + (dark ? ["-AppleInterfaceStyle", "Dark"] : []) + extra
         if let real { app.launchEnvironment["CONDUCTOR_EVENTS"] = real }
         app.launch()
@@ -155,7 +155,7 @@ final class ConductorChatUITests: XCTestCase {
             try? FileManager.default.removeItem(atPath: out)
             let app = XCUIApplication()
             app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects",
-                                   "-sidebar.mode", "projects", "-scrollProbe", "-noKeyboard"]
+                                   "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES", "-scrollProbe", "-noKeyboard"]
                 + (real == nil ? [] : ["-conductorMany"]) + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
             if let real { app.launchEnvironment["CONDUCTOR_EVENTS"] = real }
             app.launchEnvironment["SCROLL_PROBE_OUT"] = out

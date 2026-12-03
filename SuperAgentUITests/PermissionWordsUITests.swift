@@ -36,7 +36,7 @@ final class PermissionWordsUITests: XCTestCase {
         for dark in passes {
             let tag = dark ? "dark" : "light"
             let app = XCUIApplication()
-            app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects"]
+            app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES"]
                 + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
             app.launch()
 

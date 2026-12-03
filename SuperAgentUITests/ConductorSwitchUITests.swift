@@ -16,7 +16,7 @@ final class ConductorSwitchUITests: XCTestCase {
 
     private func launch(dark: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withConductor", "-tab", "projects", "-sidebar.mode", "projects"]
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-tab", "projects", "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES"]
             + extra + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
         if let real { app.launchEnvironment["CONDUCTOR_STATES"] = real }
         app.launch()

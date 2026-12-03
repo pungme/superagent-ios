@@ -17,7 +17,7 @@ final class IPadAuditHoldUITests: XCTestCase {
         XCUIDevice.shared.appearance = env["AUDIT_DARK"] != nil ? .dark : .light
         tag = "\(land ? "land" : "port")-\(env["AUDIT_DARK"] != nil ? "dark" : "light")"
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects"]
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES", "-draft:cm", ""]
             + (env["AUDIT_ARGS"].map { $0.split(separator: " ").map(String.init) } ?? [])
         for key in ["CONDUCTOR_STATES", "CONDUCTOR_EVENTS", "CONDUCTOR_AGENT_EVENTS"] { app.launchEnvironment[key] = env[key] }
         app.launch()

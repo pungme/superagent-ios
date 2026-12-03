@@ -10,7 +10,7 @@ final class IPadConductorPaneUITests: XCTestCase {
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         XCUIDevice.shared.appearance = dark ? .dark : .light
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects"]
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES"]
             + (many ? ["-conductorMany"] : [])
         app.launch()
         let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch

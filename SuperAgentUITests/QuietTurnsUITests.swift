@@ -12,7 +12,7 @@ final class QuietTurnsUITests: XCTestCase {
         let tag = env["SHOTS_TAG"] ?? "after"
         for dark in [false, true] {
             let app = XCUIApplication()
-            app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects"]
+            app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES"]
                 + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
             app.launchEnvironment["CONDUCTOR_EVENTS"] = real
             app.launch()
