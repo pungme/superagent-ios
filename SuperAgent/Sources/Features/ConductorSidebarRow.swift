@@ -169,7 +169,7 @@ struct ConductorSidebarRow: View {
 
 /// The project's picture as the Mac's `ProjectTile`: one size and radius, a hairline edge so a white icon on a
 /// light sidebar keeps its weight; a project with no picture shows its glyph on a neutral fill.
-private struct ProjectTileView: View {
+struct ProjectTileView: View {
     let connection: Connection
     let workspace: WireWorkspace?
     let size: CGFloat

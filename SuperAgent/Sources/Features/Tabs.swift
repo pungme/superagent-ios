@@ -166,6 +166,11 @@ struct TodayTab: View {
     @State private var handing: String?
     @State private var draft = ""
     @State private var asking = false
+    /// Every project's Conductor with its agents, as the agents list reads them.
+    @State private var projects: [TodayAgents.Project] = []
+    @State private var allMoving = false
+    @State private var allLanded = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private static func ymd(_ d: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
@@ -175,38 +180,253 @@ struct TodayTab: View {
 
     private var workspaces: [WireWorkspace] { connection.tree.flatMap(\.workspaces) }
     private func name(_ id: String) -> String { workspaces.first { $0.id == id }?.name ?? "Chats" }
-    private var needing: [WireWorkspace] { workspaces.filter { $0.status == .needsYou } }
-    private var working: [WireChat] { connection.chats.filter(\.live) }
-    private var recent: [WireChat] {
-        connection.chats.filter { !$0.live }.sorted { $0.updatedAt > $1.updatedAt }.prefix(12).map { $0 }
+    private var agents: TodayAgents { TodayAgents.build(projects, now: Date()) }
+    /// Chats outside every Conductor (a Main and its agents are shown as agents, not as chats).
+    private var ownIds: Set<String> {
+        Set(projects.flatMap { p in [p.mainChatId] + p.sessions.map(\.chatId) })
     }
+    private var working: [WireChat] { connection.chats.filter { $0.live && !ownIds.contains($0.id) } }
+    private var recent: [WireChat] {
+        connection.chats.filter { !$0.live && !ownIds.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }.prefix(12).map { $0 }
+    }
+    private static let few = 6
 
     var body: some View {
         let now = Date()
         let nowMin = Calendar.current.component(.hour, from: now) * 60 + Calendar.current.component(.minute, from: now)
-        List {
-            if !needing.isEmpty {
-                Section {
-                    ForEach(needing) { ws in
-                        Button {
-                            if let chat = connection.chats.filter({ $0.workspaceId == ws.id }).max(by: { $0.updatedAt < $1.updatedAt }) {
-                                path.append(chat)
-                            }
-                        } label: {
-                            HStack {
-                                Circle().fill(Theme.needsYou).frame(width: 8, height: 8)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(ws.name) needs you").font(.body.weight(.semibold)).foregroundStyle(Theme.textPrimary)
-                                    Text("Open it to answer").font(.footnote).foregroundStyle(Theme.textSecondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.textTertiary)
+        Group {
+            if sizeClass == .regular {
+                // An iPad: the agents on the left, the day on the right, each its own scroll.
+                HStack(alignment: .top, spacing: 0) {
+                    List { agentSections }
+                        .scrollContentBackground(.hidden)
+                    Divider()
+                    List { daySections(nowMin: nowMin) }
+                        .scrollContentBackground(.hidden)
+                        .frame(width: 380)
+                }
+            } else {
+                List {
+                    agentSections
+                    daySections(nowMin: nowMin)
+                }
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .background(Theme.panel)
+        .navigationTitle("Today")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Text(now, format: .dateTime.weekday(.wide).day().month(.wide))
+                    .font(.subheadline).foregroundStyle(Theme.textSecondary).fixedSize()
+            }
+            ToolbarItem(placement: .topBarTrailing) { MacBatteryBadge(battery: connection.battery).fixedSize() }
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 8) {
+                TextField("Ask about your day, or anything", text: $draft)
+                    .textFieldStyle(.plain).submitLabel(.send).onSubmit(ask)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Theme.card, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.border))
+                    .accessibilityIdentifier("today-ask")
+                Button(action: ask) {
+                    Image(systemName: "arrow.up").font(.body.weight(.bold))
+                        .frame(width: 36, height: 36)
+                        .background(draft.trimmingCharacters(in: .whitespaces).isEmpty ? Theme.accentSoft : Theme.accent, in: Circle())
+                        .foregroundStyle(draft.trimmingCharacters(in: .whitespaces).isEmpty ? Theme.textTertiary : Theme.accentFg)
+                }
+                .buttonStyle(.hoverPlain)
+                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || asking || connection.state != .connected)
+                .accessibilityLabel("Send")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Theme.panel)
+        }
+        .refreshable { await load() }
+        .task(id: connection.state == .connected) {
+            // Kept fresh while the tab is on screen: the Mac's lists change under it.
+            while !Task.isCancelled {
+                await load()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+
+    // MARK: The agents, in the Conductor's model
+
+    /// Needs you, Ready to check, Moving, Landed today, from every project's Conductor; a strip of the
+    /// Conductors opens Main, every row opens that agent.
+    @ViewBuilder
+    private var agentSections: some View {
+        let t = agents
+        let strip = TodayAgents.perProject(t.needsYou), ready = TodayAgents.perProject(t.ready), moving = TodayAgents.perProject(t.moving)
+        let active = projects.filter { (strip[$0.workspaceId] ?? 0) + (ready[$0.workspaceId] ?? 0) + (moving[$0.workspaceId] ?? 0) > 0 }
+        if !t.headline.isEmpty || !active.isEmpty {
+            Section {
+                if !t.headline.isEmpty {
+                    Text(t.headline).font(.subheadline).foregroundStyle(Theme.textSecondary)
+                        .accessibilityIdentifier("today-headline")
+                }
+                if !active.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(active, id: \.workspaceId) { p in
+                                conductorChip(p, need: strip[p.workspaceId] ?? 0, ready: ready[p.workspaceId] ?? 0, moving: moving[p.workspaceId] ?? 0)
                             }
                         }
-                        .listRowBackground(Theme.needsYou.opacity(0.14))
+                        .padding(.horizontal, 16)
                     }
+                    .listRowInsets(EdgeInsets())
+                    .accessibilityIdentifier("today-conductors")
                 }
             }
+            .listRowBackground(Color.clear)
+        }
+        Section {
+            if t.needsYou.isEmpty {
+                Text(projects.isEmpty && working.isEmpty ? "Nothing needs you." : "Nothing needs you right now.").foregroundStyle(.secondary)
+            }
+            ForEach(t.needsYou) { a in agentRow(a, line: a.session.attentionLine) }
+        } header: { sectionHeader("Needs you", t.needsYou.count, amber: true) }
+        .listRowBackground(Theme.card)
+        .accessibilityIdentifier("today-needs-you")
+        if !t.ready.isEmpty {
+            Section {
+                ForEach(t.ready) { a in agentRow(a, line: a.session.standingLine) }
+            } header: { sectionHeader("Ready to check", t.ready.count) }
+            .listRowBackground(Theme.card)
+        }
+        Section {
+            ForEach(allMoving ? t.moving : Array(t.moving.prefix(Self.few))) { a in agentRow(a, line: a.session.standingLine) }
+            if t.moving.count > Self.few {
+                Button(allMoving ? "Show fewer" : "Show all \(t.moving.count)") { allMoving.toggle() }
+                    .font(.footnote).foregroundStyle(Theme.textSecondary)
+            }
+            ForEach(working) { c in chatRow(c, note: "working") }
+            if t.moving.isEmpty && working.isEmpty {
+                Text(t.needsYou.isEmpty && t.ready.isEmpty ? "All quiet: no agent is running." : "No agent is running or waiting.")
+                    .foregroundStyle(.secondary)
+            }
+        } header: { sectionHeader("Moving", t.moving.count + working.count) }
+        .listRowBackground(Theme.card)
+        .accessibilityIdentifier("today-moving")
+        if !t.landed.isEmpty {
+            Section {
+                ForEach(allLanded ? t.landed : Array(t.landed.prefix(Self.few))) { a in agentRow(a, line: a.session.standingLine, landed: true) }
+                if t.landed.count > Self.few {
+                    Button(allLanded ? "Show fewer" : "Show all \(t.landed.count)") { allLanded.toggle() }
+                        .font(.footnote).foregroundStyle(Theme.textSecondary)
+                }
+            } header: { sectionHeader("Landed today", t.landed.count) }
+            .listRowBackground(Theme.card)
+            .accessibilityIdentifier("today-landed")
+        }
+    }
+
+    private func sectionHeader(_ title: String, _ n: Int, amber: Bool = false) -> some View {
+        HStack(spacing: 7) {
+            Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
+                .foregroundStyle(amber && n > 0 ? CD.needsYou : Theme.textSecondary)
+            if n > 0 {
+                Text("\(n)").font(.caption2.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(amber ? CD.needsYou : Theme.textSecondary)
+                    .padding(.horizontal, 7).padding(.vertical, 1)
+                    .background((amber ? CD.needsYou : Color.gray).opacity(0.16), in: Capsule())
+            }
+        }
+        .frame(minHeight: 36, alignment: .leading).textCase(nil)
+    }
+
+    private func conductorChip(_ p: TodayAgents.Project, need: Int, ready: Int, moving: Int) -> some View {
+        let bits = [need > 0 ? "\(need) \(need == 1 ? "needs" : "need") you" : "", ready > 0 ? "\(ready) to check" : "",
+                    moving > 0 ? "\(moving) moving" : ""].filter { !$0.isEmpty }
+        return Button { openMain(p) } label: {
+            HStack(spacing: 8) {
+                ProjectTileView(connection: connection, workspace: workspaces.first { $0.id == p.workspaceId }, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(p.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Text(bits.isEmpty ? "Quiet" : bits.joined(separator: " · ")).font(.caption2)
+                        .foregroundStyle(need > 0 ? CD.needsYou : Theme.textSecondary).lineLimit(1)
+                }
+            }
+            .padding(.vertical, 6).padding(.leading, 7).padding(.trailing, 12)
+            .background(need > 0 ? CD.needsYou.opacity(0.10) : Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(need > 0 ? CD.needsYou.opacity(0.4) : Theme.border))
+        }
+        .buttonStyle(.hoverPlain)
+        .accessibilityLabel("\(p.name) Conductor, \(bits.joined(separator: ", "))")
+        .accessibilityHint("Opens the Conductor chat")
+        .accessibilityIdentifier("today-conductor")
+    }
+
+    /// One agent, drawn like its card in the agents list: topic tile, id, title, its pill (the list's own colours),
+    /// and under it its project and where it stands. The whole row opens the agent.
+    private func agentRow(_ a: TodayAgent, line: String, landed: Bool = false) -> some View {
+        let s = a.session
+        // On a phone the title gets the row and its pill goes under it; an iPad keeps them side by side.
+        let long = sizeClass == .compact || StatusPill.isLong(a.group, s.stateWhy)
+        return Button { openAgent(a) } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    AgentTile(topic: s.topic, size: 24)
+                    AgentRefPill(session: s)
+                    Text(s.titleWithoutKey.isEmpty ? s.title : s.titleWithoutKey)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary).lineLimit(sizeClass == .compact ? 2 : 1)
+                    Spacer(minLength: 4)
+                    if let r = s.review { ReviewChip(review: r) }
+                    if !long { StatusPill(group: a.group, why: s.stateWhy) }
+                }
+                if long { StatusPill(group: a.group, why: s.stateWhy, fill: true).padding(.leading, 32) }
+                Text(a.project + (line.isEmpty ? "" : " · \(line)") + (landed ? " · \(Self.clock(a.at))" : ""))
+                    .font(.footnote).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                    .padding(.leading, 32)
+                if a.group == .working, let p = s.progress {
+                    AgentProgressInline(progress: p, needsYou: false).padding(.leading, 32)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.hoverPlain)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("today-agent")
+    }
+
+    private static func clock(_ ms: Double) -> String {
+        Date(timeIntervalSince1970: ms / 1000).formatted(date: .omitted, time: .shortened)
+    }
+
+    private func openMain(_ p: TodayAgents.Project) {
+        Haptics.tap()
+        if let main = connection.chats.first(where: { $0.id == p.mainChatId }) { path.append(main) }
+        else if let ws = workspaces.first(where: { $0.id == p.workspaceId }) { path.append(WorkspacePanel(kind: .conductor, workspace: ws)) }
+    }
+
+    private func openAgent(_ a: TodayAgent) {
+        Haptics.tap()
+        if let chat = connection.chats.first(where: { $0.id == a.session.chatId }) { path.append(chat) }
+        else { openMain(.init(workspaceId: a.workspaceId, name: a.project, mainChatId: a.mainChatId, sessions: [])) }
+    }
+
+    /// Every project's Conductor and its agents (the Mac's own list: nothing is judged here).
+    private func loadAgents() async {
+        let rows = await connection.conductorOverview().filter { $0.total > 0 || $0.needsYou > 0 }
+        var out: [TodayAgents.Project] = []
+        await withTaskGroup(of: TodayAgents.Project?.self) { g in
+            for r in rows {
+                g.addTask {
+                    guard let st = try? await connection.conductorState(workspaceId: r.workspaceId) else { return nil }
+                    return .init(workspaceId: r.workspaceId, name: r.name, mainChatId: st.chatId, sessions: st.sessions)
+                }
+            }
+            for await p in g { if let p { out.append(p) } }
+        }
+        let order = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.workspaceId, $0) })
+        projects = out.sorted { (order[$0.workspaceId] ?? 0) < (order[$1.workspaceId] ?? 0) }
+    }
+
+    @ViewBuilder
+    private func daySections(nowMin: Int) -> some View {
             Section {
                 if let events = today?.events, !events.isEmpty {
                     ForEach(events) { e in
@@ -276,60 +496,14 @@ struct TodayTab: View {
             } header: { SmallCapsHeader(title: "To-do") }
             .listRowBackground(Theme.card)
 
-            if !working.isEmpty {
-                Section {
-                    ForEach(working) { c in chatRow(c, note: "working") }
-                } header: { SmallCapsHeader(title: "Agents") }
-                .listRowBackground(Theme.card)
-            }
             if !recent.isEmpty {
                 Section {
                     ForEach(recent) { c in chatRow(c, note: nil) }
                 } header: { SmallCapsHeader(title: "Recent") }
                 .listRowBackground(Theme.card)
             }
-            if let error {
-                Section { Text(error).font(.footnote).foregroundStyle(Theme.danger) }.listRowBackground(Color.clear)
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(Theme.panel)
-        .navigationTitle("Today")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Text(now, format: .dateTime.weekday(.wide).day().month(.wide))
-                    .font(.subheadline).foregroundStyle(Theme.textSecondary).fixedSize()
-            }
-            ToolbarItem(placement: .topBarTrailing) { MacBatteryBadge(battery: connection.battery).fixedSize() }
-        }
-        .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 8) {
-                TextField("Ask about your day, or anything", text: $draft)
-                    .textFieldStyle(.plain).submitLabel(.send).onSubmit(ask)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Theme.card, in: Capsule())
-                    .overlay(Capsule().stroke(Theme.border))
-                    .accessibilityIdentifier("today-ask")
-                Button(action: ask) {
-                    Image(systemName: "arrow.up").font(.body.weight(.bold))
-                        .frame(width: 36, height: 36)
-                        .background(draft.trimmingCharacters(in: .whitespaces).isEmpty ? Theme.accentSoft : Theme.accent, in: Circle())
-                        .foregroundStyle(draft.trimmingCharacters(in: .whitespaces).isEmpty ? Theme.textTertiary : Theme.accentFg)
-                }
-                .buttonStyle(.hoverPlain)
-                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || asking || connection.state != .connected)
-                .accessibilityLabel("Send")
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(Theme.panel)
-        }
-        .refreshable { await load() }
-        .task(id: connection.state == .connected) {
-            // Kept fresh while the tab is on screen: the Mac's lists change under it.
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(15))
-            }
+        if let error {
+            Section { Text(error).font(.footnote).foregroundStyle(Theme.danger) }.listRowBackground(Color.clear)
         }
     }
 
@@ -354,6 +528,7 @@ struct TodayTab: View {
 
     private func load() async {
         guard connection.state == .connected else { return }
+        await loadAgents()
         do {
             today = try await connection.loadToday(date: Self.ymd(Date()))
             error = nil
