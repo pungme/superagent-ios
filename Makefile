@@ -20,3 +20,4 @@ open: project
 fixtures:
 	cp ../desktop/app/src/shared/fixtures/companion/frames.json ../desktop/app/src/shared/fixtures/companion/crypto-vectors.json SuperAgentTests/Fixtures/
 	cp ../desktop/app/src/shared/fixtures/agent-states-agree.json SuperAgentTests/Fixtures/
+	cp ../desktop/app/src/shared/fixtures/agent-search.json SuperAgentTests/Fixtures/

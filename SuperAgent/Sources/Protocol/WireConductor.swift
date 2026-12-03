@@ -336,26 +336,40 @@ extension WireConductorSession {
         query.trimmingCharacters(in: .whitespaces).isEmpty || matchScore(query) > 0
     }
 
-    /// How well a search finds it, as the Mac's `agentMatch` (0 = not at all): its number or key
-    /// exactly ("142", "#142", "WD-299", "wd299") 4, the key's own number ("299") 3, the start of
-    /// the key or number 2, its words (title, summary, branch) 1.
-    func matchScore(_ query: String) -> Int {
+    /// The id part of a search, as the Mac's `idMatch` (0 = none): its number or key exactly ("142", "#142",
+    /// "WD-299", "wd299") 4, the key's own number ("299") 3, the start of the key or number 2.
+    func idScore(_ query: String) -> Int {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         if q.isEmpty { return 0 }
         func idText(_ t: String) -> String { String(t.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII }.map(Character.init)) }
         let id = idText(q)
+        if id.isEmpty { return 0 }
         let num = ticket.map(String.init) ?? ""
         let k = (key?.isEmpty == false ? key : nil) ?? trackerKey ?? ""
         let keyId = idText(k)
         let keyNum = k.range(of: #"\d+$"#, options: .regularExpression).map { String(k[$0]) } ?? ""
-        if !id.isEmpty {
-            if id == num || (!keyId.isEmpty && id == keyId) { return 4 }
-            if !keyNum.isEmpty && id == keyNum { return 3 }
-            let numberQuery = q.replacingOccurrences(of: " ", with: "").range(of: #"^#?\d+$"#, options: .regularExpression) != nil
-            if (!num.isEmpty && numberQuery && num.hasPrefix(id))
-                || (!keyId.isEmpty && id.count >= 2 && id.contains(where: \.isLetter) && keyId.hasPrefix(id)) { return 2 }
-        }
-        return "\(title) \(summary) \(branch ?? "")".lowercased().contains(q) ? 1 : 0
+        if id == num || (!keyId.isEmpty && id == keyId) { return 4 }
+        if !keyNum.isEmpty && id == keyNum { return 3 }
+        let numberQuery = q.replacingOccurrences(of: " ", with: "").range(of: #"^#?\d+$"#, options: .regularExpression) != nil
+        if (!num.isEmpty && numberQuery && num.hasPrefix(id))
+            || (!keyId.isEmpty && id.count >= 2 && id.contains(where: \.isLetter) && keyId.hasPrefix(id)) { return 2 }
+        return 0
+    }
+
+    /// The search's order (higher first, 0 = not found), as the Mac's `agentSearchScore`: an id hit above
+    /// any words, then the fuzzy words (AgentFuzzy: title over summary over branch, start over inside, exact over a typo).
+    func searchScore(_ query: String) -> Int {
+        let id = idScore(query)
+        if id >= 2 { return 10_000 + id }
+        return AgentFuzzy.score(AgentFuzzy.words(query), [title, summary, branch])
+    }
+
+    /// How well a search finds it, as the Mac's `agentMatch` (0 = not at all): its id (`idScore`: 4, 3, 2),
+    /// else its words 1 (title, summary, branch; fuzzy since 2026-12-03).
+    func matchScore(_ query: String) -> Int {
+        let id = idScore(query)
+        if id >= 2 { return id }
+        return AgentFuzzy.score(AgentFuzzy.words(query), [title, summary, branch]) > 0 ? 1 : 0
     }
 }
 
@@ -486,6 +500,9 @@ enum AgentFilter: String, CaseIterable, Sendable {
 /// Needs you and Closed show just those; a search looks through all of them (the Mac's `orderAgents`).
 func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query: String = "", groups: [WireAgentGroup] = []) -> [WireConductorSession] {
     let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+    // Scored once per agent, not per comparison.
+    let scores: [String: Int] = searching
+        ? Dictionary(sessions.map { ($0.chatId, $0.searchScore(query)) }, uniquingKeysWith: max) : [:]
     let order = groups.sorted { $0.at != $1.at ? $0.at < $1.at : $0.name < $1.name }
     let place = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1.id, $0) })
     func state(_ s: WireConductorSession) -> Int { s.status == "needs-you" ? 0 : s.status == "working" ? 1 : s.status == "closed" ? 4 : s.group == .stopped ? 3 : 2 }
@@ -501,7 +518,7 @@ func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query:
     }
     return sessions
         .filter { s in
-            if searching { return s.matches(query) }
+            if searching { return (scores[s.chatId] ?? 0) > 0 }
             switch filter {
             case .closed: return s.status == "closed"
             case .needs: return s.status == "needs-you"
@@ -511,7 +528,7 @@ func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query:
         .sorted {
             // A search puts an exact number or key first, then the rest by the usual order.
             if searching {
-                let a = $0.matchScore(query), b = $1.matchScore(query)
+                let a = scores[$0.chatId] ?? 0, b = scores[$1.chatId] ?? 0
                 if a != b { return a > b }
             }
             return rank($0) != rank($1) ? rank($0) < rank($1) : WireConductorSession.newerActivity($0, $1)

@@ -198,20 +198,23 @@ enum CommandPaletteModel {
             // Where you are likely going: the last few conversations, then actions.
             return newestFirst.prefix(8).map { chatItem($0, .recent) } + actions
         }
-        // A Conductor agent is found by its number or ticket key too ("142", "#142", "WD-299"),
-        // and an exact one comes first (the Mac's `agentMatch`).
-        func idScore(_ c: WireChat) -> Int {
-            guard c.conductor == "session", let t = c.ticket else { return 0 }
-            let s = WireConductorSession(chatId: c.id, title: c.title ?? "", ticket: t, summary: "", status: "idle", updatedAt: c.updatedAt)
-            let n = s.matchScore(query)
-            return n >= 2 ? n : 0
+        // A Conductor agent is found by its number or ticket key too ("142", "#142", "WD-299") and by
+        // the agents search's fuzzy words ("statstics", "login fix", "cmdk"); an exact id comes first,
+        // then the best words (the Mac's `agentSearchScore`).
+        func agentScore(_ c: WireChat) -> Int {
+            guard c.conductor == "session" else { return 0 }
+            let s = WireConductorSession(chatId: c.id, title: c.title ?? "", ticket: c.ticket, summary: "", status: "idle", updatedAt: c.updatedAt)
+            return s.searchScore(query)
         }
-        let foundChats = newestFirst
-            .map { ($0, idScore($0)) }
-            .filter { $0.1 > 0 || matches(query, "\($0.0.title ?? "New chat") \(name($0.0.workspaceId))") }
-            .sorted { $0.1 > $1.1 }
-            .prefix(20)
-            .map { chatItem($0.0, .chats) }
+        struct Found { let chat: WireChat; let n: Int; let score: Int }
+        var found: [Found] = []
+        for (n, chat) in newestFirst.enumerated() {
+            let score = agentScore(chat)
+            let text = "\(chat.title ?? "New chat") \(name(chat.workspaceId))"
+            if score > 0 || matches(query, text) { found.append(Found(chat: chat, n: n, score: score)) }
+        }
+        found.sort { $0.score != $1.score ? $0.score > $1.score : $0.n < $1.n }
+        let foundChats: [Item] = found.prefix(20).map { chatItem($0.chat, .chats) }
         let foundProjects = workspaces
             .filter { !$0.isComputer && matches(query, $0.name) }
             .map { ws in

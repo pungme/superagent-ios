@@ -308,6 +308,7 @@ struct ConductorAgentsView: View {
 
     private func card(_ s: WireConductorSession, isLast: Bool) -> some View {
         AgentRow(connection: connection, workspaceId: workspace.id, session: s,
+                 query: query,
                  isLast: isLast,
                  showCommand: shownCommands.contains(s.chatId),
                  toggleCommand: { toggle(s.chatId) },
@@ -646,6 +647,8 @@ struct AgentRow: View {
     let connection: Connection
     let workspaceId: String
     let session: WireConductorSession
+    /// The search on screen: the letters it found are tinted in the title (AgentFuzzy.highlighted).
+    var query = ""
     var isLast = false
     var showCommand = false
     var toggleCommand: () -> Void = {}
@@ -794,7 +797,8 @@ struct AgentRow: View {
             HStack(alignment: .top, spacing: 8) {
                 AgentTile(topic: session.topic, size: 24)
                 AgentRefPill(session: session).frame(minHeight: 24)
-                Text(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey)
+                Text(AgentFuzzy.highlighted(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey,
+                                            query: query, tint: Theme.accent.opacity(0.18)))
                     .superFont(15, weight: .semibold)
                     .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
