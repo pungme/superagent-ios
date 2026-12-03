@@ -95,7 +95,13 @@ struct ConductorAgentsView: View {
 
     private var sessions: [WireConductorSession] { state?.sessions ?? [] }
     private var groups: [WireAgentGroup] { state?.groups ?? [] }
-    private var allCards: [WireConductorSession] { orderAgents(sessions, filter: filter, query: query, groups: groups) }
+    /// Cards that changed section stay in the old one a moment, then glide (Protocol/SectionLinger.swift).
+    @State private var linger = SectionLinger()
+    @State private var lingerTimer: Task<Void, Never>?
+    private var allCards: [WireConductorSession] {
+        let real = Dictionary(sessions.map { ($0.chatId, $0) }, uniquingKeysWith: { a, _ in a })
+        return orderAgents(linger.placed(sessions), filter: filter, query: query, groups: groups).map { real[$0.chatId] ?? $0 }
+    }
     /// Stopped agents (no report, nothing they wait on) sit in a quiet section below the rest, folded until opened;
     /// a search shows them (rules v10, as the Mac's list does).
     @AppStorage("cove.stoppedOpen") private var stoppedOpen = false
@@ -306,6 +312,19 @@ struct ConductorAgentsView: View {
         }
     }
 
+    /// Hold what changed section where it was, and wake up when the hold (or the arrival highlight) ends.
+    private func stepLinger(_ list: [WireConductorSession], first: Bool = false) {
+        linger.step(list, now: Date(), first: first, reduced: reduceMotion)
+        lingerTimer?.cancel()
+        guard let end = linger.nextEnd else { return }
+        let wait = max(0.03, end.timeIntervalSinceNow + 0.02)
+        lingerTimer = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait))
+            if Task.isCancelled { return }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { stepLinger(sessions) }
+        }
+    }
+
     private func card(_ s: WireConductorSession, isLast: Bool) -> some View {
         AgentRow(connection: connection, workspaceId: workspace.id, session: s,
                  query: query,
@@ -318,6 +337,8 @@ struct ConductorAgentsView: View {
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
                  shiftFrom: shifted[s.chatId],
+                 lingerTo: linger.lingers[s.chatId]?.to,
+                 arrived: linger.arrived[s.chatId] != nil,
                  cleanupWord: ConductorCleanupWords.word(for: s, days: state?.cleanupDays, asks: state?.cleanupAsks == true),
                  openRunning: { Haptics.tap(); goInside(s) })
             .id(s.chatId)
@@ -575,6 +596,7 @@ struct ConductorAgentsView: View {
                 }
                 statuses[s.chatId] = s.status
             }
+            stepLinger(next.sessions, first: state == nil)
             if next != state { withAnimation(.snappy(duration: 0.25)) { state = next } }
             error = nil
             // An agent that starts to need you taps the phone, as a chat that needs you does.
@@ -663,6 +685,10 @@ struct AgentRow: View {
     var fresh = false
     /// The status colour it just left.
     var shiftFrom: Color? = nil
+    /// It changed section and waits a moment in the old one: where it goes (SectionLinger).
+    var lingerTo: AgentGroup? = nil
+    /// It just landed in its new section: a soft highlight.
+    var arrived = false
     /// A closed card: when the Mac's cleanup deletes it, or why it keeps it.
     var cleanupWord: String? = nil
     /// A chip of its mini "running" row: open the agent.
@@ -672,8 +698,32 @@ struct AgentRow: View {
     @State private var appeared = false
     @State private var cueStart: Date?
     @State private var dotPop = false
+    @State private var glow = false
 
     private static let shape = RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
+
+    /// "→ Working": where the card is about to go, quiet, on the card's top right while it lingers.
+    @ViewBuilder private var lingerTag: some View {
+        if let to = lingerTo {
+            Text("→ \(to.label)").superFont(11, weight: .semibold).foregroundStyle(CD.working)
+                .padding(.horizontal, 9).padding(.vertical, 2)
+                .background(CD.working.opacity(0.12), in: Capsule())
+                .padding(.top, 9).padding(.trailing, 26)
+                .transition(.opacity)
+                .accessibilityIdentifier("agent-linger-tag")
+        }
+    }
+
+    /// The soft highlight the eye lands on when the card arrives (a fade on reduced motion).
+    @ViewBuilder private var arrivalGlow: some View {
+        if arrived {
+            Self.shape.stroke(CD.working.opacity(glow ? 0 : 0.55), lineWidth: 1.5)
+                .shadow(color: CD.working.opacity(glow ? 0 : 0.28), radius: 9)
+                .allowsHitTesting(false)
+                .onAppear { withAnimation(.easeOut(duration: Double(SectionLinger.arriveMs) / 1000)) { glow = true } }
+                .onDisappear { glow = false }
+        }
+    }
 
     var body: some View {
         let group = session.group
@@ -722,7 +772,10 @@ struct AgentRow: View {
         .compositingGroup()
         .shadow(color: .black.opacity(closed ? 0 : 0.06), radius: 1, y: 1)
         .shadow(color: .black.opacity(closed ? 0 : 0.10), radius: 7, y: 4)
-        .opacity(closed ? 0.8 : 1)
+        .opacity(closed ? 0.8 : lingerTo != nil ? 0.62 : 1)
+        .overlay(alignment: .topTrailing) { lingerTag }
+        .overlay { arrivalGlow }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: lingerTo)
         .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 10)
         .background(alignment: .topLeading) { wire(working: working) }
         .overlay { if let cueStart { CueLayer(start: cueStart, reduce: reduceMotion) } }
