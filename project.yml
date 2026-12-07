@@ -13,8 +13,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.0.5"
-    CURRENT_PROJECT_VERSION: "239"
+    MARKETING_VERSION: "1.0.6"
+    CURRENT_PROJECT_VERSION: "240"
     DEVELOPMENT_TEAM: TNNFV3EQZN   # set your own team id to build for a device
 targets:
   SuperAgent:
@@ -64,6 +64,9 @@ targets:
         PRODUCT_MODULE_NAME: SuperAgent
         CODE_SIGN_ENTITLEMENTS: SuperAgent/SuperAgent.entitlements
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # The primary icon. Newer xcodegen (2.46) no longer adds this by itself;
+        # without it the archive has no app icon and App Store upload is refused.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The colour variants of the icon, generated into Assets.xcassets and
         # switched with setAlternateIconName. This HAS to live here: the
         # .xcodeproj is regenerated from this file by ci_post_clone.sh, so a
