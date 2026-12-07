@@ -60,7 +60,7 @@ final class IPadAuditHoldUITests: XCTestCase {
         // An agent in the right pane.
         let first = app.descendants(matching: .any).matching(identifier: "conductor-agents").firstMatch.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", env["AUDIT_AGENT"] ?? "Reference videos")).firstMatch
         if first.waitForExistence(timeout: 5) { first.tap() }
-        let back = app.buttons["Back to agents"]
+        let back = app.buttons["All agents"]
         if back.waitForExistence(timeout: 8) {
             sleep(2)
             shot("05-agent-pane")

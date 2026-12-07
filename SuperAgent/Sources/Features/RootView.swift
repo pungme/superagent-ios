@@ -61,6 +61,9 @@ struct RootView: View {
     @State private var agentsPath = NavigationPath()
     /// The agent whose session is open in the Conductor's right pane (iPad): the Conductor chat stays on the left.
     @State private var agentChat: WireChat?
+    /// The agent the Conductor's narrow shape (iPad portrait, Split View) holds on its own stack instead of the
+    /// right pane: it goes back to the pane when the window widens again.
+    @State private var narrowAgent: WireChat?
     @State private var agentsCue: String?
     /// The split comes back after a relaunch, by its conversations' ids.
     @AppStorage("splitTileIds") private var savedTileIds = ""
@@ -80,6 +83,7 @@ struct RootView: View {
                 // A hardware keyboard's strip takes no height from the window (KeyboardStripRoom).
                 Group { if width == .regular { split(c) } else { tabs(c) } }
                     .modifier(KeyboardStripRoom())
+                    .environment(\.openConductorAgent, { openAgent($0, c) })
             } else {
                 NavigationStack { WelcomeView(onPair: { showPair = true }, onDemo: { app.useHarness() }).toolbar { settingsButton } }
             }
@@ -171,6 +175,8 @@ struct RootView: View {
             path = NavigationPath()
             shown = nil
             lastOpened = nil
+            agentChat = nil
+            narrowAgent = nil
         }
         .onOpenURL { url in
             log.info("open url \(url.absoluteString.prefix(40), privacy: .public)")
@@ -304,6 +310,8 @@ extension RootView {
         }
         .onChange(of: app.chatsVersion) { _, _ in restoreTiles(c) }
         .onAppear { restoreTiles(c) }
+        // The agent open in the Conductor's pane comes back after a relaunch too.
+        .onChange(of: [agentChat?.id, narrowAgent?.id]) { _, _ in rememberOpen() }
     }
 
     /// Clips what spills to the left or right of a pane, never what reaches below its bottom edge.
@@ -312,6 +320,43 @@ extension RootView {
     }
 
     private struct ConductorSidebarKey: Equatable { let id: String?; let roomy: Bool }
+
+    /// Swipe from the left edge of the Conductor's agent pane to go back to the agents, as on any pushed screen:
+    /// the pane follows the finger and goes when let go far enough (or flicked). The pane is not a pushed screen
+    /// (the window's one bar is the Conductor chat's), so the system's own edge swipe never reached it.
+    /// The edge strip leaves the header (Back, title) and the composer's + alone.
+    struct PaneSwipeBack: ViewModifier {
+        let back: () -> Void
+        @State private var dx: CGFloat = 0
+        @State private var width: CGFloat = 0
+
+        func body(content: Content) -> some View {
+            content
+                .offset(x: dx)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .overlay(alignment: .leading) {
+                    Color.clear
+                        .frame(width: 20)
+                        .contentShape(Rectangle())
+                        .padding(.top, 56).padding(.bottom, 84)
+                        .gesture(
+                            DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                                .onChanged { v in dx = max(0, v.translation.width) }
+                                .onEnded { v in
+                                    let reach = max(v.translation.width, v.predictedEndTranslation.width)
+                                    if reach > max(width, 1) * 0.35 {
+                                        withAnimation(.snappy(duration: 0.2)) { dx = width } completion: {
+                                            back()
+                                            dx = 0
+                                        }
+                                    } else {
+                                        withAnimation(.snappy(duration: 0.2)) { dx = 0 }
+                                    }
+                                })
+                        .accessibilityIdentifier("agent-pane-edge")
+                }
+        }
+    }
 
     private func conductorOpen(_ c: Connection) -> Bool {
         guard tiles.count < 2, let chat = shown else { return false }
@@ -326,8 +371,13 @@ extension RootView {
         GeometryReader { geo in
         if geo.size.width < 700 {
             // Too narrow for two panes (an iPad in portrait, Split View): the
-            // phone's way — the chat, with the agents one tap away.
+            // phone's way — the chat, with the agents one tap away. An agent
+            // opened for the right pane goes on this stack instead, its list under it.
             NavigationStack(path: $path) { destinations(detail(c), c, $path) }
+                .onAppear { moveAgentOntoStack(c, ws) }
+                .onChange(of: agentChat?.id) { _, _ in moveAgentOntoStack(c, ws) }
+                // Back past the agent: nothing to carry to the pane any more.
+                .onChange(of: path.count) { _, n in if n < 2 { narrowAgent = nil } }
         } else {
         HStack(spacing: 0) {
             NavigationStack(path: $path) {
@@ -362,12 +412,22 @@ extension RootView {
                     c, $agentsPath)
             }
             .frame(minWidth: 320, maxWidth: .infinity)
-            .overlay { agentSession(c, ws) }
+            // Files, a file or another chat opened from inside the agent go on the agents' stack: shown over the
+            // agent (it waits underneath and comes back with their Back), never pushed out of sight behind it.
+            .overlay { if agentsPath.isEmpty { agentSession(c, ws) } }
             .clipShape(SidewaysClip())
         }
         .background(Theme.panel)
-        // Any other way the Conductor changes under it (a restore, a fold): drop the last project's stack.
-        .onChange(of: chat.id) { _, _ in agentsPath = NavigationPath(); agentsCue = nil; agentChat = nil }
+        // Back from the narrow shape's stack to the pane: the agent that was open there stays open.
+        .onAppear {
+            if let a = narrowAgent { narrowAgent = nil; path = NavigationPath(); agentChat = a }
+        }
+        // Any other way the Conductor changes under it (a restore, a fold): drop the last project's stack — but
+        // not an agent of this Conductor that was opened together with it (openAgent).
+        .onChange(of: chat.id) { _, now in
+            agentsPath = NavigationPath(); agentsCue = nil
+            if let a = agentChat, conductorMain(c, for: a)?.id != now { agentChat = nil }
+        }
         }
         }
     }
@@ -383,8 +443,21 @@ extension RootView {
                 .onAppear { lastOpened = a }
                 .id(a.id)
                 .background(Theme.panel)
+                // The system's swipe back, as on any pushed screen: from the pane's left edge, following the finger.
+                .modifier(PaneSwipeBack { agentChat = nil })
                 .transition(.move(edge: .trailing))
         }
+    }
+
+    /// Put the agent opened for the right pane on the narrow shape's own stack, its agents list under it.
+    private func moveAgentOntoStack(_ c: Connection, _ ws: WireWorkspace) {
+        guard let a = agentChat else { return }
+        var p = NavigationPath()
+        p.append(WorkspacePanel(kind: .conductor, workspace: ws))
+        p.append(a)
+        agentChat = nil
+        narrowAgent = a
+        path = p
     }
 
     /// Put a conversation in a window beside the one on screen. False when four are open.
@@ -612,10 +685,69 @@ extension RootView {
                              path: "", kind: chat.workspaceId == "__desktop_chat__" ? "desktop" : "app", status: .idle)
     }
 
+    /// A Conductor's agent (one of its sessions), by what the Mac's list says now.
+    private func isAgent(_ c: Connection, _ chat: WireChat) -> Bool {
+        (c.chats.first { $0.id == chat.id } ?? chat).conductor == "session"
+    }
+
+    /// The Conductor an agent works for: its project's Main chat.
+    private func conductorMain(_ c: Connection, for agent: WireChat) -> WireChat? {
+        c.chats.first { $0.isConductorMain && $0.workspaceId == agent.workspaceId }
+    }
+
+    /// An agent, from anywhere: a card in the sidebar's Conductor row, Today, a notification, a search hit, ⌘K, a
+    /// relaunch, a fold. It opens on the stack it lives on, with its project's agents list under it, so Back
+    /// always goes to All agents. Pushed straight onto whatever was there, the agent's Back went to Projects or
+    /// Today (phone), or it replaced the Conductor with no Back at all (iPad) (2026-12-07).
+    private func openAgent(_ agent: WireChat, _ c: Connection, tab target: AppTab? = nil) {
+        let main = conductorMain(c, for: agent)
+        let list = WorkspacePanel(kind: .conductor, workspace: workspace(c, for: main ?? agent))
+        if width == .regular {
+            setTiles([])
+            agentsPath = NavigationPath()
+            agentsCue = nil
+            narrowAgent = nil
+            if let main {
+                // The Conductor's split: its chat on the left, the agent in the agents pane on the right.
+                path = NavigationPath()
+                shown = main
+                agentChat = agent
+            } else {
+                var p = NavigationPath()
+                p.append(list)
+                p.append(agent)
+                shown = nil
+                path = p
+            }
+            return
+        }
+        var p = NavigationPath()
+        if let main { p.append(main) }
+        p.append(list)
+        p.append(agent)
+        let t = target ?? (tab == .settings ? .projects : tab)
+        tab = t
+        // A beat later, as openPending does: pushed while the tab bar was being set up, the chat's hidden tab
+        // bar was lost.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            switch t {
+            case .projects: projectsPath = p
+            case .activity: activityPath = p
+            case .chat: chatPath = p
+            case .search: searchPath = p
+            case .settings: break
+            }
+        }
+    }
+
+    private var currentConnection: Connection? { app.selected.map { app.connection(for: $0) } }
+
     /// The shape changed under an open conversation: put it where the new
     /// shape keeps one. To the phone shape, it goes on the Projects tab's
     /// stack; to two columns, it becomes the second column. A conversation
-    /// already left (Back pressed on the phone) is not brought back.
+    /// already left (Back pressed on the phone) is not brought back. An agent
+    /// keeps its agents list under it either way.
     private func carryOver(from was: UserInterfaceSizeClass?, to now: UserInterfaceSizeClass?) {
         guard was != nil, was != now else { return }
         if now == .regular {
@@ -626,11 +758,16 @@ extension RootView {
             chatPath = NavigationPath()
             searchPath = NavigationPath()
             path = NavigationPath()
-            shown = chat
+            if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c) } else { shown = chat }
+        } else if let agent = agentChat ?? narrowAgent, let c = currentConnection {
+            agentChat = nil
+            narrowAgent = nil
+            path = NavigationPath()
+            openAgent(agent, c, tab: .projects)
         } else if let chat = shown {
             tab = .projects
             projectsPath = NavigationPath()
-            projectsPath.append(chat)
+            if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c, tab: .projects) } else { projectsPath.append(chat) }
             path = NavigationPath()
         }
     }
@@ -653,6 +790,7 @@ extension RootView {
 
     /// Put a conversation on screen, in whichever shape the app is in.
     private func go(to chat: WireChat) {
+        if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c); return }
         if width == .regular {
             path = NavigationPath()
             shown = chat
@@ -704,7 +842,7 @@ extension RootView {
         // Not before the last run's place is back, or this would write over it.
         guard !restorePending else { return }
         savedTab = tab.rawValue
-        let open = width == .regular ? shown : (openDepth > 0 ? lastOpened : nil)
+        let open = width == .regular ? (agentChat ?? narrowAgent ?? shown) : (openDepth > 0 ? lastOpened : nil)
         savedChatId = open?.id ?? ""
     }
 
@@ -724,7 +862,9 @@ extension RootView {
             return
         }
         restorePending = false
-        if width == .regular {
+        if isAgent(c, chat) {
+            openAgent(chat, c, tab: tab == .settings ? .projects : tab)
+        } else if width == .regular {
             shown = chat
         } else {
             // A beat later, as openPending does: pushed during setup, the chat's
@@ -746,7 +886,10 @@ extension RootView {
         guard let chatId = app.openChatId, let machine = app.selected else { return }
         let c = app.connection(for: machine)
         guard let chat = c.chats.first(where: { $0.id == chatId }) else { return }
-        if width == .regular {
+        if isAgent(c, chat) {
+            // An agent's notification: the agent, with its agents list under it (on Today's stack, on a phone).
+            openAgent(chat, c, tab: .activity)
+        } else if width == .regular {
             path = NavigationPath()
             shown = chat
         } else {

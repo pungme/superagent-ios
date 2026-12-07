@@ -828,7 +828,8 @@ struct ChatView: View {
                     Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel("Back to agents")
+                .accessibilityLabel("All agents")
+                .accessibilityIdentifier("pane-back")
                 .keyboardShortcut("[", modifiers: .command)
                 .hoverEffect(.highlight)
                 Button { newTitle = title; renaming = true } label: {

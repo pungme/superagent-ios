@@ -172,7 +172,8 @@ struct ConductorAgentsView: View {
                 withAnimation(.snappy) { proxy.scrollTo(p.chatId, anchor: UnitPoint(x: 0.5, y: 0.3)) }
             }
         }
-        .navigationTitle("Conductor")
+        // The title its agents' Back carries (the bar shows the project and counts instead).
+        .navigationTitle("All agents")
         .navigationBarTitleDisplayMode(.inline)
         .modifier(AgentSearch(enabled: searchable, query: $query))
         // One pill width for the whole list (its longest id), so the titles line up.
@@ -610,6 +611,9 @@ struct ConductorAgentsView: View {
                 pulse = AgentCue(chatId: cue)
                 // The pulse first, then the agent itself.
                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 500 : 1300))
+                // Left in the meantime (Back, another agent tapped): the cancelled sleep returned at once, and going
+                // inside anyway pushed the agent over wherever you had gone, with no agents list under it.
+                guard !Task.isCancelled else { return }
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-cueHold") { return }
                 #endif

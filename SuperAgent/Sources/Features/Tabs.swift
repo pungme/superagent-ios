@@ -38,6 +38,7 @@ struct SearchTabView: View {
     var newChat: (WireWorkspace) -> Void = { _ in }
     var openSettings: () -> Void = {}
     @Environment(AppState.self) private var app
+    @Environment(\.openConductorAgent) private var openConductorAgent
 
     @State private var query = ""
     @State private var hits: [WireSearchHit] = []
@@ -113,7 +114,7 @@ struct SearchTabView: View {
     private func paletteRow(_ item: CommandPaletteModel.Item) -> some View {
         Button {
             switch item.action {
-            case let .chat(chat): path.append(chat)
+            case let .chat(chat): push(chat)
             case let .project(ws): openProject(ws)
             case let .newChat(ws): newChat(ws)
             case .settings: openSettings()
@@ -143,9 +144,14 @@ struct SearchTabView: View {
         .accessibilityIdentifier("palette-row")
     }
 
+    /// A conversation from the results; an agent with its agents list under it.
+    private func push(_ chat: WireChat) {
+        if chat.conductor == "session", let openConductorAgent { openConductorAgent(chat) } else { path.append(chat) }
+    }
+
     private func open(_ hit: WireSearchHit) {
         if let chat = connection.chats.first(where: { $0.id == hit.chatId }) {
-            path.append(chat)
+            push(chat)
         } else {
             // A chat the list has not caught up to yet: let the pending-open
             // path fetch and route it, same as a tapped notification.
@@ -160,6 +166,7 @@ struct SearchTabView: View {
 struct TodayTab: View {
     let connection: Connection
     @Binding var path: NavigationPath
+    @Environment(\.openConductorAgent) private var openConductorAgent
 
     @State private var today: WireToday?
     @State private var error: String?
@@ -409,7 +416,10 @@ struct TodayTab: View {
 
     private func openAgent(_ a: TodayAgent) {
         Haptics.tap()
-        if let chat = connection.chats.first(where: { $0.id == a.session.chatId }) { path.append(chat) }
+        // With its agents list under it: Back goes to All agents, not to Today.
+        if let chat = connection.chats.first(where: { $0.id == a.session.chatId }) {
+            if let openConductorAgent { openConductorAgent(chat) } else { path.append(chat) }
+        }
         else { openMain(.init(workspaceId: a.workspaceId, name: a.project, mainChatId: a.mainChatId, sessions: [])) }
     }
 
@@ -513,7 +523,9 @@ struct TodayTab: View {
     }
 
     private func chatRow(_ c: WireChat, note: String?) -> some View {
-        Button { path.append(c) } label: {
+        Button {
+            if c.conductor == "session", let openConductorAgent { openConductorAgent(c) } else { path.append(c) }
+        } label: {
             HStack(spacing: 10) {
                 Circle().fill(note != nil ? Color.blue : Theme.textTertiary.opacity(0.5)).frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 2) {

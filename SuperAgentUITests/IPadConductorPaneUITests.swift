@@ -27,7 +27,7 @@ final class IPadConductorPaneUITests: XCTestCase {
             let card = app.staticTexts["Darken the footer"].firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 10))
             card.tap()
-            let back = app.buttons["Back to agents"]
+            let back = app.buttons["All agents"]
             XCTAssertTrue(back.waitForExistence(timeout: 10), "the agent opens in the right pane")
             sleep(1)
             if landscape { XCTAssertTrue(row.isHittable, "sidebar still there") }

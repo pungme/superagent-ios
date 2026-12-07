@@ -77,6 +77,7 @@ struct SidebarView: View {
     @State private var busy = false
     @State private var error: String?
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.openConductorAgent) private var routeAgent
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
     @State private var hits: [WireSearchHit] = []
@@ -267,7 +268,10 @@ struct SidebarView: View {
     /// A card in the row's stack: that agent's own conversation (the Mac's `openAgent`).
     private func openConductorAgent(_ c: WireConductorOverview, chatId: String) {
         Haptics.tap()
-        if let chat = connection.chats.first(where: { $0.id == chatId }) { open(chat) } else { openConductor(c) }
+        // On the agents list's stack, never alone: alone its Back went to Projects (phone) or it had none (iPad).
+        if let chat = connection.chats.first(where: { $0.id == chatId }) {
+            if let routeAgent { routeAgent(chat) } else { open(chat) }
+        } else { openConductor(c) }
     }
 
     @ViewBuilder
@@ -1845,6 +1849,9 @@ extension EnvironmentValues {
     /// the Conductor's chat, so this one draws its own header (Back, title, pin, ⋯) and adds nothing to that bar.
     /// The action is the header's Back.
     @Entry var conductorPaneBack: (() -> Void)? = nil
+    /// Open a Conductor's agent the one way (RootView.openAgent): with its project's agents list under it, so its
+    /// Back goes to All agents, from a sidebar card, Today, search or anywhere else a list names an agent.
+    @Entry var openConductorAgent: ((WireChat) -> Void)? = nil
     /// The sidebar is on screen beside this column (iPad): it already says when the Mac is away, so a
     /// conversation does not float a second "Mac asleep" of its own.
     @Entry var sidebarBeside: Bool = false
