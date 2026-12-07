@@ -29,6 +29,20 @@ enum MachineStore {
         return (try? JSONDecoder().decode([PairedMachine].self, from: data)) ?? []
     }
 
+    /// Read only, for the notification extension: no mirroring, no migration.
+    /// Empty before the phone's first unlock after a restart (the Keychain
+    /// item and the file are both locked until then).
+    static func peek() -> [PairedMachine] {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        let data = SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess
+            ? out as? Data : try? Data(contentsOf: fileURL)
+        guard let data else { return [] }
+        return (try? JSONDecoder().decode([PairedMachine].self, from: data)) ?? []
+    }
+
     static func save(_ machines: [PairedMachine]) {
         guard let data = try? JSONEncoder().encode(machines) else { return }
         _ = write(data)

@@ -28,13 +28,23 @@ struct PushInfo: Sendable {
     var chatId: String?
     var workspaceId: String?
     var approvalId: String?
+    /// The Mac that sent it, when the push was sealed (older Macs don't say).
+    var machineId: String?
 
-    init?(userInfo: [AnyHashable: Any]) {
-        guard let sa = userInfo["sa"] as? [String: Any], let kind = sa["kind"] as? String else { return nil }
+    /// `machines` is only read when the push is still sealed — the extension
+    /// ran out of time or could not reach the pairing — so the app opens it.
+    init?(userInfo: [AnyHashable: Any],
+          machines: () -> [(id: String, secret: Data)] = { MachineStore.load().map { (id: $0.id, secret: $0.secret) } }) {
+        var sa = userInfo["sa"] as? [String: Any]
+        if sa?["kind"] == nil, let (id, c) = PushCrypto.open(userInfo: userInfo, machines: machines()) {
+            sa = PushCrypto.routing(c, machineId: id)
+        }
+        guard let sa, let kind = sa["kind"] as? String else { return nil }
         self.kind = kind
         chatId = sa["chatId"] as? String
         workspaceId = sa["workspaceId"] as? String
         approvalId = sa["approvalId"] as? String
+        machineId = sa["machineId"] as? String
     }
 }
 

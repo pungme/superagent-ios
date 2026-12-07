@@ -137,7 +137,7 @@ it cannot open.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
-  <img src="docs/architecture-light.svg" width="100%" alt="Architecture: the iPhone keeps its pairing secret in the Keychain and a cache of recent chats; it reaches the Mac through a relay that forwards end-to-end encrypted frames. The Mac runs the agent and talks to Anthropic with your own login. Only notification text goes through the relay to Apple Push in readable form.">
+  <img src="docs/architecture-light.svg" width="100%" alt="Architecture: the iPhone keeps its pairing secret in the Keychain and a cache of recent chats; it reaches the Mac through a relay that forwards end-to-end encrypted frames. The Mac runs the agent and talks to Anthropic with your own login. Notifications go through the relay to Apple Push sealed the same way; only a neutral alert is readable.">
 </picture>
 
 The phone always goes through the relay, even on the same Wi-Fi as the Mac. There is
@@ -167,11 +167,14 @@ no direct local-network link.
   nothing ([superagent-relay](https://github.com/pungme/superagent-relay)). It does see
   metadata: which Mac the phone connects to, the phone's IP address, when, and how many
   bytes pass.
-- **Push notifications are the exception.** To wake a locked phone, the Mac sends the
-  notification through the relay to Apple, and that text is not end-to-end encrypted: the
-  agent's name, the project name and up to 140 characters of the last reply or of the
-  command waiting for approval (`companion/push.ts` in the desktop repo). Turn
-  notifications off on the Mac, or run your own relay, if that matters to you.
+- **Push notifications are end-to-end encrypted too.** The Mac sends them through the
+  relay to Apple sealed with a key derived from this phone's pairing secret; a
+  Notification Service Extension opens them on the phone and shows the real title and
+  text ([`PushCrypto.swift`](Shared/PushCrypto.swift),
+  [`NotificationService.swift`](SuperAgentNotify/NotificationService.swift)). The relay and
+  Apple read only "Superagent · An agent needs you", which is also what you see if the
+  phone cannot open it (not yet unlocked since a restart). They still see that a push
+  happened, when, its size (padded), and an opaque id that groups pushes about one chat.
 
 ## How it connects
 

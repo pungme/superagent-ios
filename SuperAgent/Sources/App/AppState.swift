@@ -158,7 +158,9 @@ final class AppState {
     /// Bumped when a connection's chat list changes, so a pending push open can retry.
     var chatsVersion = 0
     func openFromPush(_ info: PushInfo) {
-        if let ws = info.workspaceId, let m = machines.first(where: { connections[$0.id]?.tree.flatMap(\.workspaces).contains { $0.id == ws } ?? false }) {
+        if let id = info.machineId, machines.contains(where: { $0.id == id }) {
+            selectedMachineId = id
+        } else if let ws = info.workspaceId, let m = machines.first(where: { connections[$0.id]?.tree.flatMap(\.workspaces).contains { $0.id == ws } ?? false }) {
             selectedMachineId = m.id
         }
         openChatId = info.chatId

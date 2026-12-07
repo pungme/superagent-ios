@@ -87,7 +87,7 @@ asked what exists rather than the app trusting what it recorded).
 | "Working Ns" while a turn runs | ✅ | the desktop shows no per-turn tokens or cost, and neither do we |
 | Context meter (used / window, model) | ❌ | the desktop's bar under the composer |
 | Model / Mode pickers (restart on change) | ✅ | |
-| Approvals (Ask mode), guardrail prompts | ✅ | + push with Approve/Deny |
+| Approvals (Ask mode), guardrail prompts | ✅ | + push with Approve/Deny; pushes are end-to-end encrypted (the Mac seals them, `SuperAgentNotify` opens them; a phone that can't shows "Superagent · An agent needs you") |
 | Interrupt (Stop) | ✅ | |
 | Paste / attach images | ✅ | photos, browser capture |
 | `/` commands | ✅ | |
