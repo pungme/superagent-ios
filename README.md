@@ -129,6 +129,77 @@ stretched phone.
 
 Where the phone still differs from the Mac is tracked in [PARITY.md](PARITY.md).
 
+## Architecture
+
+The phone is a remote for your Mac. The agent, your code and your Claude account all
+stay on the Mac. The phone and the Mac meet at a relay, which forwards sealed frames
+it cannot open.
+
+```mermaid
+flowchart LR
+  subgraph PHONE["📱 iPhone / iPad"]
+    direction TB
+    UI["Superagent app<br/>SwiftUI"]
+    KC[("Keychain: pairing secret<br/>this device only")]
+    CACHE[("Offline cache<br/>sidebar · recent chats")]
+    UI --- KC
+    UI --- CACHE
+  end
+
+  RELAY["Relay<br/>forwards sealed frames<br/>cannot read them"]
+  APNS["Apple Push"]
+
+  subgraph MAC["🔒 Your Mac: code, chats and the agent stay here"]
+    direction TB
+    APP["Superagent desktop"]
+    CLI["Claude Code CLI<br/>(or Codex / Antigravity)"]
+    FILES[("Projects, worktrees<br/>chat history")]
+    APP --> CLI
+    CLI --- FILES
+  end
+
+  ANT["Anthropic API<br/>your own Claude account"]
+
+  UI <-. "end-to-end encrypted<br/>AES-256-GCM" .-> RELAY
+  RELAY <-. "same ciphertext" .-> APP
+  APP -- "notification text (not E2E)" --> RELAY
+  RELAY --> APNS --> UI
+  CLI == "HTTPS, your login" ==> ANT
+```
+
+The phone always goes through the relay, even on the same Wi-Fi as the Mac. There is
+no direct local-network link.
+
+### Why it's private
+
+- **Nothing runs on the phone.** It sends your messages and answers to the Mac and shows
+  what the Mac sends back. The agent, your files and your Claude login stay on the Mac;
+  the phone never talks to Anthropic.
+- **No account, no sign-in, no telemetry.** You pair by scanning a QR code on the Mac.
+  The app has no analytics or crash-reporting SDK, and the only server it connects to is
+  the relay ([`RelayTransport.swift`](SuperAgent/Sources/Connection/RelayTransport.swift)).
+  A picture in a reply that is a web address is loaded from that address, as a browser would.
+- **End-to-end encrypted.** The QR code carries a 32-byte secret for this phone, so the
+  relay never sees it. It is kept in the Keychain, on this device only, never in iCloud
+  ([`MachineStore.swift`](SuperAgent/Sources/Store/MachineStore.swift)). Frames are
+  AES-256-GCM, with a key for each direction derived by HKDF-SHA256, and a counter that
+  stops the relay from replaying or reordering them
+  ([`Crypto.swift`](SuperAgent/Sources/Connection/Crypto.swift)).
+- **What stays on the phone.** The sidebar, your conversations and recent transcripts are
+  cached in the app's own storage so it opens with the Mac asleep
+  ([`OfflineCache.swift`](SuperAgent/Sources/Store/OfflineCache.swift)). Dictation is
+  transcribed on the phone with Apple's `SpeechTranscriber`
+  ([`SpeechRun.swift`](SuperAgent/Sources/Features/Chat/SpeechRun.swift)).
+- **What the relay can see.** It cannot read messages, files or screenshots, and it stores
+  nothing ([superagent-relay](https://github.com/pungme/superagent-relay)). It does see
+  metadata: which Mac the phone connects to, the phone's IP address, when, and how many
+  bytes pass.
+- **Push notifications are the exception.** To wake a locked phone, the Mac sends the
+  notification through the relay to Apple, and that text is not end-to-end encrypted: the
+  agent's name, the project name and up to 140 characters of the last reply or of the
+  command waiting for approval (`companion/push.ts` in the desktop repo). Turn
+  notifications off on the Mac, or run your own relay, if that matters to you.
+
 ## How it connects
 
 - The Mac keeps one outbound WebSocket to a relay; the phone connects to the same room by the
