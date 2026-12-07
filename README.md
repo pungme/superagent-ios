@@ -135,37 +135,10 @@ The phone is a remote for your Mac. The agent, your code and your Claude account
 stay on the Mac. The phone and the Mac meet at a relay, which forwards sealed frames
 it cannot open.
 
-```mermaid
-flowchart LR
-  subgraph PHONE["📱 iPhone / iPad"]
-    direction TB
-    UI["Superagent app<br/>SwiftUI"]
-    KC[("Keychain: pairing secret<br/>this device only")]
-    CACHE[("Offline cache<br/>sidebar · recent chats")]
-    UI --- KC
-    UI --- CACHE
-  end
-
-  RELAY["Relay<br/>forwards sealed frames<br/>cannot read them"]
-  APNS["Apple Push"]
-
-  subgraph MAC["🔒 Your Mac: code, chats and the agent stay here"]
-    direction TB
-    APP["Superagent desktop"]
-    CLI["Claude Code CLI<br/>(or Codex / Antigravity)"]
-    FILES[("Projects, worktrees<br/>chat history")]
-    APP --> CLI
-    CLI --- FILES
-  end
-
-  ANT["Anthropic API<br/>your own Claude account"]
-
-  UI <-. "end-to-end encrypted<br/>AES-256-GCM" .-> RELAY
-  RELAY <-. "same ciphertext" .-> APP
-  APP -- "notification text (not E2E)" --> RELAY
-  RELAY --> APNS --> UI
-  CLI == "HTTPS, your login" ==> ANT
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <img src="docs/architecture-light.svg" width="100%" alt="Architecture: the iPhone keeps its pairing secret in the Keychain and a cache of recent chats; it reaches the Mac through a relay that forwards end-to-end encrypted frames. The Mac runs the agent and talks to Anthropic with your own login. Only notification text goes through the relay to Apple Push in readable form.">
+</picture>
 
 The phone always goes through the relay, even on the same Wi-Fi as the Mac. There is
 no direct local-network link.
