@@ -310,13 +310,20 @@ extension ConductorReceipt {
     }
 }
 
-/// The conversation in the order it was had, not the order the Mac logged it.
+/// The conversation in the order it was had, not the order the Mac logged it, in the one case where
+/// the two differ.
 ///
-/// A message sent while the agent is still answering is logged the moment it is sent, but the
-/// agent reads it only once its turn ends: the rest of the answer it was writing is logged after
-/// it. Shown by number, your message jumped above the reply you had watched being written (the
-/// Conductor, which is nearly always mid-turn, did it on almost every send; real log: your message
-/// seq 2410, the end of the previous answer 2411, its turn_end 2412). It belongs after that turn.
+/// A message sent while the agent is still writing an answer is logged the moment it is sent, but
+/// the rest of that answer is logged after it, with the turn's end right behind (real Conductor
+/// log: your message seq 2410, the end of the previous answer 2411, its turn_end 2412). Shown by
+/// number, your message jumped above the reply you had watched being written. It belongs after it.
+///
+/// ONLY that case. Claude Code reads a mid-turn message at its next step, so when the agent goes on
+/// to act (a tool, a result, an edit, an approval) the message was taken in right there and what
+/// follows is the answer to it: it stays where the Mac logged it. An earlier version held every
+/// message sent mid-turn until the turn ended. A working chat is one turn that runs for an hour,
+/// so every message you sent in it sank to the bottom under all of the agent's answers (real log,
+/// General in HOBBY, 20:33 to 20:53: nine messages, no turn_end between them).
 ///
 /// Numbers only, never times: the phone's clock can be minutes off the Mac's.
 enum ConversationOrder {
@@ -328,18 +335,33 @@ enum ConversationOrder {
         var all: [WireEvent] { events + queued }
     }
 
+    /// Whether the message at `i` is only followed by the tail of the answer being written and then
+    /// the turn's end (or by nothing yet): the agent has not acted on it, so it waits for the end.
+    private static func waitsForTurnEnd(_ events: [WireEvent], after i: Int) -> Bool {
+        var j = i + 1
+        while j < events.count {
+            switch events[j].data {
+            case .user, .notice, .assistant, .thinking: j += 1
+            case .turnEnd: return true
+            default: return false
+            }
+        }
+        return true
+    }
+
     static func arrange(_ events: [WireEvent]) -> Result {
         var out: [WireEvent] = []
         out.reserveCapacity(events.count)
         var held: [WireEvent] = []
         // Whether the agent has done anything since the last turn ended: a message arriving
-        // then waits for this turn. A quiet chat, or one whose agent stopped, holds nothing.
+        // then may be waiting for this turn. A quiet chat, or one whose agent stopped, holds nothing.
         var answering = false
-        for e in events {
+        for (i, e) in events.enumerated() {
             switch e.data {
             // A notice too: "[Superagent] … just finished a turn" is a message to the agent. One
             // about it (stopped, model fallback) held to the turn's end still lands at the end.
-            case .user where answering, .notice where answering:
+            case .user where answering && waitsForTurnEnd(events, after: i),
+                 .notice where answering && waitsForTurnEnd(events, after: i):
                 held.append(e)
                 continue
             case .turnEnd:

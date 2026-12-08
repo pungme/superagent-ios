@@ -141,6 +141,73 @@ struct ConductorTranscriptTests {
         #expect(turns[1].items.last?.id == "cm#9")
     }
 
+    /// General in HOBBY, 2026-12-08: one turn that ran for an hour, nine messages sent into it, no
+    /// turn_end. Every one used to sink under all of the agent's answers. Each stays where the Mac
+    /// logged it: the agent acted on it right after (a result, a tool), and its answer follows.
+    @Test func aBurstSentIntoALongTurnStaysWhereItWasSent() {
+        let events = [
+            ev(1, user("Li-0", "build the quiz")),
+            ev(2, session),
+            ev(3, .assistant(id: "a1", text: "Now the result screen.")),
+            ev(4, user("Li-1", "Also option to translate please")),
+            ev(5, user("Li-2", "On device")),
+            ev(6, .tool(id: "t1", name: "Bash", detail: "build", task: nil)),
+            ev(7, .toolResult(toolId: "t1", ok: true, summary: "ok", images: [])),
+            ev(8, .assistant(id: "a2", text: "Wiring translation in.")),
+            ev(9, .tool(id: "t2", name: "Bash", detail: "run", task: nil)),
+            ev(10, user("Li-3", "Make it nice simple and good")),
+            ev(11, .toolResult(toolId: "t2", ok: true, summary: "ok", images: [])),
+            ev(12, .assistant(id: "a3", text: "Polishing the home screen.")),
+            ev(13, user("Li-4", "Once done push to my iPhone Duo")),
+            ev(14, .toolResult(toolId: "t3", ok: true, summary: "ok", images: [])),
+            ev(15, .assistant(id: "a4", text: "Understood: installing on the Duo.")),
+            ev(16, .tool(id: "t4", name: "Bash", detail: "install", task: nil)),
+        ]
+        let o = ConversationOrder.arrange(events)
+        #expect(o.events.map(\.seq) == Array(1...16))
+        #expect(o.queued.isEmpty)
+        // And the answer to each message comes after it, not above the burst.
+        let turns = TurnBuilder.build(o.events)
+        let last = turns.last!
+        #expect(last.items.first?.id == "cm#13")
+        #expect(last.items.contains { $0.id == "cm#15" })
+    }
+
+    /// Messages sent one after another into the end of a turn keep the order they were sent in.
+    @Test func aQueuedBurstKeepsItsOrderWhenTheTurnEnds() {
+        let events = [
+            ev(1, user("u0", "go")), ev(2, session),
+            ev(3, .tool(id: "t", name: "Read", detail: "a", task: nil)),
+            ev(4, .toolResult(toolId: "t", ok: true, summary: "", images: [])),
+            ev(5, .assistant(id: "m", text: "Almost done.")),
+            ev(6, user("Li-a", "first")), ev(7, user("Li-b", "second")), ev(8, user("Li-c", "third")),
+            ev(9, .assistant(id: "m2", text: "Done.")), ev(10, end),
+            ev(11, session), ev(12, .assistant(id: "r", text: "Answering all three.")), ev(13, end),
+        ]
+        let o = ConversationOrder.arrange(events)
+        #expect(o.events.map(\.seq) == [1, 2, 3, 4, 5, 9, 10, 6, 7, 8, 11, 12, 13])
+        let turns = TurnBuilder.build(o.events)
+        #expect(turns.last?.items.last?.id == "cm#12")
+    }
+
+    /// Typed on the phone, then the Mac's echo, then the reply: the unconfirmed copy is below
+    /// everything until the echo retires it, and the reply (later in the log) lands under the echo.
+    @Test func theOutboxCopyIsRetiredByTheEchoAndTheReplyFollowsIt() {
+        var t = Transcript()
+        _ = t.apply(ev(1, user("u0", "go")))
+        _ = t.apply(ev(2, session))
+        _ = t.apply(ev(3, .assistant(id: "a", text: "Working.")))
+        t.outbox.append(Outgoing(id: "Li-x", chatId: "cm", text: "and also this", images: [], ts: 5_000,
+                                 model: nil, mode: nil, replyTo: nil))
+        #expect(t.outbox.count == 1)
+        _ = t.apply(ev(4, user("Li-x", "and also this")))
+        #expect(t.outbox.isEmpty)
+        _ = t.apply(ev(5, .tool(id: "t", name: "Bash", detail: "x", task: nil)))
+        _ = t.apply(ev(6, .assistant(id: "a2", text: "Taking that in.")))
+        let order = ConversationOrder.arrange(t.events).all.map(\.seq)
+        #expect(order == [1, 2, 3, 4, 5, 6])
+    }
+
     /// Still being written: the message waits under the streaming reply, and nothing is reordered
     /// when the reply then finishes (it was below it all along).
     @Test func aMessageSentWhileTheReplyStreamsWaitsUnderIt() {
