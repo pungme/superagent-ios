@@ -37,6 +37,8 @@ struct Composer: View {
     var photosLoading = 0
     /// Files on their way to the agent — anything, not just pictures.
     @Binding var files: [PickedFile]
+    /// "Uploading … 42%" while a file is on its way to the Mac.
+    var uploadStatus: String? = nil
     /// What the Mac's composer holds for this chat, and how to tell the Mac
     /// what this one does. See `DraftSync`.
     var remoteDraft: Connection.RemoteDraft? = nil
@@ -769,7 +771,21 @@ struct Composer: View {
                     HStack(spacing: 8) {
                         ForEach(files) { f in
                             HStack(spacing: 6) {
-                                Image(systemName: "doc").superFont(12)
+                                if let t = f.thumbnail {
+                                    ZStack(alignment: .bottomTrailing) {
+                                        Image(uiImage: t).resizable().scaledToFill()
+                                            .frame(width: 44, height: 44)
+                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        if let d = f.duration {
+                                            Text(PickedFile.clock(d)).font(.system(size: 9, weight: .semibold, design: .rounded).monospacedDigit())
+                                                .foregroundStyle(.white).padding(.horizontal, 3)
+                                                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3))
+                                                .padding(2)
+                                        }
+                                    }
+                                } else {
+                                    Image(systemName: "doc").superFont(12)
+                                }
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(f.name).superFont(12, weight: .medium).lineLimit(1)
                                     Text(ByteCountFormatter.string(fromByteCount: Int64(f.data.count), countStyle: .file))
@@ -788,6 +804,14 @@ struct Composer: View {
                     }
                     .padding(.horizontal, 12)
                 }
+            }
+            if let uploadStatus {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small).tint(Theme.textSecondary)
+                    Text(uploadStatus).superFont(12, weight: .medium, monospacedDigit: true).foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !attachments.isEmpty || photosLoading > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1126,8 +1150,10 @@ enum PickedVideo {
         let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false))
             .replacingOccurrences(of: ":", with: "-")
+        let (thumb, secs) = await poster(movie.url)
         if size > 0, size <= limit {
-            return PickedFile(name: "video-\(stamp).\(movie.url.pathExtension)", data: try Data(contentsOf: movie.url))
+            return PickedFile(name: "video-\(stamp).\(movie.url.pathExtension)", data: try Data(contentsOf: movie.url),
+                              thumbnail: thumb, duration: secs)
         }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
         defer { try? FileManager.default.removeItem(at: out) }
@@ -1136,7 +1162,18 @@ enum PickedVideo {
         try await export.export(to: out, as: .mp4)
         let data = try Data(contentsOf: out)
         guard data.count <= limit else { throw TooBig() }
-        return PickedFile(name: "video-\(stamp).mp4", data: data)
+        return PickedFile(name: "video-\(stamp).mp4", data: data, thumbnail: thumb, duration: secs)
+    }
+
+    /// The first frame, small, and the length in seconds.
+    static func poster(_ url: URL) async -> (UIImage?, Double?) {
+        let asset = AVURLAsset(url: url)
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 240, height: 240)
+        let image = try? await gen.image(at: .zero).image
+        let secs = (try? await asset.load(.duration))?.seconds
+        return (image.map { UIImage(cgImage: $0) }, secs.flatMap { $0.isFinite ? $0 : nil })
     }
 }
 
@@ -1146,6 +1183,13 @@ struct PickedFile: Identifiable, Equatable {
     let id = UUID()
     let name: String
     let data: Data
+    /// A video's first frame and length, for the composer's chip; nil for other files.
+    var thumbnail: UIImage? = nil
+    var duration: Double? = nil
+
+    static func clock(_ s: Double) -> String {
+        let t = Int(s.rounded()); return String(format: "%d:%02d", t / 60, t % 60)
+    }
 }
 
 /// The agent's brand mark — Claude's spark (its own orange) for Claude, Codex's

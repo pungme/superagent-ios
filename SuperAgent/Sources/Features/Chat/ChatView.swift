@@ -43,6 +43,7 @@ struct ChatView: View {
     @State private var dropTargeted = false
     @State private var photosLoading = 0
     @State private var files: [PickedFile] = []
+    @State private var uploadStatus: String?
     @State private var backgroundTasks: [WireBackgroundTask] = []
     @State private var dictation = Dictation()
     /// A hardware keyboard connected (an iPad's Magic Keyboard, a Bluetooth
@@ -959,7 +960,7 @@ struct ChatView: View {
 
     private var composerBar: some View {
         Composer(
-            chatID: chat.id, attachments: $attachments, pickerItems: $pickerItems, photosLoading: photosLoading, files: $files,
+            chatID: chat.id, attachments: $attachments, pickerItems: $pickerItems, photosLoading: photosLoading, files: $files, uploadStatus: uploadStatus,
             remoteDraft: connection.remoteDrafts[chat.id],
             pushDraft: { [connection, id = chat.id] text in await connection.pushDraft(chatId: id, text: text) },
             dictation: dictation, connected: connection.state == .connected,
@@ -1656,8 +1657,26 @@ struct ChatView: View {
             Task {
                 do {
                     var lines: [String] = []
+                    defer { uploadStatus = nil }
                     for f in picked {
-                        lines.append("Attached file: " + (try await connection.uploadFile(name: f.name, data: f.data)))
+                        let r = try await connection.uploadFile(name: f.name, data: f.data) { frac in
+                            uploadStatus = "Uploading \(f.name) \(Int(frac * 100))%"
+                        }
+                        if f.duration != nil || f.thumbnail != nil {
+                            // Claude cannot watch video: name the file, its length and size,
+                            // and the frames the Mac pulled out when it has ffmpeg.
+                            var facts = [ByteCountFormatter.string(fromByteCount: Int64(f.data.count), countStyle: .file)]
+                            if let d = f.duration { facts.insert("\(PickedFile.clock(d)) long", at: 0) }
+                            var line = "Attached video: \(r.path) (\(facts.joined(separator: ", ")))"
+                            if r.frames.isEmpty {
+                                line += "\nClaude cannot watch video; to look inside it use ffmpeg, e.g. ffmpeg -i <path> -vf fps=1/5 frame-%02d.jpg."
+                            } else {
+                                line += "\nFrames from it: " + r.frames.joined(separator: ", ")
+                            }
+                            lines.append(line)
+                        } else {
+                            lines.append("Attached file: " + r.path)
+                        }
                     }
                     let joined = (text.isEmpty ? "" : text + "\n\n") + lines.joined(separator: "\n")
                     send(text: joined, fromComposer: fromComposer, filesHandled: true)

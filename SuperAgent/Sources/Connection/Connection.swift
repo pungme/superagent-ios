@@ -1367,24 +1367,52 @@ extension Connection {
     /// Send a file to the Mac for the agent, in relay-sized slices. Returns the
     /// absolute path the Mac wrote — which travels to the agent as text, the
     /// same way the desktop hands over its own attachments.
-    func uploadFile(name: String, data: Data) async throws -> String {
-        struct UploadResult: Decodable { var path: String? }
+    /// `frames` are stills the Mac pulled from a video when it has ffmpeg.
+    func uploadFile(name: String, data: Data,
+                    progress: @MainActor (Double) -> Void = { _ in }) async throws -> (path: String, frames: [String]) {
+        struct UploadResult: Decodable { var path: String?; var frames: [String]? }
         let chunkSize = 480_000
         let chunks = max(1, (data.count + chunkSize - 1) / chunkSize)
         guard chunks <= 64 else { throw RpcError(code: "bad-params", message: "That file is too big to send (25 MB is the ceiling).") }
         let id = UUID().uuidString
-        var path: String?
+        var done: UploadResult?
+        var last = Date.distantPast
         for i in 0..<chunks {
             let slice = data[(i * chunkSize)..<min(data.count, (i + 1) * chunkSize)]
-            let r = try await rpc("chat.upload",
-                                  .object(["uploadId": .string(id), "name": .string(name),
+            let b64 = Data(slice).base64EncodedString()
+            let r = try await uploadSlice(["uploadId": .string(id), "name": .string(name),
                                            "index": .number(Double(i)), "chunks": .number(Double(chunks)),
-                                           "data": .string(Data(slice).base64EncodedString())]),
-                                  as: UploadResult.self)
-            if let p = r.path { path = p }
+                                           "data": .string(b64)],
+                                          wireBytes: b64.utf8.count * 4 / 3, since: &last, as: UploadResult.self)
+            if r.path != nil { done = r }
+            progress(Double(i + 1) / Double(chunks))
         }
-        guard let path else { throw RpcError(code: "internal", message: "The Mac never finished assembling the file.") }
-        return path
+        guard let path = done?.path else { throw RpcError(code: "internal", message: "The Mac never finished assembling the file.") }
+        return (path, done?.frames ?? [])
+    }
+
+    /// One slice of an upload, paced and retried. The relay lets a Mac move 2 MB a
+    /// second in both directions and silently drops a frame beyond that, which
+    /// surfaced as a 30 s timeout and a "Couldn't send" half way through a
+    /// 10 MB file. So slices go out no faster than ~1.2 MB/s of wire bytes, and
+    /// a slice that times out or meets a dropped link is sent again (the Mac
+    /// keeps slices by index, so a repeat is harmless).
+    private func uploadSlice<T: Decodable>(_ params: [String: JSONValue], wireBytes: Int, since last: inout Date, as type: T.Type) async throws -> T {
+        let minGap = Double(wireBytes) / 1_200_000
+        let wait = minGap - Date().timeIntervalSince(last)
+        if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+        var attempt = 0
+        while true {
+            last = Date()
+            do {
+                return try await rpc("chat.upload", .object(params), as: type)
+            } catch let e as RpcError where [RpcError.dropped, "timeout", "closed", "unavailable"].contains(e.code) && attempt < 4 {
+                attempt += 1
+                // Let the relay's bucket refill, and the link come back if it fell.
+                try await Task.sleep(for: .seconds(2 * Double(attempt)))
+                _ = await waitUntilConnected(timeout: 20)
+            }
+        }
     }
 
     func backgroundTasks(chatId: String) async throws -> [WireBackgroundTask] {
