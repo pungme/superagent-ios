@@ -154,7 +154,7 @@ struct MiniAgentsStrip: View {
                         Text("AGENTS").font(.system(size: 8.5, weight: .semibold)).tracking(0.4).foregroundStyle(Theme.textSecondary)
                             .lineLimit(1).fixedSize()
                     }
-                    .frame(width: 54, height: 46).contentShape(Rectangle())
+                    .frame(width: 54, height: 60).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(list.count) agents\(needs > 0 ? ", \(needs) need you" : ""). Open the full list")
@@ -166,32 +166,59 @@ struct MiniAgentsStrip: View {
                     .padding(.trailing, 10).padding(.vertical, 6)
                 }
             }
-            .frame(height: 58)
+            .frame(height: 78)
             .background(Theme.panel)
             .overlay(alignment: .bottom) { Divider().overlay(Theme.border) }
             .accessibilityIdentifier("mini-agents-strip")
         }
     }
 
+    /// One agent as a small rectangular card, drawn as the sidebar's Conductor card is (ConductorSidebarRow.card): the
+    /// same raised face, hairline edge and radius 12, an amber edge and tint when it needs you, the state dot after the id.
     private func chip(_ s: WireConductorSession) -> some View {
-        Button { Haptics.tap(); open(s.chatId) } label: {
-            HStack(spacing: 6) {
-                AgentTile(topic: s.topic, size: 18)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        MiniRef(session: s)
-                        Circle().fill(CD.color(s.group)).frame(width: 7, height: 7)
-                    }
-                    // The title is what stays: a width of its own, at most 150, never a letter or two.
-                    Text(MiniAgents.title(s)).superFont(11.5, weight: .medium).foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1).frame(maxWidth: 124, alignment: .leading)
+        MiniStripCard(session: s) { Haptics.tap(); open(s.chatId) }
+    }
+}
+
+private struct MiniStripCard: View {
+    let session: WireConductorSession
+    let tap: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let s = session
+        let dark = scheme == .dark
+        let needs = s.group == .needsYou
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Button(action: tap) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    AgentTile(topic: s.topic, size: 20)
+                    MiniRef(session: s)
+                    Spacer(minLength: 0)
+                    Circle().fill(CD.color(s.group)).frame(width: 7, height: 7)
+                }
+                Text(MiniAgents.title(s)).superFont(12.5, weight: .medium).foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, needs ? 12 : 10).padding(.trailing, 9).padding(.vertical, 7)
+            .frame(width: 164, height: 68, alignment: .topLeading)
+            .background {
+                shape.fill(dark ? .white.opacity(0.045) : .white.opacity(0.55))
+                    .overlay { if needs { shape.fill(ConductorSidebarRow.amberEdge.opacity(dark ? 0.05 : 0.045)) } }
+                    .overlay(shape.strokeBorder(dark ? .white.opacity(0.07) : .black.opacity(0.07), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(dark ? 0.3 : 0.05), radius: 1, y: 1)
+            }
+            .overlay(alignment: .leading) {
+                if needs {
+                    UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3)
+                        .fill(ConductorSidebarRow.amberEdge.opacity(dark ? 0.7 : 0.75))
+                        .frame(width: 3).padding(.vertical, 10)
                 }
             }
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Theme.content, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(s.group == .needsYou ? CD.needsYou.opacity(0.6) : Theme.border))
-            .contentShape(Rectangle())
+            .opacity(s.group == .done ? 0.7 : 1)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(a11y(s))
