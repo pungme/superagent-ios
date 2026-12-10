@@ -4,7 +4,8 @@ import XCTest
 /// Today groups the Mac's agents like the desktop's `shared/today-agents.test.ts`: what needs you, what is
 /// moving, what landed today.
 final class TodayAgentsTests: XCTestCase {
-    private let now = Date()
+    /// Midday, so "done 0.2 h ago" is today whatever time the suite runs (it failed just after midnight).
+    private let now = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
     private func s(_ n: Int, _ state: String, ago: Double = 0.01, title: String? = nil) -> WireConductorSession {
         let status = state == "working" ? "working" : state == "needs-you" ? "needs-you" : state == "closed" ? "closed" : "idle"
         var x = WireConductorSession(chatId: "c\(n)", title: title ?? "Agent \(n)", ticket: 100 + n, summary: "", status: status,
