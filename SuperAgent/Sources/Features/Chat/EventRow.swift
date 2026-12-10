@@ -1033,9 +1033,13 @@ struct ConnectionFloat: View {
                 .superFont(12.5, weight: .medium)
                 .foregroundStyle(Theme.textSecondary)
             if connection.state != .connecting || stuck {
-                Button("Retry") { connection.retryNow() }
-                    .superFont(12.5, weight: .semibold)
-                    .tint(Theme.textPrimary)
+                Button { connection.retryNow() } label: {
+                    // A 44 pt target around the word, without making the pill itself any taller.
+                    Text("Retry").padding(.vertical, 14).padding(.horizontal, 10).contentShape(Rectangle())
+                }
+                .superFont(12.5, weight: .semibold)
+                .tint(Theme.textPrimary)
+                .padding(.vertical, -14).padding(.horizontal, -10)
             }
         }
         .padding(.horizontal, 14)
