@@ -917,6 +917,18 @@ enum ProjectIconResult: Decodable, Sendable, Hashable {
     }
 }
 
+/// `files.pdfinfo`: what a card for a PDF shows before anything is opened.
+struct WirePdfInfo: Decodable, Sendable {
+    enum State: String, Decodable, Sendable { case ok, invalid, locked, tooBig = "too-big" }
+    var path: String
+    var size: Int
+    var state: State
+    var pages: Int?
+    var mtime: Double?
+    /// First page, JPEG, base64.
+    var thumb: String?
+}
+
 /// `files.chunk`: one slice of a file's bytes, base64, indexed from 0.
 struct WireFileChunk: Decodable, Sendable {
     var path: String

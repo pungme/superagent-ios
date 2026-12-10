@@ -53,6 +53,16 @@ struct MarkdownTests {
         #expect(MarkdownParser.parse("see ![a](x.png) here") == [.paragraph("see ![a](x.png) here")])
     }
 
+    @Test func pdfLinkOnItsOwnLineIsAPdfBlock() {
+        #expect(MarkdownParser.parse("[Report](/Users/me/app/report.pdf)") == [.pdf(label: "Report", src: "/Users/me/app/report.pdf")])
+        #expect(MarkdownParser.parse("![Report](/a/b/Report.PDF)") == [.pdf(label: "Report", src: "/a/b/Report.PDF")])
+        let spaced = "/Users/me/Library/Application Support/x/my report.pdf"
+        #expect(MarkdownParser.parse("[r](<\(spaced)>)") == [.pdf(label: "r", src: spaced)])
+        // A web address stays a link, and a PDF mentioned in a sentence stays prose.
+        #expect(MarkdownParser.parse("[r](https://example.com/r.pdf)") == [.paragraph("[r](https://example.com/r.pdf)")])
+        #expect(MarkdownParser.parse("open [r](/a/r.pdf) now") == [.paragraph("open [r](/a/r.pdf) now")])
+    }
+
     @Test func unterminatedCodeFenceStillRenders() {
         let blocks = MarkdownParser.parse("Look:\n```\nstill streaming")
         #expect(blocks == [.paragraph("Look:"), .code(language: nil, text: "still streaming")])

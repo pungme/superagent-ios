@@ -15,6 +15,8 @@ enum MarkdownBlock: Equatable {
     case table([String])
     /// `![alt](src)` alone on a line: a picture the agent put in its reply.
     case image(alt: String, src: String)
+    /// `[label](path.pdf)` or `![label](path.pdf)` alone on a line: a PDF to open.
+    case pdf(label: String, src: String)
 }
 
 enum MarkdownParser {
@@ -63,6 +65,7 @@ enum MarkdownParser {
                 continue
             }
             if trimmed.isEmpty { flush(); continue }
+            if let pdf = pdf(trimmed) { flush(); blocks.append(pdf); continue }
             if let img = image(trimmed) { flush(); blocks.append(img); continue }
             if let h = heading(trimmed) { flush(); blocks.append(h); continue }
             if trimmed == "---" || trimmed == "***" || trimmed == "___" { flush(); blocks.append(.rule); continue }
@@ -101,6 +104,14 @@ enum MarkdownParser {
         }
         flush()
         return blocks
+    }
+
+    /// A link or picture line whose target is a local .pdf (not a web address).
+    private static func pdf(_ s: String) -> MarkdownBlock? {
+        guard let m = s.wholeMatch(of: /!?\[([^\]]*)\]\(\s*<?([^<>()]+?\.[pP][dD][fF])>?\s*\)/) else { return nil }
+        let src = String(m.2).trimmingCharacters(in: .whitespaces)
+        if src.lowercased().hasPrefix("http://") || src.lowercased().hasPrefix("https://") { return nil }
+        return .pdf(label: String(m.1), src: src)
     }
 
     private static func image(_ s: String) -> MarkdownBlock? {
@@ -181,6 +192,8 @@ struct MarkdownView: View {
             InlineText(text)
         case let .image(alt, src):
             MarkdownImage(alt: alt, src: src)
+        case let .pdf(label, src):
+            MarkdownPDF(label: label, src: src)
         case let .bullets(items, ordered):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, item in

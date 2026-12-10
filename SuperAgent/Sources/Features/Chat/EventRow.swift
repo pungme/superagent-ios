@@ -444,6 +444,8 @@ struct EventRow: View {
                 if !body.isEmpty {
                     AssistantBubble(text: body, streaming: false)
                         .environment(\.markdownImageLoader, imageLoader)
+                        .environment(\.markdownPdfConnection, connection)
+                        .environment(\.markdownPdfChatId, event.chatId)
                         .contextMenu {
                             Button { UIPasteboard.general.string = body } label: {
                                 Label("Copy", systemImage: "doc.on.doc")
@@ -1223,9 +1225,15 @@ struct FileHandoffCard: View {
         return ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp"].contains(ext)
     }
 
+    private var isPDF: Bool {
+        mediaType == "application/pdf" || (path as NSString).pathExtension.lowercased() == "pdf"
+    }
+
     @ViewBuilder
     var body: some View {
-        if isImage, let workspaceId {
+        if isPDF, workspaceId != nil {
+            PDFCard(connection: connection, chatId: chatId, path: path, title: name)
+        } else if isImage, let workspaceId {
             FileImagePreview(connection: connection, workspaceId: workspaceId, path: path,
                              chatId: chatId, name: name) { card }
         } else if let workspaceId {

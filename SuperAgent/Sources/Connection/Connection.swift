@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 import Observation
 import UIKit
 import os
@@ -1334,6 +1335,9 @@ extension Connection {
                 let png = Self.harnessPicture(tall: path.hasSuffix("full-page.png"))
                 return .image(path: path, size: png.count, mediaType: "image/png", data: png.base64EncodedString())
             }
+            if path.hasSuffix(".pdf"), let d = Self.harnessPDF(path) {
+                return .pdf(path: path, size: d.count, chunks: max(1, (d.count + 479_999) / 480_000))
+            }
             return .text(path: path, size: Self.harnessFileText.utf8.count, text: Self.harnessFileText, truncated: false)
         }
         let p = fileParams(workspaceId, chatId, extra: ["path": .string(path)])
@@ -1367,6 +1371,52 @@ extension Connection {
     }
 
     static let harnessFile = "notes.md"
+    /// Made-up PDFs for the card and viewer: `ok.pdf` (3 pages), `big.pdf`
+    /// (200 pages, padded past 20 MB), `fake.pdf` (text named .pdf) and
+    /// `missing.pdf` (not there). Cached: the 20 MB one takes a moment to make.
+    nonisolated(unsafe) private static var harnessPDFs: [String: Data] = [:]
+    static func harnessPDF(_ path: String) -> Data? {
+        let name = (path as NSString).lastPathComponent
+        if let d = harnessPDFs[name] { return d }
+        let pages: Int
+        switch name {
+        case "ok.pdf": pages = 3
+        case "big.pdf": pages = 200
+        default: return nil
+        }
+        let r = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        var data = r.pdfData { ctx in
+            for i in 1...pages {
+                ctx.beginPage()
+                UIColor(red: 0.95, green: 0.97, blue: 1, alpha: 1).setFill()
+                UIRectFill(CGRect(x: 0, y: 0, width: 612, height: 120))
+                ("Quarterly report" as NSString).draw(at: CGPoint(x: 48, y: 40),
+                    withAttributes: [.font: UIFont.boldSystemFont(ofSize: 30)])
+                ("Page \(i) of \(pages)" as NSString).draw(at: CGPoint(x: 48, y: 160),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+                ("Search me: needle-\(i)" as NSString).draw(at: CGPoint(x: 48, y: 200),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
+            }
+        }
+        if name == "big.pdf" {
+            // Junk after %%EOF keeps it a valid PDF but makes it 22 MB.
+            data.append(Data(repeating: 0x20, count: 22_000_000))
+        }
+        harnessPDFs[name] = data
+        return data
+    }
+
+    static func harnessPDFInfo(_ path: String) throws -> WirePdfInfo {
+        let name = (path as NSString).lastPathComponent
+        if name == "fake.pdf" { return WirePdfInfo(path: path, size: 15, state: .invalid, pages: nil, mtime: 1, thumb: nil) }
+        guard let d = harnessPDF(path), let doc = PDFDocument(data: d), let page = doc.page(at: 0) else {
+            throw RpcError(code: "not-found", message: "that file is not there")
+        }
+        let img = page.thumbnail(of: CGSize(width: 300, height: 400), for: .mediaBox)
+        return WirePdfInfo(path: path, size: d.count, state: .ok, pages: doc.pageCount, mtime: 1,
+                           thumb: img.jpegData(compressionQuality: 0.8)?.base64EncodedString())
+    }
+
     static let harnessFileText = "# Notes\n\nThe headline holds at two lines down to 320pt.\n"
 
     /// Send a file to the Mac for the agent, in relay-sized slices. Returns the
@@ -1446,9 +1496,23 @@ extension Connection {
                       as: ProjectIconResult?.self)
     }
 
+    /// A PDF's page count, size and first page, for its card in the chat.
+    func pdfInfo(workspaceId: String, path: String, chatId: String? = nil) async throws -> WirePdfInfo {
+        #if DEBUG
+        if machine.id == "harness" { return try Self.harnessPDFInfo(path) }
+        #endif
+        let p = fileParams(workspaceId, chatId, extra: ["path": .string(path)])
+        return try await rpc("files.pdfinfo", p, as: WirePdfInfo.self)
+    }
+
     /// One slice of a file's bytes. `files.read` says how many there are.
     func readFileChunk(workspaceId: String, path: String, index: Int, chatId: String? = nil) async throws -> WireFileChunk {
         if machine.id == "harness" {
+            if let d = Self.harnessPDF(path) {
+                let n = max(1, (d.count + 479_999) / 480_000)
+                return WireFileChunk(path: path, index: index, chunks: n,
+                                     data: d[(index * 480_000)..<min(d.count, (index + 1) * 480_000)].base64EncodedString())
+            }
             return WireFileChunk(path: path, index: 0, chunks: 1,
                                  data: Data(Self.harnessFileText.utf8).base64EncodedString())
         }
@@ -2679,6 +2743,7 @@ extension Connection {
                                     deviceId: "harness-device", secret: Data(repeating: 7, count: 32),
                                     token: "harness", pairedAt: .now)
         let c = Connection(machine: machine)
+        c.chats = [WireChat(id: chatId, workspaceId: "w", title: "Scroll harness", updatedAt: 0, live: false, preview: nil)]
         var t = Transcript()
         var seq = 0
         let now = Date().timeIntervalSince1970 * 1000
@@ -2696,6 +2761,28 @@ extension Connection {
             seq += 1
             t.events.append(WireEvent(chatId: chatId, seq: seq, ts: now,
                                       data: .turnEnd(ok: true, subtype: "success", costUsd: 0.0123, tokens: 900 + i, contextTokens: 40_000 + i * 800)))
+        }
+        if ProcessInfo.processInfo.arguments.contains("-pdfHarness") {
+            seq += 1
+            t.events.append(WireEvent(chatId: chatId, seq: seq, ts: now,
+                data: .user(id: "updf", text: "Send me the report as a PDF", images: [], from: .ios, replyTo: nil)))
+            seq += 1
+            t.events.append(WireEvent(chatId: chatId, seq: seq, ts: now, data: .assistant(id: "apdf", text: """
+            Here is the quarterly report.
+
+            [Quarterly report](/tmp/harness/ok.pdf)
+
+            And the long one, plus two that will not open:
+
+            [Full archive (200 pages)](/tmp/harness/big.pdf)
+
+            [Notes](/tmp/harness/fake.pdf)
+
+            [Gone](/tmp/harness/missing.pdf)
+            """)))
+            seq += 1
+            t.events.append(WireEvent(chatId: chatId, seq: seq, ts: now,
+                data: .turnEnd(ok: true, subtype: "success", costUsd: 0.01, tokens: 900, contextTokens: 40_000)))
         }
         if let real = realTranscript(), !real.isEmpty {
             t = Transcript()
