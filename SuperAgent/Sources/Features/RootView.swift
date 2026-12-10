@@ -630,10 +630,13 @@ extension RootView {
     @ViewBuilder
     private func destinations(_ view: some View, _ c: Connection, _ path: Binding<NavigationPath>) -> some View {
         view
+            // A mini agent card's tap: the agent goes on top of the Conductor's chat, Back returns to it.
+            .environment(\.openAgentOnTop, { path.wrappedValue.append($0) })
             .navigationDestination(for: WireChat.self) { chat in
                 ChatView(push: { path.wrappedValue.append($0) }, openPanel: { path.wrappedValue.append($0) },
                          connection: c, chat: chat, workspace: workspace(c, for: chat))
                     .onAppear { lastOpened = chat }
+                    .environment(\.openAgentOnTop, { path.wrappedValue.append($0) })
                     // The tabs choose a place to go; once a conversation is
                     // open it owns the whole phone, just like the desktop's
                     // session pane. Back returns to the list and its bar.

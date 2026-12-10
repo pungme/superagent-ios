@@ -17,6 +17,9 @@ struct ChatView: View {
     @Environment(\.conductorPaneBack) private var paneBack
     @Environment(\.sidebarBeside) private var sidebarBeside
     @Environment(\.agentsBeside) private var agentsBeside
+    @Environment(\.openAgentOnTop) private var openAgentOnTop
+    /// The chat's own width: wide enough, the Conductor's agents sit in a slim column beside it, else a strip above.
+    @State private var chatWidth: CGFloat = 0
     /// The round icon buttons hold a glyph that grows with the text size;
     /// the well has to grow with it or the glyph spills over the circle.
     @ScaledMetric(relativeTo: .subheadline) private var well: CGFloat = 34
@@ -1143,6 +1146,34 @@ struct ChatView: View {
     /// shapes — only what sits next to it changes.
     @ViewBuilder
     private var conversation: some View {
+        let isMain = !agentsBeside && !inSplitTile && connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true
+        let wide = chatWidth >= MiniAgents.columnMinWidth
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if isMain && !wide {
+                    MiniAgentsStrip(state: conductorState, open: openMiniAgent,
+                                    showAll: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) })
+                }
+                conversationColumn
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            if isMain && wide {
+                Rectangle().fill(Theme.border).frame(width: 0.5)
+                MiniAgentsColumn(state: conductorState, open: openMiniAgent,
+                                 showAll: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) })
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { chatWidth = $1 }
+    }
+
+    private func openMiniAgent(_ id: String) {
+        // Not in the chat list yet: the app's own way to a chat by id.
+        guard let agent = connection.chats.first(where: { $0.id == id }) else { app.openChatId = id; return }
+        if let openAgentOnTop { openAgentOnTop(agent) } else { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: id)) }
+    }
+
+    @ViewBuilder
+    private var conversationColumn: some View {
         VStack(spacing: 0) {
             // The Conductor's Main: its sessions on this same page, above the conversation. Only where it is the
             // way in to them: with the agents column already beside the chat it would say the same thing twice.
