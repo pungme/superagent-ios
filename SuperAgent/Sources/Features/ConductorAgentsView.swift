@@ -249,22 +249,42 @@ struct ConductorAgentsView: View {
 
     // MARK: Main
 
+    private func routingWords(_ state: WireConductorState) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.triangle.branch").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Routing").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                Text(state.routing == "auto" ? "Routes agents by itself" : "Asks before routing")
+                    .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            }
+            .fixedSize()
+        }
+    }
+
+    private func routingPicker(_ state: WireConductorState) -> some View {
+        Picker("Routing", selection: Binding(get: { state.routing }, set: { setRouting($0) })) {
+            Text("Confirm").tag("confirm")
+            Text("Auto").tag("auto")
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("conductor-routing")
+    }
+
     private func mainSection(_ state: WireConductorState) -> some View {
         Group {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.triangle.branch").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Routing").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
-                    Text(state.routing == "auto" ? "Routes agents by itself" : "Asks before routing")
-                        .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            // One line where it fits; on a narrow column (iPad Slide Over) the switch goes under its words, which
+            // were broken a letter a line beside it ("Routin / g").
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    routingWords(state)
+                    Spacer(minLength: 4)
+                    routingPicker(state).frame(width: 150)
                 }
-                Spacer(minLength: 4)
-                Picker("Routing", selection: Binding(get: { state.routing }, set: { setRouting($0) })) {
-                    Text("Confirm").tag("confirm")
-                    Text("Auto").tag("auto")
+                VStack(alignment: .leading, spacing: 8) {
+                    routingWords(state)
+                    routingPicker(state).frame(maxWidth: .infinity)
                 }
-                .pickerStyle(.segmented).frame(width: 150)
-                .accessibilityIdentifier("conductor-routing")
+                .padding(.vertical, 6)
             }
             .frame(minHeight: 44)
             .listRowBackground(Theme.content)
@@ -703,8 +723,6 @@ struct AgentRow: View {
     @State private var cueStart: Date?
     @State private var dotPop = false
     @State private var glow = false
-    /// The card's title row width: a narrow card (a phone, the Duo) carries the progress pill as its number only.
-    @State private var rowWidth: CGFloat = 0
 
     private static let shape = RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
 
@@ -857,24 +875,35 @@ struct AgentRow: View {
         // the screen. A long one gets the row under the title and shortens with an ellipsis there.
         let long = StatusPill.isLong(group, session.stateWhy)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                AgentTile(topic: session.topic, size: 24)
-                AgentRefPill(session: session).frame(minHeight: 24)
-                Text(AgentFuzzy.highlighted(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey,
-                                            query: query, tint: Theme.accent.opacity(0.18)))
-                    .superFont(15, weight: .semibold)
-                    .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
+            // Pill beside the title, or under it when the card is too narrow for both (TitlePillRow): decided in
+            // the layout pass itself, so the list always measures the row's real height.
+            TitlePillRow {
+                HStack(alignment: .top, spacing: 8) {
+                    AgentTile(topic: session.topic, size: 24)
+                    AgentRefPill(session: session).frame(minHeight: 24)
+                    Text(AgentFuzzy.highlighted(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey,
+                                                query: query, tint: Theme.accent.opacity(0.18)))
+                        .superFont(15, weight: .semibold)
+                        .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
+                }
                 // While it lingers the pill's slot says where it goes, so the title ends before it (never under it).
                 if let to = lingerTo { lingerTag(to) }
                 else if !long {
-                    StatusPill(group: group, why: session.stateWhy, progress: meter(group), compact: rowWidth > 0 && rowWidth < 460)
+                    if let p = meter(group) {
+                        // The word and the number where the slot has room for both, the number alone where not.
+                        ViewThatFits(in: .horizontal) {
+                            StatusPill(group: group, why: session.stateWhy, progress: p)
+                            StatusPill(group: group, why: session.stateWhy, progress: p, compact: true)
+                        }
+                    } else {
+                        StatusPill(group: group, why: session.stateWhy)
+                    }
                 }
             }
             if long && lingerTo == nil { StatusPill(group: group, why: session.stateWhy, fill: true, progress: meter(group)) }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { rowWidth = $1 }
     }
 
     @ViewBuilder
@@ -934,6 +963,32 @@ struct AgentRow: View {
 
     // Needs you: a short human line, the command behind a toggle, Allow and Deny (the Mac's words
     // and order: Allow first, filled; Deny outlined).
+    @ViewBuilder private func commandToggle(_ human: HumanApproval) -> some View {
+        if human.command != nil {
+            Button(action: toggleCommand) {
+                Text(showCommand ? "Hide command" : "Show command").superFont(12).underline()
+                    .foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize().frame(minHeight: 34)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var approvalButtons: some View {
+        HStack(spacing: 8) {
+            Button { answer(true) } label: {
+                Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
+            }
+            .accessibilityIdentifier("agent-approve")
+            Button { answer(false) } label: {
+                Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 16).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
+            }
+            .accessibilityIdentifier("agent-deny")
+        }
+        .buttonStyle(.plain)
+    }
+
     private func approval(_ a: WireConductorSession.Approval) -> some View {
         let human = HumanApproval.of(a.preview)
         return VStack(alignment: .leading, spacing: 8) {
@@ -945,25 +1000,18 @@ struct AgentRow: View {
                     .padding(8).background(Theme.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border))
             }
-            HStack(spacing: 8) {
-                if human.command != nil {
-                    Button(action: toggleCommand) {
-                        Text(showCommand ? "Hide command" : "Show command").superFont(12).underline()
-                            .foregroundStyle(Theme.textSecondary).frame(minHeight: 34)
-                    }
-                    .buttonStyle(.plain)
+            // Allow and Deny on the line where they fit; on a narrow card (iPad Slide Over) they go first on a line of
+            // their own and "Show command" under them, instead of breaking their words ("Allo / w", "Den / y").
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    commandToggle(human)
+                    Spacer(minLength: 4)
+                    approvalButtons
                 }
-                Spacer(minLength: 4)
-                Button { answer(true) } label: {
-                    Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
-                        .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
+                VStack(alignment: .leading, spacing: 4) {
+                    approvalButtons
+                    commandToggle(human)
                 }
-                .accessibilityIdentifier("agent-approve")
-                Button { answer(false) } label: {
-                    Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary)
-                        .padding(.horizontal, 16).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
-                }
-                .accessibilityIdentifier("agent-deny")
             }
             .buttonStyle(.plain)
         }

@@ -133,6 +133,63 @@ struct CDChip: View {
 }
 
 
+/// A card's title row: the title (with its tile and id) and the status pill (2026-12-10). Side by side while the
+/// title keeps `minTitle` beside the pill; on a narrower card (iPad Slide Over, a small Stage Manager window, under
+/// about 340 pt) the pill goes under the title instead of squeezing it into a few letters a line, broken mid-word.
+/// The choice is made here, in the layout pass: it once sat in a width kept in @State, set after the row was drawn,
+/// and the List kept the height it had measured first, so the taller row was clipped at the top.
+/// The pill is proposed a narrow slot under `narrow` (a phone): a ViewThatFits pill then shows its number only, as
+/// desktop's narrow `.cr-meter` does. Under the title it is proposed the whole row and shows the word too.
+struct TitlePillRow: Layout {
+    var minTitle: CGFloat = 180
+    var gap: CGFloat = 8
+    var below: CGFloat = 6
+    var narrow: CGFloat = 460
+
+    private struct Plan { var side: Bool; var lead: CGSize; var pill: CGSize; var width: CGFloat }
+
+    private func plan(_ proposal: ProposedViewSize, _ subviews: Subviews) -> Plan {
+        let lead = subviews[0]
+        guard subviews.count > 1 else {
+            let size = lead.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+            return Plan(side: true, lead: size, pill: .zero, width: proposal.width ?? size.width)
+        }
+        let pillView = subviews[1]
+        let width: CGFloat = {
+            if let w = proposal.width, w.isFinite { return w }
+            return lead.sizeThatFits(.unspecified).width + gap + pillView.sizeThatFits(.unspecified).width
+        }()
+        let slot = width < narrow ? 60 : max(0, width - minTitle - gap)
+        let pill = pillView.sizeThatFits(ProposedViewSize(width: slot, height: nil))
+        if width - pill.width - gap >= minTitle {
+            let leadSize = lead.sizeThatFits(ProposedViewSize(width: width - pill.width - gap, height: nil))
+            return Plan(side: true, lead: leadSize, pill: pill, width: width)
+        }
+        let leadSize = lead.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let under = pillView.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return Plan(side: false, lead: leadSize, pill: CGSize(width: min(under.width, width), height: under.height), width: width)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let p = plan(proposal, subviews)
+        if subviews.count < 2 { return CGSize(width: p.width, height: p.lead.height) }
+        return CGSize(width: p.width, height: p.side ? max(p.lead.height, p.pill.height) : p.lead.height + below + p.pill.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let p = plan(ProposedViewSize(width: bounds.width, height: nil), subviews)
+        subviews[0].place(at: bounds.origin, anchor: .topLeading,
+                          proposal: ProposedViewSize(width: p.lead.width, height: p.lead.height))
+        guard subviews.count > 1 else { return }
+        let origin = p.side ? CGPoint(x: bounds.maxX - p.pill.width, y: bounds.minY)
+                            : CGPoint(x: bounds.minX, y: bounds.minY + p.lead.height + below)
+        subviews[1].place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(width: p.pill.width, height: p.pill.height))
+    }
+}
+
+
 /// A card is exactly as wide as the column it is offered, whatever it holds (2026-12-03, the Duo's split view:
 /// a Ready to check card whose fixed-size pill was a sentence wide grew past the column and out of it on both
 /// sides, while its neighbours stayed inside). The content is proposed the column's width and the card reports that
