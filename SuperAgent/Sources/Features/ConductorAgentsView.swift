@@ -703,6 +703,8 @@ struct AgentRow: View {
     @State private var cueStart: Date?
     @State private var dotPop = false
     @State private var glow = false
+    /// The card's title row width: a narrow card (a phone, the Duo) carries the progress pill as its number only.
+    @State private var rowWidth: CGFloat = 0
 
     private static let shape = RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
 
@@ -866,10 +868,13 @@ struct AgentRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
                 // While it lingers the pill's slot says where it goes, so the title ends before it (never under it).
                 if let to = lingerTo { lingerTag(to) }
-                else if !long { StatusPill(group: group, why: session.stateWhy, progress: meter(group)) }
+                else if !long {
+                    StatusPill(group: group, why: session.stateWhy, progress: meter(group), compact: rowWidth > 0 && rowWidth < 460)
+                }
             }
-            if long && lingerTo == nil { StatusPill(group: group, why: session.stateWhy, fill: true) }
+            if long && lingerTo == nil { StatusPill(group: group, why: session.stateWhy, fill: true, progress: meter(group)) }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { rowWidth = $1 }
     }
 
     @ViewBuilder
@@ -1078,6 +1083,8 @@ struct StatusPill: View {
     /// The agent's progress, shown inside the pill like desktop's `ProgressPill` (`.cr-meter`): the state's word on the
     /// left, the number on the right, and the pill's own tint filling from the left up to it. One width on every card.
     var progress: WireProgress? = nil
+    /// A narrow card (desktop's `.cr-meter` under 400 px): the progress pill keeps its number only, one width still.
+    var compact = false
     /// Too long to sit beside a title on a phone: its row goes under the title.
     static func isLong(_ group: AgentGroup, _ why: String?) -> Bool { words(group, why).count > 18 }
     /// "Ready to check · try it in TestFlight 233", "Done · in beta.87", else the group's word.
@@ -1102,12 +1109,14 @@ struct StatusPill: View {
                 let pct = CGFloat(min(100, max(0, progress.pct))) / 100
                 let approx = progress.approx == true
                 HStack(spacing: 8) {
-                    Text(label).superFont(11.5, weight: .medium).lineLimit(1).minimumScaleFactor(0.85)
-                    Spacer(minLength: 0)
+                    if !compact {
+                        Text(label).superFont(11.5, weight: .medium).lineLimit(1).minimumScaleFactor(0.85)
+                        Spacer(minLength: 0)
+                    }
                     Text("\(Int(pct * 100))%").superFont(11.5, weight: approx ? .medium : .semibold).monospacedDigit().lineLimit(1)
                 }
                 .foregroundStyle(fg)
-                .padding(.horizontal, 8).frame(width: 124, height: 22)
+                .padding(.horizontal, 8).frame(width: compact ? 52 : 124, height: 22)
                 .background(alignment: .leading) {
                     GeometryReader { g in
                         Rectangle().fill(tint.opacity(approx ? 0.16 : 0.26)).frame(width: g.size.width * pct)

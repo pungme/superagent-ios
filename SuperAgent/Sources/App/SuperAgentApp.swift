@@ -77,6 +77,7 @@ struct SuperAgentApp: App {
                 RootView()
                 #endif
             }
+                .forcedWidthForChecks()
                 .id(accent)
                 .environment(app)
                 .onAppear {
@@ -146,5 +147,20 @@ struct SuperAgentApp: App {
                     }
                 }
         }
+    }
+}
+
+extension View {
+    /// `-forceWidth 300` (debug builds): the whole app in a column that wide, centred, so the narrow widths of the
+    /// folded iPhone Duo's outer screen can be checked on any simulator (the Duo cannot fold in the simulator).
+    @ViewBuilder func forcedWidthForChecks() -> some View {
+        #if DEBUG
+        let w = UserDefaults.standard.double(forKey: "forceWidth")
+        if w > 0 {
+            self.frame(width: w).frame(maxWidth: .infinity).background(Color.black.ignoresSafeArea())
+        } else { self }
+        #else
+        self
+        #endif
     }
 }
