@@ -1236,6 +1236,10 @@ struct ChatView: View {
                 // a Magic Keyboard attached the indicator goes and its band
                 // stays, an empty strip under the pills.
                 .padding(.bottom, regular ? 6 + stripCover : 0)
+                // The room the composer stepped up by (a hardware keyboard's strip) and the band under it are the
+                // pane's own surface, drawn down to the screen's edge — not whatever sits behind the pane, which
+                // was the window's black (the iPad Conductor's left pane, 1.0.7).
+                .background(Theme.content, ignoresSafeAreaEdges: regular ? .bottom : [])
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { columnHeight = $1 }
         .ignoresSafeArea(.container, edges: regular ? .bottom : [])
