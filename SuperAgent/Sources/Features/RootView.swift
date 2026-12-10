@@ -958,6 +958,7 @@ struct WelcomeView: View {
             Text("Your Mac, in your pocket")
                 .superFont(24, weight: .bold).foregroundStyle(Theme.textPrimary)
             Text("Follow the agent, send it work, approve what it asks — from anywhere. Pair once; no accounts, no setup.")
+                .superFont(15)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Theme.textSecondary)
                 .padding(.horizontal, 28)

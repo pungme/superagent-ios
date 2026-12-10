@@ -84,6 +84,9 @@ struct SettingsView: View {
                             .accessibilityIdentifier("leave-demo")
                     }
                 }
+                // Every section on the one card colour: these four fell back to the system's grouped colour, a
+                // near-black beside the grey of Appearance and Dictation in dark mode.
+                .listRowBackground(Theme.card)
                 if let c = app.connections[app.selectedMachineId ?? ""] {
                     Section {
                         NavigationLink {
@@ -95,6 +98,7 @@ struct SettingsView: View {
                     } footer: {
                         Text("What the agents on \(c.machine.name) can run, your claude.ai skills included.")
                     }
+                    .listRowBackground(Theme.card)
                     AccountsUsageSection(connection: c)
                     // What the phone sees of this Mac's Conductor, so a missing section can be explained.
                     Section {
@@ -107,6 +111,7 @@ struct SettingsView: View {
                     } footer: {
                         Text("The Mac installs updates when it restarts. This phone: \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber)).")
                     }
+                    .listRowBackground(Theme.card)
                 }
                 // What today has cost on the relay. It has a daily ceiling per Mac,
                 // and when it runs out everything simply stops reaching the Mac —
@@ -128,6 +133,7 @@ struct SettingsView: View {
                     } footer: {
                         Text("Resets at midnight UTC. Mirroring a page or the simulator is what spends it; everything else is tiny.")
                     }
+                    .listRowBackground(Theme.card)
                 }
                 Section {
                     LabeledContent("Version", value: "\(Bundle.main.shortVersion) (\(Bundle.main.buildNumber))")
@@ -142,6 +148,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("Everything between \(thisDevice) and your Mac is end-to-end encrypted; the relay only forwards. Remove a Mac here or from the Mac's Settings → Phone.")
                 }
+                .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.panel)

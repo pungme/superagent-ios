@@ -252,7 +252,9 @@ struct SidebarView: View {
         }
         .buttonStyle(.hoverPlain)
         .listRowBackground(rowBackground(false))
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 12))
+        // The chat rows under it keep a 7 pt unread-dot column before their icon: room for it here too, so the
+        // icons and titles of every section line up.
+        .listRowInsets(EdgeInsets(top: 2, leading: 26, bottom: 2, trailing: 12))
         .accessibilityIdentifier("conductor-entry")
     }
 
@@ -1157,7 +1159,8 @@ struct SidebarView: View {
                         .lineLimit(1)
                     if chat.isPinned { Image(systemName: "pin.fill").superFont(9).foregroundStyle(Theme.textTertiary) }
                     Spacer()
-                    UnreadDot(on: connection.unread.isUnread(chat))
+                    // Under its project's dot (the project row keeps 32 pt for its caret, 12 pt inset).
+                    UnreadDot(on: connection.unread.isUnread(chat)).padding(.trailing, 28)
                 }
                 .contentShape(Rectangle())
             }
@@ -1249,6 +1252,9 @@ struct SidebarView: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(folded.contains(ws.id) ? "Expand \(ws.name)" : "Collapse \(ws.name)")
+        } else {
+            // The caret's room kept, so every project's branch chip and unread dot sit in one column.
+            Color.clear.frame(width: 32, height: 40).accessibilityHidden(true)
         }
         }
         .listRowBackground(rowBackground(chats.contains { $0.id == openId }))
