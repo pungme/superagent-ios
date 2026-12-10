@@ -2135,6 +2135,7 @@ struct ChatHarness: View {
                          workspace: WireWorkspace(id: "w", name: "harness", path: "/tmp/harness",
                                                   kind: "repo", status: .idle, branch: "main",
                                                   browserUrl: nil, subrepos: nil))
+                .navigationDestination(for: FileRef.self) { ref in FileView(connection: c, ref: ref) }
             } else {
                 ProgressView()
             }

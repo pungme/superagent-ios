@@ -87,7 +87,7 @@ struct PDFCard: View {
                         .frame(width: 52, height: 68, alignment: .top).clipped()
                 } else {
                     ZStack {
-                        Color.white
+                        Theme.hover
                         if case .loading = phase { ProgressView() }
                         else { Image(systemName: "doc.richtext").superFont(18).foregroundStyle(Theme.textTertiary) }
                     }
