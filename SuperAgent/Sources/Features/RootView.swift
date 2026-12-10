@@ -36,6 +36,10 @@ struct RootView: View {
     /// Conductor; narrower (portrait, Split View) it steps aside as before.
     @State private var splitWidth: CGFloat = 0
     static let sidebarBesideConductorMinWidth: CGFloat = 1100
+    /// Bumped each time a Conductor is picked in the sidebar, even the one already open: the sidebar steps aside
+    /// again (a re-pick from the sidebar the button brought back left the list on top of the chat).
+    @State private var conductorPicks = 0
+    @State private var handledPicks = 0
     /// The conversation the second column is showing.
     ///
     /// Two columns select; they do not push. Appending to the detail stack put
@@ -257,6 +261,7 @@ extension RootView {
                     // last project's pushed agent or cue never shows over it.
                     if shown?.id != chat.id { agentsPath = NavigationPath(); agentsCue = nil }
                     shown = chat
+                    conductorPicks += 1
                 },
                 openId: tiles.indices.contains(focusedTile) ? tiles[focusedTile].id : shown?.id,
                 asSidebar: true,
@@ -299,12 +304,21 @@ extension RootView {
         // set in the same update, the split view took the old visibility back.
         // Keyed by which Conductor, not only whether one is open: switching to another project's from the
         // sidebar steps the sidebar aside again, so its agents column comes back beside it.
-        .task(id: ConductorSidebarKey(id: conductorOpen(c) ? shown?.id : nil, roomy: splitWidth >= Self.sidebarBesideConductorMinWidth)) {
+        .task(id: ConductorSidebarKey(id: conductorOpen(c) ? shown?.id : nil, roomy: splitWidth >= Self.sidebarBesideConductorMinWidth, picks: conductorPicks)) {
             // Roomy (landscape iPad): the sidebar stays; only a narrow window needs the whole width.
             let isConductor = conductorOpen(c)
             let open = isConductor && splitWidth < Self.sidebarBesideConductorMinWidth
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
+            // The sidebar button can show the sidebar without the binding hearing of it, so "already detail only"
+            // is not proof it is hidden: leave and come back, or a re-pick changes nothing.
+            let repick = conductorPicks != handledPicks
+            handledPicks = conductorPicks
+            if open, repick, columns == .detailOnly {
+                columns = .all
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+            }
             withAnimation(.snappy(duration: 0.25)) { columns = open ? .detailOnly : .all }
             if !isConductor { agentsPath = NavigationPath(); agentsCue = nil }
         }
@@ -319,7 +333,7 @@ extension RootView {
         func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 200)) }
     }
 
-    private struct ConductorSidebarKey: Equatable { let id: String?; let roomy: Bool }
+    private struct ConductorSidebarKey: Equatable { let id: String?; let roomy: Bool; let picks: Int }
 
     /// Swipe from the left edge of the Conductor's agent pane to go back to the agents, as on any pushed screen:
     /// the pane follows the finger and goes when let go far enough (or flicked). The pane is not a pushed screen
@@ -369,7 +383,7 @@ extension RootView {
     private func conductorSplit(_ c: Connection, _ chat: WireChat) -> some View {
         let ws = workspace(c, for: chat)
         GeometryReader { geo in
-        if geo.size.width < 700 {
+        if !ConductorPanes.isSplit(width: geo.size.width) {
             // Too narrow for two panes (an iPad in portrait, Split View): the
             // phone's way — the chat, with the agents one tap away. An agent
             // opened for the right pane goes on this stack instead, its list under it.
@@ -396,7 +410,7 @@ extension RootView {
             .environment(\.agentsBeside, true)
             // A fixed share, not "at least 320": an agent's conversation opened on the right has a wider
             // natural width than the pane, and without a fixed left it pushed the Conductor chat off screen.
-            .frame(width: max(320, min(geo.size.width * 0.45, 560)))
+            .frame(width: ConductorPanes.chatWidth(in: geo.size.width))
             // Sideways only: the composer sits down in the home indicator's band (ChatView), and a plain
             // clip cut its model and mode pills in half there.
             .clipShape(SidewaysClip())
