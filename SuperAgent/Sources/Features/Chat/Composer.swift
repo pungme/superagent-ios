@@ -826,15 +826,23 @@ struct Composer: View {
                                 Image(uiImage: a.thumbnail).resizable().scaledToFill()
                                     .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 Button { attachments.removeAll { $0.id == a.id } } label: {
+                                    // The badge on the tile's corner as before, in a 44 pt target that reaches into
+                                    // the picture (it was the 16 pt glyph alone).
                                     Image(systemName: "xmark.circle.fill").superFont(16)
                                         .foregroundStyle(.white, .black.opacity(0.6))
+                                        .frame(width: 44, height: 44, alignment: .topTrailing)
+                                        .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                                 .accessibilityLabel("Remove photo")
                                 .offset(x: 5, y: -5)
                             }
                         }
                     }
                     .padding(.horizontal, 12)
+                    // Room above the tiles for the badges that sit over their corners: the scroll view clips to
+                    // its bounds, and cut their tops off flat.
+                    .padding(.top, 6)
                 }
             }
             HStack(alignment: .bottom, spacing: tight ? 6 : 8) {

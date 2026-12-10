@@ -1280,6 +1280,16 @@ struct ChatView: View {
             // Opening a conversation, not coming back to it: back from an
             // agent, the keyboard is yours to call up again with a tap.
             if !openedOnce, !Self.visited.contains(chat.id) { openedOnce = true; focusForKeyboard() }
+            #if DEBUG
+            // `-withAttachments`: three pictures waiting in the composer (wide, tall, square), to check its row.
+            if ProcessInfo.processInfo.arguments.contains("-withAttachments"), attachments.isEmpty {
+                let square = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 600)).jpegData(withCompressionQuality: 0.9) { ctx in
+                    UIColor.systemTeal.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 600))
+                }
+                attachments = [Connection.harnessPicture(tall: false), Connection.harnessPicture(tall: true), square]
+                    .compactMap { Attachment(imageData: $0) }
+            }
+            #endif
         }
         // Leaving takes the cursor out of the box (the draft stays). A swipe
         // back let go of halfway never disappears, so it keeps the keyboard.
