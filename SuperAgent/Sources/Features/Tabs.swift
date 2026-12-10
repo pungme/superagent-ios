@@ -386,15 +386,12 @@ struct TodayTab: View {
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary).lineLimit(narrow ? 2 : 1)
                     Spacer(minLength: 4)
                     if let r = s.review { ReviewChip(review: r) }
-                    if !long { StatusPill(group: a.group, why: s.stateWhy) }
+                    if !long { StatusPill(group: a.group, why: s.stateWhy, progress: a.group == .working ? s.progress : nil) }
                 }
-                if long { StatusPill(group: a.group, why: s.stateWhy, fill: true).padding(.leading, 32) }
+                if long { StatusPill(group: a.group, why: s.stateWhy, fill: true, progress: a.group == .working ? s.progress : nil).padding(.leading, 32) }
                 Text(a.project + (line.isEmpty ? "" : " · \(line)") + (landed ? " · \(Self.clock(a.at))" : ""))
                     .font(.footnote).foregroundStyle(Theme.textSecondary).lineLimit(2)
                     .padding(.leading, 32)
-                if a.group == .working, let p = s.progress {
-                    AgentProgressInline(progress: p, needsYou: false).padding(.leading, 32)
-                }
             }
             .boundedWidth()
             .contentShape(Rectangle())

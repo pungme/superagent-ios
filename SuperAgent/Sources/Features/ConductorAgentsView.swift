@@ -742,7 +742,6 @@ struct AgentRow: View {
                 RunningMiniRow(items: session.liveRunning, open: openRunning)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            if let p = session.progress, working || needs { AgentProgressInline(progress: p, needsYou: needs) }
             if let until = session.outOfUsageUntil {
                 // The account is the Conductor's to pick and switch, so the card never names it; it
                 // speaks only when every account is out, and then in plain words.
@@ -844,6 +843,12 @@ struct AgentRow: View {
         .accessibilityHidden(true)
     }
 
+    /// The progress the pill carries (desktop's `ProgressPill`): only while the agent works or needs you.
+    private func meter(_ group: AgentGroup) -> WireProgress? {
+        guard group == .working || group == .needsYou else { return nil }
+        return session.progress
+    }
+
     private func top(_ group: AgentGroup) -> some View {
         // A pill with a reason ("Ready to check · Not checked yet: …") is as wide as a sentence: beside
         // the title it squeezed the title to a letter a line, or (fixed size) made the card wider than
@@ -861,7 +866,7 @@ struct AgentRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
                 // While it lingers the pill's slot says where it goes, so the title ends before it (never under it).
                 if let to = lingerTo { lingerTag(to) }
-                else if !long { StatusPill(group: group, why: session.stateWhy) }
+                else if !long { StatusPill(group: group, why: session.stateWhy, progress: meter(group)) }
             }
             if long && lingerTo == nil { StatusPill(group: group, why: session.stateWhy, fill: true) }
         }
@@ -1070,6 +1075,9 @@ struct StatusPill: View {
     var why: String? = nil
     /// On a row of its own: as wide as it needs up to the row, then an ellipsis (never wider than the card).
     var fill = false
+    /// The agent's progress, shown inside the pill like desktop's `ProgressPill` (`.cr-meter`): the state's word on the
+    /// left, the number on the right, and the pill's own tint filling from the left up to it. One width on every card.
+    var progress: WireProgress? = nil
     /// Too long to sit beside a title on a phone: its row goes under the title.
     static func isLong(_ group: AgentGroup, _ why: String?) -> Bool { words(group, why).count > 18 }
     /// "Ready to check · try it in TestFlight 233", "Done · in beta.87", else the group's word.
@@ -1087,17 +1095,42 @@ struct StatusPill: View {
     var body: some View {
         let tint = CD.color(group)
         let quiet = group == .idle || group == .later || group == .stopped || group == .closed
-        HStack(spacing: 5) {
-            Circle().fill(tint).frame(width: 6, height: 6)
-            Text(Self.words(group, why)).superFont(11.5, weight: .medium).lineLimit(1)
+        let fg = quiet ? Theme.textSecondary : tint
+        let label = Self.words(group, why)
+        Group {
+            if let progress {
+                let pct = CGFloat(min(100, max(0, progress.pct))) / 100
+                let approx = progress.approx == true
+                HStack(spacing: 8) {
+                    Text(label).superFont(11.5, weight: .medium).lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                    Text("\(Int(pct * 100))%").superFont(11.5, weight: approx ? .medium : .semibold).monospacedDigit().lineLimit(1)
+                }
+                .foregroundStyle(fg)
+                .padding(.horizontal, 8).frame(width: 124, height: 22)
+                .background(alignment: .leading) {
+                    GeometryReader { g in
+                        Rectangle().fill(tint.opacity(approx ? 0.16 : 0.26)).frame(width: g.size.width * pct)
+                            .animation(.easeOut(duration: 0.6), value: pct)
+                    }
+                }
+                .background(tint.opacity(0.14))
+                .clipShape(Capsule())
+                .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
+            } else {
+                HStack(spacing: 5) {
+                    Circle().fill(tint).frame(width: 6, height: 6)
+                    Text(label).superFont(11.5, weight: .medium).lineLimit(1)
+                }
+                .foregroundStyle(fg)
+                .padding(.horizontal, 8).frame(height: 22)
+                .background(quiet ? Color.gray.opacity(0.14) : tint.opacity(0.14), in: Capsule())
+                .fixedSize(horizontal: !fill, vertical: true)
+                .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
+            }
         }
-        .foregroundStyle(quiet ? Theme.textSecondary : tint)
-        .padding(.horizontal, 8).frame(height: 22)
-        .background(quiet ? Color.gray.opacity(0.14) : tint.opacity(0.14), in: Capsule())
-        .fixedSize(horizontal: !fill, vertical: true)
-        .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.words(group, why))
+        .accessibilityLabel(progress.map { "\(label), \($0.words)" } ?? label)
         .accessibilityIdentifier("agent-status-pill")
     }
 }

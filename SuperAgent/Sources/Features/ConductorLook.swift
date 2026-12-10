@@ -133,29 +133,6 @@ struct CDChip: View {
 }
 
 
-/// The one progress mark of a working agent (`ProgressInline`, agent-progress.css `.ap-inline`): a short thin bar
-/// with its number beside it. A guess is fainter; needs-you is amber. Nothing for an agent that is done or closed.
-struct AgentProgressInline: View {
-    let progress: WireProgress
-    let needsYou: Bool
-    var body: some View {
-        let tint = needsYou ? CD.needsYou : CD.working
-        let pct = CGFloat(min(100, max(0, progress.pct))) / 100
-        HStack(spacing: 6) {
-            Capsule().fill(Theme.textTertiary.opacity(0.22)).frame(width: 44, height: 3)
-                .overlay(alignment: .leading) {
-                    Capsule().fill(tint.opacity(progress.approx == true ? 0.6 : 1)).frame(width: 44 * pct, height: 3)
-                }
-            Text(progress.label).superFont(11.5, weight: progress.approx == true ? .medium : .semibold).monospacedDigit()
-                .foregroundStyle(progress.approx == true ? Theme.textSecondary : tint)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Progress \(progress.words)")
-        .accessibilityIdentifier("agent-progress")
-    }
-}
-
-
 /// A card is exactly as wide as the column it is offered, whatever it holds (2026-12-03, the Duo's split view:
 /// a Ready to check card whose fixed-size pill was a sentence wide grew past the column and out of it on both
 /// sides, while its neighbours stayed inside). The content is proposed the column's width and the card reports that
