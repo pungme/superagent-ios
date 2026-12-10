@@ -640,6 +640,11 @@ final class Connection {
                 }
                 return
             }
+            // Anything the Mac sealed for this link proves the link, not only a pong.
+            // A ping can sit behind a long upload or be one of the frames the relay
+            // drops over its byte rate; a link that is answering upload slices is
+            // alive, and tearing it down failed the upload with "the link dropped".
+            lastPong = Date()
             // The Mac's screen: decoded and drawn on its own queue, never parsed here.
             if plain.hasPrefix("{\"t\":\"screen\"") { remoteScreen.ingest(plain); return }
             guard let data = plain.data(using: .utf8), let frame = try? JSONDecoder().decode(ServerFrame.self, from: data) else { return }
@@ -1393,12 +1398,13 @@ extension Connection {
 
     /// One slice of an upload, paced and retried. The relay lets a Mac move 2 MB a
     /// second in both directions and silently drops a frame beyond that, which
-    /// surfaced as a 30 s timeout and a "Couldn't send" half way through a
-    /// 10 MB file. So slices go out no faster than ~1.2 MB/s of wire bytes, and
+    /// surfaced as "Couldn't send — the link dropped" half way through a
+    /// 10 MB video. So slices go out no faster than ~1 MB/s of wire bytes (room
+    /// left for the Mac's mirrors), and
     /// a slice that times out or meets a dropped link is sent again (the Mac
     /// keeps slices by index, so a repeat is harmless).
     private func uploadSlice<T: Decodable>(_ params: [String: JSONValue], wireBytes: Int, since last: inout Date, as type: T.Type) async throws -> T {
-        let minGap = Double(wireBytes) / 1_200_000
+        let minGap = Double(wireBytes) / 1_000_000
         let wait = minGap - Date().timeIntervalSince(last)
         if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
         var attempt = 0
