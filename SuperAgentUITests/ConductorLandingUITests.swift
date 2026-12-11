@@ -78,14 +78,20 @@ final class ConductorLandingUITests: XCTestCase {
     /// A split of two plain chats is on screen when the notification arrives: the Conductor replaces it.
     func testNotificationOverASplit() throws {
         try XCTSkipUnless(isPad, "a split is an iPad's")
-        let app = launch(["-splitTileIds", "c2,c3", "-openChat", "cm"])
-        landed(app, "a notification over a split", "notification-over-split")
+        for dark in [false, true] {
+            let app = launch(["-splitTileIds", "c2,c3", "-openChat", "cm"], dark: dark)
+            landed(app, "a notification over a split", "notification-over-split-\(dark ? "dark" : "light")")
+            app.terminate()
+        }
     }
 
     /// A relaunch puts the Conductor back as its own view.
     func testRelaunch() {
-        let app = launch(["-restore.chatId", "cm", "-hang.running", "NO"])
-        landed(app, "a relaunch", "relaunch")
+        for dark in [false, true] {
+            let app = launch(["-restore.chatId", "cm", "-hang.running", "NO"], dark: dark)
+            landed(app, "a relaunch", "relaunch-\(dark ? "dark" : "light")")
+            app.terminate()
+        }
     }
 
     /// Search (phone) or ⌘K's palette (iPad): the Conductor hit.
