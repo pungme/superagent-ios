@@ -128,8 +128,10 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     }
     /// The tracker's ticket id at the start of the title ("WD-284 Fix header" -> "WD-284"), if any.
     var trackerKey: String? {
-        guard let r = title.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}\b"#, options: .regularExpression) else { return nil }
-        return title[r].trimmingCharacters(in: .whitespaces)
+        StringMemo.trackerKey.value(title) { title in
+            guard let r = title.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}\b"#, options: .regularExpression) else { return "" }
+            return title[r].trimmingCharacters(in: .whitespaces)
+        }.nilIfEmpty
     }
     var titleWithoutKey: String {
         guard let k = trackerKey else { return title }
@@ -399,6 +401,9 @@ enum AgentTopic: String, CaseIterable, Sendable {
     /// The Conductor's own choice when it set one, else a guess from the title's words (first match wins).
     static func of(title: String, icon: String?) -> AgentTopic {
         if let icon, let t = AgentTopic(rawValue: icon) { return t }
+        return AgentTopic(rawValue: StringMemo.topic.value(title) { guess($0).rawValue }) ?? .default
+    }
+    private static func guess(_ title: String) -> AgentTopic {
         var t = title
         if let r = title.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}[\s:–-]*"#, options: .regularExpression) { t = String(title[r.upperBound...]) }
         let rules: [(AgentTopic, String)] = [
@@ -418,7 +423,8 @@ enum AgentTopic: String, CaseIterable, Sendable {
 
 /// Markdown reduced to the plain words it says, for one line: no **, `, links or images.
 enum PlainText {
-    static func of(_ md: String) -> String {
+    static func of(_ md: String) -> String { StringMemo.plain.value(md) { compute($0) } }
+    private static func compute(_ md: String) -> String {
         var s = md
         let steps: [(String, String)] = [
             (#"```[\s\S]*?```"#, " "),
@@ -442,10 +448,17 @@ struct HumanApproval: Hashable, Sendable {
     var command: String?
 
     static func of(_ preview: String) -> HumanApproval {
+        let key = StringMemo.approval.value(preview) { compute($0).line }
+        return HumanApproval(line: key, command: compute0Command(preview))
+    }
+    private static func compute0Command(_ preview: String) -> String? {
+        let p = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        if p.isEmpty || p == "(shell command)" { return nil }
+        return p
+    }
+    private static func compute(_ preview: String) -> HumanApproval {
         let p = preview.trimmingCharacters(in: .whitespacesAndNewlines)
         func first(_ re: String) -> [String]? {
-            guard let r = p.range(of: re, options: .regularExpression) else { return nil }
-            _ = r
             guard let m = try? NSRegularExpression(pattern: re).firstMatch(in: p, range: NSRange(p.startIndex..., in: p)) else { return nil }
             return (0..<m.numberOfRanges).map { i in
                 Range(m.range(at: i), in: p).map { String(p[$0]) } ?? ""
@@ -533,4 +546,28 @@ func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query:
             }
             return rank($0) != rank($1) ? rank($0) < rank($1) : WireConductorSession.newerActivity($0, $1)
         }
+}
+
+
+/// Answers of pure string-to-string functions that run a regex, kept by input.
+/// Agent cards call them from view bodies, once per card per pass, and a burst
+/// of events re-evaluates every card (a 3.45 s hang in 1.0.8, Regex.firstMatch).
+final class StringMemo: @unchecked Sendable {
+    static let trackerKey = StringMemo()
+    static let topic = StringMemo()
+    static let plain = StringMemo()
+    static let approval = StringMemo()
+    private let cache: NSCache<NSString, NSString> = {
+        let c = NSCache<NSString, NSString>(); c.countLimit = 2000; return c
+    }()
+    func value(_ input: String, _ make: (String) -> String) -> String {
+        if let hit = cache.object(forKey: input as NSString) { return hit as String }
+        let v = make(input)
+        cache.setObject(v as NSString, forKey: input as NSString)
+        return v
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
