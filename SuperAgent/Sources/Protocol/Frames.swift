@@ -368,6 +368,9 @@ struct WireWorkspace: Codable, Hashable, Sendable, Identifiable {
     var branch: String?
     var browserUrl: String?
     var subrepos: [WireSubrepo]?
+    /// Changes when the project's icon is set or reset on the Mac ('' = the folder's own): the icon
+    /// cache is keyed on it, so a new icon shows at once. Absent from older Macs.
+    var iconRev: String? = nil
 
     var isBrowser: Bool { kind == "browser" }
     var isComputer: Bool { kind == "desktop" }
@@ -543,6 +546,8 @@ enum ServerFrame: Sendable {
     case draft(chatId: String, text: String)
     case status(workspaceId: String, status: WorkspaceStatus)
     case chats([WireChat])
+    /// The project list again, after a project's name or icon changed on the Mac.
+    case tree([WireGroup])
     case browser(WireBrowser)
     case simulator(WireSimulator)
     /// Remote control: where it stands (see RemoteFrames.swift).
@@ -603,6 +608,8 @@ extension ServerFrame: Decodable {
             self = .screen(try c.decode(WireScreenFrame.self, forKey: .frame))
         case "chats":
             self = .chats(try c.decode([WireChat].self, forKey: .chats))
+        case "tree":
+            self = .tree(try c.decode([WireGroup].self, forKey: .tree))
         case "openFile":
             self = .openFile(workspaceId: try c.decode(String.self, forKey: .workspaceId),
                              path: try c.decode(String.self, forKey: .path),

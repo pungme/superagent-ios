@@ -825,6 +825,11 @@ final class Connection {
             remoteScreen.ingest(f)
         case let .openFile(workspaceId, path, chatId):
             openFileRequest = OpenFileRequest(workspaceId: workspaceId, path: path, chatId: chatId)
+        case .tree(let t):
+            // A project renamed or given a new icon on the Mac: the sidebar, the Conductor rows
+            // and the icon (keyed on iconRev) follow now, not at the next reconnect.
+            tree = t
+            OfflineCache.save(machine.id, "tree", t)
         case .chats(let list):
             clearChangedAgentMetadata(list)
             chats = list.filter { !$0.isClosedSession }

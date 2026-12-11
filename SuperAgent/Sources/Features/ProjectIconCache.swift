@@ -42,7 +42,7 @@ final class ProjectIconCache {
     }()
 
     static func key(machine: String, workspace: WireWorkspace) -> String {
-        "\(machine)|\(workspace.id)|\(workspace.path)"
+        "\(machine)|\(workspace.id)|\(workspace.path)" + (workspace.iconRev.map { $0.isEmpty ? "" : "|\($0)" } ?? "")
     }
 
     /// The icon to draw now: from memory, else from disk. Never waits on the Mac.
