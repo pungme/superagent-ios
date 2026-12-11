@@ -349,10 +349,14 @@ extension WireConductorSession {
         let num = ticket.map(String.init) ?? ""
         let k = (key?.isEmpty == false ? key : nil) ?? trackerKey ?? ""
         let keyId = idText(k)
-        let keyNum = k.range(of: #"\d+$"#, options: .regularExpression).map { String(k[$0]) } ?? ""
+        let keyNum = String(k.reversed().prefix(while: { $0.isASCII && $0.isNumber }).reversed())
         if id == num || (!keyId.isEmpty && id == keyId) { return 4 }
         if !keyNum.isEmpty && id == keyNum { return 3 }
-        let numberQuery = q.replacingOccurrences(of: " ", with: "").range(of: #"^#?\d+$"#, options: .regularExpression) != nil
+        let numberQuery: Bool = {
+            let n = q.replacingOccurrences(of: " ", with: "")
+            let digits = n.hasPrefix("#") ? n.dropFirst() : n[...]
+            return !digits.isEmpty && digits.allSatisfy { $0.isASCII && $0.isNumber }
+        }()
         if (!num.isEmpty && numberQuery && num.hasPrefix(id))
             || (!keyId.isEmpty && id.count >= 2 && id.contains(where: \.isLetter) && keyId.hasPrefix(id)) { return 2 }
         return 0
@@ -557,6 +561,8 @@ final class StringMemo: @unchecked Sendable {
     static let topic = StringMemo()
     static let plain = StringMemo()
     static let approval = StringMemo()
+    static let loopLabel = StringMemo()
+    static let collapsed = StringMemo()
     private let cache: NSCache<NSString, NSString> = {
         let c = NSCache<NSString, NSString>(); c.countLimit = 2000; return c
     }()
@@ -570,4 +576,19 @@ final class StringMemo: @unchecked Sendable {
 
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+extension String {
+    /// Runs of whitespace become one space, the ends trimmed: `\s+` -> " " without a regex.
+    var collapsingWhitespace: String { StringMemo.collapsed.value(self) { $0.collapsedNow } }
+    private var collapsedNow: String {
+        var out = String.UnicodeScalarView()
+        var gap = false
+        for u in unicodeScalars {
+            if u.properties.isWhitespace { gap = !out.isEmpty; continue }
+            if gap { out.append(" "); gap = false }
+            out.append(u)
+        }
+        return String(out)
+    }
 }

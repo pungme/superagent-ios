@@ -4,9 +4,12 @@ import SwiftUI
 /// What a round of a loop is called where its instructions used to be shown:
 /// "Loop", with the interval when it has one.
 func loopLabel(_ note: String) -> String {
-    guard let r = note.range(of: #"^\(/loop\s+\d+\s*[smhd]\b"#, options: .regularExpression) else { return "Loop" }
-    let every = note[r].dropFirst("(/loop".count).filter { !$0.isWhitespace }
-    return "Loop · every \(every)"
+    StringMemo.loopLabel.value(note) { note in
+        guard note.hasPrefix("(/loop"),
+              let r = note.range(of: #"^\(/loop\s+\d+\s*[smhd]\b"#, options: .regularExpression) else { return "Loop" }
+        let every = note[r].dropFirst("(/loop".count).filter { !$0.isWhitespace }
+        return "Loop · every \(every)"
+    }
 }
 
 /// A round a loop sent. Not a message typed just now, so not the solid bubble
@@ -42,7 +45,24 @@ struct LoopRoundBubble: View {
 /// round's user message — "(/loop, self-paced: …)" or "(/loop 5m: …)". Split
 /// off the trailing parenthetical so it renders as a note, not as part of
 /// what the user actually typed.
+/// "(/loop" anywhere in the text, by bytes: a scan of utf8 with no Character segmentation.
+private func mentionsLoop(_ text: String) -> Bool {
+    var s = text
+    return s.withUTF8 { buf in
+        let n = buf.count
+        guard n >= 6 else { return false }
+        var i = 0
+        while i <= n - 6 {
+            if buf[i] == 0x28, buf[i+1] == 0x2F, buf[i+2] == 0x6C, buf[i+3] == 0x6F, buf[i+4] == 0x6F, buf[i+5] == 0x70 { return true }
+            i += 1
+        }
+        return false
+    }
+}
+
 func splitLoopNote(_ text: String) -> (main: String, note: String?) {
+    // Almost no message is a loop round: skip the regex (it scans the whole text) for those.
+    guard mentionsLoop(text) else { return (text, nil) }
     guard let range = text.range(of: #"\n\n\(/loop\b[\s\S]*\)\s*$"#, options: .regularExpression) else {
         return (text, nil)
     }
@@ -961,8 +981,7 @@ struct ReplyBar: View {
                 Text(quote.role == .user ? "Replying to you" : "Replying to the agent")
                     .superFont(11, weight: .semibold)
                     .foregroundStyle(Theme.accent)
-                Text(quote.text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                        .trimmingCharacters(in: .whitespacesAndNewlines))
+                Text(quote.text.collapsingWhitespace)
                     .superFont(12.5)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
@@ -1001,8 +1020,7 @@ struct ReplyQuoteChip: View {
                 Text(quote.role == .user ? "You" : "Agent")
                     .superFont(11, weight: .semibold)
                     .foregroundStyle(Theme.accent)
-                Text(quote.text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                        .trimmingCharacters(in: .whitespacesAndNewlines))
+                Text(quote.text.collapsingWhitespace)
                     .superFont(12.5)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(2)

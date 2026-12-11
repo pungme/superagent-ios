@@ -11,7 +11,7 @@ import Foundation
 /// (shared/reply-quote.ts).
 enum AgentReply {
     private static func tidy(_ s: String) -> String {
-        var out = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        var out = s.collapsingWhitespace
         out = out.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’*_ "))
         if out.hasSuffix("…") { out.removeLast() } else if out.hasSuffix("...") { out.removeLast(3) }
         return out.trimmingCharacters(in: .whitespaces)

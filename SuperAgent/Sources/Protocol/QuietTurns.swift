@@ -158,15 +158,26 @@ enum QuietTurns {
         return u.count == 1 ? u[0] : u.dropLast().joined(separator: ", ") + " and " + u.last!
     }
 
+    /// Compiled once per pattern: compiling is most of what a match costs.
+    private nonisolated(unsafe) static var compiled: [String: NSRegularExpression] = [:]
+    private static let compiledLock = NSLock()
+    private static func regex(_ pattern: String) -> NSRegularExpression? {
+        compiledLock.lock(); defer { compiledLock.unlock() }
+        if let re = compiled[pattern] { return re }
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        compiled[pattern] = re
+        return re
+    }
+
     private static func first(_ pattern: String, in s: String) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern),
+        guard let re = regex(pattern),
               let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
         let r = m.numberOfRanges > 1 ? m.range(at: 1) : m.range
         return Range(r, in: s).map { String(s[$0]) }
     }
 
     private static func all(_ pattern: String, in s: String) -> [String] {
-        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard let re = regex(pattern) else { return [] }
         return re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } }
     }
 }

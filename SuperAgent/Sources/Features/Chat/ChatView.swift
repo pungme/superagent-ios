@@ -1648,7 +1648,7 @@ struct ChatView: View {
         guard !text.isEmpty || (fromComposer && (!attachments.isEmpty || !files.isEmpty)) else { return }
         // `/loop …` is Superagent's, not the agent's: the Mac runs the loop and
         // answers in the conversation, the same as when it is typed there.
-        if text.range(of: #"^/loop(\s|$)"#, options: [.regularExpression, .caseInsensitive]) != nil {
+        if text.lowercased().hasPrefix("/loop"), text.dropFirst(5).first.map(\.isWhitespace) ?? true {
             if fromComposer, dictation.listening { dictation.stop() }
             Task {
                 do { try await connection.loopCommand(chatId: chat.id, text: text) }
