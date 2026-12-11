@@ -710,7 +710,7 @@ struct ChatView: View {
             // Keep the cursor only when there is no software keyboard to hide.
             TapGesture().onEnded {
                 if composerFocused,
-                   !KeyboardRoom.ignoresKeyboard(hardwareAttached: hardwareKeyboardAttached || keyboardStrip,
+                   !KeyboardRoom.ignoresKeyboard(hardwareAttached: hardwareKeyboardAttached || keyboardStrip || KeyboardRoom.isPad,
                                                  onScreen: keyboardOnScreen) {
                     composerFocused = false
                 }
@@ -1250,7 +1250,7 @@ struct ChatView: View {
         // so a real on-screen keyboard still gets its usual room — and one
         // that comes up despite an attached keyboard gets it too.
         .ignoresSafeArea(.keyboard,
-                         edges: KeyboardRoom.ignoresKeyboard(hardwareAttached: hardwareKeyboardAttached || keyboardStrip,
+                         edges: KeyboardRoom.ignoresKeyboard(hardwareAttached: hardwareKeyboardAttached || keyboardStrip || KeyboardRoom.isPad,
                                                              onScreen: keyboardOnScreen) ? .bottom : [])
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }

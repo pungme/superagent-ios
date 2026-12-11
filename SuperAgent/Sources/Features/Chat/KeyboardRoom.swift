@@ -18,6 +18,10 @@ enum KeyboardRoom {
     /// phone's in landscape is about 160pt).
     static let stripLimit: CGFloat = 120
 
+    /// An iPad's hardware keyboard is often not reported by GameController, and its bar may come with no usable
+    /// frame: there the window keeps its height unless a real keyboard (taller than the strip) is on screen.
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     static var hardwareAttached: Bool {
         #if DEBUG
         // `-hardwareKeyboard`: claim one, the way a phantom keyboard does, on
@@ -77,7 +81,7 @@ struct KeyboardStripRoom: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .ignoresSafeArea(.keyboard, edges: KeyboardRoom.ignoresKeyboard(hardwareAttached: attached || strip, onScreen: onScreen) ? .bottom : [])
+            .ignoresSafeArea(.keyboard, edges: KeyboardRoom.ignoresKeyboard(hardwareAttached: attached || strip || KeyboardRoom.isPad, onScreen: onScreen) ? .bottom : [])
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
                 let screen = (note.object as? UIScreen)?.bounds.height ?? UIScreen.main.bounds.height
@@ -94,5 +98,19 @@ struct KeyboardStripRoom: ViewModifier {
             }
             .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in attached = true }
             .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in attached = KeyboardRoom.hardwareAttached }
+    }
+}
+
+/// Paints the UIWindow itself in the app's surface: whatever a layout leaves uncovered (a keyboard bar's room) shows
+/// this, never the window's own black.
+struct WindowSurface: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { Probe() }
+    func updateUIView(_ view: UIView, context: Context) {}
+    private final class Probe: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            window?.backgroundColor = UIColor(Theme.panel)
+            window?.rootViewController?.view.backgroundColor = UIColor(Theme.panel)
+        }
     }
 }

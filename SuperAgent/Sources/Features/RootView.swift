@@ -90,6 +90,7 @@ struct RootView: View {
                     // Whatever a layout leaves uncovered at the window's edge (a keyboard strip's room, a pane
                     // that ends short) is the app's own surface on an iPad, never the window's black.
                     .background { if UIDevice.current.userInterfaceIdiom == .pad { Theme.panel.ignoresSafeArea() } }
+                    .background { WindowSurface().frame(width: 0, height: 0) }
                     .environment(\.openConductorAgent, { chat in
                         // An agent opens with its list under it, a Conductor's Main on its own view (chat + agents).
                         if chat.isConductorMain { openMain(chat, c) } else { openAgent(chat, c) }
