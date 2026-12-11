@@ -407,20 +407,47 @@ enum AgentTopic: String, CaseIterable, Sendable {
         if let icon, let t = AgentTopic(rawValue: icon) { return t }
         return AgentTopic(rawValue: StringMemo.topic.value(title) { guess($0).rawValue }) ?? .default
     }
+    /// The words each topic is guessed from, in rule order (first topic with a word in the title wins).
+    /// A word set, not eight regexes: this ran inside `ReceiptCard.body` for every receipt of a chat, and
+    /// each regex was compiled and run per title (3.45 s hang, build 242, symbolicated to this line).
+    private static let topicWords: [(AgentTopic, Set<String>)] = [
+        (.bug, ["bug", "fix", "crash", "broken", "error", "regression", "hotfix", "wrong", "fail", "fails", "issue"]),
+        (.test, ["test", "tests", "e2e", "spec", "coverage", "qa", "check"]),
+        (.release, ["release", "deploy", "ship", "publish", "version", "rollout", "migration"]),
+        (.design, ["design", "ui", "ux", "layout", "style", "css", "header", "button", "screen", "page", "copy", "onboarding"]),
+        (.backend, ["api", "backend", "server", "database", "db", "payout", "invoice", "payment", "wallet", "downpayment", "queue", "endpoint", "analytics", "monitoring", "targeting"]),
+        (.docs, ["doc", "docs", "readme", "notes", "changelog", "requirements", "specification"]),
+        (.research, ["research", "investigate", "explore", "spike", "review", "discovery", "compare", "audit", "analyse", "analyze"]),
+        (.chat, ["question", "how", "why", "what", "help", "discuss", "chat", "idea"]),
+    ]
+
+    /// Where the words start: past a leading ticket key ("WD-284: "), as `^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}[\s:–-]*`.
+    static func afterTicketKey(_ s: String) -> Substring {
+        let u = s.unicodeScalars
+        var i = u.startIndex
+        while i < u.endIndex, u[i].properties.isWhitespace { i = u.index(after: i) }
+        guard i < u.endIndex, ("A"..."Z").contains(u[i]) else { return s[...] }
+        i = u.index(after: i)
+        var run = 0
+        while i < u.endIndex, ("A"..."Z").contains(u[i]) || ("0"..."9").contains(u[i]) { run += 1; i = u.index(after: i) }
+        guard (1...9).contains(run), i < u.endIndex, u[i] == "-" else { return s[...] }
+        i = u.index(after: i)
+        var digits = 0
+        while i < u.endIndex, ("0"..."9").contains(u[i]), digits < 6 { digits += 1; i = u.index(after: i) }
+        guard digits >= 1 else { return s[...] }
+        while i < u.endIndex, u[i].properties.isWhitespace || u[i] == ":" || u[i] == "–" || u[i] == "-" { i = u.index(after: i) }
+        return s[i...]
+    }
+
     private static func guess(_ title: String) -> AgentTopic {
-        var t = title
-        if let r = title.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}[\s:–-]*"#, options: .regularExpression) { t = String(title[r.upperBound...]) }
-        let rules: [(AgentTopic, String)] = [
-            (.bug, #"\b(bug|fix|crash|broken|error|regression|hotfix|wrong|fails?|issue)\b"#),
-            (.test, #"\b(tests?|e2e|spec|coverage|qa|check)\b"#),
-            (.release, #"\b(release|deploy|ship|publish|version|rollout|migration)\b"#),
-            (.design, #"\b(design|ui|ux|layout|style|css|header|button|screen|page|copy|onboarding)\b"#),
-            (.backend, #"\b(api|backend|server|database|db|payout|invoice|payment|wallet|downpayment|queue|endpoint|analytics|monitoring|targeting)\b"#),
-            (.docs, #"\b(docs?|readme|notes|changelog|requirements|specification)\b"#),
-            (.research, #"\b(research|investigate|explore|spike|review|discovery|compare|audit|analy[sz]e)\b"#),
-            (.chat, #"\b(question|how|why|what|help|discuss|chat|idea)\b"#),
-        ]
-        for (topic, re) in rules where t.range(of: re, options: [.regularExpression, .caseInsensitive]) != nil { return topic }
+        var words = Set<String>()
+        var word = String.UnicodeScalarView()
+        func flush() { if !word.isEmpty { words.insert(String(word).lowercased()); word = .init() } }
+        for u in afterTicketKey(title).unicodeScalars {
+            if u.properties.isAlphabetic || u.properties.numericType != nil || u == "_" { word.append(u) } else { flush() }
+        }
+        flush()
+        for (topic, set) in topicWords where !set.isDisjoint(with: words) { return topic }
         return .default
     }
 }

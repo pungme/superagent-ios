@@ -93,4 +93,59 @@ import Testing
         print("BurstCost overview(26 cards x 40 passes): before \(before), after \(after)")
         #expect(after < before)
     }
+
+    // The topic guess as it was (build 242): eight regexes per title.
+    private func oldTopic(_ title: String) -> AgentTopic {
+        var t = title
+        if let r = title.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}[\s:–-]*"#, options: .regularExpression) { t = String(title[r.upperBound...]) }
+        let rules: [(AgentTopic, String)] = [
+            (.bug, #"\b(bug|fix|crash|broken|error|regression|hotfix|wrong|fails?|issue)\b"#),
+            (.test, #"\b(tests?|e2e|spec|coverage|qa|check)\b"#),
+            (.release, #"\b(release|deploy|ship|publish|version|rollout|migration)\b"#),
+            (.design, #"\b(design|ui|ux|layout|style|css|header|button|screen|page|copy|onboarding)\b"#),
+            (.backend, #"\b(api|backend|server|database|db|payout|invoice|payment|wallet|downpayment|queue|endpoint|analytics|monitoring|targeting)\b"#),
+            (.docs, #"\b(docs?|readme|notes|changelog|requirements|specification)\b"#),
+            (.research, #"\b(research|investigate|explore|spike|review|discovery|compare|audit|analy[sz]e)\b"#),
+            (.chat, #"\b(question|how|why|what|help|discuss|chat|idea)\b"#),
+        ]
+        for (topic, re) in rules where t.range(of: re, options: [.regularExpression, .caseInsensitive]) != nil { return topic }
+        return .default
+    }
+
+    private static let titles = [
+        "WD-284 Fix the header crash", "UI-12: Plan the quarterly thing", "  SON-4161 overbooking waitlist", "Release 1.0.9 to TestFlight",
+        "Seamless Windows first run", "beta 2.1.5-beta.2", "How do I get the docs?", "Analyse the payout invoice", "ANALYZE it", "e2e_tests run",
+        "prefix-fix", "fix_this", "fixed it", "Debugging the fails", "docs", "doc", "Docx", "", "WD-1234567 test", "AB-1 : – - spec", "wd-12 bug",
+        "#142 Check the page", "Ünïcode crash", "  ", "Nothing matches here at all", "Review: Onboarding on iOS and Android",
+    ]
+
+    @Test func topicWordsAgreeWithTheOldRegexes() {
+        for t in Self.titles { #expect(AgentTopic.of(title: t, icon: nil) == oldTopic(t), "\(t)") }
+    }
+
+    /// A Conductor chat of 26 turns has a receipt per agent it sent work to: each a title the cache has not seen.
+    @Test func receiptsWithNewTitlesBurst() {
+        let fresh = (0..<40).map { e in (0..<26).map { "WD-\(100 + $0) Investigate the payment queue issue number \($0) round \(e)" } }
+        let a = ContinuousClock.now
+        for pass in fresh { for t in pass { _ = oldTopic(t) } }
+        let before = ContinuousClock.now - a
+        let fresher = (0..<40).map { e in (0..<26).map { "WD-\(100 + $0) Investigate the payment queue issue number \($0) again \(e)" } }
+        let b = ContinuousClock.now
+        for pass in fresher { for t in pass { _ = AgentTopic.of(title: t, icon: nil) } }
+        let after = ContinuousClock.now - b
+        print("BurstCost receipts(26 new titles x 40 passes, cold): before \(before), after \(after)")
+        #expect(after < before)
+    }
+
+    @Test func longReceiptTitles() {
+        let long = (0..<30).map { n in String(repeating: "Nothing about the matter at hand here \(n) ", count: 40) }
+        let a = ContinuousClock.now
+        for t in long { _ = oldTopic(t) }
+        let before = ContinuousClock.now - a
+        let b = ContinuousClock.now
+        for t in long { _ = AgentTopic.of(title: t, icon: nil) }
+        let after = ContinuousClock.now - b
+        print("BurstCost long titles(30 x ~1.6k chars, cold): before \(before), after \(after)")
+        #expect(after < before)
+    }
 }
