@@ -90,7 +90,10 @@ struct RootView: View {
                     // Whatever a layout leaves uncovered at the window's edge (a keyboard strip's room, a pane
                     // that ends short) is the app's own surface on an iPad, never the window's black.
                     .background { if UIDevice.current.userInterfaceIdiom == .pad { Theme.panel.ignoresSafeArea() } }
-                    .environment(\.openConductorAgent, { openAgent($0, c) })
+                    .environment(\.openConductorAgent, { chat in
+                        // An agent opens with its list under it, a Conductor's Main on its own view (chat + agents).
+                        if chat.isConductorMain { openMain(chat, c) } else { openAgent(chat, c) }
+                    })
             } else {
                 NavigationStack { WelcomeView(onPair: { showPair = true }, onDemo: { app.useHarness() }).toolbar { settingsButton } }
             }
@@ -152,6 +155,8 @@ struct RootView: View {
         .onChange(of: app.openChatId, initial: true) { _, _ in openPending() }
         .onChange(of: app.chatsVersion) { _, _ in openPending(); restore() }
         .onAppear { restore() }
+        // The Mac can be chosen after the first frame: what was open waits for it.
+        .modifier(WhenMacChosen(id: app.selected?.id, act: restore))
         // Written as it changes, not on the way out: a crash has no way out.
         .onChange(of: tab) { _, _ in rememberOpen() }
         .onChange(of: shown) { _, _ in rememberOpen() }
@@ -673,7 +678,9 @@ extension RootView {
                 case .routines: RoutinesView(connection: c, workspace: panel.workspace)
                 case .conductor: ConductorAgentsView(connection: c, workspace: panel.workspace, cue: panel.cue) { chat in path.wrappedValue.append(chat) }
                     .id(panel.workspace.id)
-                case .chats: ChatsListView(connection: c, workspace: panel.workspace) { chat in path.wrappedValue.append(chat) }
+                case .chats: ChatsListView(connection: c, workspace: panel.workspace) { chat in
+                    if chat.isConductorMain { openMain(chat, c) } else { path.wrappedValue.append(chat) }
+                }
                 }
             }
             .navigationDestination(for: SplitRoute.self) { route in
@@ -761,6 +768,37 @@ extension RootView {
         }
     }
 
+    /// A project's Conductor, from anywhere: a row, Today, a search hit, ⌘K, a notification, a relaunch. It lands
+    /// on the Conductor's own view: Main's chat with its agents (beside it on an iPad, in the bar on a phone),
+    /// on a stack of its own, never pushed over whatever was open before (a split, another project's agent,
+    /// Files) where it showed as a plain chat with no agents.
+    private func openMain(_ main: WireChat, _ c: Connection, tab target: AppTab? = nil) {
+        if width == .regular {
+            setTiles([])
+            path = NavigationPath()
+            if shown?.id != main.id { agentsPath = NavigationPath(); agentsCue = nil }
+            if let a = agentChat, conductorMain(c, for: a)?.id != main.id { agentChat = nil }
+            narrowAgent = nil
+            shown = main
+            conductorPicks += 1
+            return
+        }
+        var p = NavigationPath()
+        p.append(main)
+        let t = target ?? (tab == .settings ? .projects : tab)
+        tab = t
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            switch t {
+            case .projects: projectsPath = p
+            case .activity: activityPath = p
+            case .chat: chatPath = p
+            case .search: searchPath = p
+            case .settings: break
+            }
+        }
+    }
+
     private var currentConnection: Connection? { app.selected.map { app.connection(for: $0) } }
 
     /// The shape changed under an open conversation: put it where the new
@@ -778,7 +816,7 @@ extension RootView {
             chatPath = NavigationPath()
             searchPath = NavigationPath()
             path = NavigationPath()
-            if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c) } else { shown = chat }
+            if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c) } else if let c = currentConnection, chat.isConductorMain { openMain(chat, c) } else { shown = chat }
         } else if let agent = agentChat ?? narrowAgent, let c = currentConnection {
             agentChat = nil
             narrowAgent = nil
@@ -811,6 +849,7 @@ extension RootView {
     /// Put a conversation on screen, in whichever shape the app is in.
     private func go(to chat: WireChat) {
         if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c); return }
+        if chat.isConductorMain, let c = currentConnection { openMain(chat, c, tab: .projects); return }
         if width == .regular {
             path = NavigationPath()
             shown = chat
@@ -884,6 +923,8 @@ extension RootView {
         restorePending = false
         if isAgent(c, chat) {
             openAgent(chat, c, tab: tab == .settings ? .projects : tab)
+        } else if chat.isConductorMain, width == .regular {
+            openMain(chat, c)
         } else if width == .regular {
             shown = chat
         } else {
@@ -909,6 +950,8 @@ extension RootView {
         if isAgent(c, chat) {
             // An agent's notification: the agent, with its agents list under it (on Today's stack, on a phone).
             openAgent(chat, c, tab: .activity)
+        } else if chat.isConductorMain {
+            openMain(chat, c, tab: .activity)
         } else if width == .regular {
             path = NavigationPath()
             shown = chat
@@ -926,6 +969,13 @@ extension RootView {
         }
         app.openChatId = nil
     }
+}
+
+/// Runs `act` when the paired Mac gets chosen (a body this long cannot take one more onChange).
+private struct WhenMacChosen: ViewModifier {
+    let id: String?
+    let act: () -> Void
+    func body(content: Content) -> some View { content.onChange(of: id) { _, _ in act() } }
 }
 
 struct WelcomeView: View {

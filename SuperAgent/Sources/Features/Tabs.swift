@@ -6,6 +6,7 @@ import SwiftUI
 struct ComputerChatsTab: View {
     let connection: Connection
     @Binding var path: NavigationPath
+    @Environment(\.openConductorAgent) private var openConductorAgent
 
     private var computer: WireWorkspace? {
         connection.tree.first { $0.id == "computer" }?.workspaces.first
@@ -14,7 +15,7 @@ struct ComputerChatsTab: View {
         Group {
             if let computer {
                 ChatsListView(connection: connection, workspace: computer) { chat in
-                    path.append(chat)
+                    if chat.conductor != nil, let openConductorAgent { openConductorAgent(chat) } else { path.append(chat) }
                 }
             } else {
                 ContentUnavailableView("No Mac yet", systemImage: "desktopcomputer",
@@ -146,7 +147,7 @@ struct SearchTabView: View {
 
     /// A conversation from the results; an agent with its agents list under it.
     private func push(_ chat: WireChat) {
-        if chat.conductor == "session", let openConductorAgent { openConductorAgent(chat) } else { path.append(chat) }
+        if chat.conductor != nil, let openConductorAgent { openConductorAgent(chat) } else { path.append(chat) }
     }
 
     private func open(_ hit: WireSearchHit) {
@@ -407,7 +408,9 @@ struct TodayTab: View {
 
     private func openMain(_ p: TodayAgents.Project) {
         Haptics.tap()
-        if let main = connection.chats.first(where: { $0.id == p.mainChatId }) { path.append(main) }
+        if let main = connection.chats.first(where: { $0.id == p.mainChatId }) {
+            if let openConductorAgent { openConductorAgent(main) } else { path.append(main) }
+        }
         else if let ws = workspaces.first(where: { $0.id == p.workspaceId }) { path.append(WorkspacePanel(kind: .conductor, workspace: ws)) }
     }
 
@@ -521,7 +524,7 @@ struct TodayTab: View {
 
     private func chatRow(_ c: WireChat, note: String?) -> some View {
         Button {
-            if c.conductor == "session", let openConductorAgent { openConductorAgent(c) } else { path.append(c) }
+            if c.conductor != nil, let openConductorAgent { openConductorAgent(c) } else { path.append(c) }
         } label: {
             HStack(spacing: 10) {
                 Circle().fill(note != nil ? Color.blue : Theme.textTertiary.opacity(0.5)).frame(width: 8, height: 8)
