@@ -120,18 +120,18 @@ struct SettingsView: View {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text("Data used")
+                                Text(usage.isPlus ? "Data used · Plus" : "Data used")
                                 Spacer()
                                 Text(usage.summary).foregroundStyle(.secondary)
                             }
                             ProgressView(value: usage.fraction)
-                                .tint(usage.fraction > 0.8 ? Theme.danger : Theme.accent)
+                                .tint(usage.isNearLimit ? Theme.danger : Theme.accent)
                         }
                         .padding(.vertical, 2)
                     } header: {
                         Text("Relay")
                     } footer: {
-                        Text("Resets at midnight UTC. Mirroring a page or the simulator is what spends it; everything else is tiny.")
+                        Text(usage.note)
                     }
                     .listRowBackground(Theme.card)
                 }

@@ -2067,10 +2067,11 @@ extension Connection {
             var day: String
             var bytes: Int
             var limit: Int
+            var tier: String?
         }
         guard let data = text.data(using: .utf8),
               let f = try? JSONDecoder().decode(Frame.self, from: data) else { return }
-        relayUsage = RelayUsage(day: f.day, bytes: f.bytes, limit: f.limit)
+        relayUsage = RelayUsage(day: f.day, bytes: f.bytes, limit: f.limit, tier: f.tier ?? "free")
     }
 
     func simShot(chatId: String, have: String? = nil) async throws -> WireSimulatorShot {
