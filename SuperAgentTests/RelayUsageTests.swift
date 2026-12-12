@@ -38,3 +38,11 @@ final class RelayUsageTests: XCTestCase {
         XCTAssertEqual(u.note, "Superagent Plus. Resets at midnight UTC.")
     }
 }
+
+final class PlusTokenTests: XCTestCase {
+    /// Vector produced by the verifier's TypeScript (appAccountTokenFor('ab' × 32)); both sides must agree.
+    func testMatchesTheVerifier() {
+        XCTAssertEqual(PlusToken.forMachine(String(repeating: "ab", count: 32)).uuidString.lowercased(),
+                       "eb260545-bfc7-473b-a769-6323c586636d")
+    }
+}

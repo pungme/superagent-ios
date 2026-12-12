@@ -1,0 +1,84 @@
+import CryptoKit
+import Foundation
+import StoreKit
+
+/// Superagent Plus on iOS: one auto-renewable subscription, bought with StoreKit 2.
+///
+/// Dormant until a product exists in App Store Connect: `RelayUsage.plusForSale` is
+/// false, `PlusConfig.productId` and `verifierURL` are empty, and nothing in the UI
+/// reaches this. The purchase is tagged with an `appAccountToken` derived from the
+/// machine id, so the verifier can tell which Mac it is for and a copied transaction
+/// can't be replayed onto another one. The relay itself never sees a receipt.
+enum PlusConfig {
+    /// The subscription's product id in App Store Connect (not created yet).
+    nonisolated(unsafe) static var productId = ""
+    /// Where the Plus verifier runs (not deployed yet).
+    nonisolated(unsafe) static var verifierURL: URL?
+}
+
+enum PlusToken {
+    /// Must match `appAccountTokenFor` in superagent-relay/src/plus/apple.ts.
+    static func forMachine(_ machineId: String) -> UUID {
+        var h = Array(SHA256.hash(data: Data("superagent-plus:\(machineId)".utf8)))
+        h[6] = (h[6] & 0x0f) | 0x40
+        h[8] = (h[8] & 0x3f) | 0x80
+        let t: uuid_t = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11], h[12], h[13], h[14], h[15])
+        return UUID(uuid: t)
+    }
+}
+
+@MainActor
+@Observable
+final class PlusStore {
+    enum State: Equatable { case idle, purchasing, verifying, done, failed(String) }
+    private(set) var state: State = .idle
+    private(set) var product: Product?
+
+    func load() async {
+        guard !PlusConfig.productId.isEmpty else { return }
+        product = try? await Product.products(for: [PlusConfig.productId]).first
+    }
+
+    /// Buy Plus for `machineId`, then hand the signed transaction to the verifier.
+    func buy(machineId: String) async {
+        guard let product else { state = .failed("Plus isn't available right now."); return }
+        state = .purchasing
+        do {
+            let result = try await product.purchase(options: [.appAccountToken(PlusToken.forMachine(machineId))])
+            switch result {
+            case .success(let verification):
+                guard case .verified(let tx) = verification else { state = .failed("The purchase couldn't be verified."); return }
+                state = .verifying
+                try await send(verification.jwsRepresentation, machineId: machineId)
+                await tx.finish()
+                state = .done
+            case .userCancelled: state = .idle
+            case .pending: state = .failed("Waiting for approval. Plus turns on once it goes through.")
+            @unknown default: state = .idle
+            }
+        } catch {
+            state = .failed("Couldn't complete the purchase. You weren't charged twice; try Restore.")
+        }
+    }
+
+    /// Restore / renew: current entitlements go to the verifier again (it is idempotent).
+    func restore(machineId: String) async {
+        state = .verifying
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let tx) = result, tx.productID == PlusConfig.productId,
+                  tx.appAccountToken == PlusToken.forMachine(machineId) else { continue }
+            try? await send(result.jwsRepresentation, machineId: machineId)
+        }
+        state = .done
+    }
+
+    private func send(_ jws: String, machineId: String) async throws {
+        guard let url = PlusConfig.verifierURL?.appendingPathComponent("apple/transaction") else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["machineId": machineId, "signedTransaction": jws])
+        let (_, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+    }
+}
