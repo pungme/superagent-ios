@@ -1162,8 +1162,9 @@ struct ChatView: View {
     /// stack's root (an iPad's detail column keeps its bar for the sidebar button). Before the chat has measured
     /// itself, a compact width stands in for it: deciding late slid the bar away under the first tap.
     private var stripIsHeader: Bool {
-        guard showsMiniAgents && isPresented else { return false }
-        return chatWidth > 0 ? chatWidth < MiniAgents.columnMinWidth : width == .compact
+        // Compact only: an unfolded Duo or an iPad keeps its navigation bar (and its sidebar button) whatever the column.
+        guard showsMiniAgents && isPresented && width == .compact else { return false }
+        return chatWidth > 0 ? chatWidth < MiniAgents.columnMinWidth : true
     }
 
     /// The conversation itself: what is attached but put away, the connection
@@ -2527,6 +2528,16 @@ private struct KeepsSwipeBack: UIViewControllerRepresentable {
         }
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
+            release()
+        }
+        /// Also when the page stays but this view goes (the header gives way to the bar on an unfold): a gesture
+        /// left pointing at a gone delegate is a stack that never answers a swipe or a tap again.
+        override func willMove(toParent parent: UIViewController?) {
+            super.willMove(toParent: parent)
+            if parent == nil { release() }
+        }
+        deinit { MainActor.assumeIsolated { release() } }
+        private func release() {
             on = false
             for (g, d) in saved where g.delegate === self { g.delegate = d }
             saved = []

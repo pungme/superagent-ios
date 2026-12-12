@@ -145,6 +145,16 @@ struct MiniAgentsStrip: View {
     /// the second"): Back, the project with its counts in place of "34 AGENTS", the cards, and the chat's ⋯.
     /// The navigation bar is hidden then; nil keeps the plain strip under a bar of its own.
     var header: Header? = nil
+    /// The screen keeps its status column at the side (a folded Duo's outer screen): Back goes to the right, where the
+    /// thumb is, next to that column (2026-12-12: "back button should be on the right, Duo when folded").
+    @State private var backOnRight = false
+
+    /// A trailing safe area with nothing at the leading edge is the side status column. `-backOnRight` forces it (harness).
+    static func hasSideStatusColumn() -> Bool {
+        if ProcessInfo.processInfo.arguments.contains("-backOnRight") { return true }
+        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return false }
+        return w.safeAreaInsets.right > 24 && w.safeAreaInsets.left < 8
+    }
 
     struct Header {
         let projectName: String
@@ -166,20 +176,14 @@ struct MiniAgentsStrip: View {
         let needs = list.filter { $0.group == .needsYou }.count
         return HStack(spacing: 0) {
             if let header {
-                Button(action: header.back) {
-                    Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .frame(width: 34, height: 60).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.leading, 4)
-                .keyboardShortcut("[", modifiers: .command)
-                .accessibilityLabel("Back")
-                .accessibilityIdentifier("conductor-back")
+                if !backOnRight { backButton(header, leading: true) }
                 Button { Haptics.tap(); showAll() } label: {
                     MiniAgentsIdentity(projectName: header.projectName, state: state, list: list)
                         .padding(.trailing, 8)
-                        .frame(width: 128, alignment: .leading).frame(maxHeight: .infinity)
+                        .frame(width: 128, alignment: .leading)
+                        // With Back at the other end, the name needs the margin Back's padding gave it.
+                        .padding(.leading, backOnRight ? 14 : 0)
+                        .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -218,15 +222,30 @@ struct MiniAgentsStrip: View {
                 header.menu
                     .font(.system(size: 19))
                     .frame(width: 42, height: 60).contentShape(Rectangle())
-                    .padding(.trailing, 4)
+                    .padding(.trailing, backOnRight ? 0 : 4)
+                if backOnRight { backButton(header, leading: false) }
             }
         }
+        .onGeometryChange(for: Bool.self) { _ in Self.hasSideStatusColumn() } action: { if backOnRight != $0 { backOnRight = $0 } }
         .frame(height: 78)
         .background(Theme.panel)
         .overlay(alignment: .bottom) { Divider().overlay(Theme.border) }
         // A container, so Back, the counts and ⋯ keep their own ids under it.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mini-agents-strip")
+    }
+
+    private func backButton(_ header: Header, leading: Bool) -> some View {
+        Button(action: header.back) {
+            Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .frame(width: 34, height: 60).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(leading ? .leading : .trailing, 4)
+        .keyboardShortcut("[", modifiers: .command)
+        .accessibilityLabel("Back")
+        .accessibilityIdentifier("conductor-back")
     }
 
     /// One agent as a small rectangular card, drawn as the sidebar's Conductor card is (ConductorSidebarRow.card): the
