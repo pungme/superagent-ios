@@ -11,8 +11,8 @@ import SwiftUI
 /// machine id, so the verifier can tell which Mac it is for and a copied transaction
 /// can't be replayed onto another one. The relay itself never sees a receipt.
 enum PlusConfig {
-    /// The subscription's product id in App Store Connect (not created yet).
-    nonisolated(unsafe) static var productId = ""
+    /// The subscription's product id. Planned id: the product is not created in App Store Connect yet.
+    nonisolated(unsafe) static var productId = "dev.pungme.superagent.plus.monthly"
     /// Where the Plus verifier runs (not deployed yet).
     nonisolated(unsafe) static var verifierURL: URL?
     /// Both set: Plus can be bought. Until then the sheet says so honestly and nothing can be purchased.

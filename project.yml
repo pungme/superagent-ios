@@ -184,6 +184,8 @@ schemes:
         SuperAgentUITests: [test]
     run:
       config: Debug
+      # Local StoreKit testing for Plus. A real Apple product does not exist until it is created in App Store Connect.
+      storeKitConfiguration: SuperAgent/StoreKit/Plus.storekit
     test:
       config: Debug
       targets: [SuperAgentTests, SuperAgentUITests]

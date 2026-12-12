@@ -1,0 +1,37 @@
+{
+  "identifier" : "6C4B0F52",
+  "nonRenewingSubscriptions" : [],
+  "products" : [],
+  "settings" : { "_failTransactionsEnabled" : false, "_storeKitErrors" : [] },
+  "subscriptionGroups" : [
+    {
+      "id" : "A1B2C3D4",
+      "localizations" : [],
+      "name" : "Superagent Plus",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "2.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "E5F6A7B8",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "5 GB of relay data a day instead of 500 MB.",
+              "displayName" : "Superagent Plus",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "dev.pungme.superagent.plus.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Superagent Plus monthly",
+          "subscriptionGroupID" : "A1B2C3D4",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : { "major" : 4, "minor" : 0 }
+}
