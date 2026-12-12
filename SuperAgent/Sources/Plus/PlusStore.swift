@@ -130,6 +130,7 @@ struct PlusUpgradeButton: View {
 struct PlusSheet: View {
     let machineId: String
     @Environment(\.dismiss) private var dismiss
+    @State private var product: Product?
 
     var body: some View {
         NavigationStack {
@@ -155,11 +156,23 @@ struct PlusSheet: View {
                 Section {
                     if PlusConfig.isAvailable && !machineId.isEmpty {
                         PlusUpgradeButton(machineId: machineId)
+                    } else if let price = product?.displayPrice {
+                        // The product is real and loaded; buying opens once the server that
+                        // turns a purchase into 5 GB is running, so nobody is charged for nothing.
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Superagent Plus · \(price) a month", systemImage: "sparkles")
+                                .font(.headline)
+                            Text("Buying opens in the next update. Nothing is charged until then.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityIdentifier("plus-coming")
                     } else {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("Not available yet", systemImage: "clock")
                                 .font(.headline)
-                            Text("Plus can't be bought yet. Until it can, the free 500 MB a day resets at midnight UTC, and nothing is charged.")
+                            Text("Plus can't be bought right now. The free 500 MB a day resets at midnight UTC, and nothing is charged.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -172,6 +185,7 @@ struct PlusSheet: View {
             .scrollContentBackground(.hidden)
             .background(Theme.panel)
             .navigationTitle("Plus")
+            .task { product = try? await Product.products(for: [PlusConfig.productId]).first }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
