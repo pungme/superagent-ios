@@ -169,7 +169,7 @@ struct MiniAgentsStrip: View {
                 Button(action: header.back) {
                     Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
-                        .frame(width: 38, height: 60).contentShape(Rectangle())
+                        .frame(width: 34, height: 60).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(.leading, 4)
@@ -178,7 +178,8 @@ struct MiniAgentsStrip: View {
                 .accessibilityIdentifier("conductor-back")
                 Button { Haptics.tap(); showAll() } label: {
                     MiniAgentsIdentity(projectName: header.projectName, state: state, list: list)
-                        .frame(width: 112, alignment: .leading).frame(maxHeight: .infinity)
+                        .padding(.trailing, 8)
+                        .frame(width: 128, alignment: .leading).frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -235,8 +236,8 @@ struct MiniAgentsStrip: View {
     }
 }
 
-/// The project and its agents where the strip said "34 AGENTS": its name, how many, and their states as coloured
-/// counts (the navigation bar's title, folded into the strip). The counts wrap onto a second line, never cut.
+/// The project and its agents where the strip said "34 AGENTS": its name over the total and the states as coloured
+/// counts (the navigation bar's title, folded into the strip). Two lines, the second never wrapping.
 private struct MiniAgentsIdentity: View {
     let projectName: String
     let state: WireConductorState?
@@ -252,21 +253,20 @@ private struct MiniAgentsIdentity: View {
             } else if list.isEmpty {
                 Text("No agents yet").superFont(11.5, weight: .medium).foregroundStyle(Theme.textSecondary).lineLimit(1)
             } else {
-                Text("\(list.count) \(list.count == 1 ? "agent" : "agents")").superFont(11.5, weight: .medium)
-                    .foregroundStyle(needs > 0 ? CD.needsYou : Theme.textSecondary).lineLimit(1)
-                counts
+                counts(needs: needs)
             }
         }
     }
 
-    /// "● 1  ● 2  ● 10", each in its state's colour; a dot never parts from its number.
-    private var counts: some View {
-        var t = Text("")
-        for (i, p) in ConductorSummary.parts(list).enumerated() {
-            if i > 0 { t = t + Text("  ") }
-            t = t + Text("●\u{00A0}").foregroundStyle(p.2) + Text("\(p.0)").foregroundStyle(p.2)
+    /// One line, never two (2026-12-12: "ONE line"): the total, then "●1 ●1 ●13 ●22 ●1", each in its state's colour. A
+    /// dot never parts from its number; a long run (three-digit counts, all seven states) shrinks to fit rather than wrap.
+    /// The words ("38 agents, 13 to check…") are the VoiceOver label of the whole block.
+    private func counts(needs: Int) -> some View {
+        var t = Text("\(list.count)").fontWeight(.bold).foregroundStyle(needs > 0 ? CD.needsYou : Theme.textPrimary)
+        for p in ConductorSummary.parts(list) {
+            t = t + Text(" \u{200A}") + Text("●\u{2009}").foregroundStyle(p.2) + Text("\(p.0)").foregroundStyle(p.2)
         }
-        return t.superFont(11, weight: .medium).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        return t.superFont(11, weight: .medium).lineLimit(1).minimumScaleFactor(0.6)
     }
 }
 

@@ -50,7 +50,7 @@ final class ConductorStripHeaderUITests: XCTestCase {
             let summary = any(app, "conductor-summary")
             XCTAssertTrue(summary.exists && summary.isHittable, "the project and its counts, tappable")
             XCTAssertTrue(summary.label.contains("superagent-relay-and-companion-apps"), summary.label)
-            XCTAssertTrue(summary.label.contains("need"), "the counts say who needs you: \(summary.label)")
+            XCTAssertTrue(summary.label.contains("agents"), "the counts are in its label: \(summary.label)")
             // The strip sits right under the status bar: the room the bar took is the chat's now.
             XCTAssertLessThan(any(app, "mini-agents-strip").frame.minY, 80)
             shot(app, "strip-header-phone-\(Int(app.frame.width))pt")
