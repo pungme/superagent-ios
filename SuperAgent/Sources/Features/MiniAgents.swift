@@ -147,7 +147,7 @@ struct MiniAgentsStrip: View {
     var header: Header? = nil
     /// The screen keeps its status column at the side (a folded Duo's outer screen): Back goes to the right, where the
     /// thumb is, next to that column (2026-12-12: "back button should be on the right, Duo when folded").
-    @State private var backOnRight = false
+    var backOnRight = false
 
     /// A trailing safe area with nothing at the leading edge is the side status column. `-backOnRight` forces it (harness).
     static func hasSideStatusColumn() -> Bool {
@@ -218,15 +218,14 @@ struct MiniAgentsStrip: View {
                     if header != nil { LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 10) }
                 }
             }
-            if let header {
+            // With a side status column, Back and ⋯ live in that column (MiniAgentsSideControls), under its 5G block.
+            if let header, !backOnRight {
                 header.menu
                     .font(.system(size: 19))
                     .frame(width: 42, height: 60).contentShape(Rectangle())
-                    .padding(.trailing, backOnRight ? 0 : 4)
-                if backOnRight { backButton(header, leading: false) }
+                    .padding(.trailing, 4)
             }
         }
-        .onGeometryChange(for: Bool.self) { _ in Self.hasSideStatusColumn() } action: { if backOnRight != $0 { backOnRight = $0 } }
         .frame(height: 78)
         .background(Theme.panel)
         .overlay(alignment: .bottom) { Divider().overlay(Theme.border) }
@@ -236,16 +235,8 @@ struct MiniAgentsStrip: View {
     }
 
     private func backButton(_ header: Header, leading: Bool) -> some View {
-        Button(action: header.back) {
-            Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(Theme.textPrimary)
-                .frame(width: 34, height: 60).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(leading ? .leading : .trailing, 4)
-        .keyboardShortcut("[", modifiers: .command)
-        .accessibilityLabel("Back")
-        .accessibilityIdentifier("conductor-back")
+        MiniAgentsBackButton(header: header)
+            .padding(leading ? .leading : .trailing, 4)
     }
 
     /// One agent as a small rectangular card, drawn as the sidebar's Conductor card is (ConductorSidebarRow.card): the
@@ -332,5 +323,42 @@ private struct MiniStripCard: View {
         .buttonStyle(.plain)
         .accessibilityLabel(a11y(s))
         .accessibilityIdentifier("mini-agent")
+    }
+}
+
+
+struct MiniAgentsBackButton: View {
+    let header: MiniAgentsStrip.Header
+    var body: some View {
+        Button(action: header.back) {
+            Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .frame(width: 34, height: 60).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("[", modifiers: .command)
+        .accessibilityLabel("Back")
+        .accessibilityIdentifier("conductor-back")
+    }
+}
+
+/// A folded Duo's outer screen keeps the system's status column at the right (clock, battery, 5G). Back and ⋯ sit in
+/// that column, under the 5G block, where a standard Duo app puts its controls (2026-12-12: "like a standard iPhone
+/// Duo"). Drawn over the trailing safe area, so the page itself keeps its width.
+struct MiniAgentsSideControls: View {
+    let header: MiniAgentsStrip.Header
+    var body: some View {
+        GeometryReader { geo in
+            let inset = max(geo.safeAreaInsets.trailing, 56)
+            VStack(spacing: 10) {
+                MiniAgentsBackButton(header: header)
+                header.menu.font(.system(size: 19)).frame(width: 42, height: 60).contentShape(Rectangle())
+            }
+            .frame(width: inset)
+            // The status block (pill, clock, battery, signal) fills about the top third.
+            .padding(.top, geo.size.height * 0.38)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+        .ignoresSafeArea()
     }
 }

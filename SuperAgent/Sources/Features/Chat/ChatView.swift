@@ -1179,9 +1179,7 @@ struct ChatView: View {
                 if isMain && !wide {
                     MiniAgentsStrip(state: conductorState, open: openMiniAgent,
                                     showAll: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) },
-                                    header: stripIsHeader
-                                        ? .init(projectName: workspace.name, back: { dismiss() }, menu: AnyView(moreMenu))
-                                        : nil)
+                                    header: stripHeader, backOnRight: stripIsHeader && sideColumn)
                 }
                 conversationColumn
             }
@@ -1193,6 +1191,13 @@ struct ChatView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { chatWidth = $1 }
+        .onGeometryChange(for: Bool.self) { _ in MiniAgentsStrip.hasSideStatusColumn() } action: { if sideColumn != $1 { sideColumn = $1 } }
+        .overlay { if stripIsHeader && sideColumn, let h = stripHeader { MiniAgentsSideControls(header: h) } }
+    }
+
+    @State private var sideColumn = false
+    private var stripHeader: MiniAgentsStrip.Header? {
+        stripIsHeader ? .init(projectName: workspace.name, back: { dismiss() }, menu: AnyView(moreMenu)) : nil
     }
 
     private func openMiniAgent(_ id: String) {

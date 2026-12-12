@@ -86,6 +86,39 @@ final class ConductorStripHeaderUITests: XCTestCase {
         }
     }
 
+    /// A folded Duo (a side status column) puts Back on the right; a plain phone keeps it on the left. `-backOnRight`
+    /// stands in for the column's insets (right > 24, left < 8), which the simulator only has on a folded Duo.
+    func testBackSideFollowsTheStatusColumn() throws {
+        try XCTSkipIf(pad, "a phone's layout")
+        for onRight in [false, true] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMany", "-tab", "projects", "-sidebar.mode", "projects",
+                                   "-sidebar.conductorOpen", "YES", "-siteName", "superagent"] + (onRight ? ["-backOnRight"] : [])
+            if let states = ProcessInfo.processInfo.environment["CONDUCTOR_STATES"] { app.launchEnvironment["CONDUCTOR_STATES"] = states }
+            app.launch()
+            let row = any(app, "conductor-row")
+            XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
+            row.tapConductorRow()
+            let back = any(app, "conductor-back")
+            XCTAssertTrue(back.waitForExistence(timeout: 10))
+            let summary = any(app, "conductor-summary")
+            let more = any(app, "chat-more")
+            XCTAssertTrue(summary.waitForExistence(timeout: 5))
+            if !onRight { XCTAssertGreaterThan(summary.frame.minX, 8, "the project name keeps a left margin") }
+            if onRight {
+                XCTAssertGreaterThan(back.frame.minX, summary.frame.maxX, "Back on the right")
+                XCTAssertGreaterThan(back.frame.minY, any(app, "mini-agents-strip").frame.maxY, "Back in the side column, under the status block")
+                XCTAssertGreaterThan(more.frame.minX, summary.frame.maxX, "⋯ in the side column too")
+            }
+            else { XCTAssertLessThanOrEqual(back.frame.maxX, summary.frame.minX + 1, "Back on the left") }
+            XCTAssertTrue(more.isHittable, "⋯ is tappable")
+            more.tap()
+            XCTAssertTrue(app.buttons["Pin"].waitForExistence(timeout: 4) || app.buttons["Unpin"].exists, "⋯ opens its menu")
+            shot(app, "back-\(onRight ? "right" : "left")")
+            app.terminate()
+        }
+    }
+
     func testAnIPadKeepsItsBar() throws {
         try XCTSkipIf(!pad, "an iPad's layout")
         for (orientation, name) in [(UIDeviceOrientation.portrait, "portrait"), (.landscapeLeft, "landscape")] {
