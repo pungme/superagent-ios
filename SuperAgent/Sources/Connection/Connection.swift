@@ -2262,7 +2262,8 @@ extension Connection {
             case "near": c.relayUsage = RelayUsage(day: day, bytes: 431_000_000, limit: 500_000_000)
             case "over": c.relayUsage = RelayUsage(day: day, bytes: 500_000_000, limit: 500_000_000)
             case "plus": c.relayUsage = RelayUsage(day: day, bytes: 612_000_000, limit: 5_000_000_000, tier: "plus")
-            default: c.relayUsage = RelayUsage(day: day, bytes: 38_000_000, limit: 500_000_000)
+            // A number is the bytes used on a free day: `-relayUsage 382000000`.
+            default: c.relayUsage = RelayUsage(day: day, bytes: Int(u) ?? 38_000_000, limit: 500_000_000)
             }
         }
         if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
