@@ -110,7 +110,17 @@ struct WindowSurface: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             window?.backgroundColor = UIColor(Theme.panel)
-            window?.rootViewController?.view.backgroundColor = UIColor(Theme.panel)
+            // Every container controller (the split view's columns included) behind the SwiftUI content.
+            func paint(_ vc: UIViewController) {
+                if vc is UISplitViewController || vc is UINavigationController || vc === window?.rootViewController {
+                    vc.view.backgroundColor = UIColor(Theme.panel)
+                }
+                vc.children.forEach(paint)
+            }
+            let run = { if let root = self.window?.rootViewController { paint(root) } }
+            run()
+            // The split view builds its columns a moment after the window exists.
+            for t in [0.3, 1.5] { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: run) }
         }
     }
 }

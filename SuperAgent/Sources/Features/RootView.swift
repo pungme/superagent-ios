@@ -298,6 +298,10 @@ extension RootView {
                 }
             }
             .environment(\.sidebarBeside, columns != .detailOnly)
+            // The detail column is its own UIKit column: the keyboard strip's room is taken from it there too, so the
+            // root's rule (KeyboardStripRoom) does not reach it, and the window's black showed under both panes.
+            .modifier(KeyboardStripRoom())
+            .background(Theme.panel.ignoresSafeArea())
             // Drag a conversation from the sidebar onto this column: beside.
             .dropDestination(for: String.self) { ids, _ in
                 guard let id = ids.first, let chat = c.chats.first(where: { $0.id == id }) else { return false }
