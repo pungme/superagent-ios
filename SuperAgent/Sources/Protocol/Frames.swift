@@ -945,8 +945,8 @@ enum ProjectIconResult: Decodable, Sendable, Hashable {
 }
 
 /// `files.pdfinfo`: what a card for a PDF shows before anything is opened.
-struct WirePdfInfo: Decodable, Sendable {
-    enum State: String, Decodable, Sendable { case ok, invalid, locked, tooBig = "too-big" }
+struct WirePdfInfo: Codable, Sendable {
+    enum State: String, Codable, Sendable { case ok, invalid, locked, tooBig = "too-big" }
     var path: String
     var size: Int
     var state: State

@@ -55,18 +55,15 @@ struct ChatGallery {
     /// A file a reply points at, as the reply's own image view fetches it.
     @MainActor
     static func fetchMarkdownFile(_ connection: Connection, chatId: String, path: String) async -> Data? {
-        guard let ws = connection.chats.first(where: { $0.id == chatId })?.workspaceId,
-              case let .image(_, _, _, b64)? = try? await connection.readFile(workspaceId: ws, path: path, chatId: chatId)
-        else { return nil }
-        return Data(base64Encoded: b64)
+        guard let ws = connection.chats.first(where: { $0.id == chatId })?.workspaceId else { return nil }
+        return await connection.cachedFileImage(workspaceId: ws, chatId: chatId, path: path)
     }
 
     /// The picture itself, fetched the way the row that shows it would.
     func load(_ source: ChatImageSource) async -> UIImage? {
         switch source {
         case let .sent(messageId, index):
-            guard let wire = try? await connection.chatImage(messageId: messageId, index: index),
-                  let data = Data(base64Encoded: wire.data) else { return nil }
+            guard let data = await connection.cachedChatImage(messageId: messageId, index: index) else { return nil }
             return UIImage(data: data)
         case let .markdown(src):
             var data: Data?
@@ -80,9 +77,7 @@ struct ChatGallery {
         case let .file(workspaceId, path, chatId):
             let key = "\(workspaceId)|\(chatId)|\(path)"
             if let hit = await MainActor.run(body: { FileImageCache.images[key] }) { return hit }
-            guard case let .image(_, _, _, b64)? = try? await connection.readFile(
-                      workspaceId: workspaceId, path: path, chatId: chatId),
-                  let data = Data(base64Encoded: b64),
+            guard let data = await connection.cachedFileImage(workspaceId: workspaceId, chatId: chatId, path: path),
                   let ui = UIImage(data: data) else { return nil }
             await MainActor.run { FileImageCache.images[key] = ui }
             return ui

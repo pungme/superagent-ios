@@ -122,10 +122,18 @@ struct PDFCard: View {
             phase = hit.missing ? .missing : (hit.info.map { .info($0) } ?? .missing)
             return
         }
+        // On this phone from an earlier look (another launch): no relay trip.
+        let diskKey = RelayImageCache.key(machine: connection.machine.id, chatId: chatId, path: "pdf:" + path)
+        if let saved = RelayImageCache.get(diskKey), let info = try? JSONDecoder().decode(WirePdfInfo.self, from: saved) {
+            PDFInfoCache.cache.setObject(PDFInfoBox(info), forKey: key)
+            phase = .info(info)
+            return
+        }
         guard let workspaceId else { phase = .failed("This chat isn't on the Mac any more"); return }
         do {
             let info = try await connection.pdfInfo(workspaceId: workspaceId, path: path, chatId: chatId)
             PDFInfoCache.cache.setObject(PDFInfoBox(info), forKey: key)
+            if let saved = try? JSONEncoder().encode(info) { RelayImageCache.set(diskKey, saved) }
             phase = .info(info)
         } catch let e as RpcError {
             if e.code == "not-found" {

@@ -351,10 +351,8 @@ struct EventRow: View {
 
     @MainActor
     private static func fetchImage(_ connection: Connection, chatId: String, path: String) async -> Data? {
-        guard let ws = connection.chats.first(where: { $0.id == chatId })?.workspaceId,
-              case let .image(_, _, _, b64)? = try? await connection.readFile(workspaceId: ws, path: path, chatId: chatId)
-        else { return nil }
-        return Data(base64Encoded: b64)
+        guard let ws = connection.chats.first(where: { $0.id == chatId })?.workspaceId else { return nil }
+        return await connection.cachedFileImage(workspaceId: ws, chatId: chatId, path: path)
     }
 
     /// What you have said in this conversation, oldest first.
@@ -1150,8 +1148,7 @@ struct SentImagesRow: View {
             // this — ask for it rather than showing "1 image" as grey text.
             var fetched: [UIImage] = []
             for i in 0..<count {
-                guard let wire = try? await connection.chatImage(messageId: messageId, index: i),
-                      let data = Data(base64Encoded: wire.data),
+                guard let data = await connection.cachedChatImage(messageId: messageId, index: i),
                       let image = UIImage(data: data) else { continue }
                 fetched.append(image)
             }
@@ -1333,9 +1330,7 @@ private struct FileImagePreview<Fallback: View>: View {
         }
         .task(id: key) {
             if let hit = FileImageCache.images[key] { image = hit; return }
-            guard case let .image(_, _, _, b64)? = try? await connection.readFile(
-                      workspaceId: workspaceId, path: path, chatId: chatId),
-                  let data = Data(base64Encoded: b64),
+            guard let data = await connection.cachedFileImage(workspaceId: workspaceId, chatId: chatId, path: path),
                   let ui = UIImage(data: data) else { return }
             FileImageCache.images[key] = ui
             image = ui
