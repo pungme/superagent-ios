@@ -130,6 +130,7 @@ struct PDFCard: View {
             return
         }
         guard let workspaceId else { phase = .failed("This chat isn't on the Mac any more"); return }
+        RelayFetchLog.note("pdf-first-page", path)
         do {
             let info = try await connection.pdfInfo(workspaceId: workspaceId, path: path, chatId: chatId)
             PDFInfoCache.cache.setObject(PDFInfoBox(info), forKey: key)

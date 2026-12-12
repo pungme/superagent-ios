@@ -615,7 +615,7 @@ final class Connection {
             // request on the relay; two devices stuck in it exceed the free
             // tier's whole daily request budget on their own. The backoff is
             // reset only once the connection proves good (welcome received).
-            send(.hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)"))
+            send(.hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)", caps: ["chats-delta"]))
         case .text(let text):
             if text.hasPrefix("{") {
                 // Relay's own frames arrive in the clear.
@@ -738,6 +738,7 @@ final class Connection {
             battery = nil
             info = machineInfo
             self.tree = tree
+            wireChats = chats
             clearChangedAgentMetadata(chats)
             self.chats = chats.filter { !$0.isClosedSession }
             unread.note(self.chats)
@@ -830,14 +831,14 @@ final class Connection {
             // and the icon (keyed on iconRev) follow now, not at the next reconnect.
             tree = t
             OfflineCache.save(machine.id, "tree", t)
+        case .chatsDelta(let changed):
+            // Nothing to patch until a whole list has arrived (the welcome always sends one first).
+            guard !wireChats.isEmpty else { break }
+            wireChats = Self.merged(wireChats, with: changed)
+            applyChatList(wireChats)
         case .chats(let list):
-            clearChangedAgentMetadata(list)
-            chats = list.filter { !$0.isClosedSession }
-            unread.note(chats)
-            OfflineCache.save(machine.id, "chats", list)
-            writeShareSnapshot()
-            onChatsChanged?()
-            Task { await loadSplits() }
+            wireChats = list
+            applyChatList(list)
         case let .res(id, result):
             if let c = pending.removeValue(forKey: id) {
                 switch result {
@@ -850,6 +851,25 @@ final class Connection {
         case .unknown:
             break
         }
+    }
+
+    /// The chat list as the Mac last sent it, closed sessions and all: what a delta is patched into.
+    private var wireChats: [WireChat] = []
+
+    /// `changed` replaces the chats with the same ids; the order of `list` is kept.
+    static func merged(_ list: [WireChat], with changed: [WireChat]) -> [WireChat] {
+        let byId = Dictionary(changed.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        return list.map { byId[$0.id] ?? $0 }
+    }
+
+    private func applyChatList(_ list: [WireChat]) {
+        clearChangedAgentMetadata(list)
+        chats = list.filter { !$0.isClosedSession }
+        unread.note(chats)
+        OfflineCache.save(machine.id, "chats", list)
+        writeShareSnapshot()
+        onChatsChanged?()
+        Task { await loadSplits() }
     }
 
     private func startPing() {
@@ -2557,6 +2577,12 @@ extension Connection {
             _ = t.apply(WireEvent(chatId: "c1", seq: seq, ts: at, data: .file(
                 id: "f\(seq)", path: "/Users/you/landing-page/.superagent/full-page.png", name: "full-page.png",
                 workspaceId: "w-site", size: 120_000, mediaType: "image/png")))
+        }
+        // `-withPdf`: a reply that points at a PDF, for its card (first page, pages, size).
+        if ProcessInfo.processInfo.arguments.contains("-withPdf") {
+            seq = t.lastSeq + 1
+            _ = t.apply(WireEvent(chatId: "c1", seq: seq, ts: at, data: .assistant(
+                id: "a\(seq)", text: "The report is ready:\n\n[Quarterly report](/Users/you/landing-page/ok.pdf)")))
         }
         c.transcripts["c1"] = t
         // `-withConductor`: Main's own conversation: a request, its routing, a status.

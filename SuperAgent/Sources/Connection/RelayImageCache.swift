@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import os
 
 /// Pictures that came through the relay, kept on this phone so the same bytes
 /// are never pulled twice.
@@ -11,6 +12,16 @@ import CryptoKit
 /// again, which is how a phone that does nothing but look at its agents spends
 /// the relay's daily byte budget. Memory first, then a folder in Caches (the
 /// system may reclaim it; the next look just fetches again).
+/// One line per picture or PDF page that really crossed the relay (a cache miss), so a
+/// relaunch that shows the same chat can be seen to cost none:
+/// `log stream --predicate 'subsystem == "superagent.relay"'`.
+enum RelayFetchLog {
+    private static let logger = Logger(subsystem: "superagent.relay", category: "fetch")
+    static func note(_ what: String, _ path: String) {
+        logger.notice("RELAYFETCH \(what, privacy: .public) \((path as NSString).lastPathComponent, privacy: .public)")
+    }
+}
+
 enum RelayImageCache {
     /// Where the files live. Tests point it somewhere of their own.
     nonisolated(unsafe) static var root: URL? = {
@@ -81,6 +92,7 @@ extension Connection {
     func cachedFileImage(workspaceId: String, chatId: String, path: String) async -> Data? {
         let key = RelayImageCache.key(machine: machine.id, chatId: chatId, path: path)
         if let hit = RelayImageCache.get(key) { return hit }
+        RelayFetchLog.note("image", path)
         guard case let .image(_, _, _, b64)? = try? await readFile(workspaceId: workspaceId, path: path, chatId: chatId),
               let data = Data(base64Encoded: b64) else { return nil }
         RelayImageCache.set(key, data)
@@ -92,6 +104,7 @@ extension Connection {
     func cachedChatImage(messageId: String, index: Int) async -> Data? {
         let key = RelayImageCache.key(machine: machine.id, chatId: "sent", path: "\(messageId)#\(index)")
         if let hit = RelayImageCache.get(key) { return hit }
+        RelayFetchLog.note("sent-thumb", "\(messageId)#\(index)")
         guard let wire = try? await chatImage(messageId: messageId, index: index),
               let data = Data(base64Encoded: wire.data) else { return nil }
         RelayImageCache.set(key, data)

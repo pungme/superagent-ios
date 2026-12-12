@@ -546,6 +546,8 @@ enum ServerFrame: Sendable {
     case draft(chatId: String, text: String)
     case status(workspaceId: String, status: WorkspaceStatus)
     case chats([WireChat])
+    /// Only the chats that changed since the list this phone holds (same chats, same order); replace each by id.
+    case chatsDelta([WireChat])
     /// The project list again, after a project's name or icon changed on the Mac.
     case tree([WireGroup])
     case browser(WireBrowser)
@@ -608,6 +610,8 @@ extension ServerFrame: Decodable {
             self = .screen(try c.decode(WireScreenFrame.self, forKey: .frame))
         case "chats":
             self = .chats(try c.decode([WireChat].self, forKey: .chats))
+        case "chatsDelta":
+            self = .chatsDelta(try c.decode([WireChat].self, forKey: .chats))
         case "tree":
             self = .tree(try c.decode([WireGroup].self, forKey: .tree))
         case "openFile":
@@ -640,7 +644,7 @@ struct DeviceInfo: Codable, Sendable {
 
 /// Phone → Mac.
 enum ClientFrame: Encodable, Sendable {
-    case hello(device: String, token: String, app: String)
+    case hello(device: String, token: String, app: String, caps: [String] = [])
     case pair(device: DeviceInfo)
     /// `afterTs` is the time of the event numbered `afterSeq`: a cleared chat
     /// numbers its events from 1 again, so the number alone does not say
@@ -653,14 +657,15 @@ enum ClientFrame: Encodable, Sendable {
     case req(id: String, method: String, params: JSONValue?)
     case ping
 
-    private enum K: String, CodingKey { case t, v, device, token, app, chatId, afterSeq, afterTs, tail, id, method, params }
+    private enum K: String, CodingKey { case t, v, device, token, app, caps, chatId, afterSeq, afterTs, tail, id, method, params }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: K.self)
         switch self {
-        case let .hello(device, token, app):
+        case let .hello(device, token, app, caps):
             try c.encode("hello", forKey: .t); try c.encode(protocolVersion, forKey: .v)
             try c.encode(device, forKey: .device); try c.encode(token, forKey: .token); try c.encode(app, forKey: .app)
+            if !caps.isEmpty { try c.encode(caps, forKey: .caps) }
         case let .pair(device):
             try c.encode("pair", forKey: .t); try c.encode(device, forKey: .device)
         case let .subscribe(chatId, afterSeq, afterTs, tail):
