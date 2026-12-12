@@ -15,6 +15,8 @@ enum PlusConfig {
     nonisolated(unsafe) static var productId = ""
     /// Where the Plus verifier runs (not deployed yet).
     nonisolated(unsafe) static var verifierURL: URL?
+    /// Both set: Plus can be bought. Until then the sheet says so honestly and nothing can be purchased.
+    static var isAvailable: Bool { !productId.isEmpty && verifierURL != nil }
 }
 
 enum PlusToken {
@@ -120,5 +122,58 @@ struct PlusUpgradeButton: View {
                 .foregroundStyle(.secondary)
         }
         .task { await store.load() }
+    }
+}
+
+/// What "Upgrade to Plus" opens. Never a dead end: it says what Plus gives, and
+/// either sells it or says plainly that it can't be bought yet, with Done to go back.
+struct PlusSheet: View {
+    let machineId: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 34, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                        Text("Superagent Plus").font(.title2.weight(.bold))
+                        Text("More room on the relay, so your phone keeps reaching your Mac on a heavy day.")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                }
+                .listRowBackground(Theme.card)
+                Section("What you get") {
+                    Label("5 GB of relay data a day, instead of 500 MB", systemImage: "arrow.up.circle")
+                    Label("Mirror pages and the simulator all day", systemImage: "rectangle.on.rectangle")
+                    Label("For every phone paired with this Mac", systemImage: "iphone")
+                }
+                .listRowBackground(Theme.card)
+                Section {
+                    if PlusConfig.isAvailable && !machineId.isEmpty {
+                        PlusUpgradeButton(machineId: machineId)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Not available yet", systemImage: "clock")
+                                .font(.headline)
+                            Text("Plus can't be bought yet. Until it can, the free 500 MB a day resets at midnight UTC, and nothing is charged.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityIdentifier("plus-not-available")
+                    }
+                }
+                .listRowBackground(Theme.card)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.panel)
+            .navigationTitle("Plus")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
     }
 }

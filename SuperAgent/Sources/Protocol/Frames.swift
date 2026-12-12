@@ -798,6 +798,14 @@ struct RelayUsage: Sendable, Equatable {
     /// Off until a Plus product exists in App Store Connect. Copy that points at
     /// Plus must not ship while there is nothing to buy: that is a dead end.
     nonisolated(unsafe) static var plusForSale = false
+    /// `-openPlus` (debug builds): Settings opens with the Plus sheet up, for screenshots.
+    static var debugOpensPlus: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-openPlus")
+        #else
+        false
+        #endif
+    }
 
     /// What the footer says. Plus users get no upsell; free users near the limit get the way out.
     var note: String {

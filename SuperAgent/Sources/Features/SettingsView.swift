@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @State private var diagnosticsCopied = false
+    @State private var showPlus = RelayUsage.debugOpensPlus
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
     /// As a sheet (the iPad) there is a Done to close it; as a tab there is
@@ -127,13 +128,24 @@ struct SettingsView: View {
                             }
                             ProgressView(value: usage.fraction)
                                 .tint(usage.isNearLimit ? Theme.danger : Theme.accent)
-                            // The way out sits next to the problem, not in a menu. Only once there is something to buy.
-                            if RelayUsage.plusForSale && !usage.isPlus && usage.isNearLimit, let id = app.selectedMachineId {
-                                PlusUpgradeButton(machineId: id)
-                                    .padding(.top, 6)
-                            }
                         }
                         .padding(.vertical, 2)
+                        // The way up sits right under the number, always: not in a menu,
+                        // and not only once the day is nearly spent.
+                        if !usage.isPlus {
+                            Button { showPlus = true } label: {
+                                HStack {
+                                    Label("Upgrade to Plus", systemImage: "sparkles")
+                                        .foregroundStyle(Theme.accent)
+                                    Spacer()
+                                    Text("5 GB a day").foregroundStyle(.secondary)
+                                    Image(systemName: "chevron.right")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .accessibilityIdentifier("upgrade-to-plus")
+                        }
                     } header: {
                         Text("Relay")
                     } footer: {
@@ -171,6 +183,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if showsDone { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
+            .sheet(isPresented: $showPlus) { PlusSheet(machineId: app.selectedMachineId ?? "") }
         }
     }
 }
