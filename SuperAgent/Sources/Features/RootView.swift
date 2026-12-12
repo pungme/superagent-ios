@@ -4,9 +4,18 @@ import os
 private let log = Logger(subsystem: "dev.superagent.ios", category: "app")
 
 struct RootView: View {
+    /// `-openSettings` (debug builds): land on Settings, for screenshots.
+    private static var startsInSettings: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-openSettings")
+        #else
+        false
+        #endif
+    }
+
     @Environment(AppState.self) private var app
     @State private var showPair = false
-    @State private var showSettings = false
+    @State private var showSettings = RootView.startsInSettings
     /// A pairing link opened from outside (AirDrop, Messages, a tapped QR) skips the scanner.
     @State private var incomingPair: PairPayload?
     @State private var path = NavigationPath()

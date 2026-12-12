@@ -14,6 +14,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 Section("Appearance") {
                     // The same seven as the desktop, so one product, one pink.
@@ -126,6 +127,11 @@ struct SettingsView: View {
                             }
                             ProgressView(value: usage.fraction)
                                 .tint(usage.isNearLimit ? Theme.danger : Theme.accent)
+                            // The way out sits next to the problem, not in a menu. Only once there is something to buy.
+                            if RelayUsage.plusForSale && !usage.isPlus && usage.isNearLimit, let id = app.selectedMachineId {
+                                PlusUpgradeButton(machineId: id)
+                                    .padding(.top, 6)
+                            }
                         }
                         .padding(.vertical, 2)
                     } header: {
@@ -133,6 +139,7 @@ struct SettingsView: View {
                     } footer: {
                         Text(usage.note)
                     }
+                    .id("relay-section")
                     .listRowBackground(Theme.card)
                 }
                 Section {
@@ -151,6 +158,15 @@ struct SettingsView: View {
                 .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden)
+            #if DEBUG
+            // `-scrollToRelay`: screenshots of the Relay section without swiping to it.
+            .onAppear {
+                if ProcessInfo.processInfo.arguments.contains("-scrollToRelay") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { proxy.scrollTo("relay-section", anchor: .center) }
+                }
+            }
+            #endif
+            }
             .background(Theme.panel)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import StoreKit
+import SwiftUI
 
 /// Superagent Plus on iOS: one auto-renewable subscription, bought with StoreKit 2.
 ///
@@ -80,5 +81,44 @@ final class PlusStore {
         req.httpBody = try JSONSerialization.data(withJSONObject: ["machineId": machineId, "signedTransaction": jws])
         let (_, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+    }
+}
+
+/// "Get Plus": the in-place upgrade in the Relay section. Never a dead end: it says
+/// what happened, offers Restore, and the limit explanation stays above it.
+struct PlusUpgradeButton: View {
+    let machineId: String
+    @State private var store = PlusStore()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                Task { await store.buy(machineId: machineId) }
+            } label: {
+                HStack {
+                    Image(systemName: "sparkles")
+                    Text(store.state == .purchasing || store.state == .verifying ? "Working…" : "Get Superagent Plus")
+                        .fontWeight(.semibold)
+                    Spacer()
+                    Text(store.product?.displayPrice ?? "5 GB a day").opacity(0.7)
+                }
+                // The accent is near-black in light and white in dark: the label takes the
+                // opposite of the page, so it reads on the button in both.
+                .foregroundStyle(Color(uiColor: .systemBackground))
+                .padding(.vertical, 2)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .disabled(store.state == .purchasing || store.state == .verifying)
+            .accessibilityIdentifier("get-plus-button")
+            if case .failed(let why) = store.state {
+                Text(why).font(.footnote).foregroundStyle(Theme.danger)
+            }
+            Button("Restore purchase") { Task { await store.restore(machineId: machineId) } }
+                .font(.footnote)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+        }
+        .task { await store.load() }
     }
 }

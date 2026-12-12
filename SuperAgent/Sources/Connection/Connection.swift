@@ -2255,6 +2255,17 @@ extension Connection {
         // current Mac, level 3). Level 0 and 1 are a Mac that reports no level, read from its version.
         let args = ProcessInfo.processInfo.arguments
         func arg(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+        // `-relayUsage free|near|over|plus|plusbusy` and `-plusForSale`: what the Relay section looks like in each state.
+        if let u = arg("-relayUsage") {
+            let day = "2026-12-12"
+            switch u {
+            case "near": c.relayUsage = RelayUsage(day: day, bytes: 431_000_000, limit: 500_000_000)
+            case "over": c.relayUsage = RelayUsage(day: day, bytes: 500_000_000, limit: 500_000_000)
+            case "plus": c.relayUsage = RelayUsage(day: day, bytes: 612_000_000, limit: 5_000_000_000, tier: "plus")
+            default: c.relayUsage = RelayUsage(day: day, bytes: 38_000_000, limit: 500_000_000)
+            }
+        }
+        if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
         c.info = WireMachine(name: "MacBook Pro", appVersion: arg("-macVersion") ?? "2.1.3-beta.79", protocolVersion: 1,
                              conductor: arg("-macConductor").flatMap(Int.init) ?? (arg("-macVersion") == nil ? 3 : nil))
         let ws: [(String, String, String)] = [
