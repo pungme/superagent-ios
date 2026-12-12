@@ -54,7 +54,8 @@ final class ConductorChatUITests: XCTestCase {
             shot(app, "conductor-open-\(dark ? "dark" : "light")")
 
             // Away to the sidebar and back.
-            app.navigationBars.buttons.firstMatch.tap()
+            // The agents strip is the page's header on a phone: its Back, not a navigation bar's.
+            app.descendants(matching: .any).matching(identifier: "conductor-back").firstMatch.tap()
             openConductor(app)
             XCTAssertTrue(text(app, lastReply).waitForExistence(timeout: 8), "still there on coming back")
             sleep(2)

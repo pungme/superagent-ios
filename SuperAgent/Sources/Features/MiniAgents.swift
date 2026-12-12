@@ -141,12 +141,52 @@ struct MiniAgentsStrip: View {
     let state: WireConductorState?
     let open: (String) -> Void
     let showAll: () -> Void
+    /// The page's one header row (a phone, a folded Duo; 2026-12-12: "get rid of the top line and combine it with
+    /// the second"): Back, the project with its counts in place of "34 AGENTS", the cards, and the chat's ⋯.
+    /// The navigation bar is hidden then; nil keeps the plain strip under a bar of its own.
+    var header: Header? = nil
+
+    struct Header {
+        let projectName: String
+        let back: () -> Void
+        let menu: AnyView
+    }
 
     var body: some View {
         let list = MiniAgents.ordered(state)
-        if state != nil && !list.isEmpty {
-            let needs = list.filter { $0.group == .needsYou }.count
-            HStack(spacing: 0) {
+        if let header {
+            // Also before the first state arrives and with no agents: this row is the page's Back now.
+            row(list, header)
+        } else if state != nil && !list.isEmpty {
+            row(list, nil)
+        }
+    }
+
+    private func row(_ list: [WireConductorSession], _ header: Header?) -> some View {
+        let needs = list.filter { $0.group == .needsYou }.count
+        return HStack(spacing: 0) {
+            if let header {
+                Button(action: header.back) {
+                    Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(width: 38, height: 60).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 4)
+                .keyboardShortcut("[", modifiers: .command)
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("conductor-back")
+                Button { Haptics.tap(); showAll() } label: {
+                    MiniAgentsIdentity(projectName: header.projectName, state: state, list: list)
+                        .frame(width: 112, alignment: .leading).frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(header.projectName) Conductor, \(list.count) \(list.count == 1 ? "agent" : "agents"). \(ConductorSummary.words(list))")
+                .accessibilityHint("Opens the list of agents")
+                .accessibilityIdentifier("conductor-summary")
+            } else {
                 Button { Haptics.tap(); showAll() } label: {
                     VStack(spacing: 1) {
                         Text("\(list.count)").superFont(15, weight: .bold)
@@ -159,24 +199,74 @@ struct MiniAgentsStrip: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(list.count) agents\(needs > 0 ? ", \(needs) need you" : ""). Open the full list")
                 .accessibilityIdentifier("mini-agents-all")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 6) {
-                        ForEach(list) { s in chip(s) }
-                    }
-                    .padding(.trailing, 10).padding(.vertical, 6)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 6) {
+                    ForEach(list) { s in chip(s) }
+                }
+                .padding(.trailing, 10).padding(.vertical, 6)
+            }
+            // The cards slide under the ⋯ with a soft edge, not a cut.
+            .mask(alignment: .trailing) {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    if header != nil { LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 10) }
                 }
             }
-            .frame(height: 78)
-            .background(Theme.panel)
-            .overlay(alignment: .bottom) { Divider().overlay(Theme.border) }
-            .accessibilityIdentifier("mini-agents-strip")
+            if let header {
+                header.menu
+                    .font(.system(size: 19))
+                    .frame(width: 42, height: 60).contentShape(Rectangle())
+                    .padding(.trailing, 4)
+            }
         }
+        .frame(height: 78)
+        .background(Theme.panel)
+        .overlay(alignment: .bottom) { Divider().overlay(Theme.border) }
+        // A container, so Back, the counts and ⋯ keep their own ids under it.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mini-agents-strip")
     }
 
     /// One agent as a small rectangular card, drawn as the sidebar's Conductor card is (ConductorSidebarRow.card): the
     /// same raised face, hairline edge and radius 12, an amber edge and tint when it needs you, the state dot after the id.
     private func chip(_ s: WireConductorSession) -> some View {
         MiniStripCard(session: s) { Haptics.tap(); open(s.chatId) }
+    }
+}
+
+/// The project and its agents where the strip said "34 AGENTS": its name, how many, and their states as coloured
+/// counts (the navigation bar's title, folded into the strip). The counts wrap onto a second line, never cut.
+private struct MiniAgentsIdentity: View {
+    let projectName: String
+    let state: WireConductorState?
+    let list: [WireConductorSession]
+
+    var body: some View {
+        let needs = list.filter { $0.group == .needsYou }.count
+        VStack(alignment: .leading, spacing: 2) {
+            Text(projectName).superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                .lineLimit(1).truncationMode(.middle)
+            if state == nil {
+                Text("Conductor").superFont(11.5, weight: .medium).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            } else if list.isEmpty {
+                Text("No agents yet").superFont(11.5, weight: .medium).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            } else {
+                Text("\(list.count) \(list.count == 1 ? "agent" : "agents")").superFont(11.5, weight: .medium)
+                    .foregroundStyle(needs > 0 ? CD.needsYou : Theme.textSecondary).lineLimit(1)
+                counts
+            }
+        }
+    }
+
+    /// "● 1  ● 2  ● 10", each in its state's colour; a dot never parts from its number.
+    private var counts: some View {
+        var t = Text("")
+        for (i, p) in ConductorSummary.parts(list).enumerated() {
+            if i > 0 { t = t + Text("  ") }
+            t = t + Text("●\u{00A0}").foregroundStyle(p.2) + Text("\(p.0)").foregroundStyle(p.2)
+        }
+        return t.superFont(11, weight: .medium).lineLimit(2).fixedSize(horizontal: false, vertical: true)
     }
 }
 

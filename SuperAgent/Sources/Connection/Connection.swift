@@ -2269,7 +2269,8 @@ extension Connection {
         c.info = WireMachine(name: "MacBook Pro", appVersion: arg("-macVersion") ?? "2.1.3-beta.79", protocolVersion: 1,
                              conductor: arg("-macConductor").flatMap(Int.init) ?? (arg("-macVersion") == nil ? 3 : nil))
         let ws: [(String, String, String)] = [
-            ("w-site", "landing-page", "app"),
+            // `-siteName <name>`: the first project under another name (a long one, to see the header give way).
+            ("w-site", arg("-siteName") ?? "landing-page", "app"),
             ("w-ios", "mobile-app", "app"),
             ("w-api", "api", "app"),
             ("w-tab", "superagent.computer", "browser")

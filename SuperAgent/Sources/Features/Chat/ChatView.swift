@@ -18,6 +18,9 @@ struct ChatView: View {
     @Environment(\.sidebarBeside) private var sidebarBeside
     @Environment(\.agentsBeside) private var agentsBeside
     @Environment(\.openAgentOnTop) private var openAgentOnTop
+    /// Pushed on a stack (a phone, a folded Duo): there is somewhere to go Back to.
+    @Environment(\.isPresented) private var isPresented
+    @Environment(\.dismiss) private var dismiss
     /// The chat's own width: wide enough, the Conductor's agents sit in a slim column beside it, else a strip above.
     @State private var chatWidth: CGFloat = 0
     /// The round icon buttons hold a glyph that grows with the text size;
@@ -365,6 +368,9 @@ struct ChatView: View {
             // An agent in the Conductor's right pane has its own header: its pin and ⋯ in the shared bar sat
             // beside the Conductor chat's own, two of each with no way to tell them apart.
             .toolbar { if paneBack == nil { chatToolbar } }
+            // The Conductor's chat on a phone: the agents strip is the page's header (Back, project, counts, cards,
+            // ⋯) and the navigation bar above it would only say the same thing again (2026-12-12).
+            .background { if stripIsHeader { KeepsSwipeBack() } }
             // Here, not on the title itself: an alert hung on a toolbar item does not
             // reliably run its buttons.
             .alert("Rename conversation", isPresented: $renaming) {
@@ -384,7 +390,8 @@ struct ChatView: View {
             // what puts Back, Pin and ⋯ in the side rail, and hiding it left no
             // way out of the conversation. The strips above the composer give
             // way instead.
-            .toolbar(theater ? .hidden : .automatic, for: .navigationBar)
+            // Also hidden for the Conductor's chat on a phone: its agents strip is the header (stripIsHeader).
+            .toolbar(theater || stripIsHeader ? .hidden : .automatic, for: .navigationBar)
             .statusBarHidden(theater)
             // Nothing left to watch (closed on the Mac, put away here, or the
             // phone turned wide): back to the conversation.
@@ -900,7 +907,7 @@ struct ChatView: View {
                     Label("Branch: \(b)", systemImage: "arrow.triangle.branch")
                 }
             }
-            if inSplitTile {
+            if inSplitTile || stripIsHeader {
                 let pinned = connection.chats.first { $0.id == chat.id }?.isPinned ?? false
                 Button {
                     Task {
@@ -908,6 +915,11 @@ struct ChatView: View {
                         catch { self.error = error.localizedDescription }
                     }
                 } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
+            }
+            if stripIsHeader, !tasks.isEmpty {
+                Button { showTasks = true } label: {
+                    Label("Tasks (\(tasks.filter { !$0.isDone }.count) open)", systemImage: "checklist")
+                }
             }
             Divider()
             Button(action: newChat) { Label("New chat", systemImage: "square.and.pencil") }
@@ -1142,18 +1154,33 @@ struct ChatView: View {
         if following { scheduleScrollToEnd() }
     }
 
+    /// The Conductor's own chat, with its agents beside or above it on this page.
+    private var showsMiniAgents: Bool {
+        !agentsBeside && !inSplitTile && paneBack == nil && connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true
+    }
+    /// The strip on top (not the column) and pushed: the strip carries Back and ⋯, so the bar goes. Never at a
+    /// stack's root (an iPad's detail column keeps its bar for the sidebar button). Before the chat has measured
+    /// itself, a compact width stands in for it: deciding late slid the bar away under the first tap.
+    private var stripIsHeader: Bool {
+        guard showsMiniAgents && isPresented else { return false }
+        return chatWidth > 0 ? chatWidth < MiniAgents.columnMinWidth : width == .compact
+    }
+
     /// The conversation itself: what is attached but put away, the connection
     /// banner, the transcript and the composer. The same column in both
     /// shapes — only what sits next to it changes.
     @ViewBuilder
     private var conversation: some View {
-        let isMain = !agentsBeside && !inSplitTile && connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true
+        let isMain = showsMiniAgents
         let wide = chatWidth >= MiniAgents.columnMinWidth
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 if isMain && !wide {
                     MiniAgentsStrip(state: conductorState, open: openMiniAgent,
-                                    showAll: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) })
+                                    showAll: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) },
+                                    header: stripIsHeader
+                                        ? .init(projectName: workspace.name, back: { dismiss() }, menu: AnyView(moreMenu))
+                                        : nil)
                 }
                 conversationColumn
             }
@@ -2464,5 +2491,46 @@ enum StreamPace {
             look += 1
         }
         return n
+    }
+}
+
+/// The system's own edge swipe back for a pushed page whose navigation bar is hidden (the Conductor's chat on a phone,
+/// whose agents strip is its header): hiding the bar turns the stack's pop gesture off. While this page is up the
+/// gesture answers to its own rules again (only with a screen to go back to); the stack's own delegate comes back after.
+private struct KeepsSwipeBack: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Probe { Probe() }
+    func updateUIViewController(_ vc: Probe, context: Context) {}
+
+    final class Probe: UIViewController, UIGestureRecognizerDelegate {
+        private weak var nav: UINavigationController?
+        /// The stack's own delegates, per recognizer (the edge swipe and iOS 26's swipe from anywhere on the page).
+        private var saved: [(UIGestureRecognizer, UIGestureRecognizerDelegate?)] = []
+        private var on = false
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            on = true
+            take()
+            // SwiftUI settles the hidden bar after the push lands and turns the gesture off again with it.
+            DispatchQueue.main.async { [weak self] in self?.take() }
+        }
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            if on { take() }
+        }
+        private func take() {
+            guard let nav = navigationController ?? parent?.navigationController else { return }
+            self.nav = nav
+            for g in [nav.interactivePopGestureRecognizer, nav.interactiveContentPopGestureRecognizer].compactMap({ $0 }) {
+                if g.delegate !== self { saved.append((g, g.delegate)); g.delegate = self }
+                g.isEnabled = true
+            }
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            on = false
+            for (g, d) in saved where g.delegate === self { g.delegate = d }
+            saved = []
+        }
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { (nav?.viewControllers.count ?? 0) > 1 }
     }
 }
