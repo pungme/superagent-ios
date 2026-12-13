@@ -662,8 +662,15 @@ struct ChatView: View {
             // too wide and cut off on the left.
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .environment(\.chatGallery, chatGallery)
+            .environment(\.rowAnchors, prependKeeper)
             .environment(\.highlightRequest, highlightRequest)
             .background(PrependKeeperProbe(keeper: prependKeeper))
+        }
+        .task {
+            prependKeeper.mayHold = { landed && !following }
+            guard ScrollProbe.autoScroll else { return }
+            try? await Task.sleep(for: .seconds(3))
+            ScrollProbe.drive(prependKeeper, hidden: { window.hidden }, more: { showEarlier() })
         }
         // Single scroll-geometry observer. Previously six stacked modifiers wrote
         // @State (scrollTop, contentHeight, chromeHeight, atBottom, windowFloor,
@@ -2020,6 +2027,7 @@ struct ChatView: View {
     /// The place the reader was at is kept by `PrependKeeper`, in the same layout pass that adds
     /// the rows (see there), so it must be armed BEFORE the rows are asked for.
     private func showEarlier() {
+        if ScrollProbe.on { ScrollProbe.mark = "load@\(Int(scrollMetrics.top)) hidden=\(window.hidden)" }
         prependKeeper.arm()
         extraTurns += Self.moreTurns
     }
@@ -2229,6 +2237,7 @@ enum ScrollProbe {
 
     static func note(_ chatId: String, view: String, _ gap: CGFloat, _ content: CGFloat, _ offset: CGFloat, drawn: Bool) {
         guard on, var last = opens.last, last["chat"] as? String == chatId else { return }
+        startMeter(); lastOffset = offset
         // Another view of the same chat (not the one that just appeared) is noted as such.
         if last["view"] as? String != view { last["others"] = (last["others"] as? Int ?? 0) + 1; opens[opens.count - 1] = last; write(); return }
         var samples = last["samples"] as? [[String: Any]] ?? []
@@ -2242,6 +2251,106 @@ enum ScrollProbe {
         guard let out = ProcessInfo.processInfo.environment["SCROLL_PROBE_OUT"],
               let data = try? JSONSerialization.data(withJSONObject: opens) else { return }
         try? data.write(to: URL(fileURLWithPath: out))
+    }
+
+    /// Frames that took longer than two refreshes while the probe is on, with where the page was
+    /// and what the transcript was doing (`mark`), written next to the samples as `<out>.frames`.
+    static var lastOffset: CGFloat = 0
+    static var mark = ""
+    private static var meter: FrameMeter?
+    static func startMeter() {
+        guard on, meter == nil else { return }
+        meter = FrameMeter()
+    }
+    fileprivate static func frame(_ dt: Double) {
+        guard let out = ProcessInfo.processInfo.environment["SCROLL_PROBE_OUT"] else { return }
+        frames.append(["dt": Int(dt * 1000), "offset": Int(lastOffset), "mark": mark])
+        if frames.count % 1 == 0, let data = try? JSONSerialization.data(withJSONObject: frames) {
+            try? data.write(to: URL(fileURLWithPath: out + ".frames"))
+        }
+    }
+    private static var frames: [[String: Any]] = []
+
+    static let autoScroll = on && ProcessInfo.processInfo.arguments.contains("-autoScroll")
+    private static var driver: AutoDriver?
+    /// `-scrollProbe -autoScroll`: scrolls the page up by itself at a steady speed, asks for earlier
+    /// rows when it reaches the top (the same call the finger path makes) and records, per load,
+    /// how far the page's distance from the END moved (it must not: rows added above leave
+    /// everything below where it was), and the longest frame. Written to `<out>.drive`.
+    @MainActor static func drive(_ keeper: PrependKeeper, hidden: @escaping () -> Int, more: @escaping () -> Void) {
+        guard autoScroll, driver == nil else { return }
+        driver = AutoDriver(keeper: keeper, hidden: hidden, more: more)
+    }
+
+    @MainActor private final class AutoDriver: NSObject {
+        let keeper: PrependKeeper, hidden: () -> Int, more: () -> Void
+        var link: CADisplayLink?
+        var last: CFTimeInterval = 0
+        var loading: (start: CFTimeInterval, dist: CGFloat, hidden: Int, maxDev: CGFloat, devs: [Int], maxDt: Double, frames: Int)?
+        var loads: [[String: Any]] = []
+        var scrollFrames = 0, scrollHitches = 0
+        var worstScrollDt = 0.0
+        var idle: CFTimeInterval = 0
+        init(keeper: PrependKeeper, hidden: @escaping () -> Int, more: @escaping () -> Void) {
+            self.keeper = keeper; self.hidden = hidden; self.more = more
+            super.init()
+            link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link?.add(to: .main, forMode: .common)
+        }
+        func write(done: Bool) {
+            guard let out = ProcessInfo.processInfo.environment["SCROLL_PROBE_OUT"] else { return }
+            let o: [String: Any] = ["loads": loads, "scrollFrames": scrollFrames, "scrollHitches": scrollHitches,
+                                    "worstScrollDtMs": Int(worstScrollDt * 1000), "done": done]
+            if let d = try? JSONSerialization.data(withJSONObject: o) { try? d.write(to: URL(fileURLWithPath: out + ".drive")) }
+        }
+        @objc func tick(_ l: CADisplayLink) {
+            defer { last = l.timestamp }
+            guard let sv = keeper.scrollView, last > 0 else { return }
+            let dt = l.timestamp - last
+            let dist = sv.contentSize.height - sv.contentOffset.y
+            if var ld = loading {
+                ld.frames += 1; ld.maxDt = max(ld.maxDt, dt)
+                let dev = dist - ld.dist
+                if abs(dev) > 1 { ld.devs.append(Int(dev)) }
+                ld.maxDev = max(ld.maxDev, abs(dev))
+                loading = ld
+                // Settled: the page has not moved for 1.5 s since the first change (or nothing changed in 12 s).
+                if abs(dev) > 1 { idle = l.timestamp }
+                let quiet = l.timestamp - max(idle, ld.start)
+                if (idle > 0 && quiet > 1.5) || l.timestamp - ld.start > 12 {
+                    loads.append(["hiddenBefore": ld.hidden, "hiddenAfter": hidden(), "maxDeviation": Int(ld.maxDev),
+                                  "deviatingFrames": ld.devs.count, "devs": Array(ld.devs.prefix(12)),
+                                  "longestFrameMs": Int(ld.maxDt * 1000), "finalDeviation": Int(dev)])
+                    loading = nil; idle = 0
+                    write(done: false)
+                }
+                return
+            }
+            if hidden() == 0 || loads.count >= 5 { write(done: true); link?.invalidate(); return }
+            if sv.contentOffset.y <= 120 {
+                loading = (l.timestamp, dist, hidden(), 0, [], 0, 0)
+                more()
+                return
+            }
+            scrollFrames += 1
+            if dt > 0.025 { scrollHitches += 1 }
+            worstScrollDt = max(worstScrollDt, dt)
+            sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: max(0, sv.contentOffset.y - 1500 * dt)), animated: false)
+        }
+    }
+
+    @MainActor private final class FrameMeter: NSObject {
+        private var link: CADisplayLink?
+        private var last: CFTimeInterval = 0
+        override init() {
+            super.init()
+            link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link?.add(to: .main, forMode: .common)
+        }
+        @objc private func tick(_ l: CADisplayLink) {
+            if last > 0 { let dt = l.timestamp - last; if dt > 0.034 { ScrollProbe.frame(dt) } }
+            last = l.timestamp
+        }
     }
 }
 

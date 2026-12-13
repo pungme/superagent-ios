@@ -462,7 +462,7 @@ struct MarkdownImage: View {
                 let path = src.hasPrefix("file://") ? (URL(string: src)?.path ?? src) : src
                 data = await loader(path)
             }
-            if let data, let img = UIImage(data: data) { image = img; return }
+            if let data, let raw = UIImage(data: data) { image = await raw.byPreparingForDisplay() ?? raw; return }
         }
         failed = true
     }

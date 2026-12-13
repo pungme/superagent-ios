@@ -34,7 +34,74 @@ final class PrependKeeper {
     private var writing = false
     private var lastHeight: CGFloat = 0
 
+    // MARK: Row anchor (everything that is not a prepend)
+    //
+    // Found 2026-12-13 with real-shaped history (pictures in it): rows ABOVE the reader changing
+    // height after the prepend had settled — a sent photo's row is one line of text until its
+    // thumbnail is read and decoded, then a 130-270 pt grid; a markdown picture and a file card
+    // do the same when the Mac's copy arrives — slid the page by up to 1500 pt, a few points a
+    // frame, for seconds, and nothing was watching any more. A contentSize-only rule cannot tell
+    // growth above the reader (must be cancelled) from growth at the end (a streaming reply: must
+    // not move them), so it holds one real row instead: the topmost row on screen, remembered by
+    // where it sits in the CONTENT. Whenever that row's place in the content changes, the offset
+    // moves by the same amount in the same layout pass, so the row stays under the reader's eye.
+    // Rows are found through `RowAnchorProbe`, one per transcript row.
+    private let rows = NSHashTable<UIView>.weakObjects()
+    private var anchor: (view: UIView, y: CGFloat)?
+    private var anchorObs: NSKeyValueObservation?
+    private var anchoredAtOffset: CGFloat = 0
+    /// Set by the chat: true once it is showing and the reader is NOT following the end.
+    var mayHold: () -> Bool = { false }
+
+    func register(_ row: UIView) { rows.add(row) }
+
     var isArmed: Bool { base != nil && (until.map { Date() < $0 } ?? false) }
+
+    private func contentY(_ v: UIView, _ sv: UIScrollView) -> CGFloat { v.convert(CGPoint.zero, to: sv).y }
+
+    private func atEnd(_ sv: UIScrollView) -> Bool {
+        sv.contentOffset.y + sv.bounds.height - sv.adjustedContentInset.bottom >= sv.contentSize.height - 40
+    }
+
+    /// Remember the topmost row that is on screen.
+    private func captureAnchor(_ sv: UIScrollView) {
+        let top = sv.contentOffset.y + sv.adjustedContentInset.top
+        var best: (UIView, CGFloat)?
+        for v in rows.allObjects where v.window != nil && v.bounds.height > 0 && v.isDescendant(of: sv) {
+            let y = contentY(v, sv)
+            guard y + v.bounds.height > top + 1 else { continue }
+            if best == nil || y < best!.1 { best = (v, y) }
+        }
+        anchoredAtOffset = sv.contentOffset.y
+        guard let (v, y) = best else { anchor = nil; anchorObs = nil; return }
+        if anchor?.view !== v {
+            anchorObs = v.layer.observe(\.position, options: []) { [weak self] _, _ in
+                MainActor.assumeIsolated { if let sv = self?.scrollView { self?.holdPlace(sv) } }
+            }
+        }
+        anchor = (v, y)
+    }
+
+    /// The anchor row moved inside the content (or the content changed size): follow it.
+    private func holdPlace(_ sv: UIScrollView) {
+        guard !writing, base == nil else { return }
+        guard mayHold(), !atEnd(sv) else { anchor = nil; anchorObs = nil; return }
+        guard let a = anchor, a.view.window != nil, a.view.isDescendant(of: sv) else { captureAnchor(sv); return }
+        let y = contentY(a.view, sv)
+        let d = y - a.y
+        guard abs(d) > 0.5 else { return }
+        // A row that did not move on screen but jumped by thousands of points is a rebuilt list
+        // (the Mac re-sent the transcript): not ours to chase.
+        guard abs(d) < 20_000 else { captureAnchor(sv); return }
+        anchor = (a.view, y)
+        write(sv, sv.contentOffset.y + d)
+    }
+
+    /// A row appeared: with nothing held yet, hold it.
+    fileprivate func rowAppeared() {
+        guard anchor == nil, base == nil, let sv = scrollView, mayHold(), !atEnd(sv) else { return }
+        captureAnchor(sv)
+    }
 
     func attach(_ view: UIScrollView) {
         guard scrollView !== view else { return }
@@ -51,6 +118,7 @@ final class PrependKeeper {
     func arm() {
         guard let sv = scrollView else { return }
         base = (sv.contentOffset.y, sv.contentSize.height)
+        anchor = nil; anchorObs = nil
         let now = Date()
         // NOT a short clock window from here: the rows are laid out in one non-lazy pass of
         // markdown, code and images that can take longer than 0.8 s on a loaded phone and on a
@@ -66,9 +134,14 @@ final class PrependKeeper {
     private func enforce(_ sv: UIScrollView, sizeChanged: Bool) {
         let h = sv.contentSize.height
         defer { lastHeight = h }
-        guard !writing, let b = base else { return }
+        guard !writing else { return }
+        guard let b = base else {
+            if sizeChanged { holdPlace(sv) }
+            else if anchor == nil || abs(sv.contentOffset.y - anchoredAtOffset) > 120 { if mayHold(), !atEnd(sv) { captureAnchor(sv) } }
+            return
+        }
         let now = Date()
-        guard let until, let hardStop, now < until, now < hardStop else { base = nil; return }
+        guard let until, let hardStop, now < until, now < hardStop else { base = nil; anchor = nil; return }
         if sizeChanged { self.until = min(now.addingTimeInterval(0.6), hardStop) }
         // Only a finger on the glass wins. A fling or bounce that is still running (the usual way
         // to reach the top) animates contentOffset towards where the OLD content's edge was, so it
@@ -113,5 +186,30 @@ struct PrependKeeperProbe: UIViewRepresentable {
             while let cur = v, !(cur is UIScrollView) { v = cur.superview }
             if let sv = v as? UIScrollView { keeper?.attach(sv) }
         }
+    }
+}
+
+/// One per transcript row: lets the keeper find where a row sits in the content (see PrependKeeper).
+struct RowAnchorProbe: UIViewRepresentable {
+    let keeper: PrependKeeper?
+    func makeUIView(context: Context) -> UIView { Row() }
+    func updateUIView(_ view: UIView, context: Context) { (view as? Row)?.keeper = keeper }
+
+    private final class Row: UIView {
+        var keeper: PrependKeeper?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, let keeper else { return }
+            keeper.register(self)
+            keeper.rowAppeared()
+        }
+    }
+}
+
+private struct PrependKeeperKey: EnvironmentKey { static let defaultValue: PrependKeeper? = nil }
+extension EnvironmentValues {
+    var rowAnchors: PrependKeeper? {
+        get { self[PrependKeeperKey.self] }
+        set { self[PrependKeeperKey.self] = newValue }
     }
 }

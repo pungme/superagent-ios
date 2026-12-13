@@ -2496,8 +2496,16 @@ extension Connection {
             }
             while seq < 400 {
                 seq += 1
+                // `-imageHistory`: every third message carries two pictures, and a long tool output
+                // follows every second turn, the way a real working chat does.
+                var pics: [ImageMeta] = []
+                if ProcessInfo.processInfo.arguments.contains("-imageHistory"), seq % 3 == 0 {
+                    let sent = [Self.harnessPicture(tall: seq % 2 == 0), Self.harnessPicture(tall: seq % 2 != 0)]
+                    SentImages.keep(messageId: "u\(seq)", images: sent)
+                    pics = sent.map { ImageMeta(mediaType: "image/png", size: $0.count) }
+                }
                 t.events.append(WireEvent(chatId: "c1", seq: seq, ts: at + Double(seq) * 1000,
-                                          data: .user(id: "u\(seq)", text: "Round \(seq): check the layout again and fix anything that wraps.", images: [], from: .ios, replyTo: nil)))
+                                          data: .user(id: "u\(seq)", text: "Round \(seq): check the layout again and fix anything that wraps.", images: pics, from: .ios, replyTo: nil)))
                 for step in 0..<6 where seq < 400 {
                     seq += 1
                     t.events.append(WireEvent(chatId: "c1", seq: seq, ts: at + Double(seq) * 1000,

@@ -97,6 +97,7 @@ struct TurnView: View, Equatable {
     let choose: (ChoicePick) -> Void
     /// Hold a message to answer that one specifically.
     let reply: (ReplyQuote) -> Void
+    @Environment(\.rowAnchors) private var rowAnchors
 
     nonisolated static func == (lhs: TurnView, rhs: TurnView) -> Bool {
         lhs.turn == rhs.turn && lhs.pendingApprovals == rhs.pendingApprovals && lhs.timeIds == rhs.timeIds
@@ -119,6 +120,7 @@ struct TurnView: View, Equatable {
                         StepGroupRow(connection: connection, group: g)
                     }
                 }
+                .background(RowAnchorProbe(keeper: rowAnchors))
                 .padding(.top, i == 0 ? 0 : topGap(before: turn.items[i - 1]))
             }
         }
@@ -1097,51 +1099,73 @@ struct SentImagesRow: View {
     let messageId: String
     let count: Int
     @State private var shots: [UIImage] = []
+    /// Nothing could be found, here or on the Mac: only then is it the grey line of text.
+    @State private var missing = false
     @Environment(\.chatGallery) private var gallery
 
     var body: some View {
         Group {
             if count > 0 {
-                if shots.isEmpty {
+                if missing {
                     Text("\(count) image\(count == 1 ? "" : "s")")
                         .superFont(11).foregroundStyle(Theme.textTertiary)
                 } else {
+                    // The grid has its final shape from the first frame: a square tile per picture
+                    // (a plain tile until the picture is read and decoded). The row used to be one
+                    // line of text and grew to 130-270 pt when the thumbnail arrived, which slid
+                    // everything below it, and, above the reader, the reader's own page.
                     // A horizontal row of four 132pt thumbnails is wider than
                     // every phone. SwiftUI then widened the whole transcript
                     // to fit it, taking the composer and controls off-screen.
                     // One image keeps the generous preview; several become a
                     // two-column square grid capped by the proposed chat width.
+                    let tiles = shots.isEmpty ? count : shots.count
                     LazyVGrid(
                         columns: Array(repeating: GridItem(.flexible(), spacing: 6),
-                                       count: shots.count == 1 ? 1 : 2),
+                                       count: tiles == 1 ? 1 : 2),
                         spacing: 6
                     ) {
-                        ForEach(Array(shots.enumerated()), id: \.offset) { i, image in
-                            Image(uiImage: image)
-                                .resizable().scaledToFill()
-                                .aspectRatio(1, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .stroke(Theme.border, lineWidth: 1)
-                                }
-                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .accessibilityLabel("Sent photo")
-                                .onTapGesture {
-                                    ImageViewer.present(shots, at: i, gallery: gallery,
-                                                        sources: shots.indices.map { .sent(messageId: messageId, index: $0) })
-                                }
-                                .draggable(Image(uiImage: image))
+                        ForEach(0..<tiles, id: \.self) { i in
+                            if i < shots.count {
+                                Image(uiImage: shots[i])
+                                    .resizable().scaledToFill()
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(Theme.border, lineWidth: 1)
+                                    }
+                                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .accessibilityLabel("Sent photo")
+                                    .onTapGesture {
+                                        ImageViewer.present(shots, at: i, gallery: gallery,
+                                                            sources: shots.indices.map { .sent(messageId: messageId, index: $0) })
+                                    }
+                                    .draggable(Image(uiImage: shots[i]))
+                            } else {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Theme.hover)
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(Theme.border, lineWidth: 1)
+                                    }
+                            }
                         }
                     }
-                    .frame(maxWidth: shots.count == 1 ? 132 : 270)
+                    .frame(maxWidth: tiles == 1 ? 132 : 270)
                     .accessibilityLabel("\(count) image\(count == 1 ? "" : "s")")
                 }
             }
         }
         .task(id: messageId) {
             guard count > 0, shots.isEmpty else { return }
-            let found = SentImages.load(messageId: messageId, count: count)
+            // Read and decoded off the main thread: a decode on it, in the frame the row scrolled
+            // into, was a 400-600 ms stall with a few pictures in view.
+            let id = messageId, n = count
+            let found = await Task.detached(priority: .userInitiated) {
+                SentImages.load(messageId: id, count: n).map { $0.preparingForDisplay() ?? $0 }
+            }.value
             if !found.isEmpty { shots = found; return }
             // Nothing local: this message came from the Mac, or the cache was
             // reclaimed. The Mac keeps a thumbnail beside the log for exactly
@@ -1150,9 +1174,9 @@ struct SentImagesRow: View {
             for i in 0..<count {
                 guard let data = await connection.cachedChatImage(messageId: messageId, index: i),
                       let image = UIImage(data: data) else { continue }
-                fetched.append(image)
+                fetched.append(await image.byPreparingForDisplay() ?? image)
             }
-            if !fetched.isEmpty { shots = fetched }
+            if fetched.isEmpty { missing = true } else { shots = fetched }
         }
     }
 }
@@ -1331,7 +1355,8 @@ private struct FileImagePreview<Fallback: View>: View {
         .task(id: key) {
             if let hit = FileImageCache.images[key] { image = hit; return }
             guard let data = await connection.cachedFileImage(workspaceId: workspaceId, chatId: chatId, path: path),
-                  let ui = UIImage(data: data) else { return }
+                  let raw = UIImage(data: data) else { return }
+            let ui = await raw.byPreparingForDisplay() ?? raw
             FileImageCache.images[key] = ui
             image = ui
         }
