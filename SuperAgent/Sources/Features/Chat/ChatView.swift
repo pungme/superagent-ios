@@ -1197,7 +1197,7 @@ struct ChatView: View {
 
     @State private var sideColumn = false
     private var stripHeader: MiniAgentsStrip.Header? {
-        stripIsHeader ? .init(projectName: workspace.name, back: { dismiss() }, menu: AnyView(moreMenu)) : nil
+        stripIsHeader ? .init(projectName: workspace.name, icon: AnyView(ProjectGlyph(connection: connection, workspace: workspace, size: MiniAgentsStrip.iconBox)), back: { dismiss() }, menu: AnyView(moreMenu)) : nil
     }
 
     private func openMiniAgent(_ id: String) {

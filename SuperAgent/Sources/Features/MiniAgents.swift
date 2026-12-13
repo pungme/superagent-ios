@@ -156,8 +156,13 @@ struct MiniAgentsStrip: View {
         return w.safeAreaInsets.right > 24 && w.safeAreaInsets.left < 8
     }
 
+    /// The project icon's side in the header row.
+    static let iconBox: CGFloat = 34
+
     struct Header {
         let projectName: String
+        /// The project's own icon: all the left block shows now (2026-12-13: "just the project icon", more room for agents).
+        var icon: AnyView = AnyView(EmptyView())
         let back: () -> Void
         let menu: AnyView
     }
@@ -178,11 +183,10 @@ struct MiniAgentsStrip: View {
             if let header {
                 if !backOnRight { backButton(header, leading: true) }
                 Button { Haptics.tap(); showAll() } label: {
-                    MiniAgentsIdentity(projectName: header.projectName, state: state, list: list)
-                        .padding(.trailing, 8)
-                        .frame(width: 128, alignment: .leading)
-                        // With Back at the other end, the name needs the margin Back's padding gave it.
-                        .padding(.leading, backOnRight ? 14 : 0)
+                    header.icon
+                        .frame(width: MiniAgentsStrip.iconBox, height: MiniAgentsStrip.iconBox)
+                        // With Back at the other end, the icon needs the margin Back's padding gave it.
+                        .padding(.leading, backOnRight ? 14 : 4).padding(.trailing, 6)
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
@@ -191,6 +195,11 @@ struct MiniAgentsStrip: View {
                 .accessibilityLabel("\(header.projectName) Conductor, \(list.count) \(list.count == 1 ? "agent" : "agents"). \(ConductorSummary.words(list))")
                 .accessibilityHint("Opens the list of agents")
                 .accessibilityIdentifier("conductor-summary")
+                // The counts the block used to print: a long press says them.
+                .contextMenu {
+                    Text(header.projectName)
+                    Text(state == nil ? "Conductor" : list.isEmpty ? "No agents yet" : "\(list.count) \(list.count == 1 ? "agent" : "agents"). \(ConductorSummary.words(list))")
+                }
             } else {
                 Button { Haptics.tap(); showAll() } label: {
                     VStack(spacing: 1) {
@@ -243,40 +252,6 @@ struct MiniAgentsStrip: View {
     /// same raised face, hairline edge and radius 12, an amber edge and tint when it needs you, the state dot after the id.
     private func chip(_ s: WireConductorSession) -> some View {
         MiniStripCard(session: s) { Haptics.tap(); open(s.chatId) }
-    }
-}
-
-/// The project and its agents where the strip said "34 AGENTS": its name over the total and the states as coloured
-/// counts (the navigation bar's title, folded into the strip). Two lines, the second never wrapping.
-private struct MiniAgentsIdentity: View {
-    let projectName: String
-    let state: WireConductorState?
-    let list: [WireConductorSession]
-
-    var body: some View {
-        let needs = list.filter { $0.group == .needsYou }.count
-        VStack(alignment: .leading, spacing: 2) {
-            Text(projectName).superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
-                .lineLimit(1).truncationMode(.middle)
-            if state == nil {
-                Text("Conductor").superFont(11.5, weight: .medium).foregroundStyle(Theme.textSecondary).lineLimit(1)
-            } else if list.isEmpty {
-                Text("No agents yet").superFont(11.5, weight: .medium).foregroundStyle(Theme.textSecondary).lineLimit(1)
-            } else {
-                counts(needs: needs)
-            }
-        }
-    }
-
-    /// One line, never two (2026-12-12: "ONE line"): the total, then "●1 ●1 ●13 ●22 ●1", each in its state's colour. A
-    /// dot never parts from its number; a long run (three-digit counts, all seven states) shrinks to fit rather than wrap.
-    /// The words ("38 agents, 13 to check…") are the VoiceOver label of the whole block.
-    private func counts(needs: Int) -> some View {
-        var t = Text("\(list.count)").fontWeight(.bold).foregroundStyle(needs > 0 ? CD.needsYou : Theme.textPrimary)
-        for p in ConductorSummary.parts(list) {
-            t = t + Text(" \u{200A}") + Text("●\u{2009}").foregroundStyle(p.2) + Text("\(p.0)").foregroundStyle(p.2)
-        }
-        return t.superFont(11, weight: .medium).lineLimit(1).minimumScaleFactor(0.6)
     }
 }
 
