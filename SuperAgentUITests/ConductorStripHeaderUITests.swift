@@ -86,35 +86,50 @@ final class ConductorStripHeaderUITests: XCTestCase {
         }
     }
 
-    /// A folded Duo (a side status column) puts Back on the right; a plain phone keeps it on the left. `-backOnRight`
-    /// stands in for the column's insets (right > 24, left < 8), which the simulator only has on a folded Duo.
+    /// A folded Duo (a side status column) keeps the system navigation bar: its own Back and ⋯ (2026-12-13, "use native
+    /// button"), which the system puts in the side column. A plain phone keeps the strip's Back on the left and no bar.
+    /// `-backOnRight` stands in for the column's insets (right > 24, left < 8), which the simulator only has on a folded Duo.
     func testBackSideFollowsTheStatusColumn() throws {
         try XCTSkipIf(pad, "a phone's layout")
-        for onRight in [false, true] {
+        for onRight in [true, false] {
             let app = XCUIApplication()
             app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMany", "-tab", "projects", "-sidebar.mode", "projects",
-                                   "-sidebar.conductorOpen", "YES", "-siteName", "superagent"] + (onRight ? ["-backOnRight"] : [])
+                                   "-sidebar.conductorOpen", "YES", "-siteName", "superagent",
+                                   // Start on the projects, not on a chat the last run left open.
+                                   "-restore.chatId", ""] + (onRight ? ["-backOnRight"] : [])
             if let states = ProcessInfo.processInfo.environment["CONDUCTOR_STATES"] { app.launchEnvironment["CONDUCTOR_STATES"] = states }
             app.launch()
             let row = any(app, "conductor-row")
             XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
             row.tapConductorRow()
-            let back = any(app, "conductor-back")
-            XCTAssertTrue(back.waitForExistence(timeout: 10))
             let summary = any(app, "conductor-summary")
             let more = any(app, "chat-more")
-            XCTAssertTrue(summary.waitForExistence(timeout: 5))
-            if !onRight { XCTAssertGreaterThan(summary.frame.minX, 8, "the project name keeps a left margin") }
+            XCTAssertTrue(summary.waitForExistence(timeout: 10))
             if onRight {
-                XCTAssertGreaterThan(back.frame.minX, summary.frame.maxX, "Back on the right")
-                XCTAssertGreaterThan(back.frame.minY, any(app, "mini-agents-strip").frame.maxY, "Back in the side column, under the status block")
-                XCTAssertGreaterThan(more.frame.minX, summary.frame.maxX, "⋯ in the side column too")
+                // The system's own Back (its identifier is UIKit's), in a bar on a phone or the side rail on a folded Duo.
+                let back = app.buttons["BackButton"]
+                XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable, "the system bar's own Back")
+                XCTAssertFalse(any(app, "conductor-back").exists, "no drawn Back beside the native one")
+                // Under Back in a folded Duo's side rail, beside it in a phone's bar (the forced case).
+                XCTAssertTrue(more.frame.midY > back.frame.midY || more.frame.minX > back.frame.maxX, "⋯ is a bar item with Back")
+                XCTAssertTrue(any(app, "mini-agents-strip").exists, "the strip stays, with the project and the cards")
+            } else {
+                let back = any(app, "conductor-back")
+                XCTAssertTrue(back.exists)
+                XCTAssertGreaterThan(summary.frame.minX, 8, "the project name keeps a left margin")
+                XCTAssertLessThanOrEqual(back.frame.maxX, summary.frame.minX + 1, "Back on the left")
+                XCTAssertFalse(app.navigationBars.firstMatch.exists)
             }
-            else { XCTAssertLessThanOrEqual(back.frame.maxX, summary.frame.minX + 1, "Back on the left") }
             XCTAssertTrue(more.isHittable, "⋯ is tappable")
             more.tap()
             XCTAssertTrue(app.buttons["Pin"].waitForExistence(timeout: 4) || app.buttons["Unpin"].exists, "⋯ opens its menu")
-            shot(app, "back-\(onRight ? "right" : "left")")
+            shot(app, "back-\(onRight ? "native-bar" : "left")")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5)).tap()
+            if onRight {
+                XCTAssertTrue(app.buttons["Pin"].waitForNonExistence(timeout: 4))
+                app.buttons["BackButton"].tap()
+                XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 8), "the native Back returns to the projects")
+            }
             app.terminate()
         }
     }

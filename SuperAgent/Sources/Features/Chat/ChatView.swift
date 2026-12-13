@@ -363,14 +363,20 @@ struct ChatView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { _, w in
                 if abs(w - containerWidth) >= 2 { containerWidth = w }
             }
-            .navigationTitle(chat.title ?? "Conversation")
+            // A folded Duo's side bar shows no title: the strip under it already names the project (nativeSideBar).
+            .navigationTitle(nativeSideBar ? "" : chat.title ?? "Conversation")
             .navigationBarTitleDisplayMode(.inline)
             // An agent in the Conductor's right pane has its own header: its pin and ⋯ in the shared bar sat
             // beside the Conductor chat's own, two of each with no way to tell them apart.
-            .toolbar { if paneBack == nil { chatToolbar } }
+            .toolbar {
+                // A folded Duo: the system bar lives in the side status column and carries the native Back; the strip
+                // keeps the project and the cards, the bar only ⋯ (which holds Pin and Tasks there).
+                if nativeSideBar { ToolbarItem(placement: .topBarTrailing) { moreMenu } }
+                else if paneBack == nil { chatToolbar }
+            }
             // The Conductor's chat on a phone: the agents strip is the page's header (Back, project, counts, cards,
             // ⋯) and the navigation bar above it would only say the same thing again (2026-12-12).
-            .background { if stripIsHeader { KeepsSwipeBack() } }
+            .background { if stripIsHeader && !nativeSideBar { KeepsSwipeBack() } }
             // Here, not on the title itself: an alert hung on a toolbar item does not
             // reliably run its buttons.
             .alert("Rename conversation", isPresented: $renaming) {
@@ -390,8 +396,9 @@ struct ChatView: View {
             // what puts Back, Pin and ⋯ in the side rail, and hiding it left no
             // way out of the conversation. The strips above the composer give
             // way instead.
-            // Also hidden for the Conductor's chat on a phone: its agents strip is the header (stripIsHeader).
-            .toolbar(theater || stripIsHeader ? .hidden : .automatic, for: .navigationBar)
+            // Also hidden for the Conductor's chat on a phone: its agents strip is the header (stripIsHeader). Not on a
+            // folded Duo, where the bar is the side column's native Back and ⋯ (2026-12-13: "use native button").
+            .toolbar(theater || (stripIsHeader && !nativeSideBar) ? .hidden : .automatic, for: .navigationBar)
             .statusBarHidden(theater)
             // Nothing left to watch (closed on the Mac, put away here, or the
             // phone turned wide): back to the conversation.
@@ -1192,10 +1199,12 @@ struct ChatView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { chatWidth = $1 }
         .onGeometryChange(for: Bool.self) { _ in MiniAgentsStrip.hasSideStatusColumn() } action: { if sideColumn != $1 { sideColumn = $1 } }
-        .overlay { if stripIsHeader && sideColumn, let h = stripHeader { MiniAgentsSideControls(header: h) } }
     }
 
     @State private var sideColumn = false
+    /// The Conductor's strip is the header and the screen keeps its status column at the side (a folded Duo): the
+    /// system navigation bar sits in that column, so Back and ⋯ are its own items, not drawn ones.
+    private var nativeSideBar: Bool { stripIsHeader && sideColumn }
     private var stripHeader: MiniAgentsStrip.Header? {
         stripIsHeader ? .init(projectName: workspace.name, icon: AnyView(ProjectGlyph(connection: connection, workspace: workspace, size: MiniAgentsStrip.iconBox)), back: { dismiss() }, menu: AnyView(moreMenu)) : nil
     }

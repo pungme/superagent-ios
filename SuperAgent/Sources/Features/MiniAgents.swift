@@ -227,7 +227,7 @@ struct MiniAgentsStrip: View {
                     if header != nil { LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 10) }
                 }
             }
-            // With a side status column, Back and ⋯ live in that column (MiniAgentsSideControls), under its 5G block.
+            // With a side status column, Back and ⋯ are the system navigation bar's, in that column (ChatView.nativeSideBar).
             if let header, !backOnRight {
                 header.menu
                     .font(.system(size: 19))
@@ -314,26 +314,5 @@ struct MiniAgentsBackButton: View {
         .keyboardShortcut("[", modifiers: .command)
         .accessibilityLabel("Back")
         .accessibilityIdentifier("conductor-back")
-    }
-}
-
-/// A folded Duo's outer screen keeps the system's status column at the right (clock, battery, 5G). Back and ⋯ sit in
-/// that column, under the 5G block, where a standard Duo app puts its controls (2026-12-12: "like a standard iPhone
-/// Duo"). Drawn over the trailing safe area, so the page itself keeps its width.
-struct MiniAgentsSideControls: View {
-    let header: MiniAgentsStrip.Header
-    var body: some View {
-        GeometryReader { geo in
-            let inset = max(geo.safeAreaInsets.trailing, 56)
-            VStack(spacing: 10) {
-                MiniAgentsBackButton(header: header)
-                header.menu.font(.system(size: 19)).frame(width: 42, height: 60).contentShape(Rectangle())
-            }
-            .frame(width: inset)
-            // The status block (pill, clock, battery, signal) fills about the top third.
-            .padding(.top, geo.size.height * 0.38)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        }
-        .ignoresSafeArea()
     }
 }
