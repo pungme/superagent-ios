@@ -66,8 +66,25 @@ struct ConductorSummary: View {
         VStack(spacing: 8) {
             if state != nil {
                 if showsCard { card }
-                if !condensed { ForEach(asking.prefix(1)) { s in escalation(s) } }
-                if !condensed && asking.count > 1 {
+                if !condensed && !showsCard && !asking.isEmpty {
+                    // The Conductor's page reads as the Conductor: who waits for you is one quiet line, never an
+                    // agent's own Allow/Deny card on top of the chat (2026-12-13: it looked like landing in that agent).
+                    // The tap opens the agents list, where each agent's card has its answer.
+                    Button { Haptics.tap(); showAgents(nil) } label: {
+                        HStack(spacing: 8) {
+                            Circle().fill(CD.needsYou).frame(width: 7, height: 7)
+                            Text(Self.needsLine(count: asking.count, first: asking.first?.titleWithoutKey))
+                                .superFont(13, weight: .medium).foregroundStyle(CD.needsYou).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(CD.needsYou.opacity(0.7))
+                        }
+                        .frame(minHeight: 36).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("conductor-needs-line")
+                    .accessibilityHint("Opens the list of agents")
+                } else if !condensed { ForEach(asking.prefix(1)) { s in escalation(s) } }
+                if !condensed && showsCard && asking.count > 1 {
                     Button { showAgents(asking[1].chatId) } label: {
                         Text("\(asking.count - 1) more waiting for you").superFont(12, weight: .medium).foregroundStyle(CD.needsYou)
                             .frame(maxWidth: .infinity, minHeight: 28)
@@ -139,6 +156,12 @@ struct ConductorSummary: View {
     }
     private var countWords: String { Self.words(live) }
     /// "2 needs you", "4 working"…, each with its status colour, empty ones left out: the card's and the navigation bar's.
+    /// The one amber line under the Conductor's bar: "Darken the footer needs you", or "3 agents need you".
+    static func needsLine(count: Int, first: String?) -> String {
+        if count == 1, let first, !first.isEmpty { return "\(first) needs you" }
+        return count == 1 ? "1 agent needs you" : "\(count) agents need you"
+    }
+
     static func parts(_ live: [WireConductorSession]) -> [(Int, String, Color)] {
         func n(_ g: AgentGroup) -> Int { live.filter { $0.group == g }.count }
         return [

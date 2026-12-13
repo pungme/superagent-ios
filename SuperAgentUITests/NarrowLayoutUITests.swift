@@ -96,17 +96,11 @@ final class NarrowLayoutUITests: XCTestCase {
         // The question card shows with the keyboard down (up, on the folded screen, it steps aside for the box).
         let ends = [app.buttons["Send"], app.buttons["Stop"]].filter(\.exists).map(\.frame.maxX)
         let narrow = (ends.max() ?? 0) - app.buttons["Attach"].firstMatch.frame.minX + 20 < 390
-        let card = app.descendants(matching: .any).matching(identifier: "conductor-escalation").firstMatch
+        // The Conductor's page carries one amber line for who waits, not the agent's question card.
         if app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch.exists {
-            XCTAssertTrue(card.waitForExistence(timeout: 10), "#263's question is on the card")
-            let question = card.staticTexts["Which did you do right before the white panel showed?"]
-            let answer = card.staticTexts["Answer"]
-            XCTAssertTrue(question.exists && answer.exists)
-            if narrow {
-                XCTAssertGreaterThan(answer.frame.minY, question.frame.maxY - 1, "narrow: Answer goes under the question")
-            } else {
-                XCTAssertLessThan(answer.frame.minY, question.frame.maxY, "wide: Answer stays beside the question")
-            }
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "conductor-needs-line").firstMatch.waitForExistence(timeout: 10),
+                          "the amber needs-you line shows with the keyboard down")
+            XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "conductor-escalation").firstMatch.exists)
         }
         shot(app, "app-4-keyboard-down")
         app.terminate()

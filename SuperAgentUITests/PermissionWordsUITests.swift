@@ -47,14 +47,15 @@ final class PermissionWordsUITests: XCTestCase {
             // On an iPhone the chat carries the request as its own card (conductor-escalation); on an
             // iPad the agents column sits beside the chat and the request is on the agent's card there
             // (ConductorSummary is left out then: it would say the same thing twice).
-            let card = app.descendants(matching: .any).matching(identifier: "conductor-escalation").firstMatch
+            let card = app.descendants(matching: .any).matching(identifier: "conductor-needs-line").firstMatch
             let besideAllow = app.descendants(matching: .any).matching(identifier: "agent-approve").firstMatch
             let deadline = Date().addingTimeInterval(20)
             while Date() < deadline && !card.exists && !besideAllow.exists { usleep(300_000) }
             XCTAssertTrue(card.exists || besideAllow.exists, "the Conductor shows the agent's request")
             sleep(2)
             if card.exists {
-                checkOrder(card, app, "Conductor chat")
+                XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "conductor-escalation").firstMatch.exists,
+                               "the Conductor's chat carries no agent's Allow/Deny card on top")
                 shot(app, "perm-conductor-chat-\(tag)")
                 // 2. The agents list: the card's own Allow / Deny.
                 let summary = app.descendants(matching: .any)["conductor-summary"].firstMatch
