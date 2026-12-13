@@ -13,8 +13,15 @@ import SwiftUI
 enum PlusConfig {
     /// The subscription's product id. Planned id: the product is not created in App Store Connect yet.
     nonisolated(unsafe) static var productId = "dev.pungme.superagent.plus.monthly"
-    /// Where the Plus verifier runs (not deployed yet).
-    nonisolated(unsafe) static var verifierURL: URL?
+    /// Where the Plus verifier runs. Read from Info.plist (`PlusVerifierURL`, set in project.yml);
+    /// empty until the verifier is deployed, which keeps buying off.
+    nonisolated(unsafe) static var verifierURL: URL? = url(fromInfo: Bundle.main.object(forInfoDictionaryKey: "PlusVerifierURL") as? String)
+
+    static func url(fromInfo raw: String?) -> URL? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty,
+              let url = URL(string: raw), url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
     /// Both set: Plus can be bought. Until then the sheet says so honestly and nothing can be purchased.
     static var isAvailable: Bool { !productId.isEmpty && verifierURL != nil }
 }

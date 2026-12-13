@@ -46,3 +46,19 @@ final class PlusTokenTests: XCTestCase {
                        "eb260545-bfc7-473b-a769-6323c586636d")
     }
 }
+
+final class PlusConfigTests: XCTestCase {
+    func testVerifierURLMustBeHTTPS() {
+        XCTAssertNil(PlusConfig.url(fromInfo: nil))
+        XCTAssertNil(PlusConfig.url(fromInfo: ""))
+        XCTAssertNil(PlusConfig.url(fromInfo: "http://plus.example.com"))
+        XCTAssertNil(PlusConfig.url(fromInfo: "not a url"))
+        XCTAssertEqual(PlusConfig.url(fromInfo: " https://plus.example.com ")?.host, "plus.example.com")
+    }
+
+    func testBuyingStaysOffUntilTheVerifierIsConfigured() {
+        // The shipped Info.plist has an empty PlusVerifierURL.
+        XCTAssertNil(PlusConfig.verifierURL)
+        XCTAssertFalse(PlusConfig.isAvailable)
+    }
+}
