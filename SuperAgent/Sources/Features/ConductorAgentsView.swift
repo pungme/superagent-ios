@@ -105,9 +105,25 @@ struct ConductorAgentsView: View {
     /// Stopped agents (no report, nothing they wait on) sit in a quiet section below the rest, folded until opened;
     /// a search shows them (rules v10, as the Mac's list does).
     @AppStorage("cove.stoppedOpen") private var stoppedOpen = false
-    private var stopped: [WireConductorSession] { allCards.filter { agentSection($0, groups: groups) == .stopped } }
-    private var stoppedFolded: Bool { !stoppedOpen && filter == .active && !searching && !stopped.isEmpty }
-    private var cards: [WireConductorSession] { stoppedFolded ? allCards.filter { agentSection($0, groups: groups) != .stopped } : allCards }
+    /// The ordered list, the stopped ones among it, whether they are folded away, and what is shown: worked out
+    /// ONCE per pass. They were three separate properties, each re-sorting every agent, and the body read
+    /// `cards` for every row (`cards[i - 1]`, `cards.count`): with 60 agents a pass sorted the list hundreds of times.
+    private struct Layout {
+        var all: [WireConductorSession]
+        var stopped: [WireConductorSession]
+        var stoppedFolded: Bool
+        var cards: [WireConductorSession]
+    }
+    private var layout: Layout {
+        let all = allCards
+        let stopped = all.filter { agentSection($0, groups: groups) == .stopped }
+        let folded = !stoppedOpen && filter == .active && !searching && !stopped.isEmpty
+        return Layout(all: all, stopped: stopped, stoppedFolded: folded,
+                      cards: folded ? all.filter { agentSection($0, groups: groups) != .stopped } : all)
+    }
+    private var stopped: [WireConductorSession] { layout.stopped }
+    private var stoppedFolded: Bool { layout.stoppedFolded }
+    private var cards: [WireConductorSession] { layout.cards }
     /// Section labels show only while there are custom groups to set apart, and never in a search.
     private var showSections: Bool { !groups.isEmpty && !searching && filter == .active }
     private var closedCount: Int { sessions.filter { $0.status == "closed" }.count }
@@ -119,7 +135,10 @@ struct ConductorAgentsView: View {
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        ScrollViewReader { proxy in
+        let layout = self.layout
+        let cards = layout.cards
+        let stoppedFolded = layout.stoppedFolded
+        return ScrollViewReader { proxy in
             List {
                 if let state {
                     mainSection(state)

@@ -697,11 +697,15 @@ final class Connection {
             ShareSnapshot.Chat(id: $0.id, workspaceId: $0.workspaceId, title: $0.title,
                                updatedAt: $0.updatedAt, pinned: $0.pinned)
         }
-        ShareSnapshot.update(machine: .init(
+        let snapshot = ShareSnapshot.Machine(
             id: machine.id, name: machine.name, workspaces: workspaces, chats: snapChats,
             groups: projectGroups.map { .init(id: $0.id, name: $0.name) }
-        ))
+        )
+        // Read, decode, encode and write of a file shared with the extension: not on the main thread, and
+        // one at a time, so two writes cannot overtake each other.
+        Self.shareQueue.async { ShareSnapshot.update(machine: snapshot) }
     }
+    private static let shareQueue = DispatchQueue(label: "share-snapshot", qos: .utility)
 
     /// Tests: a frame as if it had arrived from the Mac.
     func _applyForTests(_ frame: ServerFrame) { apply(frame) }
@@ -802,6 +806,7 @@ final class Connection {
                 }
             }
         case let .status(workspaceId, status):
+            guard tree.contains(where: { $0.workspaces.contains { $0.id == workspaceId && $0.status != status } }) else { break }
             tree = tree.map { g in
                 var g = g
                 g.workspaces = g.workspaces.map { w in
@@ -864,13 +869,31 @@ final class Connection {
 
     private func applyChatList(_ list: [WireChat]) {
         clearChangedAgentMetadata(list)
-        chats = list.filter { !$0.isClosedSession }
-        unread.note(chats)
-        OfflineCache.save(machine.id, "chats", list)
-        writeShareSnapshot()
-        onChatsChanged?()
-        Task { await loadSplits() }
+        // Assigned only when something a view shows changed: with dozens of agents working the Mac sends
+        // the list several times a second, and every assignment redrew everything that reads `chats`.
+        let open = list.filter { !$0.isClosedSession }
+        if open != chats {
+            chats = open
+            unread.note(open)
+            onChatsChanged?()
+        }
+        scheduleChatListSideEffects()
     }
+
+    /// What follows a new chat list and is not on screen: the offline copy, the share sheet's copy and the
+    /// splits. Done once a second at most from the newest list, not once per frame.
+    private func scheduleChatListSideEffects() {
+        guard chatSideEffects == nil else { return }
+        chatSideEffects = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled else { return }
+            self.chatSideEffects = nil
+            OfflineCache.save(self.machine.id, "chats", self.wireChats)
+            self.writeShareSnapshot()
+            await self.loadSplits()
+        }
+    }
+    @ObservationIgnored private var chatSideEffects: Task<Void, Never>?
 
     private func startPing() {
         pingTask?.cancel()
@@ -1718,6 +1741,9 @@ extension Connection {
                     rows[i].idle = n("idle"); rows[i].done = n("done")
                 }
             }
+            #if DEBUG
+            if Self.stormOn { rows[0].total = 64; rows[0].needsYou = 3; rows[0].working = 40; rows[0].idle = 15; rows[0].done = 0 }
+            #endif
             return rows
         }
         if conductorLevel >= 2 {
@@ -2787,6 +2813,9 @@ extension Connection {
                 c.apply(.draft(chatId: "c1", text: "older words from the Mac"))
             }
         }
+        #if DEBUG
+        if stormOn { c.chats.append(contentsOf: stormChats()); c.startStorm() }
+        #endif
         return c
     }
 

@@ -4,6 +4,9 @@ import UIKit
 /// list can be seen and screenshotted without pairing a Mac.
 extension Connection {
     static var harnessAgents: [WireConductorSession] {
+        #if DEBUG
+        if stormOn { return stormAgents }
+        #endif
         if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [] }
         if ProcessInfo.processInfo.arguments.contains("-conductorMany") { return harnessManyAgents }
         if ProcessInfo.processInfo.arguments.contains("-conductorThirteen") { return harnessThirteenAgents }
