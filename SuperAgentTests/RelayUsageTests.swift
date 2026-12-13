@@ -56,9 +56,9 @@ final class PlusConfigTests: XCTestCase {
         XCTAssertEqual(PlusConfig.url(fromInfo: " https://plus.example.com ")?.host, "plus.example.com")
     }
 
-    func testBuyingStaysOffUntilTheVerifierIsConfigured() {
-        // The shipped Info.plist has an empty PlusVerifierURL.
-        XCTAssertNil(PlusConfig.verifierURL)
-        XCTAssertFalse(PlusConfig.isAvailable)
+    func testShippedConfigPointsAtTheRelayChecker() {
+        XCTAssertEqual(PlusConfig.verifierURL?.absoluteString, "https://superagent-relay.superagent-relay.workers.dev/plus")
+        XCTAssertEqual(PlusConfig.verifierURL?.appendingPathComponent("apple/transaction").path, "/plus/apple/transaction")
+        XCTAssertTrue(PlusConfig.isAvailable)
     }
 }

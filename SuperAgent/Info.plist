@@ -44,7 +44,7 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Your dictation is transcribed on this device, so you can review it before sending. Only the words, never the sound, may go to your paired Mac to be tidied.</string>
 	<key>PlusVerifierURL</key>
-	<string></string>
+	<string>https://superagent-relay.superagent-relay.workers.dev/plus</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

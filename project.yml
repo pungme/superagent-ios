@@ -29,8 +29,8 @@ targets:
       path: SuperAgent/Info.plist
       properties:
         CFBundleDisplayName: Superagent
-        # Where the Plus verifier runs (https). Empty = Plus cannot be bought yet; set it when the verifier is deployed.
-        PlusVerifierURL: ""
+        # Where the Plus verifier runs (https). Empty = Plus cannot be bought. It points at the relay Worker's /plus routes (deployed 2026-12-13).
+        PlusVerifierURL: "https://superagent-relay.superagent-relay.workers.dev/plus"
         # XcodeGen writes "1.0" / "1" here unless told otherwise, and CI
         # regenerates this file: every upload said 1.0, a closed train, and App
         # Store Connect refused builds 196-200. Take them from the settings above.
