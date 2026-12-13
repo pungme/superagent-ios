@@ -278,6 +278,9 @@ extension RootView {
                     // Another Conductor: its agents column starts from its own list, in the same update, so the
                     // last project's pushed agent or cue never shows over it.
                     if shown?.id != chat.id { agentsPath = NavigationPath(); agentsCue = nil }
+                    // A tap on a Conductor is the Conductor: its list in the agents column, never the agent that
+                    // was open there last (also when this Conductor is the one already on screen).
+                    if chat.isConductorMain { agentsPath = NavigationPath(); agentsCue = nil; agentChat = nil; narrowAgent = nil }
                     shown = chat
                     conductorPicks += 1
                 },
@@ -790,8 +793,9 @@ extension RootView {
         if width == .regular {
             setTiles([])
             path = NavigationPath()
-            if shown?.id != main.id { agentsPath = NavigationPath(); agentsCue = nil }
-            if let a = agentChat, conductorMain(c, for: a)?.id != main.id { agentChat = nil }
+            // The Conductor itself: its list in the agents column, never the agent that was open there last.
+            agentsPath = NavigationPath(); agentsCue = nil
+            agentChat = nil
             narrowAgent = nil
             shown = main
             conductorPicks += 1

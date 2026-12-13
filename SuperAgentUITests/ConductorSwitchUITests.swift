@@ -125,4 +125,51 @@ final class ConductorSwitchUITests: XCTestCase {
         if isPad { XCTAssertFalse(strip(app).exists, "the column is beside the chat again, so no card") }
         app.terminate()
     }
+
+    /// 2026-12-13: "Click on Conductor goes to Conductor and not inside another agent." Open an agent, go back out to
+    /// the sidebar, tap the same Conductor again: its chat, with the agents list (iPad) or the strip (phone), never
+    /// the agent that was open.
+    func testTappingConductorAgainNeverStaysInsideAnAgent() {
+        let app = launch(extra: ["-conductorMany"])
+        let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
+        XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
+        row.tapConductorRow()
+        let miniStrip = app.descendants(matching: .any).matching(identifier: "mini-agents-strip").firstMatch
+        if isPad {
+            let agent = text(app, firstAgent)
+            XCTAssertTrue(agent.waitForExistence(timeout: 10), "the agents list")
+            agent.tap()
+        } else {
+            // The phone's header is the strip of agent cards: one tap goes inside that agent.
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "conductor-back").firstMatch.waitForExistence(timeout: 15), "the Conductor's chat is open")
+            XCTAssertTrue(miniStrip.waitForExistence(timeout: 15), "the strip is the Conductor's header")
+            let card = app.descendants(matching: .any).matching(identifier: "mini-agent").firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 10))
+            card.tap()
+        }
+        sleep(2)
+        if isPad { XCTAssertFalse(text(app, "Asks before routing").exists, "inside the agent, the list's routing row is gone") }
+        shot(app, "again-\(isPad ? "pad" : "phone")-1-inside")
+
+        if isPad { showSidebar(app) } else {
+            for _ in 0..<5 where !app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch.isHittable {
+                let back = app.buttons["BackButton"].exists ? app.buttons["BackButton"] : app.navigationBars.buttons.firstMatch
+                guard back.exists else { break }
+                back.tap()
+                sleep(1)
+            }
+        }
+        let again = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
+        XCTAssertTrue(app.reveal(again).waitForExistence(timeout: 10))
+        again.tapConductorRow()
+        if isPad {
+            XCTAssertTrue(text(app, "Asks before routing").waitForExistence(timeout: 10), "the Conductor's list, not the agent")
+        } else {
+            XCTAssertTrue(miniStrip.waitForExistence(timeout: 10), "the Conductor's chat, with its strip")
+            XCTAssertFalse(text(app, "Asks before routing").exists)
+        }
+        XCTAssertTrue(app.composerField.waitForExistence(timeout: 10), "the Conductor's own message box")
+        shot(app, "again-\(isPad ? "pad" : "phone")-2-conductor")
+        app.terminate()
+    }
 }
