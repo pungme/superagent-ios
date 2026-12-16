@@ -87,3 +87,59 @@ final class ParityUITests: XCTestCase {
         shot(app, "moved-to-hobby")
     }
 }
+
+/// Desktop parity, round two: the Conductor's Auto-allow switch and a project's icon from the phone.
+final class ParityTwoUITests: XCTestCase {
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    func testAutoAllowSwitch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects",
+                               "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES"]
+        app.launch()
+        let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
+        XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
+        row.tapConductorRow()
+        // The Conductor opens on its chat; Routing and Auto-allow are on its agents page.
+        let all = app.descendants(matching: .any).matching(identifier: "mini-agents-all").firstMatch
+        if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        let sw = app.switches["conductor-auto-allow"].firstMatch
+        XCTAssertTrue(sw.waitForExistence(timeout: 15), "the Conductor shows the Auto-allow switch")
+        XCTAssertFalse(app.switches["conductor-auto-allow-keep"].exists, "Keep on shows only while it is on")
+        sw.switches.firstMatch.exists ? sw.switches.firstMatch.tap() : sw.tap()
+        XCTAssertTrue(app.switches["conductor-auto-allow-keep"].firstMatch.waitForExistence(timeout: 8), "turned on, it offers Keep on after restart")
+        shot(app, "auto-allow-on")
+    }
+
+    func testChangeProjectIcon() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-tab", "projects", "-sidebar.mode", "projects", "-iconSheet", "w-site"]
+        app.launch()
+        let letters = app.buttons["Letters"].firstMatch
+        XCTAssertTrue(letters.waitForExistence(timeout: 15), "the icon sheet opens")
+        letters.tap()
+        let field = app.textFields["icon-letters"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.clearAndType("SA")
+        app.buttons["green"].firstMatch.tap()
+        shot(app, "icon-sheet")
+        app.buttons["icon-save"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["icon-save"].firstMatch.waitForNonExistence(timeout: 8), "Save closes the sheet")
+        shot(app, "icon-saved")
+    }
+}
+
+private extension XCUIElement {
+    func clearAndType(_ text: String) {
+        if let v = value as? String, !v.isEmpty {
+            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: v.count))
+        }
+        typeText(text)
+    }
+}

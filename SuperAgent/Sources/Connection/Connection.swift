@@ -229,6 +229,12 @@ final class Connection {
     @ObservationIgnored private var lastSpacesLoad = Date.distantPast
     /// A Conductor removal Undo can still put back, in the harness (the Mac keeps its own).
     @ObservationIgnored var harnessRemoved: [String: [(id: String, mark: String?)]] = [:]
+    /// The harness's changed icons (PNG data URIs), per project.
+    @ObservationIgnored var harnessIcons: [String: String] = [:]
+
+    /// The harness's Auto-allow switches, per project.
+    @ObservationIgnored var harnessAutoAllow: [String: WireAutoAllow] = [:]
+
     /// The Mac's splits, shown on the phone as a grid. Asked for whenever the
     /// chat list is (the Mac pushes the list when its splits change).
     var splits: [WireSplit] = []
@@ -1686,8 +1692,25 @@ extension Connection {
 
     /// A manual override if one was set on the Mac, else whatever's detected
     /// in the project's own folder — same detection desktop's sidebar uses.
+    /// The Mac takes a project icon from the phone (`project.setLook`, Conductor level 13).
+    var canSetProjectIcon: Bool { machine.id == "harness" || conductorLevel >= 13 }
+
+    /// A project's icon: a PNG data URI, nil = back to the folder's own, or `undo` the last change.
+    func setProjectIcon(workspaceId: String, dataUri: String?, undo: Bool = false) async throws {
+        if machine.id == "harness" {
+            harnessIcons[workspaceId] = undo ? nil : dataUri
+            let rev = String(UUID().uuidString.prefix(8))
+            tree = tree.map { g in var g = g; g.workspaces = g.workspaces.map { var w = $0; if w.id == workspaceId { w.iconRev = rev }; return w }; return g }
+            return
+        }
+        var p: [String: JSONValue] = ["id": .string(workspaceId)]
+        if undo { p["undo"] = .bool(true) } else { p["icon"] = dataUri.map(JSONValue.string) ?? .null }
+        applyTree(try await rpc("project.setLook", .object(p), as: TreeResult.self))
+    }
+
     func projectIcon(workspaceId: String, path: String) async throws -> ProjectIconResult? {
-        try await rpc("project.icon",
+        if machine.id == "harness", let d = harnessIcons[workspaceId] { return .image(dataUri: d) }
+        return try await rpc("project.icon",
                       .object(["workspaceId": .string(workspaceId), "path": .string(path)]),
                       as: ProjectIconResult?.self)
     }
@@ -1809,14 +1832,16 @@ extension Connection {
         }
         // The second project has its own, different agents: switching Conductor must show them, not the first's.
         if workspaceId == "w-api" {
-            return WireConductorState(chatId: "cm-api", routing: "auto", sessions: Self.harnessApiAgents.map { $0.normalized() })
+            return WireConductorState(chatId: "cm-api", routing: "auto", sessions: Self.harnessApiAgents.map { $0.normalized() },
+                                      autoAllow: harnessAutoAllow[workspaceId] ?? WireAutoAllow(on: false, keep: false))
         }
         let sessions = Self.harnessAgents.map { s in
             var s = s
             if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
             return s.normalized()
         }
-        return WireConductorState(chatId: "cm", routing: "confirm", sessions: sessions)
+        return WireConductorState(chatId: "cm", routing: "confirm", sessions: sessions,
+                                  autoAllow: harnessAutoAllow[workspaceId] ?? WireAutoAllow(on: false, keep: false))
     }
 
     /// The Mac answers `conductor.group` (its Conductor level 11 and up).
@@ -1969,6 +1994,18 @@ extension Connection {
         out = out.prefix(1).uppercased() + out.dropFirst()
         if let last = out.last, !".?!".contains(last) { out += "." }
         return out == raw ? nil : out
+    }
+
+    /// Turn a Conductor's Auto-allow on or off (Mac level 13); `keep` left out keeps the earlier choice.
+    func conductorSetAutoAllow(workspaceId: String, on: Bool, keep: Bool? = nil) async throws {
+        if machine.id == "harness" {
+            let was = harnessAutoAllow[workspaceId]?.keep ?? false
+            harnessAutoAllow[workspaceId] = WireAutoAllow(on: on, keep: on ? (keep ?? was) : false)
+            return
+        }
+        var p: [String: JSONValue] = ["workspaceId": .string(workspaceId), "on": .bool(on)]
+        if let keep { p["keep"] = .bool(keep) }
+        _ = try await rpc("conductor.autoAllow", .object(p))
     }
 
     func conductorSetRouting(workspaceId: String, routing: String) async throws {

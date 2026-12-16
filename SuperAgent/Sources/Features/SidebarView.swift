@@ -69,6 +69,8 @@ struct SidebarView: View {
     @State private var groupName = ""
     @State private var removing: WireWorkspace?
     @State private var renamingProject: WireWorkspace?
+    /// The project whose icon sheet is open.
+    @State private var iconFor: WireWorkspace?
     @State private var projectName = ""
     /// The conversation a context menu asked to delete, held until confirmed.
     @State private var deletingChat: WireChat?
@@ -580,6 +582,17 @@ struct SidebarView: View {
                 renamingChat = nil
             }
         }
+        .sheet(item: $iconFor) { ws in ProjectIconSheet(connection: connection, workspace: ws) }
+        #if DEBUG
+        // UI tests: `-iconSheet <project id>` opens that project's icon sheet (a hold menu waits minutes on the runner).
+        .task {
+            guard let id = UserDefaults.standard.string(forKey: "iconSheet") else { return }
+            for _ in 0..<20 {
+                if let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == id }) { iconFor = ws; return }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        #endif
         .alert("Rename project", isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } })) {
             TextField("Name", text: $projectName)
             Button("Cancel", role: .cancel) { renamingProject = nil }
@@ -1329,6 +1342,9 @@ struct SidebarView: View {
                 Button(role: .destructive) { askRemoveConductor(ws.id) } label: { Label("Remove Conductor…", systemImage: "xmark.circle") }
             }
             Button { projectName = ws.name; renamingProject = ws } label: { Label("Rename", systemImage: "pencil") }
+            if !ws.isComputer, connection.canSetProjectIcon {
+                Button { iconFor = ws } label: { Label("Change Icon…", systemImage: "photo.badge.plus") }
+            }
             if !ws.isComputer {
                 MoveToSpaceMenu(connection: connection, from: ws.spaceId, run: { work in Task { await run(work) } }) { target in
                     try await connection.assignProject(ws.id, toSpace: target)

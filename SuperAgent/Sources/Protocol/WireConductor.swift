@@ -164,6 +164,15 @@ struct WireConductorState: Codable, Hashable, Sendable {
     var cleanupDays: Int? = nil
     /// The Mac's first automatic clean-up still waits for the person's OK.
     var cleanupAsks: Bool? = nil
+    /// The Conductor's Auto-allow switch (Mac level 13). Absent from older Macs: then the phone shows no switch.
+    var autoAllow: WireAutoAllow? = nil
+}
+
+/// Auto-allow: every permission request of this Conductor's agents is allowed at once (not computer use,
+/// saved logins or the phone remote). `keep` keeps it on after the Mac restarts.
+struct WireAutoAllow: Codable, Hashable, Sendable {
+    var on: Bool
+    var keep: Bool
 }
 
 /// A custom group of agents ("Waiting on Apple", "Beta.89 follow-ups"): made by the Conductor or the person.

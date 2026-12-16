@@ -144,6 +144,7 @@ struct ConductorAgentsView: View {
             List {
                 if let state {
                     mainSection(state)
+                    if let aa = state.autoAllow { autoAllowSection(aa) }
                     if sessions.isEmpty {
                         emptySection
                     } else {
@@ -318,6 +319,39 @@ struct ConductorAgentsView: View {
             .frame(minHeight: 44)
             .listRowBackground(Theme.content)
         }
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+    }
+
+    /// The Mac's Auto-allow switch (`AutoAllow.tsx`): every permission request of this Conductor's agents
+    /// is allowed at once, with a line in Main's chat. Computer use, saved logins and the phone remote still ask.
+    private func autoAllowSection(_ aa: WireAutoAllow) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: Binding(get: { aa.on }, set: { setAutoAllow($0) })) {
+                HStack(spacing: 12) {
+                    Image(systemName: aa.on ? "checkmark.shield.fill" : "checkmark.shield")
+                        .superFont(16).foregroundStyle(aa.on ? ConductorSidebarRow.amberEdge : Theme.textSecondary).frame(width: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Auto-allow").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
+                        Text(aa.on ? "Agents' permission requests are allowed at once" : "Agents ask before commands and edits")
+                            .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                    }
+                }
+            }
+            .tint(ConductorSidebarRow.amberEdge)
+            .accessibilityIdentifier("conductor-auto-allow")
+            if aa.on {
+                Text("Computer use, saved logins and the phone remote still ask.")
+                    .superFont(12).foregroundStyle(Theme.textTertiary).padding(.leading, 40)
+                Toggle(isOn: Binding(get: { aa.keep }, set: { setAutoAllow(true, keep: $0) })) {
+                    Text("Keep on after restart").superFont(14).foregroundStyle(Theme.textPrimary)
+                }
+                .padding(.leading, 40)
+                .accessibilityIdentifier("conductor-auto-allow-keep")
+            }
+        }
+        .padding(.vertical, 6)
+        .listRowBackground(Theme.content)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
     }
@@ -615,6 +649,16 @@ struct ConductorAgentsView: View {
         Haptics.tap()
         Task {
             try? await connection.conductorSession(workspaceId: workspace.id, chatId: s.chatId, action: action)
+            await load()
+        }
+    }
+
+    private func setAutoAllow(_ on: Bool, keep: Bool? = nil) {
+        let was = state?.autoAllow?.keep ?? false
+        state?.autoAllow = WireAutoAllow(on: on, keep: on ? (keep ?? was) : false)
+        Haptics.tap()
+        Task {
+            try? await connection.conductorSetAutoAllow(workspaceId: workspace.id, on: on, keep: keep)
             await load()
         }
     }
