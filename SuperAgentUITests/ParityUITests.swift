@@ -107,7 +107,10 @@ final class ParityTwoUITests: XCTestCase {
         row.tapConductorRow()
         // The Conductor opens on its chat; Routing and Auto-allow are on its agents page.
         let all = app.descendants(matching: .any).matching(identifier: "mini-agents-all").firstMatch
-        if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        // An iPad opens the Conductor split: its chat and, beside it, its agents page. A phone shows the chat first.
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        }
         let sw = app.switches["conductor-auto-allow"].firstMatch
         XCTAssertTrue(sw.waitForExistence(timeout: 15), "the Conductor shows the Auto-allow switch")
         XCTAssertFalse(app.switches["conductor-auto-allow-keep"].exists, "Keep on shows only while it is on")
@@ -126,7 +129,10 @@ final class ParityTwoUITests: XCTestCase {
         XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
         row.tapConductorRow()
         let all = app.descendants(matching: .any).matching(identifier: "mini-agents-all").firstMatch
-        if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        // An iPad opens the Conductor split: its chat and, beside it, its agents page. A phone shows the chat first.
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        }
         // Nine finished agents sit folded under Stopped.
         let stopped = app.buttons["conductor-stopped-toggle"].firstMatch
         if stopped.waitForExistence(timeout: 10) { stopped.tap() }
@@ -194,17 +200,27 @@ final class PaletteConductorUITests: XCTestCase {
     func testSearchShowsNeedsYouConductorsAndAsk() {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "search"]
+        // An iPad has no Search tab: ⌘K's card over the window is the same palette.
+        if UIDevice.current.userInterfaceIdiom == .pad { app.launchArguments.append("-palette") }
         app.launch()
         let header = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Needs you'")).firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 15), "Needs you comes first")
         let a = XCTAttachment(screenshot: app.screenshot()); a.name = "search-empty"; a.lifetime = .keepAlways; add(a)
         let conductors = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Conductors'")).firstMatch
-        for _ in 0..<6 where !conductors.exists { app.swipeUp() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        // The iPad's card is small and sits high: scroll inside it, not the window's middle.
+        func scroll(up: Bool) {
+            if pad {
+                let top = app.textFields["palette-field"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let a = top.withOffset(CGVector(dx: 0, dy: up ? 380 : 80)), b = top.withOffset(CGVector(dx: 0, dy: up ? 80 : 380))
+                a.press(forDuration: 0.05, thenDragTo: b)
+            } else if up { app.swipeUp() } else { app.swipeDown() }
+        }
+        for _ in 0..<6 where !(conductors.exists && conductors.isHittable) { scroll(up: true) }
         XCTAssertTrue(conductors.exists, "the Conductors section, below Recent")
         let c = XCTAttachment(screenshot: app.screenshot()); c.name = "search-conductors"; c.lifetime = .keepAlways; add(c)
-        app.swipeDown(); app.swipeDown()
-        let field = app.searchFields.firstMatch
-        field.tap(); field.typeText("how is it going")
+        let field = pad ? app.textFields["palette-field"].firstMatch : app.searchFields.firstMatch
+        if pad { field.typeText("how is it going") } else { scroll(up: false); scroll(up: false); field.tap(); field.typeText("how is it going") }
         let ask = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ask the landing-page Conductor'")).firstMatch
         XCTAssertTrue(ask.waitForExistence(timeout: 10), "an Ask row")
         let b = XCTAttachment(screenshot: app.screenshot()); b.name = "search-ask"; b.lifetime = .keepAlways; add(b)
@@ -223,7 +239,10 @@ final class ConductorInertiaUITests: XCTestCase {
         XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
         row.tapConductorRow()
         let all = app.descendants(matching: .any).matching(identifier: "mini-agents-all").firstMatch
-        if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        // An iPad opens the Conductor split: its chat and, beside it, its agents page. A phone shows the chat first.
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        }
         let routing = app.staticTexts["Routing"].firstMatch
         XCTAssertTrue(routing.waitForExistence(timeout: 10))
         let list = app.collectionViews.firstMatch
@@ -242,5 +261,21 @@ final class ConductorInertiaUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(glides.count, 6, "the flicks glided: \(label)")
         let long = glides.filter { $0 >= 500 }.count
         XCTAssertGreaterThanOrEqual(long, glides.count - 1, "each glide runs its course, not cut at a reload: \(glides)")
+    }
+}
+
+/// A brief the Conductor routed to an agent is its own quiet bubble, the person's own message stays dark.
+final class FromConductorUITests: XCTestCase {
+    func testConductorBriefIsItsOwnBubble() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects", "-conductorBrief", "-noKeyboard"]
+        app.launch()
+        let bubble = app.descendants(matching: .any).matching(identifier: "from-conductor-bubble").firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 15), "the Conductor's brief has its own bubble")
+        XCTAssertTrue(bubble.label.hasPrefix("From the Conductor"), bubble.label)
+        XCTAssertTrue(app.staticTexts["Keep the logo on one line too."].exists, "the person's own message is still there")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "from-conductor-bubble").count, 1,
+                       "only the Conductor's message is marked")
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = "from-conductor"; a.lifetime = .keepAlways; add(a)
     }
 }

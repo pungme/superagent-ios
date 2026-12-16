@@ -1350,8 +1350,10 @@ struct ChatView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in
             hardwareKeyboardAttached = true
-            // A conversation under another one in the stack hears this too.
-            if onScreen { focusForKeyboard() }
+            // A conversation under another one in the stack hears this too. The system
+            // often says so at the first keypress: typing into a note or a search field
+            // then, the cursor stays where it is (it was taking an alert's note mid-word).
+            if onScreen, !FirstResponder.isTyping { focusForKeyboard() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in
             hardwareKeyboardAttached = KeyboardRoom.hardwareAttached
@@ -1850,7 +1852,8 @@ struct ChatView: View {
                 if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
                 // Gone already (Back straight away): not from off screen.
                 if !onScreen { return }
-                if !composerFocused { composerFocused = true }
+                // Never out of a field the person is typing in.
+                if !composerFocused, !FirstResponder.isTyping { composerFocused = true }
             }
         }
     }
@@ -2667,4 +2670,20 @@ private struct KeepsSwipeBack: UIViewControllerRepresentable {
         }
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { (nav?.viewControllers.count ?? 0) > 1 }
     }
+}
+
+
+/// Whether some text field or text view has the keyboard now.
+@MainActor enum FirstResponder {
+    private static weak var found: UIResponder?
+    static var isTyping: Bool {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.superagentCaptureFirstResponder), to: nil, from: nil, for: nil)
+        return found is UITextInput
+    }
+    fileprivate static func capture(_ r: UIResponder) { found = r }
+}
+
+extension UIResponder {
+    @MainActor @objc func superagentCaptureFirstResponder() { FirstResponder.capture(self) }
 }
