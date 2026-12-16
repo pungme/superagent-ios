@@ -412,6 +412,22 @@ struct EventRow: View {
                                     }
                                 }
                                 .swipeToReply { reply(ReplyQuote(role: .user, text: mainText)) }
+                        } else if !mainText.isEmpty, from == .conductor {
+                            // The Conductor's brief or follow-up to this agent: a quiet bubble with its
+                            // name on it, never the person's dark one (as the Mac draws it).
+                            ConductorSentBubble(text: mainText)
+                                .contextMenu {
+                                    Button { UIPasteboard.general.string = mainText } label: {
+                                        Label("Copy", systemImage: "doc.on.doc")
+                                    }
+                                    Button { selecting = SelectedText(text: mainText) } label: {
+                                        Label("Select Text", systemImage: "selection.pin.in.out")
+                                    }
+                                    Button { reply(ReplyQuote(role: .user, text: text)) } label: {
+                                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                                    }
+                                }
+                                .swipeToReply { reply(ReplyQuote(role: .user, text: text)) }
                         } else if !mainText.isEmpty {
                             // An agent named the way a card dropped into the Conductor's box writes it
                             // ("agent WD-516 (#251) \"title\"") reads as a chip, as on the Mac.
@@ -1519,5 +1535,36 @@ struct ReceiptCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conductor-receipt")
+    }
+}
+
+
+/// What the Conductor sent an agent: the assistant's calm fill with a hairline, and a
+/// small "◆ From the Conductor" over the words, so it never reads as something you typed.
+struct ConductorSentBubble: View {
+    let text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Text("◆").font(.system(size: 8)).accessibilityHidden(true)
+                Text("FROM THE CONDUCTOR").superFont(10.5, weight: .semibold).tracking(0.4)
+            }
+            .foregroundStyle(Theme.textTertiary)
+            Group {
+                if AgentChips.hasRefs(text) {
+                    Text(AgentChips.attributed(text, chipBackground: Theme.border))
+                } else {
+                    Text(text)
+                }
+            }
+            .superFont(15.5)
+            .foregroundStyle(Theme.textPrimary)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(Theme.assistantBubble, in: RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("From the Conductor: \(text)")
+        .accessibilityIdentifier("from-conductor-bubble")
     }
 }

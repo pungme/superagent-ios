@@ -72,7 +72,13 @@ enum ModelRow: Identifiable, Equatable {
 }
 
 enum ApprovalOutcome: String, Codable, Sendable { case approved, denied, expired }
-enum Origin: String, Codable, Sendable { case desktop, ios }
+enum Origin: String, Codable, Sendable {
+    case desktop, ios
+    /// Written by the Conductor and routed to this agent (a brief, a follow-up), not typed by the
+    /// person. On the wire it is `via: "conductor"` beside the message (Mac level 13 and later);
+    /// it is folded in here so a message is still one `.user` with an origin.
+    case conductor
+}
 
 /// The message a reply answers, WhatsApp-style.
 ///
@@ -182,7 +188,7 @@ enum WireEventData: Hashable, Sendable {
 
 extension WireEventData: Codable {
     private enum K: String, CodingKey {
-        case kind, id, text, images, from, source, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about, route
+        case kind, id, text, images, from, source, via, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about, route
         case subtype, costUsd, tokens, contextTokens, claudeSessionId, model, commands, models, toolName, preview, approvalKind, expiresAt, outcome, by, task
     }
 
@@ -192,7 +198,9 @@ extension WireEventData: Codable {
         switch kind {
         case "user":
             let text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
-            let from = try c.decodeIfPresent(Origin.self, forKey: .from) ?? .desktop
+            let said = try c.decodeIfPresent(Origin.self, forKey: .from) ?? .desktop
+            // The Conductor's own words to an agent: not the person's, whichever device they went through.
+            let from: Origin = (try c.decodeIfPresent(String.self, forKey: .via)) == "conductor" ? .conductor : said
             // A system notice ("Superagent noticed …") is not something the person said. The Mac flags it with
             // `source`; before that flag existed it was told by its "[Superagent]" prefix.
             if let notice = SystemNotice.text(of: text, source: try c.decodeIfPresent(String.self, forKey: .source), from: from) {
@@ -279,7 +287,11 @@ extension WireEventData: Codable {
         case let .user(id, text, images, from, replyTo):
             try c.encode(id, forKey: .id); try c.encode(text, forKey: .text)
             if !images.isEmpty { try c.encode(images, forKey: .images) }
-            try c.encode(from, forKey: .from)
+            if from == .conductor {
+                try c.encode(Origin.desktop, forKey: .from); try c.encode("conductor", forKey: .via)
+            } else {
+                try c.encode(from, forKey: .from)
+            }
             try c.encodeIfPresent(replyTo, forKey: .replyTo)
         case let .assistant(id, text), let .thinking(id, text):
             try c.encode(id, forKey: .id); try c.encode(text, forKey: .text)

@@ -2666,6 +2666,18 @@ extension Connection {
                                       data: mine ? .user(id: "u\(seq)", text: text, images: [], from: .ios, replyTo: nil)
                                                  : .assistant(id: "a\(seq)", text: text)))
         }
+        // `-conductorBrief`: the Conductor's brief to this agent, then the person's own follow-up.
+        if ProcessInfo.processInfo.arguments.contains("-conductorBrief") {
+            seq += 1
+            t.events.append(WireEvent(chatId: "c1", seq: seq, ts: at, data: .user(
+                id: "u\(seq)", text: "Fix the header wrap below 400px (WD-284). Check it at 320, 375 and 430 points, light and dark, then report back.",
+                images: [], from: .conductor, replyTo: nil)))
+            seq += 1
+            t.events.append(WireEvent(chatId: "c1", seq: seq, ts: at, data: .assistant(id: "a\(seq)", text: "On it. Reading the header first.")))
+            seq += 1
+            t.events.append(WireEvent(chatId: "c1", seq: seq, ts: at, data: .user(
+                id: "u\(seq)", text: "Keep the logo on one line too.", images: [], from: .ios, replyTo: nil)))
+        }
         // `-storeChat`: one conversation as it looks when it has gone well (the
         // store screenshots): a request, the work, the answer, and a question.
         if ProcessInfo.processInfo.arguments.contains("-storeChat") {
