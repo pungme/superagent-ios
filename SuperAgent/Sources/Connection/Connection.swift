@@ -234,6 +234,7 @@ final class Connection {
 
     /// The harness's Auto-allow switches, per project.
     @ObservationIgnored var harnessAutoAllow: [String: WireAutoAllow] = [:]
+    @ObservationIgnored var harnessChurn = 0
     struct HarnessAgentEdit { var hand: WireConductorSession.Hand?; var keepOff: Bool?; var keepUntilDone: Bool? }
     @ObservationIgnored var harnessAgentEdits: [String: HarnessAgentEdit] = [:]
 
@@ -1842,6 +1843,25 @@ extension Connection {
             if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
             return harnessAgentEdit(s).normalized()
         }
+        #if DEBUG
+        // `-conductorChurn`: what a busy real Conductor does between two loads: summaries grow and shrink
+        // (cards change height) and agents change state (cards change place).
+        if ProcessInfo.processInfo.arguments.contains("-conductorChurn") {
+            harnessChurn += 1
+            let n = harnessChurn
+            var churned = sessions
+            for i in churned.indices where churned[i].status != "closed" {
+                let words = (n + i) % 3 == 0 ? "Short." : String(repeating: "Checked the build and the screenshots again. ", count: 1 + (n + i) % 4)
+                churned[i].summary = words
+                if i % 4 == n % 4, churned[i].approval == nil, churned[i].ask == nil {
+                    churned[i].status = churned[i].status == "working" ? "idle" : "working"
+                    churned[i].state = churned[i].status == "working" ? "working" : "waiting"
+                }
+            }
+            return WireConductorState(chatId: "cm", routing: "confirm", sessions: churned,
+                                      autoAllow: harnessAutoAllow[workspaceId] ?? WireAutoAllow(on: false, keep: false))
+        }
+        #endif
         return WireConductorState(chatId: "cm", routing: "confirm", sessions: sessions,
                                   autoAllow: harnessAutoAllow[workspaceId] ?? WireAutoAllow(on: false, keep: false))
     }

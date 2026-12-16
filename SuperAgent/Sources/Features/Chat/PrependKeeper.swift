@@ -86,6 +86,12 @@ final class PrependKeeper {
     private func holdPlace(_ sv: UIScrollView) {
         guard !writing, base == nil else { return }
         guard mayHold(), !atEnd(sv) else { anchor = nil; anchorObs = nil; return }
+        // A fling still gliding is the reader's: moving the offset now (setContentOffset is the only
+        // write that sticks mid-glide) stops it dead, and the Conductor's chat, whose receipts and
+        // notices above change height all the time, lost its momentum on every flick (2026-12-16,
+        // "Sometimes the ios app lose scrolling inertia specially in conductor"). At glide speed a few
+        // points of drift are not seen; hold the row where it is now and carry on after the glide.
+        if sv.isDecelerating { captureAnchor(sv); return }
         guard let a = anchor, a.view.window != nil, a.view.isDescendant(of: sv) else { captureAnchor(sv); return }
         let y = contentY(a.view, sv)
         let d = y - a.y

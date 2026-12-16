@@ -188,3 +188,59 @@ private extension XCUIElement {
         typeText(text)
     }
 }
+
+/// ⌘K / Search knows the Conductors: Needs you and Conductors before you type, Ask while you type.
+final class PaletteConductorUITests: XCTestCase {
+    func testSearchShowsNeedsYouConductorsAndAsk() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "search"]
+        app.launch()
+        let header = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Needs you'")).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 15), "Needs you comes first")
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = "search-empty"; a.lifetime = .keepAlways; add(a)
+        let conductors = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Conductors'")).firstMatch
+        for _ in 0..<6 where !conductors.exists { app.swipeUp() }
+        XCTAssertTrue(conductors.exists, "the Conductors section, below Recent")
+        let c = XCTAttachment(screenshot: app.screenshot()); c.name = "search-conductors"; c.lifetime = .keepAlways; add(c)
+        app.swipeDown(); app.swipeDown()
+        let field = app.searchFields.firstMatch
+        field.tap(); field.typeText("how is it going")
+        let ask = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ask the landing-page Conductor'")).firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 10), "an Ask row")
+        let b = XCTAttachment(screenshot: app.screenshot()); b.name = "search-ask"; b.lifetime = .keepAlways; add(b)
+    }
+}
+
+/// "Sometimes the ios app lose scrolling inertia specially in conductor" (2026-12-16): a fling in the agents
+/// list keeps gliding while the list reloads (every 0.3 s here, so a reload surely lands mid-glide).
+final class ConductorInertiaUITests: XCTestCase {
+    func testFlingKeepsGlidingThroughReloads() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-conductorMany", "-conductorPollFast", "-conductorChurn",
+                               "-tab", "projects", "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES"]
+        app.launch()
+        let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
+        XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
+        row.tapConductorRow()
+        let all = app.descendants(matching: .any).matching(identifier: "mini-agents-all").firstMatch
+        if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        let routing = app.staticTexts["Routing"].firstMatch
+        XCTAssertTrue(routing.waitForExistence(timeout: 10))
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<4 {
+            // A short fast flick from the lower middle: the finger lifts early and the list glides on.
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+            usleep(2_500_000)
+            list.swipeDown(velocity: .fast); usleep(2_500_000)
+        }
+        // The app measures its own glides (ms): a reload that killed the momentum cut them short.
+        let label = app.descendants(matching: .any)["inertia-debug"].firstMatch.label
+        let glides = label.replacingOccurrences(of: "glides: ", with: "").split(separator: ",").compactMap { Int($0) }
+        print("GLIDES", glides)
+        XCTAssertGreaterThanOrEqual(glides.count, 6, "the flicks glided: \(label)")
+        let long = glides.filter { $0 >= 500 }.count
+        XCTAssertGreaterThanOrEqual(long, glides.count - 1, "each glide runs its course, not cut at a reload: \(glides)")
+    }
+}

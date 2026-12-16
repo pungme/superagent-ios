@@ -43,6 +43,7 @@ struct SearchTabView: View {
 
     @State private var query = ""
     @State private var hits: [WireSearchHit] = []
+    @State private var conductors: [WireConductorOverview] = []
 
     var body: some View {
         List {
@@ -95,6 +96,7 @@ struct SearchTabView: View {
         .navigationTitle("Search")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: "Go to a chat or project, or search what was said")
+        .task { conductors = await connection.conductorOverview().filter { $0.total > 0 || $0.needsYou > 0 } }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
             guard !q.isEmpty else { hits = []; return }
@@ -109,7 +111,9 @@ struct SearchTabView: View {
             query: query,
             chats: connection.visibleChats,
             workspaces: connection.visibleTree.flatMap(\.workspaces),
-            current: current)
+            current: current,
+            conductors: conductors,
+            allChats: connection.chats)
     }
 
     private func paletteRow(_ item: CommandPaletteModel.Item) -> some View {
@@ -119,6 +123,10 @@ struct SearchTabView: View {
             case let .project(ws): openProject(ws)
             case let .newChat(ws): newChat(ws)
             case .settings: openSettings()
+            case let .ask(main, text):
+                connection.sendMessage(chatId: main.id, text: text)
+                query = ""
+                push(main)
             }
         } label: {
             HStack(spacing: 10) {

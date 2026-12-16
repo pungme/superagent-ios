@@ -19,6 +19,8 @@ struct CommandPalette: View {
     let close: () -> Void
     @State private var query = ""
     @State private var selected = 0
+    /// Every Conductor with its agents (`conductor.overview`), for Needs you, Conductors and Ask.
+    @State private var conductors: [WireConductorOverview] = []
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -26,7 +28,9 @@ struct CommandPalette: View {
             query: query,
             chats: connection.visibleChats,
             workspaces: connection.visibleTree.flatMap(\.workspaces),
-            current: current
+            current: current,
+            conductors: conductors,
+            allChats: connection.chats
         )
         VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -76,6 +80,7 @@ struct CommandPalette: View {
         }
         .background(Theme.panel)
         .onAppear { focused = true }
+        .task { conductors = await connection.conductorOverview().filter { $0.total > 0 || $0.needsYou > 0 } }
         // A new query is a new list: start from its top.
         .onChange(of: query) { _, _ in selected = 0 }
         .presentationDetents([.large])
@@ -134,6 +139,10 @@ struct CommandPalette: View {
         case let .project(ws): openProject(ws)
         case let .newChat(ws): newChat(ws)
         case .settings: openSettings()
+        case let .ask(main, text):
+            // As the Mac's ⇥ ask mode: the words go to that Conductor's Main, and its chat opens.
+            connection.sendMessage(chatId: main.id, text: text)
+            openChat(main)
         }
     }
 }
@@ -141,13 +150,18 @@ struct CommandPalette: View {
 /// What the palette lists for a query. Kept apart from the view so it can be
 /// tested without one.
 enum CommandPaletteModel {
-    enum Section: String { case actions = "Actions", recent = "Recent", chats = "Chats", projects = "Projects" }
+    enum Section: String {
+        case needs = "Needs you", actions = "Actions", recent = "Recent", conductors = "Conductors", chats = "Chats",
+             projects = "Projects", ask = "Ask"
+    }
 
     enum Action {
         case chat(WireChat)
         case project(WireWorkspace)
         case newChat(WireWorkspace)
         case settings
+        /// Send the text to this Conductor's Main and open it.
+        case ask(WireChat, String)
     }
 
     struct Item: Identifiable {
@@ -172,7 +186,9 @@ enum CommandPaletteModel {
         query raw: String,
         chats: [WireChat],
         workspaces: [WireWorkspace],
-        current: WireWorkspace?
+        current: WireWorkspace?,
+        conductors: [WireConductorOverview] = [],
+        allChats: [WireChat] = []
     ) -> [Item] {
         let query = raw.trimmingCharacters(in: .whitespaces)
         let byId = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -193,10 +209,35 @@ enum CommandPaletteModel {
         actions.append(Item(id: "settings", section: .actions, title: "Settings", subtitle: nil,
                             systemImage: "gearshape", workspace: nil, action: .settings))
 
+        // The Mac's ⌘K knows the Conductors: who needs you, each Conductor with its counts, and an Ask row.
+        let chatById = Dictionary((allChats + chats).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func counts(_ o: WireConductorOverview) -> String {
+            var bits: [String] = []
+            if o.needsYou > 0 { bits.append("\(o.needsYou) need\(o.needsYou == 1 ? "s" : "") you") }
+            if o.working > 0 { bits.append("\(o.working) working") }
+            if let w = o.waiting, w > 0 { bits.append("\(w) waiting") }
+            if bits.isEmpty { bits.append("\(o.total) agent\(o.total == 1 ? "" : "s")") }
+            return bits.joined(separator: " · ")
+        }
+        let needs: [Item] = conductors.flatMap { o in
+            (o.agents ?? []).filter { $0.state == "needs-you" }.compactMap { a -> Item? in
+                guard let chat = chatById[a.chatId] else { return nil }
+                let id = a.key ?? a.ticket.map { "#\($0)" }
+                return Item(id: "needs:\(a.chatId)", section: .needs, title: [id, a.title].compactMap { $0 }.joined(separator: " "),
+                            subtitle: "Conductor › \(o.name)", systemImage: "exclamationmark.circle", workspace: nil, action: .chat(chat))
+            }
+        }
+        let conductorItems: [Item] = conductors.compactMap { o in
+            guard let main = chatById[o.mainChatId] else { return nil }
+            return Item(id: "conductor:\(o.workspaceId)", section: .conductors, title: o.name, subtitle: "Conductor · \(counts(o))",
+                        systemImage: "square.stack.3d.up", workspace: byId[o.workspaceId], action: .chat(main))
+        }
+
         let newestFirst = chats.sorted { $0.updatedAt > $1.updatedAt }
         if query.isEmpty {
-            // Where you are likely going: the last few conversations, then actions.
-            return newestFirst.prefix(8).map { chatItem($0, .recent) } + actions
+            // Where you are likely going: who needs you, the last few conversations, the Conductors, then actions.
+            let recent = newestFirst.filter { c in !needs.contains { $0.id == "needs:\(c.id)" } }.prefix(8).map { chatItem($0, .recent) }
+            return needs + recent + conductorItems + actions
         }
         // A Conductor agent is found by its number or ticket key too ("142", "#142", "WD-299") and by
         // the agents search's fuzzy words ("statstics", "login fix", "cmdk"); an exact id comes first,
@@ -222,6 +263,14 @@ enum CommandPaletteModel {
                      systemImage: "folder", workspace: ws, action: .project(ws))
             }
         let foundActions = actions.filter { matches(query, "\($0.title) \($0.subtitle ?? "")") }
-        return foundChats + foundProjects + foundActions
+        let foundConductors = conductorItems.filter { matches(query, $0.title) }
+        // "Ask the <project> Conductor": the one the query names, else the one you are in, else the first.
+        let askTo = conductors.first { o in matches(o.name, query) || query.lowercased().contains(o.name.lowercased()) }
+            ?? conductors.first { $0.workspaceId == current?.id } ?? conductors.first
+        let ask: [Item] = askTo.flatMap { o in chatById[o.mainChatId].map { main in
+            [Item(id: "ask:\(o.workspaceId)", section: .ask, title: "Ask the \(o.name) Conductor", subtitle: "“\(query)”",
+                  systemImage: "paperplane", workspace: nil, action: .ask(main, query))]
+        } } ?? []
+        return foundConductors + foundChats + foundProjects + foundActions + ask
     }
 }

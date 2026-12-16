@@ -133,6 +133,17 @@ struct ConductorAgentsView: View {
     private var searchable: Bool { sessions.count > 8 || searching }
     private var liveCount: Int { sessions.filter { $0.status != "closed" }.count }
     /// "Not finished…" / "Later…": the agent and the state waiting for its one-line note.
+    /// How often the list asks the Mac; UI tests (`-conductorPollFast`) ask every 0.3 s so a reload lands mid-glide.
+    static var pollEvery: Duration {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-conductorPollFast") { return .milliseconds(300) }
+        #endif
+        return .seconds(3)
+    }
+    #if DEBUG
+    @State private var glideFrom: Date?
+    @State private var glides: [Int] = []
+    #endif
     @State private var marking: (WireConductorSession, String)?
     @State private var markNote = ""
 
@@ -259,10 +270,28 @@ struct ConductorAgentsView: View {
                     inspecting = s
                 }
                 #endif
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: Self.pollEvery)
             }
         }
         .accessibilityIdentifier("conductor-agents")
+        #if DEBUG
+        .overlay(alignment: .bottomLeading) {
+            if Self.pollEvery < .seconds(1) {
+                Text("glides: " + glides.map(String.init).joined(separator: ","))
+                    .font(.system(size: 1)).opacity(0.01).allowsHitTesting(false)
+                    .accessibilityIdentifier("inertia-debug")
+            }
+        }
+        #endif
+        .onScrollPhaseChange { old, phase in
+            #if DEBUG
+            // UI tests (`-conductorPollFast`): how long each glide after the finger lifted lasted, in ms.
+            if phase == .decelerating { glideFrom = Date() }
+            if old == .decelerating, let from = glideFrom {
+                glides.append(Int(Date().timeIntervalSince(from) * 1000)); glideFrom = nil
+            }
+            #endif
+        }
         .alert(marking?.1 == "later" ? "Later" : "Not finished",
                isPresented: Binding(get: { marking != nil }, set: { if !$0 { marking = nil } })) {
             TextField("A note (optional)", text: $markNote)
@@ -721,6 +750,14 @@ struct ConductorAgentsView: View {
     private func load() async {
         do {
             let next = try await connection.conductorState(workspaceId: workspace.id)
+            await apply(next)
+        } catch {
+            if state == nil { self.error = "Could not load the agents." }
+        }
+    }
+
+    private func apply(_ next: WireConductorState) async {
+        do {
             // A new agent grows in; one whose status changed pops its dot and fades the old colour out.
             let ids = Set(next.sessions.map(\.chatId))
             if let known {
@@ -761,8 +798,6 @@ struct ConductorAgentsView: View {
                 #endif
                 goInside(s)
             }
-        } catch {
-            if state == nil { self.error = "Could not load the agents." }
         }
     }
 }
