@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// Where the Mac's tree sits: a spine down the left, a wire that bends into the status dot on each card's left edge.
 enum Spine {
@@ -79,6 +80,7 @@ struct ConductorAgentsView: View {
     @State private var query = ""
     @State private var filter: AgentFilter = .active
     @State private var inspecting: WireConductorSession?
+    @State private var inspectedForTest = false
     @State private var showMemory = false
     @State private var showRules = false
     @State private var shownCommands: Set<String> = []
@@ -244,6 +246,14 @@ struct ConductorAgentsView: View {
         .task {
             while !Task.isCancelled {
                 await load()
+                #if DEBUG
+                // UI tests: `-inspectAgent first` opens the first agent's card (its own composer) directly.
+                if inspecting == nil, !inspectedForTest, UserDefaults.standard.string(forKey: "inspectAgent") != nil,
+                   let s = sessions.first(where: { $0.status != "closed" }) ?? sessions.first {
+                    inspectedForTest = true
+                    inspecting = s
+                }
+                #endif
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -1491,6 +1501,9 @@ struct SessionInspectorSheet: View {
     @State private var merging = false
     @State private var confirmMerge = false
     @State private var showCommand = false
+    /// Pictures picked for the next message (the Mac's card composer takes pasted pictures).
+    @State private var pictures: [Attachment] = []
+    @State private var pickerItems: [PhotosPickerItem] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1577,19 +1590,59 @@ struct SessionInspectorSheet: View {
                 .padding(14)
             }
             Divider()
-            HStack(spacing: 8) {
+            if !pictures.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(pictures) { a in
+                            Image(uiImage: a.thumbnail).resizable().scaledToFill()
+                                .frame(width: 52, height: 52)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(alignment: .topTrailing) {
+                                    Button { pictures.removeAll { $0.id == a.id } } label: {
+                                        Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+                                            .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
+                                    }
+                                    .accessibilityLabel("Remove picture")
+                                    .offset(x: 5, y: -5)
+                                }
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.top, 10)
+                }
+                .accessibilityIdentifier("card-pictures")
+            }
+            HStack(spacing: 6) {
+                if connection.conductorTakesPictures {
+                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 6, matching: .images) {
+                        Image(systemName: "photo").font(.system(size: 17)).foregroundStyle(Theme.textSecondary)
+                            .frame(width: 30, height: 30).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Attach photos")
+                    .accessibilityIdentifier("card-attach")
+                }
                 TextField("Write to this agent", text: $text, selection: $selection, axis: .vertical)
                     .lineLimit(1...3).padding(10)
                     .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .focused($typing)
                     // Return sends and Shift+Return breaks the line, as in a chat's composer.
                     .hardwareReturn(text: $text, selection: $selection, focused: $typing) { sendText() }
+                FieldMic(connection: connection, text: $text)
                 Button {
                     sendText()
                 } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)) }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pictures.isEmpty)
+                    .accessibilityLabel("Send")
             }
             .padding(12)
+            .onChange(of: pickerItems) { _, items in
+                guard !items.isEmpty else { return }
+                pickerItems = []
+                Task {
+                    for item in items where pictures.count < 6 {
+                        if let a = await ChatView.attachment(from: item) { pictures.append(a) }
+                    }
+                }
+            }
         }
         .confirmationDialog("Merge “\(session.titleWithoutKey)” into main?", isPresented: $confirmMerge, titleVisibility: .visible) {
             Button("Merge into main") { merge() }
@@ -1610,9 +1663,12 @@ struct SessionInspectorSheet: View {
 
     private func sendText() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        text = ""; Haptics.tap()
-        Task { try? await connection.conductorSend(chatId: session.chatId, text: t); await load() }
+        guard !t.isEmpty || !pictures.isEmpty else { return }
+        // One relay frame carries the whole message: the pictures share the chat's own budget.
+        let each = Attachment.messageBudget / max(1, pictures.count)
+        let imgs = pictures.map { (mediaType: "image/jpeg", data: $0.jpeg(maxBytes: each)) }
+        text = ""; pictures = []; Haptics.tap()
+        Task { try? await connection.conductorSend(chatId: session.chatId, text: t, images: imgs); await load() }
     }
 
     private func answer(_ approve: Bool) {

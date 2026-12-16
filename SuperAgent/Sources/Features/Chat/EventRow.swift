@@ -413,7 +413,16 @@ struct EventRow: View {
                                 }
                                 .swipeToReply { reply(ReplyQuote(role: .user, text: mainText)) }
                         } else if !mainText.isEmpty {
-                            Text(mainText)
+                            // An agent named the way a card dropped into the Conductor's box writes it
+                            // ("agent WD-516 (#251) \"title\"") reads as a chip, as on the Mac.
+                            Group {
+                                if AgentChips.hasRefs(mainText) {
+                                    Text(AgentChips.attributed(mainText, chipBackground: Color.white.opacity(0.22)))
+                                        .accessibilityIdentifier("sent-agent-chip")
+                                } else {
+                                    Text(mainText)
+                                }
+                            }
                                 .superFont(15.5)
                                 .foregroundStyle(Theme.accentFg)
                                 .padding(.horizontal, 14).padding(.vertical, 9)

@@ -90,9 +90,12 @@ private struct ShareDestinationSheet: View {
         NavigationStack {
             List {
                 Section {
-                    TextField("Add a message (optional)", text: $note, axis: .vertical)
-                        .lineLimit(1...4)
-                        .listRowBackground(Theme.card)
+                    HStack(alignment: .top, spacing: 6) {
+                        TextField("Add a message (optional)", text: $note, axis: .vertical)
+                            .lineLimit(1...4)
+                        FieldMic(connection: connection, text: $note, size: 28)
+                    }
+                    .listRowBackground(Theme.card)
                 }
                 if !recentChats.isEmpty {
                     Section("Recent") {

@@ -242,6 +242,7 @@ struct TodayTab: View {
                     .background(Theme.card, in: Capsule())
                     .overlay(Capsule().stroke(Theme.border))
                     .accessibilityIdentifier("today-ask")
+                FieldMic(connection: connection, text: $draft, size: 36)
                 Button(action: ask) {
                     Image(systemName: "arrow.up").font(.body.weight(.bold))
                         .frame(width: 36, height: 36)

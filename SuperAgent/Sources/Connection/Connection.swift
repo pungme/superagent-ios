@@ -1994,10 +1994,22 @@ extension Connection {
         return try await rpc("conductor.messages", .object(["chatId": .string(chatId)]), as: ConductorMessages.self).messages
     }
 
-    func conductorSend(chatId: String, text: String) async throws {
-        if machine.id == "harness" { harnessConductorSent[chatId] = text; return }
-        _ = try await rpc("conductor.send", .object(["chatId": .string(chatId), "text": .string(text)]))
+    func conductorSend(chatId: String, text: String, images: [(mediaType: String, data: Data)] = []) async throws {
+        if machine.id == "harness" {
+            harnessConductorSent[chatId] = images.isEmpty ? text : text + " [\(images.count) picture\(images.count == 1 ? "" : "s")]"
+            return
+        }
+        var params: [String: JSONValue] = ["chatId": .string(chatId), "text": .string(text)]
+        if !images.isEmpty {
+            params["images"] = .array(images.map {
+                .object(["mediaType": .string($0.mediaType), "data": .string($0.data.base64EncodedString())])
+            })
+        }
+        _ = try await rpc("conductor.send", .object(params))
     }
+
+    /// The Mac takes pictures in `conductor.send` (Conductor level 12): the card's photo button shows only then.
+    var conductorTakesPictures: Bool { machine.id == "harness" || conductorLevel >= 12 }
 
     /// The person looked at this Conductor chat (an agent they opened or kept open a few seconds, or
     /// Main): the Mac then lets a finished agent close. Quiet: an older Mac does not know it (conductor < 9).
