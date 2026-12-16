@@ -30,6 +30,10 @@ asked what exists rather than the app trusting what it recorded).
 
 | Desktop | Phone | Notes |
 |---|---|---|
+| Workspaces (Spaces): switcher with icon + name, new / rename / delete | ✅ | `SpaceSwitcherRow`; `spaces.*` RPCs. The phone keeps its own selected workspace per Mac — switching never moves the Mac's window. A Mac without workspaces shows everything, as before (16 Dec 2026) |
+| Projects, chats, Pinned, Favorites, agents, search scoped to the workspace | ✅ | `Connection.visibleTree` / `visibleChats`; the Computer row's chats carry their own `spaceId` |
+| Move a project / chat to another workspace | ✅ | context menus; `spaces.assign`, `chat.moveSpace` (UI compiles; the hold-menu itself was not exercised on the simulator) |
+| Favorites section, star / unstar | ✅ | newest first, 8 then "Show all", pinned left to Pinned; `chat.favorite` |
 | Computer row | ✅ | opens the Computer chat; the desk view itself is ❌ (see Computer) |
 | Chats row (the Computer's conversations, plain) | ✅ | opens its own list — New chat, rename, delete, previews |
 | Browse group, `+` new tab, "Open a tab to browse" | ✅ | `workspace.createBrowser` |

@@ -24,8 +24,8 @@ struct CommandPalette: View {
     var body: some View {
         let items = CommandPaletteModel.items(
             query: query,
-            chats: connection.chats,
-            workspaces: connection.tree.flatMap(\.workspaces),
+            chats: connection.visibleChats,
+            workspaces: connection.visibleTree.flatMap(\.workspaces),
             current: current
         )
         VStack(spacing: 0) {

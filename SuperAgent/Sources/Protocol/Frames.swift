@@ -371,11 +371,33 @@ struct WireWorkspace: Codable, Hashable, Sendable, Identifiable {
     /// Changes when the project's icon is set or reset on the Mac ('' = the folder's own): the icon
     /// cache is keyed on it, so a new icon shows at once. Absent from older Macs.
     var iconRev: String? = nil
+    /// The workspace (the Mac's "Space") this project belongs to. nil from an older Mac, and for the
+    /// Computer row, which no workspace owns.
+    var spaceId: String? = nil
 
     var isBrowser: Bool { kind == "browser" }
     var isComputer: Bool { kind == "desktop" }
     /// Host of a browser project, for its favicon and a short label.
     var host: String? { browserUrl.flatMap { URL(string: $0)?.host }?.replacingOccurrences(of: "www.", with: "") }
+}
+
+/// One of the Mac's workspaces (work, hobby…), as `spaces.list` answers.
+struct WireSpace: Codable, Hashable, Sendable, Identifiable {
+    struct Icon: Codable, Hashable, Sendable {
+        var kind: String          // "neutral" | "letters" | "image"
+        var text: String? = nil
+        var color: String? = nil
+        var dataUri: String? = nil
+    }
+    var id: String
+    var name: String
+    var position: Int
+    var icon: Icon
+}
+
+struct WireSpaces: Codable, Hashable, Sendable {
+    var spaces: [WireSpace]
+    var active: String
 }
 
 struct WireSubrepo: Codable, Hashable, Sendable, Identifiable {
@@ -445,6 +467,12 @@ struct WireChat: Codable, Hashable, Sendable, Identifiable {
     var ticket: Int? = nil
     /// A session the Conductor closed; the Mac's sidebar hides it, so does the phone.
     var closed: Bool? = nil
+    /// In the Mac's Favorites. nil from a Mac too old to say.
+    var favorite: Bool? = nil
+    var favoriteAt: Double? = nil
+    /// The workspace a Computer-row chat lives in; a project's chats follow the project.
+    var spaceId: String? = nil
+    var isFavorite: Bool { favorite == true }
     var isCodex: Bool { provider == "codex" }
     var isClosedSession: Bool { conductor == "session" && closed == true }
     var isConductorMain: Bool { conductor == "main" }

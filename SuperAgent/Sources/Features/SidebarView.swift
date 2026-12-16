@@ -88,15 +88,15 @@ struct SidebarView: View {
     private static let tabsGroup = "__tabs"
     /// Projects under no group: the Mac draws them with no header, so does this.
     private static let flatGroup = "__flat"
-    private var computer: WireWorkspace? { connection.tree.first { $0.id == "computer" }?.workspaces.first }
-    private var tabs: [WireWorkspace] { connection.tree.first { $0.name == Self.tabsGroup }?.workspaces ?? [] }
+    private var computer: WireWorkspace? { connection.visibleTree.first { $0.id == "computer" }?.workspaces.first }
+    private var tabs: [WireWorkspace] { connection.visibleTree.first { $0.name == Self.tabsGroup }?.workspaces ?? [] }
     private var groups: [WireGroup] {
-        connection.tree.filter {
+        connection.visibleTree.filter {
             $0.id != "computer" && $0.name != Self.tabsGroup && $0.name != Self.flatGroup
         }
     }
     private var flatProjects: [WireWorkspace] {
-        connection.tree.first { $0.name == Self.flatGroup }?.workspaces ?? []
+        connection.visibleTree.first { $0.name == Self.flatGroup }?.workspaces ?? []
     }
 
     var body: some View {
@@ -114,7 +114,7 @@ struct SidebarView: View {
                         }
                 }
             }
-            .task(id: connection.chats.count) { await pollConductors() }
+            .task(id: connection.visibleChats.count) { await pollConductors() }
             .confirmationDialog("Start Conductor on…", isPresented: $startingConductor, titleVisibility: .visible) {
                 ForEach(conductorCandidates) { ws in Button(ws.name) { startConductor(in: ws) } }
                 Button("Cancel", role: .cancel) {}
@@ -129,7 +129,7 @@ struct SidebarView: View {
 
     /// The projects a Conductor can be started on: folders, not browser tabs.
     private var conductorCandidates: [WireWorkspace] {
-        connection.tree.flatMap(\.workspaces).filter { !$0.isBrowser && $0.id != "computer" }
+        connection.visibleTree.flatMap(\.workspaces).filter { !$0.isBrowser && $0.id != "computer" }
     }
 
     private func startConductor(in ws: WireWorkspace) {
@@ -137,7 +137,7 @@ struct SidebarView: View {
             do {
                 try await connection.conductorEnable(workspaceId: ws.id)
                 conductors = await connection.conductorOverview()
-                if let main = connection.chats.first(where: { $0.workspaceId == ws.id && $0.isConductorMain }) { open(main) }
+                if let main = connection.visibleChats.first(where: { $0.workspaceId == ws.id && $0.isConductorMain }) { open(main) }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -260,9 +260,9 @@ struct SidebarView: View {
 
     private func openConductor(_ c: WireConductorOverview) {
         // Main first, like any conversation; on an iPad its agents sit beside it.
-        if let main = connection.chats.first(where: { $0.id == c.mainChatId }) {
+        if let main = connection.visibleChats.first(where: { $0.id == c.mainChatId }) {
             open(main)
-        } else if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
+        } else if let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }) {
             path.append(WorkspacePanel(kind: .conductor, workspace: ws))
         }
     }
@@ -271,7 +271,7 @@ struct SidebarView: View {
     private func openConductorAgent(_ c: WireConductorOverview, chatId: String) {
         Haptics.tap()
         // On the agents list's stack, never alone: alone its Back went to Projects (phone) or it had none (iPad).
-        if let chat = connection.chats.first(where: { $0.id == chatId }) {
+        if let chat = connection.visibleChats.first(where: { $0.id == chatId }) {
             if let routeAgent { routeAgent(chat) } else { open(chat) }
         } else { openConductor(c) }
     }
@@ -281,7 +281,7 @@ struct SidebarView: View {
         if conductorOpen { ForEach(rows) { c in
             ConductorSidebarRow(
                 connection: connection, row: c,
-                workspace: connection.tree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }),
+                workspace: connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }),
                 selected: openId == c.mainChatId,
                 open: { openConductor(c) },
                 openAgent: { openConductorAgent(c, chatId: $0) },
@@ -369,9 +369,11 @@ struct SidebarView: View {
                 if mode == .activity {
                     activitySection
                 } else {
+                    spaceSwitcherSection
                     conductorSection
                     splitsSection
                     pinnedShortcutsSection
+                    favoritesSection
                     chatsSection
                     projectsSection
                     ForEach(groups) { group in groupSection(group) }
@@ -654,7 +656,7 @@ struct SidebarView: View {
         }
     }
 
-    private var flatGroupRecord: WireGroup? { connection.tree.first { $0.name == Self.flatGroup } }
+    private var flatGroupRecord: WireGroup? { connection.visibleTree.first { $0.name == Self.flatGroup } }
 
     private var projectsHeader: some View {
         HStack(spacing: 0) {
@@ -717,7 +719,7 @@ struct SidebarView: View {
     /// Pinned ones are already under Pinned.
     private var looseChats: [WireChat] {
         guard let c = computer else { return [] }
-        return connection.chats
+        return connection.visibleChats
             .filter { $0.workspaceId == c.id && !$0.isPinned }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -728,7 +730,7 @@ struct SidebarView: View {
         var seen: [String] = []
         for chat in chats {
             let name = chat.workspaceId == "__desktop_chat__" ? "Chats"
-                : connection.tree.flatMap(\.workspaces).first { $0.id == chat.workspaceId }?.name ?? "Project"
+                : connection.visibleTree.flatMap(\.workspaces).first { $0.id == chat.workspaceId }?.name ?? "Project"
             if !seen.contains(name) { seen.append(name) }
         }
         return seen.joined(separator: " · ")
@@ -742,7 +744,7 @@ struct SidebarView: View {
         if !splits.isEmpty {
             Section {
                 ForEach(splits) { split in
-                    let chats = split.tiles.compactMap { t in connection.chats.first { $0.id == t.chatId } }
+                    let chats = split.tiles.compactMap { t in connection.visibleChats.first { $0.id == t.chatId } }
                     Button {
                         if let openSplit { openSplit(chats) } else { path.append(SplitRoute(id: split.id)) }
                     } label: {
@@ -927,7 +929,7 @@ struct SidebarView: View {
     /// so is one whose copy has been merged away.
     private func chatsWithoutBranch(_ ws: WireWorkspace, trees: [WireWorktree]) -> [WireChat] {
         let claimed = Set(trees.compactMap(\.chatId))
-        return connection.chats
+        return connection.visibleChats
             .filter { $0.workspaceId == ws.id && !claimed.contains($0.id) && $0.conductor == nil }
             .sorted { $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned }
     }
@@ -937,7 +939,7 @@ struct SidebarView: View {
     /// yet has nothing to put on the left, so the branch takes that place.
     @ViewBuilder
     private func branchRow(_ wt: WireWorktree, in ws: WireWorkspace, last: Bool = false) -> some View {
-        let chat = wt.chatId.flatMap { id in connection.chats.first { $0.id == id } }
+        let chat = wt.chatId.flatMap { id in connection.visibleChats.first { $0.id == id } }
         return TreeRow(last: last) {
             Button {
                 if let chat { open(chat) }
@@ -997,6 +999,36 @@ struct SidebarView: View {
         .listRowSeparator(.hidden)
     }
 
+    @ViewBuilder
+    private var spaceSwitcherSection: some View {
+        if !connection.spaces.isEmpty {
+            Section {
+                SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
+                    .listRowBackground(rowBackground(false))
+            }
+        }
+    }
+
+    /// Favorites: the chats you work in, above Projects (the Mac's section), of this workspace only.
+    @AppStorage("sidebar.favoritesAll") private var favoritesAll = false
+    @ViewBuilder
+    private var favoritesSection: some View {
+        let favs = connection.favoriteChats
+        if !favs.isEmpty {
+            let shown = favoritesAll ? favs : Array(favs.prefix(8))
+            let names = projectNames
+            Section {
+                ForEach(shown) { chat in activityRow(chat, project: names[chat.workspaceId]) }
+                if favs.count > 8 {
+                    Button { favoritesAll.toggle() } label: {
+                        Text(favoritesAll ? "Show fewer" : "Show all \(favs.count)").superFont(13).foregroundStyle(Theme.textSecondary)
+                    }
+                    .buttonStyle(.hoverPlain)
+                }
+            } header: { smallCapsHeader("Favorites") }
+        }
+    }
+
     /// A pinned chat's whole point is to be reachable without hunting for its
     /// project first — so in Projects mode it doesn't just sort first within
     /// its own project's branch tree (still nested groups down); it surfaces
@@ -1021,8 +1053,8 @@ struct SidebarView: View {
     private var activitySection: some View {
         let names = projectNames
         let pinned = pinnedChats
-        let rest = connection.chats.filter { !$0.isPinned }.sorted { $0.updatedAt > $1.updatedAt }
-        if connection.chats.isEmpty {
+        let rest = connection.visibleChats.filter { !$0.isPinned }.sorted { $0.updatedAt > $1.updatedAt }
+        if connection.visibleChats.isEmpty {
             Section {
                 Text("Nothing here yet.").superFont(13).foregroundStyle(Theme.textTertiary)
                     .listRowBackground(rowBackground(false))
@@ -1045,7 +1077,7 @@ struct SidebarView: View {
 
     private var projectNames: [String: String] {
         var out: [String: String] = [:]
-        for ws in connection.tree.flatMap(\.workspaces) {
+        for ws in connection.visibleTree.flatMap(\.workspaces) {
             out[ws.id] = ws.isBrowser ? (ws.host ?? ws.name) : ws.name
         }
         return out
@@ -1127,8 +1159,21 @@ struct SidebarView: View {
     /// branch stays with its project.
     @ViewBuilder
     private func moveMenu(for chat: WireChat) -> some View {
+        if chat.conductor == nil {
+            Button { Task { await run { try await connection.setFavorite(chatId: chat.id, on: !chat.isFavorite) } } } label: {
+                Label(chat.isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: chat.isFavorite ? "star.slash" : "star")
+            }
+        }
+        MoveToSpaceMenu(connection: connection, from: connection.spaceOf(chat), run: { work in Task { await run(work) } }) { target in
+            try await connection.moveChat(chatId: chat.id, toSpace: target)
+        }
+        movePlainMenu(for: chat)
+    }
+
+    @ViewBuilder
+    private func movePlainMenu(for chat: WireChat) -> some View {
         let home = "__desktop_chat__"
-        let targets = connection.tree.flatMap(\.workspaces)
+        let targets = connection.visibleTree.flatMap(\.workspaces)
             .filter { !$0.isBrowser && !$0.isComputer && $0.id != chat.workspaceId && $0.id != home }
         if chat.workspaceId != home || !targets.isEmpty {
             Menu {
@@ -1192,7 +1237,7 @@ struct SidebarView: View {
     /// Ask the Mac which copies of each project exist. Cheap, and only for git
     /// projects: a browser tab or a plain folder has no branches to list.
     private func loadWorktrees() async {
-        for ws in connection.tree.flatMap({ $0.workspaces }) where !ws.isBrowser && !ws.isComputer {
+        for ws in connection.visibleTree.flatMap({ $0.workspaces }) where !ws.isBrowser && !ws.isComputer {
             if let rows = try? await connection.worktrees(workspaceId: ws.id), rows.count > 1 {
                 worktrees[ws.id] = rows
             } else {
@@ -1205,7 +1250,7 @@ struct SidebarView: View {
     @ViewBuilder
     private func projectRows(_ ws: WireWorkspace) -> some View {
         // Main and its agents have their own section, as on the Mac: not in the project's chat list.
-        let chats = connection.chats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted {
+        let chats = connection.visibleChats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted {
             $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
         }
         let mine = routines.filter { $0.workspaceId == ws.id }
@@ -1277,13 +1322,18 @@ struct SidebarView: View {
             // a project offered no way to do the main thing you hold it for.
             Button { newChat(in: ws) } label: { Label("New chat", systemImage: "square.and.pencil") }
             // `chats` leaves the Conductor's own chats out: ask the whole list whether it has a Main.
-            if !connection.chats.contains(where: { $0.workspaceId == ws.id && $0.isConductorMain }) {
+            if !connection.visibleChats.contains(where: { $0.workspaceId == ws.id && $0.isConductorMain }) {
                 // The same start as the sidebar's entry, so a refusal is said, not swallowed.
                 Button { startConductor(in: ws) } label: { Label("Start Conductor", systemImage: "square.stack.3d.up") }
             } else if connection.canRemoveConductor {
                 Button(role: .destructive) { askRemoveConductor(ws.id) } label: { Label("Remove Conductor…", systemImage: "xmark.circle") }
             }
             Button { projectName = ws.name; renamingProject = ws } label: { Label("Rename", systemImage: "pencil") }
+            if !ws.isComputer {
+                MoveToSpaceMenu(connection: connection, from: ws.spaceId, run: { work in Task { await run(work) } }) { target in
+                    try await connection.assignProject(ws.id, toSpace: target)
+                }
+            }
             Button(role: .destructive) { removing = ws } label: { Label("Remove project", systemImage: "xmark") }
         }
 
@@ -1435,7 +1485,7 @@ struct SidebarView: View {
     /// by the same rule openProject uses. Nil when there is none to name.
     private func folderChat(of ws: WireWorkspace) -> WireChat? {
         // Main and its agents have their own section, as on the Mac: not in the project's chat list.
-        let chats = connection.chats.filter { $0.workspaceId == ws.id && $0.conductor == nil }
+        let chats = connection.visibleChats.filter { $0.workspaceId == ws.id && $0.conductor == nil }
         if chats.contains(where: { $0.cwd != nil }) { return chats.first(where: { $0.isFolderChat }) }
         if let id = worktrees[ws.id]?.first(where: { $0.main })?.chatId { return chats.first { $0.id == id } }
         return chats.count == 1 ? chats.first : nil
@@ -1443,7 +1493,7 @@ struct SidebarView: View {
 
     private func openProject(_ ws: WireWorkspace) {
         // Main and its agents have their own section, as on the Mac: not in the project's chat list.
-        let chats = connection.chats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted {
+        let chats = connection.visibleChats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted {
             $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
         }
         // The Mac says which copy of the project each chat is in, so this is
@@ -1477,14 +1527,14 @@ struct SidebarView: View {
     /// it is asking to work on it, and landing on an empty list with a
     /// "+ New chat" to press is a step nobody wanted.
     private func startFirstChat(in workspaceId: String) async throws {
-        guard let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == workspaceId })
+        guard let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == workspaceId })
         else { return }
-        if let existing = connection.chats.first(where: { $0.workspaceId == workspaceId }) {
+        if let existing = connection.visibleChats.first(where: { $0.workspaceId == workspaceId }) {
             open(existing)
             return
         }
         let chatId = try await connection.createChat(workspaceId: workspaceId, root: true)
-        if let c = connection.chats.first(where: { $0.id == chatId }) { open(c) }
+        if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
         else { openProject(ws) }
     }
 
@@ -1493,16 +1543,16 @@ struct SidebarView: View {
         Task {
             await run {
                 let id = try await connection.createBrowserTab()
-                guard let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == id }) else { return }
+                guard let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == id }) else { return }
                 // A new tab is asking for a conversation — it is the whole point
                 // of the button — so this one makes it. Opening an existing
                 // project never does.
-                if let c = connection.chats.first(where: { $0.workspaceId == ws.id }) {
+                if let c = connection.visibleChats.first(where: { $0.workspaceId == ws.id }) {
                     open(c)
                     return
                 }
                 let chatId = try await connection.createChat(workspaceId: ws.id, root: true)
-                if let c = connection.chats.first(where: { $0.id == chatId }) { open(c) }
+                if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
             }
         }
     }
@@ -1528,7 +1578,7 @@ struct SidebarView: View {
     /// newest first. Sorting by last activity reshuffled them on every reply
     /// and ignored the order set on the Mac.
     private var pinnedChats: [WireChat] {
-        connection.chats.filter(\.isPinned).sorted {
+        connection.visibleChats.filter(\.isPinned).sorted {
             ($0.pinnedAt ?? $0.updatedAt) > ($1.pinnedAt ?? $1.updatedAt)
         }
     }
@@ -1544,7 +1594,7 @@ struct SidebarView: View {
         Task {
             await run {
                 let id = try await connection.duplicateChat(chatId: chat.id)
-                if let c = connection.chats.first(where: { $0.id == id }) { open(c) }
+                if let c = connection.visibleChats.first(where: { $0.id == id }) { open(c) }
             }
         }
     }
@@ -1557,7 +1607,7 @@ struct SidebarView: View {
         Task {
             await run {
                 let chatId = try await connection.createChat(workspaceId: ws.id)
-                if let c = connection.chats.first(where: { $0.id == chatId }) { open(c) }
+                if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
             }
         }
     }
@@ -1576,7 +1626,7 @@ struct SidebarView: View {
     }
 
     private func groupId(of ws: WireWorkspace) -> String {
-        connection.tree.first { $0.workspaces.contains { $0.id == ws.id } }?.id ?? groups.first?.id ?? ""
+        connection.visibleTree.first { $0.workspaces.contains { $0.id == ws.id } }?.id ?? groups.first?.id ?? ""
     }
 
     private func toggleFold(_ id: String) {
@@ -1829,7 +1879,7 @@ struct SearchHitGlyph: View {
     let connection: Connection
     let workspaceId: String
     var body: some View {
-        if let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == workspaceId }) {
+        if let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == workspaceId }) {
             ProjectGlyph(connection: connection, workspace: ws)
         } else {
             Image(systemName: "bubble.left").superFont(13).foregroundStyle(Theme.textSecondary)

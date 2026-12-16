@@ -9,7 +9,7 @@ struct ComputerChatsTab: View {
     @Environment(\.openConductorAgent) private var openConductorAgent
 
     private var computer: WireWorkspace? {
-        connection.tree.first { $0.id == "computer" }?.workspaces.first
+        connection.visibleTree.first { $0.id == "computer" }?.workspaces.first
     }
     var body: some View {
         Group {
@@ -107,8 +107,8 @@ struct SearchTabView: View {
     private var items: [CommandPaletteModel.Item] {
         CommandPaletteModel.items(
             query: query,
-            chats: connection.chats,
-            workspaces: connection.tree.flatMap(\.workspaces),
+            chats: connection.visibleChats,
+            workspaces: connection.visibleTree.flatMap(\.workspaces),
             current: current)
     }
 
@@ -151,7 +151,7 @@ struct SearchTabView: View {
     }
 
     private func open(_ hit: WireSearchHit) {
-        if let chat = connection.chats.first(where: { $0.id == hit.chatId }) {
+        if let chat = connection.visibleChats.first(where: { $0.id == hit.chatId }) {
             push(chat)
         } else {
             // A chat the list has not caught up to yet: let the pending-open
@@ -189,16 +189,16 @@ struct TodayTab: View {
     }
     private static func hhmm(_ m: Int) -> String { String(format: "%02d:%02d", m / 60, m % 60) }
 
-    private var workspaces: [WireWorkspace] { connection.tree.flatMap(\.workspaces) }
+    private var workspaces: [WireWorkspace] { connection.visibleTree.flatMap(\.workspaces) }
     private func name(_ id: String) -> String { workspaces.first { $0.id == id }?.name ?? "Chats" }
     private var agents: TodayAgents { TodayAgents.build(projects, now: Date()) }
     /// Chats outside every Conductor (a Main and its agents are shown as agents, not as chats).
     private var ownIds: Set<String> {
         Set(projects.flatMap { p in [p.mainChatId] + p.sessions.map(\.chatId) })
     }
-    private var working: [WireChat] { connection.chats.filter { $0.live && !ownIds.contains($0.id) } }
+    private var working: [WireChat] { connection.visibleChats.filter { $0.live && !ownIds.contains($0.id) } }
     private var recent: [WireChat] {
-        connection.chats.filter { !$0.live && !ownIds.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }.prefix(12).map { $0 }
+        connection.visibleChats.filter { !$0.live && !ownIds.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }.prefix(12).map { $0 }
     }
     private static let few = 6
 
@@ -408,7 +408,7 @@ struct TodayTab: View {
 
     private func openMain(_ p: TodayAgents.Project) {
         Haptics.tap()
-        if let main = connection.chats.first(where: { $0.id == p.mainChatId }) {
+        if let main = connection.visibleChats.first(where: { $0.id == p.mainChatId }) {
             if let openConductorAgent { openConductorAgent(main) } else { path.append(main) }
         }
         else if let ws = workspaces.first(where: { $0.id == p.workspaceId }) { path.append(WorkspacePanel(kind: .conductor, workspace: ws)) }
@@ -417,7 +417,7 @@ struct TodayTab: View {
     private func openAgent(_ a: TodayAgent) {
         Haptics.tap()
         // With its agents list under it: Back goes to All agents, not to Today.
-        if let chat = connection.chats.first(where: { $0.id == a.session.chatId }) {
+        if let chat = connection.visibleChats.first(where: { $0.id == a.session.chatId }) {
             if let openConductorAgent { openConductorAgent(chat) } else { path.append(chat) }
         }
         else { openMain(.init(workspaceId: a.workspaceId, name: a.project, mainChatId: a.mainChatId, sessions: [])) }
@@ -487,7 +487,7 @@ struct TodayTab: View {
                                 Text(name(c.workspaceId)).font(.footnote).foregroundStyle(Theme.textSecondary)
                             }
                             Spacer(minLength: 6)
-                            if let chatId = c.chatId, let chat = connection.chats.first(where: { $0.id == chatId }) {
+                            if let chatId = c.chatId, let chat = connection.visibleChats.first(where: { $0.id == chatId }) {
                                 Button { path.append(chat) } label: {
                                     Text(chat.live ? "Working" : "Open chat").font(.caption.weight(.semibold))
                                         .padding(.horizontal, 10).padding(.vertical, 5)
@@ -587,7 +587,7 @@ struct TodayTab: View {
             do {
                 let chatId = try await connection.askToday(text)
                 draft = ""
-                if let chat = connection.chats.first(where: { $0.id == chatId }) { path.append(chat) }
+                if let chat = connection.visibleChats.first(where: { $0.id == chatId }) { path.append(chat) }
             } catch let e as RpcError { error = e.message } catch { self.error = error.localizedDescription }
         }
     }

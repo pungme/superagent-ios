@@ -212,8 +212,21 @@ final class Connection {
     /// This link has reached the Mac at least once since the app started: a
     /// drop after that reads "Reconnecting…", not "Connecting".
     private(set) var everConnected = false
-    private(set) var tree: [WireGroup] = []
-    private(set) var chats: [WireChat] = []
+    private(set) var tree: [WireGroup] = [] { didSet { rescope() } }
+    private(set) var chats: [WireChat] = [] { didSet { rescope() } }
+    // MARK: Workspaces (the Mac's "Spaces")
+    /// The Mac's workspaces; empty from a Mac too old to have them, which turns the whole feature off.
+    private(set) var spaces: [WireSpace] = [] { didSet { rescope() } }
+    /// The one the Mac itself shows: where a phone with no choice yet starts.
+    private(set) var macActiveSpace: String?
+    /// The workspace this phone shows, kept on the phone: switching here never moves the Mac's window.
+    private var pickedSpace: String? { didSet { rescope() } }
+    /// The tree and chats of the selected workspace only — the Mac's rule: a project belongs to one,
+    /// and the Computer row's chats carry their own. `tree` and `chats` stay whole, so a push or a
+    /// link into another workspace still finds its chat.
+    private(set) var visibleTree: [WireGroup] = []
+    private(set) var visibleChats: [WireChat] = []
+    @ObservationIgnored private var lastSpacesLoad = Date.distantPast
     /// A Conductor removal Undo can still put back, in the harness (the Mac keeps its own).
     @ObservationIgnored var harnessRemoved: [String: [(id: String, mark: String?)]] = [:]
     /// The Mac's splits, shown on the phone as a grid. Asked for whenever the
@@ -306,6 +319,139 @@ final class Connection {
         chats = OfflineCache.load(machine.id, "chats", as: [WireChat].self)?.map { var c = $0; c.live = false; return c } ?? []
         splits = OfflineCache.load(machine.id, "splits", as: [WireSplit].self) ?? []
         unread.note(chats)
+        pickedSpace = UserDefaults.standard.string(forKey: Self.spaceKey(machine.id))
+        if let kept = OfflineCache.load(machine.id, "spaces", as: WireSpaces.self) {
+            spaces = kept.spaces
+            macActiveSpace = kept.active
+        }
+        rescope()
+    }
+
+    private static func spaceKey(_ machineId: String) -> String { "space.active.\(machineId)" }
+
+    /// The workspace on screen: the phone's pick if it still exists, else the Mac's, else the first.
+    /// nil when the Mac has no workspaces to tell about (an older one) — nothing is hidden then.
+    var currentSpaceId: String? {
+        guard !spaces.isEmpty else { return nil }
+        for want in [pickedSpace, macActiveSpace] {
+            if let want, spaces.contains(where: { $0.id == want }) { return want }
+        }
+        return spaces.first?.id
+    }
+    var currentSpace: WireSpace? { currentSpaceId.flatMap { id in spaces.first { $0.id == id } } }
+
+    private static let computerRow = "__desktop_chat__"
+    private static let flatGroupName = "__flat"
+
+    private func rescope() {
+        guard let sp = currentSpaceId else {
+            if visibleTree != tree { visibleTree = tree }
+            if visibleChats != chats { visibleChats = chats }
+            return
+        }
+        let first = spaces.first?.id
+        var owner: [String: String] = [:]
+        for g in tree { for w in g.workspaces { if let s = w.spaceId { owner[w.id] = s } } }
+        let t: [WireGroup] = tree.compactMap { g in
+            if g.id == "computer" { return g }
+            let mine = g.workspaces.filter { $0.spaceId == nil || $0.spaceId == sp }
+            // A group whose projects all live in another workspace stays out of this one; an empty one stays.
+            if g.name != Self.flatGroupName, !g.workspaces.isEmpty, mine.isEmpty { return nil }
+            var copy = g; copy.workspaces = mine; return copy
+        }
+        let c = chats.filter { chat in
+            if chat.workspaceId == Self.computerRow { return (chat.spaceId ?? first) == sp }
+            if let s = owner[chat.workspaceId] { return s == sp }
+            return true
+        }
+        if visibleTree != t { visibleTree = t }
+        if visibleChats != c { visibleChats = c }
+    }
+
+    func selectSpace(_ id: String) {
+        guard spaces.contains(where: { $0.id == id }) else { return }
+        pickedSpace = id
+        UserDefaults.standard.set(id, forKey: Self.spaceKey(machine.id))
+    }
+
+    /// Ask the Mac for its workspaces. An older Mac answers with an error: no workspaces, nothing scoped.
+    func loadSpaces(force: Bool = false) async {
+        guard state == .connected else { return }
+        if !force, Date().timeIntervalSince(lastSpacesLoad) < 3 { return }
+        lastSpacesLoad = Date()
+        guard let r = try? await rpc("spaces.list", as: WireSpaces.self) else { return }
+        applySpaces(r)
+    }
+
+    private func applySpaces(_ r: WireSpaces) {
+        macActiveSpace = r.active
+        if spaces != r.spaces { spaces = r.spaces }
+        OfflineCache.save(machine.id, "spaces", r)
+    }
+
+    @discardableResult
+    func createSpace(name: String) async throws -> String? {
+        if machine.id == "harness" {
+            let id = "s\(spaces.count + 1)"
+            spaces.append(WireSpace(id: id, name: name, position: spaces.count, icon: .init(kind: "letters", text: String(name.prefix(1)).uppercased(), color: "#8e4ec6")))
+            selectSpace(id); return id
+        }
+        struct R: Decodable { var spaces: [WireSpace]; var active: String; var id: String }
+        let r = try await rpc("spaces.create", .object(["name": .string(name)]), as: R.self)
+        applySpaces(WireSpaces(spaces: r.spaces, active: r.active))
+        selectSpace(r.id)
+        return r.id
+    }
+
+    func renameSpace(id: String, name: String) async throws {
+        if machine.id == "harness" { spaces = spaces.map { var s = $0; if s.id == id { s.name = name }; return s }; return }
+        applySpaces(try await rpc("spaces.rename", .object(["id": .string(id), "name": .string(name)]), as: WireSpaces.self))
+    }
+
+    func deleteSpace(id: String) async throws {
+        applySpaces(try await rpc("spaces.delete", .object(["id": .string(id)]), as: WireSpaces.self))
+    }
+
+    /// File a project under another workspace; it leaves this one's list.
+    func assignProject(_ workspaceId: String, toSpace spaceId: String) async throws {
+        if machine.id != "harness" { applySpaces(try await rpc("spaces.assign", .object(["workspaceId": .string(workspaceId), "spaceId": .string(spaceId)]), as: WireSpaces.self)) }
+        tree = tree.map { g in var g = g; g.workspaces = g.workspaces.map { var w = $0; if w.id == workspaceId { w.spaceId = spaceId }; return w }; return g }
+    }
+
+    /// File a conversation under another workspace. One inside a project leaves it for that workspace's Chats.
+    func moveChat(chatId: String, toSpace spaceId: String) async throws {
+        if machine.id != "harness" { _ = try await rpc("chat.moveSpace", .object(["chatId": .string(chatId), "spaceId": .string(spaceId)])) }
+        chats = chats.map { var c = $0; if c.id == chatId { c.workspaceId = Self.computerRow; c.spaceId = spaceId }; return c }
+    }
+
+    /// The harness's made-up Mac, with workspaces (`-withSpaces`): Work (the first, neutral), Hobby and WePush.
+    func seedHarnessSpaces(now: Double) {
+        spaces = [
+            WireSpace(id: "default", name: "Work", position: 0, icon: .init(kind: "neutral")),
+            WireSpace(id: "hobby", name: "Hobby", position: 1, icon: .init(kind: "letters", text: "H", color: "#30a46c")),
+            WireSpace(id: "wepush", name: "WePush", position: 2, icon: .init(kind: "letters", text: "W", color: "#0090ff"))
+        ]
+        macActiveSpace = "default"
+        let owner = ["w-site": "default", "w-ios": "default", "w-tab": "default", "w-api": "hobby", "w-hobby": "hobby"]
+        tree = tree.map { g in var g = g; g.workspaces = g.workspaces.map { var w = $0; w.spaceId = owner[w.id]; return w }; return g }
+        var extra: [WireChat] = []
+        for (id, title, sp, fav) in [("cf1", "Plan the week", "hobby", true), ("cf2", "Draft the launch post", "default", true),
+                                      ("cf3", "Book the venue", "wepush", true), ("cf4", "Reply to the landlord", "wepush", false)] {
+            var ch = WireChat(id: id, workspaceId: "__desktop_chat__", title: title, updatedAt: now - 7_200_000, live: false, preview: "Loose chat in \(sp).")
+            ch.spaceId = sp; ch.favorite = fav ? true : nil; ch.favoriteAt = fav ? now - 3_600_000 : nil
+            extra.append(ch)
+        }
+        chats += extra
+        if let i = chats.firstIndex(where: { $0.id == "c1" }) { chats[i].favorite = true; chats[i].favoriteAt = now - 1_000 }
+        if let i = chats.firstIndex(where: { $0.id == "c3" }) { chats[i].favorite = true; chats[i].favoriteAt = now - 2_000 }
+        if let i = chats.firstIndex(where: { $0.id == "c5" }) { chats[i].workspaceId = "__desktop_chat__"; chats[i].spaceId = "default" }
+        pickedSpace = nil
+    }
+
+    func setFavorite(chatId: String, on: Bool) async throws {
+        if machine.id != "harness" { _ = try await rpc("chat.favorite", .object(["chatId": .string(chatId), "on": .bool(on)])) }
+        let now = Date().timeIntervalSince1970 * 1000
+        chats = chats.map { var c = $0; if c.id == chatId { c.favorite = on; c.favoriteAt = on ? now : nil }; return c }
     }
 
     @ObservationIgnored private var transcriptSaves: [String: Task<Void, Never>] = [:]
@@ -752,6 +898,7 @@ final class Connection {
             writeShareSnapshot()
             onChatsChanged?()
             Task { await loadSplits() }
+            Task { await loadSpaces(force: true) }
             Task { await uploadDiagnostics() }
             state = .connected
             everConnected = true
@@ -836,6 +983,7 @@ final class Connection {
             // and the icon (keyed on iconRev) follow now, not at the next reconnect.
             tree = t
             OfflineCache.save(machine.id, "tree", t)
+            Task { await loadSpaces() }
         case .chatsDelta(let changed):
             // Nothing to patch until a whole list has arrived (the welcome always sends one first).
             guard !wireChats.isEmpty else { break }
@@ -2348,6 +2496,8 @@ extension Connection {
                      pinned: pinOrder[id] != nil ? true : nil, pinnedAt: pinOrder[id],
                      live: live, preview: preview, provider: id == "c2" ? "codex" : nil)
         }
+        // `-withSpaces`: three workspaces, the projects and loose chats spread over them, a few favorites.
+        if ProcessInfo.processInfo.arguments.contains("-withSpaces") { c.seedHarnessSpaces(now: now) }
         // `-withConductor`: a Main chat and two numbered sessions in the first project.
         if ProcessInfo.processInfo.arguments.contains("-withConductor") {
             for (id, n) in [("c1", 101), ("c6", 102)] {
