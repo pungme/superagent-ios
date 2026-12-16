@@ -234,6 +234,8 @@ final class Connection {
 
     /// The harness's Auto-allow switches, per project.
     @ObservationIgnored var harnessAutoAllow: [String: WireAutoAllow] = [:]
+    struct HarnessAgentEdit { var hand: WireConductorSession.Hand?; var keepOff: Bool?; var keepUntilDone: Bool? }
+    @ObservationIgnored var harnessAgentEdits: [String: HarnessAgentEdit] = [:]
 
     /// The Mac's splits, shown on the phone as a grid. Asked for whenever the
     /// chat list is (the Mac pushes the list when its splits change).
@@ -1838,7 +1840,7 @@ extension Connection {
         let sessions = Self.harnessAgents.map { s in
             var s = s
             if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
-            return s.normalized()
+            return harnessAgentEdit(s).normalized()
         }
         return WireConductorState(chatId: "cm", routing: "confirm", sessions: sessions,
                                   autoAllow: harnessAutoAllow[workspaceId] ?? WireAutoAllow(on: false, keep: false))
@@ -1995,6 +1997,46 @@ extension Connection {
         if let last = out.last, !".?!".contains(last) { out += "." }
         return out == raw ? nil : out
     }
+
+    /// The harness's card actions, per agent (hand state, keep switches).
+    func harnessAgentEdit(_ s: WireConductorSession) -> WireConductorSession {
+        guard let e = harnessAgentEdits[s.chatId] else { return s }
+        var s = s
+        if let h = e.hand, s.status != "closed" {
+            s.hand = h
+            // What the Mac's agentStatus gives a hand mark: Later, Waiting · not finished, Done.
+            s.state = h.state == "idle" ? "waiting" : h.state
+            s.stateWhy = h.state == "idle" ? "not finished" : nil
+            if s.approval == nil { s.ask = nil; s.status = "idle" }
+        }
+        if let k = e.keepOff { s.keepOff = k }
+        if let k = e.keepUntilDone { s.keepUntilDone = k; s.keepRunCount = k ? 0 : nil }
+        return s
+    }
+
+    /// The agent card's ⋯ actions (Mac level 13): mark (idle | later | done + note), keepGoing, keepUntilDone,
+    /// startNow (held for the load), runNow (waiting for a build slot).
+    func conductorAgent(workspaceId: String, chatId: String, action: String, state: String? = nil, note: String? = nil, on: Bool? = nil) async throws {
+        if machine.id == "harness" {
+            var e = harnessAgentEdits[chatId] ?? HarnessAgentEdit()
+            switch action {
+            case "mark": e.hand = .init(at: Date().timeIntervalSince1970 * 1000, state: state, by: "person", note: note)
+            case "keepGoing": e.keepOff = on == false
+            case "keepUntilDone": e.keepUntilDone = on == true
+            default: break
+            }
+            harnessAgentEdits[chatId] = e
+            return
+        }
+        var p: [String: JSONValue] = ["workspaceId": .string(workspaceId), "chatId": .string(chatId), "action": .string(action)]
+        if let state { p["state"] = .string(state) }
+        if let note, !note.isEmpty { p["note"] = .string(note) }
+        if let on { p["on"] = .bool(on) }
+        _ = try await rpc("conductor.agent", .object(p))
+    }
+
+    /// The Mac does the card's ⋯ actions from the phone (Conductor level 13).
+    var conductorAgentActions: Bool { machine.id == "harness" || conductorLevel >= 13 }
 
     /// Turn a Conductor's Auto-allow on or off (Mac level 13); `keep` left out keeps the earlier choice.
     func conductorSetAutoAllow(workspaceId: String, on: Bool, keep: Bool? = nil) async throws {

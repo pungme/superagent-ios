@@ -132,6 +132,10 @@ struct ConductorAgentsView: View {
     /// Search shows up once the list is long enough to need it (the Mac's is the same).
     private var searchable: Bool { sessions.count > 8 || searching }
     private var liveCount: Int { sessions.filter { $0.status != "closed" }.count }
+    /// "Not finished…" / "Later…": the agent and the state waiting for its one-line note.
+    @State private var marking: (WireConductorSession, String)?
+    @State private var markNote = ""
+
     private var needing: Int { sessions.filter { $0.status == "needs-you" }.count }
     private var working: Int { sessions.filter { $0.status == "working" }.count }
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -259,6 +263,17 @@ struct ConductorAgentsView: View {
             }
         }
         .accessibilityIdentifier("conductor-agents")
+        .alert(marking?.1 == "later" ? "Later" : "Not finished",
+               isPresented: Binding(get: { marking != nil }, set: { if !$0 { marking = nil } })) {
+            TextField("A note (optional)", text: $markNote)
+            Button("Cancel", role: .cancel) { marking = nil }
+            Button("Mark") {
+                if let m = marking { agent(m.0, "mark", state: m.1, note: markNote.trimmingCharacters(in: .whitespaces)) }
+                marking = nil
+            }
+        } message: {
+            Text(marking?.1 == "later" ? "Work is left and nothing runs now." : "It stopped before finishing.")
+        }
     }
 
     private var summaryText: Text {
@@ -450,11 +465,45 @@ struct ConductorAgentsView: View {
                     Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
                 } else {
                     if s.group == .stopped { Button { askForReport(s) } label: { Label("Ask for a report", systemImage: "text.bubble") } }
+                    if connection.conductorAgentActions { agentMenu(s) }
                     if connection.conductorGroupsSupported { groupMenu(s) }
                     Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
                     Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
                 }
             }
+    }
+
+    // MARK: The card's ⋯ actions (the Mac's AgentStateMenu)
+
+    @ViewBuilder
+    private func agentMenu(_ s: WireConductorSession) -> some View {
+        if s.queued == true {
+            Button { agent(s, "startNow") } label: { Label("Start now", systemImage: "play.fill") }
+        }
+        if s.slot?.state == "waiting" {
+            Button { agent(s, "runNow") } label: { Label("Run now", systemImage: "forward.fill") }
+        }
+        Menu {
+            Button { markNote = ""; marking = (s, "idle") } label: { Label("Not finished…", systemImage: "circle.dashed") }
+            Button { markNote = ""; marking = (s, "later") } label: { Label("Later…", systemImage: "moon") }
+            Button { agent(s, "mark", state: "done") } label: { Label("Finished", systemImage: "checkmark.circle") }
+        } label: { Label("Mark as", systemImage: "checklist") }
+        Button { agent(s, "keepUntilDone", on: s.keepUntilDone != true) } label: {
+            Label(s.keepUntilDone == true ? "Stop keeping it going" : "Keep going until done",
+                  systemImage: s.keepUntilDone == true ? "stop.circle" : "arrow.clockwise.circle")
+        }
+        Button { agent(s, "keepGoing", on: s.keepOff == true) } label: {
+            Label(s.keepOff == true ? "Nudge it when it stops early" : "Don't nudge it",
+                  systemImage: s.keepOff == true ? "hand.point.right" : "hand.raised.slash")
+        }
+    }
+
+    private func agent(_ s: WireConductorSession, _ action: String, state: String? = nil, note: String? = nil, on: Bool? = nil) {
+        Haptics.tap()
+        Task {
+            try? await connection.conductorAgent(workspaceId: workspace.id, chatId: s.chatId, action: action, state: state, note: note, on: on)
+            await load()
+        }
     }
 
     // MARK: Groups
@@ -843,6 +892,7 @@ struct AgentRow: View {
                     .accessibilityIdentifier("agent-out-of-usage")
             }
             chips
+            cardNotes
             meta
             if needs, let a = session.approval { approval(a) }
             else if needs, let c = session.ask?.choices {
@@ -1018,6 +1068,49 @@ struct AgentRow: View {
                 .superFont(11).foregroundStyle(Theme.textSecondary)
                 .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.hover, in: Capsule())
             }
+        }
+    }
+
+    /// The Mac's card notes: a hand-set state's note, "Check this agent", held / build slot, and the
+    /// keep-going chips (keeps going · N, nudges off, nudged N×).
+    @ViewBuilder private var cardNotes: some View {
+        let s = session
+        let open = s.status != "closed"
+        let lines: [(String, String, Color)] = [
+            s.hand?.note.flatMap { n in n.isEmpty ? nil : (s.hand?.state == "later" ? "Later: \(n)" : s.hand?.state == "idle" ? "Not finished: \(n)" : n) }.map { ("hand.raised", $0, Theme.textSecondary) },
+            open ? s.check.map { ("exclamationmark.circle", $0, ConductorSidebarRow.amberEdge) } : nil,
+            open && s.queued == true ? ("pause.circle", "Held: \(s.queuedShort ?? "the Mac is busy")", Theme.textSecondary) : nil,
+            open && s.slot?.state == "waiting" ? ("hourglass", "Waiting for a \(s.slot?.kind ?? "build") slot", Theme.textSecondary) : nil
+        ].compactMap { $0 }
+        let chips: [String] = open ? [
+            s.keepUntilDone == true ? "keeps going\(s.keepRunCount.map { $0 > 0 ? " · \($0)" : "" } ?? "")" : nil,
+            s.keepOff == true ? "nudges off" : nil,
+            (s.keptGoing ?? 0) > 0 && s.keepUntilDone != true ? "nudged \(s.keptGoing ?? 0)×" : nil,
+            s.newInstruction == true ? "new instruction" : nil
+        ].compactMap { $0 } : []
+        if !lines.isEmpty || !chips.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(lines, id: \.1) { l in
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: l.0).font(.system(size: 11, weight: .medium))
+                        Text(l.1).lineLimit(2)
+                    }
+                    .superFont(12).foregroundStyle(l.2)
+                }
+                if !chips.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(chips, id: \.self) { c in
+                            Text(c).superFont(11).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                                .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.hover, in: Capsule())
+                        }
+                    }
+                }
+                if let note = s.keepRunNote, open, !note.isEmpty {
+                    Text(note).superFont(12).foregroundStyle(ConductorSidebarRow.amberEdge).lineLimit(2)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("agent-card-notes")
         }
     }
 

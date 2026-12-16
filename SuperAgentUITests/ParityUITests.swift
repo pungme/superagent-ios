@@ -116,6 +116,51 @@ final class ParityTwoUITests: XCTestCase {
         shot(app, "auto-allow-on")
     }
 
+    /// The card's ⋯ actions: Mark as → Later… with a note, and Keep going until done; the card says both.
+    func testAgentMarkLaterAndKeepGoing() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-conductorNineDone", "-tab", "projects",
+                               "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES"]
+        app.launch()
+        let row = app.descendants(matching: .any).matching(identifier: "conductor-row").firstMatch
+        XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 10))
+        row.tapConductorRow()
+        let all = app.descendants(matching: .any).matching(identifier: "mini-agents-all").firstMatch
+        if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
+        // Nine finished agents sit folded under Stopped.
+        let stopped = app.buttons["conductor-stopped-toggle"].firstMatch
+        if stopped.waitForExistence(timeout: 10) { stopped.tap() }
+        // The chat page's strip under this one has the same title: press the card on screen.
+        func visibleCard() -> XCUIElement? {
+            let all = app.staticTexts.matching(NSPredicate(format: "label == 'Release notes'")).allElementsBoundByIndex
+            return all.first { $0.isHittable }
+        }
+        var found: XCUIElement?
+        for _ in 0..<40 { if let c = visibleCard() { found = c; break }; usleep(250_000) }
+        guard let card = found else { XCTFail("the Release notes card is on screen"); return }
+        card.press(forDuration: 1.0)
+        let markAs = app.buttons["Mark as"].firstMatch
+        XCTAssertTrue(markAs.waitForExistence(timeout: 60), "the hold menu offers Mark as")
+        shot(app, "agent-menu")
+        markAs.tap()
+        let later = app.buttons["Later…"].firstMatch
+        XCTAssertTrue(later.waitForExistence(timeout: 10))
+        later.tap()
+        let note = app.textFields["A note (optional)"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        note.tap(); note.typeText("after the release")
+        app.alerts.buttons["Mark"].firstMatch.tap()
+        let said = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Later: after the release'")).firstMatch
+        XCTAssertTrue(said.waitForExistence(timeout: 15), "the card shows the note")
+        card.press(forDuration: 1.0)
+        let keep = app.buttons["Keep going until done"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 60))
+        keep.tap()
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'keeps going'")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 15), "the card says it keeps going")
+        shot(app, "agent-later-keep")
+    }
+
     func testChangeProjectIcon() {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-tab", "projects", "-sidebar.mode", "projects", "-iconSheet", "w-site"]

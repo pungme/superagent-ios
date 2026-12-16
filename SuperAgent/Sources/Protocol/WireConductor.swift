@@ -74,7 +74,25 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var latestAt: Double? = nil
     /// A state set by hand (the card's ⋯ menu); only its time is read here. Newer Macs.
     var hand: Hand? = nil
-    struct Hand: Codable, Hashable, Sendable { var at: Double? }
+    /// A state set by hand (the Mac's ⋯ menu): done | later | idle (Not finished), with its one-line note.
+    struct Hand: Codable, Hashable, Sendable {
+        var at: Double?
+        var state: String? = nil
+        var by: String? = nil
+        var note: String? = nil
+    }
+    /// The Mac's card notes (all optional, older Macs leave them out).
+    var check: String? = nil
+    var newInstruction: Bool? = nil
+    var keepOff: Bool? = nil
+    var keepUntilDone: Bool? = nil
+    var keepRunCount: Int? = nil
+    var keepRunNote: String? = nil
+    var queued: Bool? = nil
+    var queuedShort: String? = nil
+    var slot: Slot? = nil
+    struct Slot: Codable, Hashable, Sendable { var state: String; var kind: String; var ahead: Int? }
+    var unmergedApprox: Bool? = nil
     /// Its sub-agents and background tasks running now, by name (the Mac's live list, the same its opened
     /// chat's "Running in background" strip shows). nil when nothing runs, and from older Macs.
     var running: [Running]? = nil
