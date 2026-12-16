@@ -444,7 +444,7 @@ final class Connection {
         chats += extra
         if let i = chats.firstIndex(where: { $0.id == "c1" }) { chats[i].favorite = true; chats[i].favoriteAt = now - 1_000 }
         if let i = chats.firstIndex(where: { $0.id == "c3" }) { chats[i].favorite = true; chats[i].favoriteAt = now - 2_000 }
-        if let i = chats.firstIndex(where: { $0.id == "c5" }) { chats[i].workspaceId = "__desktop_chat__"; chats[i].spaceId = "default" }
+        if let i = chats.firstIndex(where: { $0.id == "c5" }) { chats[i].spaceId = "default" }
         pickedSpace = nil
     }
 
@@ -2464,7 +2464,7 @@ extension Connection {
         ]
         c.tree = [
             WireGroup(id: "computer", name: "Computer", color: "#fff", workspaces: [
-                WireWorkspace(id: "computer", name: "Computer", path: "/", kind: "desktop",
+                WireWorkspace(id: "__desktop_chat__", name: "Computer", path: "/", kind: "desktop",
                               status: .idle, branch: nil, browserUrl: nil, subrepos: [])
             ]),
             // Ungrouped projects, one holding several repos (one still cloning),
@@ -2491,13 +2491,13 @@ extension Connection {
             ("c2", "w-ios", "Fix the flaky auth test", "It was the clock, not the code. Frozen now, and green ten times running.", now - 900_000, false),
             ("c3", "w-api", "Why is the staging deploy slow?", "The image rebuilds from scratch every time. Here is the layer cache fix.", now - 5_400_000, false),
             ("c4", "w-tab", "Read the pricing page back to me", "Three tiers, and the middle one is the only one with SSO.", now - 26_000_000, false),
-            ("c5", "computer", "Rename the screenshots on my desktop", "All 34, by the date they were taken.", now - 90_000_000, false)
+            ("c5", "__desktop_chat__", "Rename the screenshots on my desktop", "All 34, by the date they were taken.", now - 90_000_000, false)
         ]
         // `-manyChats`: more loose conversations than the sidebar lists, for "Show all".
         var allRows = rows
         if ProcessInfo.processInfo.arguments.contains("-manyChats") {
             for i in 1...8 {
-                allRows.append(("cc\(i)", "computer", "Loose chat \(i)", "About nothing in particular.",
+                allRows.append(("cc\(i)", "__desktop_chat__", "Loose chat \(i)", "About nothing in particular.",
                                 now - Double(i) * 3_600_000, false))
             }
         }
