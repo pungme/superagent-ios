@@ -23,6 +23,17 @@ final class IPadConductorPaneUITests: XCTestCase {
         XCTAssertEqual(row.isHittable, landscape, "sidebar beside the Conductor only when there is room")
         let tag = "\(landscape ? "land" : "port")-\(dark ? "dark" : "light")\(many ? "-many" : "")"
         shot(app, "list-\(tag)")
+        if many {
+            // 2026-12-16: the search bar was drawn across both panes, over the Conductor chat's messages.
+            let field = app.textFields["Search agents, #142 or WD-299"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "the agents search is there")
+            let screen = app.windows.firstMatch.frame
+            XCTAssertGreaterThan(app.composerField.frame.maxX, 0)
+            XCTAssertLessThanOrEqual(app.composerField.frame.maxX, field.frame.minX + 1, "nothing of the search sits over the chat")
+            XCTAssertLessThanOrEqual(field.frame.maxX, screen.maxX + 1, "the search stays on screen")
+            field.tap(); field.typeText("a")
+            shot(app, "search-\(tag)")
+        }
         if !many {
             let card = app.staticTexts["Darken the footer"].firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 10))
@@ -81,4 +92,7 @@ final class IPadConductorPaneUITests: XCTestCase {
     func testPortraitDark() throws { try run(landscape: false, dark: true, many: false) }
     func testPortraitLight() throws { try run(landscape: false, dark: false, many: false) }
     func testLandscapeManyAgents() throws { try run(landscape: true, dark: true, many: true) }
+    func testLandscapeManyAgentsLight() throws { try run(landscape: true, dark: false, many: true) }
+    func testPortraitManyAgents() throws { try run(landscape: false, dark: false, many: true) }
+    func testPortraitManyAgentsDark() throws { try run(landscape: false, dark: true, many: true) }
 }

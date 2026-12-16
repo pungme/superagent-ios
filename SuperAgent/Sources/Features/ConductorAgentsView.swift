@@ -1878,14 +1878,39 @@ struct SessionInspectorSheet: View {
 }
 
 /// The search field only when the list is long (more than about 8 agents).
+/// On the phone it is the navigation bar's search drawer. On iPad the chat and the agents sit side by
+/// side, each in its own NavigationStack, and the system hoists that drawer to a bar across both panes
+/// (2026-12-16: it lay over the Conductor chat's messages). There the field is part of the agents pane.
 private struct AgentSearch: ViewModifier {
     let enabled: Bool
     @Binding var query: String
+    private static let prompt = "Search agents, #142 or WD-299"
+
     func body(content: Content) -> some View {
-        if enabled {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search agents, #142 or WD-299")
-        } else {
+        if !enabled {
             content
+        } else if UIDevice.current.userInterfaceIdiom == .pad {
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
+                    TextField(Self.prompt, text: $query)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .superFont(15).foregroundStyle(Theme.textPrimary)
+                        .accessibilityIdentifier("agents-search")
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .foregroundStyle(Theme.textTertiary).accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 0.5))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Theme.content)
+            }
+        } else {
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Self.prompt)
         }
     }
 }
