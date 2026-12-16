@@ -155,7 +155,12 @@ final class ParityTwoUITests: XCTestCase {
         let note = app.textFields["A note (optional)"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         note.tap(); note.typeText("after the release")
+        // Every letter stays in the note: the chat's message box behind it gets none (iPad, 2026-12-16).
+        XCTAssertEqual(note.value as? String, "after the release")
+        shot(app, "note-typing")
         app.alerts.buttons["Mark"].firstMatch.tap()
+        let box = app.composerField
+        if box.exists { XCTAssertFalse(((box.value as? String) ?? "").contains("release"), "nothing leaked into the message box") }
         let said = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Later: after the release'")).firstMatch
         XCTAssertTrue(said.waitForExistence(timeout: 15), "the card shows the note")
         card.press(forDuration: 1.0)
@@ -165,6 +170,12 @@ final class ParityTwoUITests: XCTestCase {
         let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'keeps going'")).firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 15), "the card says it keeps going")
         shot(app, "agent-later-keep")
+        // Typing a message to the Conductor afterwards: exactly what was typed, nothing else.
+        if box.exists {
+            box.tap(); box.typeText("Ship it after the review")
+            XCTAssertEqual(box.value as? String, "Ship it after the review")
+            shot(app, "typing-message")
+        }
     }
 
     func testChangeProjectIcon() {
