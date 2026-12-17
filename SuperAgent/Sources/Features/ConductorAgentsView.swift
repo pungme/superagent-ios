@@ -265,7 +265,9 @@ struct ConductorAgentsView: View {
                 #if DEBUG
                 // UI tests: `-inspectAgent first` opens the first agent's card (its own composer) directly.
                 if inspecting == nil, !inspectedForTest, UserDefaults.standard.string(forKey: "inspectAgent") != nil,
-                   let s = sessions.first(where: { $0.status != "closed" }) ?? sessions.first {
+                   let s = (UserDefaults.standard.string(forKey: "inspectAgent") == "todos"
+                            ? sessions.first(where: { $0.progress?.items?.isEmpty == false }) : nil)
+                       ?? sessions.first(where: { $0.status != "closed" }) ?? sessions.first {
                     inspectedForTest = true
                     inspecting = s
                 }
@@ -927,6 +929,9 @@ struct AgentRow: View {
                     .accessibilityIdentifier("agent-out-of-usage")
             }
             chips
+            if session.status != "closed", let p = session.progress, p.todoWords != nil {
+                AgentTodosChip(progress: p)
+            }
             cardNotes
             meta
             if needs, let a = session.approval { approval(a) }
@@ -1721,6 +1726,10 @@ struct SessionInspectorSheet: View {
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(CD.needsYou.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            if session.status != "closed", let p = session.progress, p.todoWords != nil {
+                AgentTodosList(progress: p)
+                    .padding(.horizontal, 14).padding(.bottom, 10)
             }
             if (session.unmerged ?? 0) > 0 {
                 HStack(spacing: 10) {

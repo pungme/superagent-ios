@@ -21,7 +21,7 @@ enum TaskList {
             switch e.data {
             case let .tool(toolId, name, _, task, _, _):
                 guard let task else { continue }
-                if name == "TodoWrite", let list = task.todos {
+                if name == "TodoWrite" || name.hasSuffix("agent_todos"), let list = task.todos {
                     todos = list.enumerated().map { TaskItem(id: "todo-\($0.offset)", text: $0.element.text, status: $0.element.status) }
                 } else if name == "TaskCreate", let s = task.subject {
                     created.append((toolId, s))

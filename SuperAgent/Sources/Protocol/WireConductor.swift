@@ -165,10 +165,26 @@ struct WireProgress: Codable, Hashable, Sendable {
     var source: String?
     var detail: String?
     var needsYou: Bool?
+    /// From a to-do list (the agent's `agent_todos`): how many are done of how many. Absent from older Macs.
+    var done: Int? = nil
+    var total: Int? = nil
+    /// The list itself when the agent keeps a whole one.
+    var items: [WireTodoItem]? = nil
+    /// "3 of 7 done", only when the agent keeps a to-do list.
+    var todoWords: String? {
+        guard let total, total > 0 else { return nil }
+        return "\(min(done ?? 0, total)) of \(total) done"
+    }
     /// "56%", "~56%" — the Mac's `progressLabel`.
     var label: String { "\(approx == true ? "~" : "")\(min(100, max(0, pct)))%" }
     /// Its tooltip, as the Mac words it.
     var words: String { detail == "done" ? "Done" : "\(label) done" }
+}
+
+/// One step of an agent's to-do list; `status` is pending, in_progress or completed (the Mac's words).
+struct WireTodoItem: Codable, Hashable, Sendable {
+    var text: String
+    var status: String
 }
 
 struct WireConductorState: Codable, Hashable, Sendable {
