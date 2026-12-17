@@ -223,7 +223,7 @@ extension RootView {
                     destinations(
                         SidebarView(connection: c, path: $projectsPath,
                                     open: { projectsPath.append($0) }, openId: nil,
-                                    fixedMode: .projects, showsSearch: false),
+                                    showsSearch: false),
                         c, $projectsPath
                     )
                 }

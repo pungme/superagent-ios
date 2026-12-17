@@ -18,9 +18,6 @@ struct SidebarView: View {
     /// The conversation on screen, so the row for it can say so. nil in one
     /// column, where the sidebar is not visible next to what it opened.
     var openId: String?
-    /// A tab shows one way of reading the Mac and lets the tab bar do the
-    /// switching; nil (the iPad) keeps the segmented picker and the memory.
-    var fixedMode: SidebarMode? = nil
     /// The tabs have a Search tab of their own; the drawer search is the iPad's.
     var showsSearch = true
     /// Drawn as the iPad's sidebar, beside a conversation. Said by the layout
@@ -83,8 +80,6 @@ struct SidebarView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
     @State private var hits: [WireSearchHit] = []
-    /// One list, as on the desktop: no Activity | Projects switch. Today is its own tab / pane.
-    private var mode: SidebarMode { fixedMode ?? .projects }
 
     private static let tabsGroup = "__tabs"
     /// Projects under no group: the Mac draws them with no header, so does this.
@@ -367,19 +362,15 @@ struct SidebarView: View {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchSection
             } else {
-                if mode == .activity {
-                    activitySection
-                } else {
-                    spaceSwitcherSection
-                    conductorSection
-                    splitsSection
-                    pinnedShortcutsSection
-                    favoritesSection
-                    chatsSection
-                    projectsSection
-                    ForEach(groups) { group in groupSection(group) }
-                    newGroupSection
-                }
+                spaceSwitcherSection
+                conductorSection
+                splitsSection
+                pinnedShortcutsSection
+                favoritesSection
+                chatsSection
+                projectsSection
+                ForEach(groups) { group in groupSection(group) }
+                newGroupSection
             }
             }
             .listRowSeparator(asSidebar ? .hidden : .automatic)
@@ -1049,34 +1040,6 @@ struct SidebarView: View {
 
     private func smallCapsHeader(_ title: String) -> some View { SmallCapsHeader(title: title) }
 
-    /// Every conversation on this Mac, newest first — no groups, no projects,
-    /// no branches. Where it lives is a subtitle here, not the structure.
-    @ViewBuilder
-    private var activitySection: some View {
-        let names = projectNames
-        let pinned = pinnedChats
-        let rest = connection.visibleChats.filter { !$0.isPinned }.sorted { $0.updatedAt > $1.updatedAt }
-        if connection.visibleChats.isEmpty {
-            Section {
-                Text("Nothing here yet.").superFont(13).foregroundStyle(Theme.textTertiary)
-                    .listRowBackground(rowBackground(false))
-            }
-        }
-        // Pinning used to only mean "sorts first" — a chat already near the
-        // top changed by nothing but a small glyph, which read as pinning
-        // having done nothing at all. A real section makes it visible.
-        if !pinned.isEmpty {
-            Section {
-                ForEach(pinned) { chat in activityRow(chat, project: names[chat.workspaceId], pinned: pinned) }
-            } header: { smallCapsHeader("Pinned") }
-        }
-        if !rest.isEmpty {
-            Section {
-                ForEach(rest) { chat in activityRow(chat, project: names[chat.workspaceId]) }
-            } header: { if !pinned.isEmpty { smallCapsHeader("Chats") } }
-        }
-    }
-
     private var projectNames: [String: String] {
         var out: [String: String] = [:]
         for ws in connection.visibleTree.flatMap(\.workspaces) {
@@ -1659,12 +1622,6 @@ struct SidebarView: View {
 }
 
 /// Files / Todo / Routines behind a project, pushed from its bar.
-/// Which way the sidebar is reading the Mac.
-enum SidebarMode: String, CaseIterable, Identifiable {
-    case activity, projects
-    var id: String { rawValue }
-    var label: String { self == .activity ? "Activity" : "Projects" }
-}
 
 /// Something happened here that you have not read. The Mac draws the same dot,
 /// in the same place, for the same reason.
