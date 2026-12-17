@@ -198,7 +198,7 @@ struct SidebarView: View {
     /// The rows to show: what the Mac's overview said, else read from the chat list (which the phone already holds,
     /// so the section is there at launch and while the Mac is away, not only after the first answer).
     private var conductorRows: [WireConductorOverview] {
-        conductors.isEmpty ? connection.conductorRowsFromChats() : conductors
+        conductors.isEmpty ? connection.conductorRowsFromChats() : connection.inCurrentSpace(conductors)
     }
 
     /// Own section like Pinned and Projects. Never silently nothing: a Mac with a Conductor lists its projects, one

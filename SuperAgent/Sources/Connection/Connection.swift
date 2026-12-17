@@ -1910,6 +1910,18 @@ extension Connection {
     /// Every project's Conductor row. A Mac that answers it gives agent counts and who needs you;
     /// an older one is read from its chat list (Main chats and their open sessions, no "needs you").
     func conductorOverview() async -> [WireConductorOverview] {
+        inCurrentSpace(await conductorOverviewAll())
+    }
+
+    /// Only the Conductors of projects in the workspace on screen (the Mac answers for every workspace).
+    /// Nothing is hidden when the Mac has no workspaces.
+    func inCurrentSpace(_ rows: [WireConductorOverview]) -> [WireConductorOverview] {
+        guard currentSpaceId != nil else { return rows }
+        let mine = Set(visibleTree.flatMap(\.workspaces).map(\.id))
+        return rows.filter { mine.contains($0.workspaceId) }
+    }
+
+    private func conductorOverviewAll() async -> [WireConductorOverview] {
         if machine.id == "harness" {
             // A harness Mac has a Conductor project only when asked for one (-withConductor), or once one was started.
             guard ProcessInfo.processInfo.arguments.contains("-withConductor") else { return conductorRowsFromChats() }
@@ -1950,8 +1962,8 @@ extension Connection {
 
     /// The rows read from the chat list alone: what the phone knows without asking (and while the Mac is away).
     func conductorRowsFromChats() -> [WireConductorOverview] {
-        let names = Dictionary(tree.flatMap(\.workspaces).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-        return ConductorGate.rows(fromChats: chats, names: names)
+        let names = Dictionary(visibleTree.flatMap(\.workspaces).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        return ConductorGate.rows(fromChats: visibleChats, names: names)
     }
 
     /// A picture an agent sent, as the Mac's phone-sized JPEG; nil when this Mac cannot give it.
