@@ -29,6 +29,10 @@ targets:
       path: SuperAgent/Info.plist
       properties:
         CFBundleDisplayName: Superagent
+        # Apple's Private Cloud Compute (Intelligence/PhoneModel.swift). YES only together with the
+        # com.apple.developer.private-cloud-compute entitlement: without it, iOS ends the app the
+        # moment the PCC model is touched.
+        SAPrivateCloudCompute: $(SA_PRIVATE_CLOUD_COMPUTE)
         # Where the Plus verifier runs (https). Empty = Plus cannot be bought. It points at the relay Worker's /plus routes (deployed 2026-12-13).
         PlusVerifierURL: "https://superagent-relay.superagent-relay.workers.dev/plus"
         # XcodeGen writes "1.0" / "1" here unless told otherwise, and CI
@@ -65,6 +69,8 @@ targets:
         # The Swift module keeps its name; only the .app on disk is renamed.
         PRODUCT_MODULE_NAME: SuperAgent
         CODE_SIGN_ENTITLEMENTS: SuperAgent/SuperAgent.entitlements
+        # NO until Apple assigns the Private Cloud Compute entitlement (see SAPrivateCloudCompute).
+        SA_PRIVATE_CLOUD_COMPUTE: "NO"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # The primary icon. Newer xcodegen (2.46) no longer adds this by itself;
         # without it the archive has no app icon and App Store upload is refused.
@@ -98,6 +104,8 @@ targets:
       - SuperAgent/Sources/Connection
       - SuperAgent/Sources/Protocol
       - SuperAgent/Sources/Store
+      # Connection's dictation cleanup calls Apple's models (never run from the share sheet).
+      - SuperAgent/Sources/Intelligence
     info:
       path: SuperAgentShare/Info.plist
       properties:

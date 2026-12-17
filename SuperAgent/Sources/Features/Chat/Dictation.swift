@@ -11,7 +11,8 @@ import Speech
 ///
 /// The engine is Apple's on-device SpeechTranscriber (iOS 26): the audio never leaves the phone.
 /// Where it cannot run (a language it has no model for) the older SFSpeechRecognizer takes over.
-/// The cleanup is the Mac's: the phone has no Claude account, so it sends the TEXT (never the
+/// The cleanup: Apple's Private Cloud Compute on the phone when this build may use it, else the
+/// Mac's (Connection.dictationCleanup), else Apple's on-device model. To the Mac it sends the TEXT (never the
 /// audio) to the Mac it is paired with (`dictation.cleanup`), which tidies it with Claude Haiku;
 /// `cleaner` is that call, set by the chat. No Mac, an older Mac, or no answer in 5 s: the words
 /// stay as heard.

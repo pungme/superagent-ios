@@ -2048,18 +2048,35 @@ extension Connection {
     /// punctuation, lists, the names spelled as `words` spell them). Text only, never audio.
     /// nil when the Mac cannot (a Mac before level 8, no link, no answer) or changed nothing:
     /// the words stay as heard.
+    ///
+    /// Apple's models on the phone come around it (Intelligence/PhoneModel.swift): Private Cloud
+    /// Compute first when this build may use it (no Mac round trip, works while the Mac sleeps),
+    /// then the Mac, then the phone's on-device model when no Mac can answer at all.
     func dictationCleanup(raw: String, words: [String], before: String, context: String) async -> String? {
         if machine.id == "harness" { return Self.harnessTidy(raw) }
-        guard conductorLevel >= 8, !raw.isEmpty else { return nil }
+        guard !raw.isEmpty else { return nil }
+        let prompt = DictationTidy.prompt(raw: raw, words: words, before: before, context: context)
+        if let a = await PhoneModel.shared.respond(prompt, instructions: DictationTidy.instructions, preferPCC: true,
+                                                   pccOnly: true, maxTokens: 1024, timeout: .milliseconds(2500)),
+           let t = DictationTidy.cleaned(raw: raw, answer: a.text) {
+            return t == raw ? nil : t
+        }
         struct R: Decodable { var text: String; var cleaned: Bool }
-        let params = JSONValue.object([
-            "raw": .string(raw),
-            "words": .array(words.map { .string($0) }),
-            "before": .string(String(before.suffix(600))),
-            "context": .string(context),
-        ])
-        guard let r = try? await rpc("dictation.cleanup", params, as: R.self), r.cleaned else { return nil }
-        return r.text
+        if conductorLevel >= 8 {
+            let params = JSONValue.object([
+                "raw": .string(raw),
+                "words": .array(words.map { .string($0) }),
+                "before": .string(String(before.suffix(600))),
+                "context": .string(context),
+            ])
+            // The Mac answered: its word stands (cleaned, or kept as heard on purpose).
+            if let r = try? await rpc("dictation.cleanup", params, as: R.self) { return r.cleaned ? r.text : nil }
+        }
+        // No Mac could answer: the phone's own model, on the device.
+        guard let a = await PhoneModel.shared.respond(prompt, instructions: DictationTidy.instructions, preferPCC: false,
+                                                      maxTokens: 1024, timeout: .milliseconds(2000)),
+              let t = DictationTidy.cleaned(raw: raw, answer: a.text), t != raw else { return nil }
+        return t
     }
 
     /// The UI tests' stand-in Mac: a plain tidy (fillers out, capital, full stop) so the dictation
