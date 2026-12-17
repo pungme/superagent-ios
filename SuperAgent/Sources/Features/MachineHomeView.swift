@@ -168,3 +168,29 @@ struct ConnectionBanner: View {
         }
     }
 }
+
+
+struct RelayLimitBanner: View {
+    let connection: Connection
+    @State private var showPlus = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Daily relay limit reached", systemImage: "gauge.badge.minus")
+                .font(.subheadline.weight(.semibold))
+            Text("Relay access resets at midnight UTC. Your chat and draft stay here; you can keep working on your Mac.")
+                .font(.caption).foregroundStyle(Theme.textSecondary)
+            if RelayLimitPrompt.offersUpgrade(state: connection.state, usage: connection.relayUsage) {
+                Button("Upgrade to Plus") { showPlus = true }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("relay-upgrade")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .foregroundStyle(Theme.textPrimary)
+        .background(Theme.panel)
+        .accessibilityIdentifier("relay-limit-banner")
+        .sheet(isPresented: $showPlus) { PlusSheet(machineId: connection.machine.id) }
+    }
+}

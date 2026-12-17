@@ -5,16 +5,14 @@ import SwiftUI
 
 /// Superagent Plus on iOS: one auto-renewable subscription, bought with StoreKit 2.
 ///
-/// Dormant until a product exists in App Store Connect: `RelayUsage.plusForSale` is
-/// false, `PlusConfig.productId` and `verifierURL` are empty, and nothing in the UI
-/// reaches this. The purchase is tagged with an `appAccountToken` derived from the
-/// machine id, so the verifier can tell which Mac it is for and a copied transaction
-/// can't be replayed onto another one. The relay itself never sees a receipt.
+/// The purchase is tagged with a machine-bound appAccountToken so the verifier
+/// can grant the relay allowance to the right Mac. Purchases require both a
+/// configured verifier and a product returned by StoreKit.
 enum PlusConfig {
-    /// The subscription's product id. Planned id: the product is not created in App Store Connect yet.
+    /// The monthly subscription registered in App Store Connect.
     nonisolated(unsafe) static var productId = "dev.pungme.superagent.plus.monthly"
     /// Where the Plus verifier runs. Read from Info.plist (`PlusVerifierURL`, set in project.yml);
-    /// empty until the verifier is deployed, which keeps buying off.
+    /// An empty or invalid URL keeps buying off.
     nonisolated(unsafe) static var verifierURL: URL? = url(fromInfo: Bundle.main.object(forInfoDictionaryKey: "PlusVerifierURL") as? String)
 
     static func url(fromInfo raw: String?) -> URL? {
@@ -43,15 +41,20 @@ final class PlusStore {
     enum State: Equatable { case idle, purchasing, verifying, done, failed(String) }
     private(set) var state: State = .idle
     private(set) var product: Product?
+    private(set) var loading = false
 
     func load() async {
+        loading = true
+        defer { loading = false }
         guard !PlusConfig.productId.isEmpty else { return }
         product = try? await Product.products(for: [PlusConfig.productId]).first
     }
 
     /// Buy Plus for `machineId`, then hand the signed transaction to the verifier.
     func buy(machineId: String) async {
-        guard let product else { state = .failed("Plus isn't available right now."); return }
+        guard PlusConfig.isAvailable, !machineId.isEmpty, let product else {
+            state = .failed("Plus is unavailable. Try again later; relay access resets at midnight UTC."); return
+        }
         state = .purchasing
         do {
             let result = try await product.purchase(options: [.appAccountToken(PlusToken.forMachine(machineId))])
@@ -73,13 +76,23 @@ final class PlusStore {
 
     /// Restore / renew: current entitlements go to the verifier again (it is idempotent).
     func restore(machineId: String) async {
-        state = .verifying
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let tx) = result, tx.productID == PlusConfig.productId,
-                  tx.appAccountToken == PlusToken.forMachine(machineId) else { continue }
-            try? await send(result.jwsRepresentation, machineId: machineId)
+        guard PlusConfig.isAvailable, !machineId.isEmpty else {
+            state = .failed("Restore is unavailable right now. Try again later."); return
         }
-        state = .done
+        state = .verifying
+        do {
+            try await AppStore.sync()
+            var restored = false
+            for await result in Transaction.currentEntitlements {
+                guard case .verified(let tx) = result, tx.productID == PlusConfig.productId,
+                      tx.appAccountToken == PlusToken.forMachine(machineId) else { continue }
+                try await send(result.jwsRepresentation, machineId: machineId)
+                restored = true
+            }
+            state = restored ? .done : .failed("No Plus purchase was found for this Mac and Apple Account.")
+        } catch {
+            state = .failed("Couldn't restore Plus. Check your connection and try again.")
+        }
     }
 
     private func send(_ jws: String, machineId: String) async throws {
@@ -118,12 +131,23 @@ struct PlusUpgradeButton: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Theme.accent)
-            .disabled(store.state == .purchasing || store.state == .verifying)
+            .disabled(store.product == nil || !PlusConfig.isAvailable || store.state == .purchasing || store.state == .verifying)
             .accessibilityIdentifier("get-plus-button")
+            if store.product == nil {
+                Text(store.loading ? "Loading App Store price…" : "Plus is unavailable in the App Store right now. Relay access resets at midnight UTC; you can keep working on your Mac.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("plus-product-unavailable")
+                Button("Try again") { Task { await store.load() } }
+                    .disabled(store.loading)
+            }
             if case .failed(let why) = store.state {
                 Text(why).font(.footnote).foregroundStyle(Theme.danger)
             }
+            if store.state == .done {
+                Text("Plus is active. The relay will reconnect automatically.").font(.footnote)
+            }
             Button("Restore purchase") { Task { await store.restore(machineId: machineId) } }
+                .disabled(store.state == .purchasing || store.state == .verifying)
                 .font(.footnote)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -169,7 +193,7 @@ struct PlusSheet: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("Superagent Plus · \(price) a month", systemImage: "sparkles")
                                 .font(.headline)
-                            Text("Buying opens in the next update. Nothing is charged until then.")
+                            Text("Buying is unavailable right now. Relay access resets at midnight UTC; you can keep working on your Mac. Nothing is charged.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
