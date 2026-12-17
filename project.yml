@@ -69,8 +69,9 @@ targets:
         # The Swift module keeps its name; only the .app on disk is renamed.
         PRODUCT_MODULE_NAME: SuperAgent
         CODE_SIGN_ENTITLEMENTS: SuperAgent/SuperAgent.entitlements
-        # NO until Apple assigns the Private Cloud Compute entitlement (see SAPrivateCloudCompute).
+        # Enabled for signed device builds after team approval; simulators cannot prove PCC access.
         SA_PRIVATE_CLOUD_COMPUTE: "NO"
+        "SA_PRIVATE_CLOUD_COMPUTE[sdk=iphoneos*]": "YES"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # The primary icon. Newer xcodegen (2.46) no longer adds this by itself;
         # without it the archive has no app icon and App Store upload is refused.

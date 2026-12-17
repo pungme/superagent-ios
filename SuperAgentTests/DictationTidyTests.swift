@@ -23,15 +23,22 @@ final class DictationTidyTests: XCTestCase {
         XCTAssertNil(DictationTidy.cleaned(raw: "what is the plan", answer: essay))
     }
 
-    /// Without the entitlement the PCC model is never touched (iOS would end the app).
+    /// Device builds carry PCC; simulator builds must never touch it.
     @MainActor
-    func testPCCStaysOffWithoutTheEntitlement() {
+    func testPCCConfigurationMatchesPlatform() {
+        #if targetEnvironment(simulator)
         XCTAssertFalse(PhoneModel.entitled)
         XCTAssertEqual(PhoneModel.shared.pccState, "notEntitled")
+        #else
+        XCTAssertTrue(PhoneModel.entitled)
+        #endif
     }
 
     @MainActor
-    func testPhoneModelAnswersOrSaysWhyNot() async {
+    func testPhoneModelAnswersOrSaysWhyNot() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Real Foundation Models inference requires a physical device; simulator availability is not proof of a working model.")
+        #else
         let m = PhoneModel.shared
         // The simulator has no Apple Intelligence: then there is simply no answer.
         guard m.onDeviceAvailable else {
@@ -42,5 +49,6 @@ final class DictationTidyTests: XCTestCase {
         let a = await m.respond("Say hello in one word.", instructions: "Answer in one word.", preferPCC: true)
         XCTAssertNotNil(a)
         if a?.route == .onDevice { XCTAssertNotNil(a?.fallback) }
+        #endif
     }
 }

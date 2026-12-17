@@ -34,3 +34,12 @@ class PCCSigningTests(unittest.TestCase):
         profile['ExpirationDate'] = datetime.datetime(2020, 1, 1)
         with self.assertRaisesRegex(ValueError, 'expired'):
             m.validate(info, signed, profile)
+
+    def test_device_configuration_enables_pcc_but_simulator_does_not(self):
+        root = pathlib.Path(__file__).parents[2]
+        import plistlib
+        ent = plistlib.loads((root / 'SuperAgent/SuperAgent.entitlements').read_bytes())
+        self.assertIs(ent[m.KEY], True)
+        config = (root / 'project.yml').read_text()
+        self.assertIn('SA_PRIVATE_CLOUD_COMPUTE: "NO"', config)
+        self.assertIn('"SA_PRIVATE_CLOUD_COMPUTE[sdk=iphoneos*]": "YES"', config)
