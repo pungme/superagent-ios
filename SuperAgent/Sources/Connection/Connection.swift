@@ -806,11 +806,9 @@ final class Connection {
         case .text(let text):
             if text.hasPrefix("{") {
                 // Relay's own frames arrive in the clear.
-                if text.contains("\"offline\"") {
-                    // The relay says WHY when it knows: a Mac locked out for
-                    // spending the day's byte budget is not asleep, and
-                    // telling someone to go wake it wastes their walk.
-                    state = text.contains("\"quota\"") ? .quotaExhausted : .machineOffline
+                if let offline = RelayLimitPrompt.offlineState(text) {
+                    state = offline
+                    if let usage = RelayLimitPrompt.offlineUsage(text) { relayUsage = usage }
                 }
                 if text.contains("\"usage\"") { readUsage(text) }
                 return
@@ -2451,13 +2449,14 @@ extension Connection {
 
     private func readUsage(_ text: String) {
         struct Frame: Decodable {
+            var t: String
             var day: String
             var bytes: Int
             var limit: Int
             var tier: String?
         }
         guard let data = text.data(using: .utf8),
-              let f = try? JSONDecoder().decode(Frame.self, from: data) else { return }
+              let f = try? JSONDecoder().decode(Frame.self, from: data), f.t == "usage" else { return }
         relayUsage = RelayUsage(day: f.day, bytes: f.bytes, limit: f.limit, tier: f.tier ?? "free")
     }
 
@@ -3020,6 +3019,7 @@ extension Connection {
         c.state = .connected
         // `-macAsleep`: the Mac is not answering (asleep, off the network), for the offline states.
         if ProcessInfo.processInfo.arguments.contains("-macAsleep") { c.state = .machineOffline }
+        if args.contains("-relayQuota") { c.state = .quotaExhausted }
         // `-withPage` puts a page on that conversation, to see the mirror
         // beside it rather than only reasoning about the layout.
         if ProcessInfo.processInfo.arguments.contains("-withPage") {

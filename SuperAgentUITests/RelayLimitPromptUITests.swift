@@ -1,0 +1,51 @@
+import XCTest
+
+@MainActor
+final class RelayLimitPromptUITests: XCTestCase {
+    func testFreeQuotaOpensPlusAndReturnsToChat() {
+        for dark in [false, true] {
+            XCUIDevice.shared.appearance = dark ? .dark : .light
+            let app = XCUIApplication()
+            app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-relayUsage", "over", "-relayQuota"]
+            app.launch()
+            let upgrade = app.buttons["relay-upgrade"]
+            XCTAssertTrue(upgrade.waitForExistence(timeout: 15))
+            XCTAssertTrue(app.staticTexts["Better. Now check it on a phone."].waitForExistence(timeout: 10))
+            let draft = app.composerField
+            draft.tap()
+            let previous = draft.value as? String ?? ""
+            if previous == "Keep this unsent draft" {
+                draft.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
+            }
+            draft.typeText("Keep this unsent draft")
+            shot(app, dark ? "quota-dark" : "quota-light")
+            upgrade.tap()
+            XCTAssertTrue(app.staticTexts["Superagent Plus"].waitForExistence(timeout: 5))
+            shot(app, dark ? "plus-dark" : "plus-light")
+            app.buttons["Done"].tap()
+            XCTAssertTrue(upgrade.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.composerField.value as? String, "Keep this unsent draft")
+            XCTAssertTrue(app.staticTexts["Better. Now check it on a phone."].exists)
+            app.terminate()
+        }
+    }
+
+    func testPaidQuotaDoesNotOfferUpgrade() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-relayUsage", "plus", "-relayQuota"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Daily relay limit reached"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["relay-upgrade"].exists)
+        app.terminate()
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let path = ProcessInfo.processInfo.environment["SHOTS_DIR"] {
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
+        }
+    }
+}

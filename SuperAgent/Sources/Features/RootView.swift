@@ -96,6 +96,11 @@ struct RootView: View {
                 // A hardware keyboard's strip takes no height from the window (KeyboardStripRoom).
                 Group { if width == .regular { split(c) } else { tabs(c) } }
                     .modifier(KeyboardStripRoom())
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if RelayLimitPrompt.isExhausted(state: c.state, usage: c.relayUsage) {
+                            RelayLimitBanner(connection: c)
+                        }
+                    }
                     // Whatever a layout leaves uncovered at the window's edge (a keyboard strip's room, a pane
                     // that ends short) is the app's own surface on an iPad, never the window's black.
                     .background { if UIDevice.current.userInterfaceIdiom == .pad { Theme.panel.ignoresSafeArea() } }
