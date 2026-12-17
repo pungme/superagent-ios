@@ -52,14 +52,9 @@ final class AgentTodosUITests: XCTestCase {
             let head = open.descendants(matching: .any).matching(identifier: "agent-todos-head").firstMatch
             XCTAssertTrue(head.waitForExistence(timeout: 25), "the opened agent shows its to-do list")
             shot(open, "ios-\(tag)-\(mode)-todos-open")
+            // The middle of the row (on an iPad the empty part between the words and the chevron) opens it too.
             head.tap()
-            // On an iPad the first tap can only put the keyboard away.
-            if !open.staticTexts["Push to main"].waitForExistence(timeout: 2) { head.tap() }
-            // NOT verified on an iPad: its quick-look sheet sits behind the keyboard and the tap did not open the list
-            // there (2026-12-17); the iPad run still checks the card's chip and the sheet's "3 of 7 done".
-            if UIDevice.current.userInterfaceIdiom != .pad {
-                XCTAssertTrue(open.staticTexts["Push to main"].waitForExistence(timeout: 5), "the list opens")
-            }
+            XCTAssertTrue(open.staticTexts["Push to main"].waitForExistence(timeout: 5), "the list opens")
             shot(open, "ios-\(tag)-\(mode)-todos-open-list")
             open.terminate()
             continue

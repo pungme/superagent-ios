@@ -40,6 +40,10 @@ struct AgentTodosList: View {
                         Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Theme.textSecondary)
                     }
+                    // The whole row is the button: without this the gap between the words and the chevron took no
+                    // tap, so a finger on the middle of the row (an iPad's wide sheet) did nothing.
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("agent-todos-head")
