@@ -1861,7 +1861,14 @@ extension Connection {
             return WireConductorState(chatId: "cm-api", routing: "auto", sessions: Self.harnessApiAgents.map { $0.normalized() },
                                       autoAllow: harnessAutoAllow[workspaceId] ?? WireAutoAllow(on: false, keep: false))
         }
-        let sessions = Self.harnessAgents.map { s in
+        // `-realShape`: each project owns its own agents (every agent belongs to exactly one project), as on a real Mac.
+        var pool = Self.harnessAgents
+        var mainChat = "cm"
+        if ProcessInfo.processInfo.arguments.contains("-realShape"), let at = Self.realShapeOwners.firstIndex(where: { $0.id == workspaceId }) {
+            pool = pool.enumerated().filter { $0.offset % Self.realShapeOwners.count == at }.map(\.element)
+            mainChat = "m-" + workspaceId
+        }
+        let sessions = pool.map { s in
             var s = s
             if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
             return harnessAgentEdit(s).normalized()
@@ -1885,7 +1892,7 @@ extension Connection {
                                       autoAllow: harnessAutoAllow[workspaceId] ?? WireAutoAllow(on: false, keep: false))
         }
         #endif
-        return WireConductorState(chatId: "cm", routing: "confirm", sessions: sessions,
+        return WireConductorState(chatId: mainChat, routing: "confirm", sessions: sessions,
                                   autoAllow: harnessAutoAllow[workspaceId] ?? WireAutoAllow(on: false, keep: false))
     }
 
@@ -1949,9 +1956,18 @@ extension Connection {
             // A harness Mac has a Conductor project only when asked for one (-withConductor), or once one was started.
             guard ProcessInfo.processInfo.arguments.contains("-withConductor") else { return conductorRowsFromChats() }
             if ProcessInfo.processInfo.arguments.contains("-realShape") {
-                return Self.realShapeOwners.enumerated().map { i, o in
-                    WireConductorOverview(workspaceId: o.id, name: o.name, mainChatId: "m-" + o.id, total: 3 + i, needsYou: i % 2, working: 1 + i % 3)
-                }.filter { harnessRemoved[$0.workspaceId] == nil }
+                var out: [WireConductorOverview] = []
+                for o in Self.realShapeOwners where harnessRemoved[o.id] == nil {
+                    let open = ((try? await harnessConductorState(workspaceId: o.id))?.sessions ?? []).filter { $0.status != "closed" && $0.state != "closed" }
+                    let st = open.map { $0.status == "needs-you" || $0.status == "working" ? $0.status : ($0.state ?? "idle") }
+                    let n = { (k: String) in st.filter { $0 == k }.count }
+                    var r = WireConductorOverview(workspaceId: o.id, name: o.name, mainChatId: "m-" + o.id, total: open.count,
+                                                  needsYou: n("needs-you"), working: n("working"))
+                    r.waiting = n("waiting"); r.later = n("later"); r.ready = n("ready"); r.idle = n("idle"); r.done = n("done")
+                    r.agents = open.map { WireOverviewAgent(chatId: $0.chatId, title: $0.title, ticket: $0.ticket, key: $0.key, state: $0.status == "needs-you" || $0.status == "working" ? $0.status : ($0.state ?? "idle"), icon: $0.icon) }
+                    out.append(r)
+                }
+                return out
             }
             let many = ProcessInfo.processInfo.arguments.contains("-conductorMany")
             if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: 0, needsYou: 0, working: 0)] }
