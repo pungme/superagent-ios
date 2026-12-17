@@ -83,9 +83,8 @@ struct SidebarView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
     @State private var hits: [WireSearchHit] = []
-    /// Which way the sidebar is reading right now, remembered between launches.
-    @AppStorage("sidebar.mode") private var modeRaw = SidebarMode.projects.rawValue
-    private var mode: SidebarMode { fixedMode ?? SidebarMode(rawValue: modeRaw) ?? .projects }
+    /// One list, as on the desktop: no Activity | Projects switch. Today is its own tab / pane.
+    private var mode: SidebarMode { fixedMode ?? .projects }
 
     private static let tabsGroup = "__tabs"
     /// Projects under no group: the Mac draws them with no header, so does this.
@@ -367,7 +366,6 @@ struct SidebarView: View {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchSection
             } else {
-                if fixedMode == nil { modePicker }
                 if mode == .activity {
                     activitySection
                 } else {
@@ -995,21 +993,6 @@ struct SidebarView: View {
             }
         }
         .id(wt.path)
-    }
-
-    /// Two ways of reading the same Mac. Projects is the desktop's sidebar,
-    /// where a conversation is found by knowing where it lives. Activity is the
-    /// one a phone actually wants: everything on this Mac in one flat list,
-    /// most recent first, the way every messaging app you own is arranged.
-    @ViewBuilder
-    private var modePicker: some View {
-        Picker("View", selection: Binding(get: { mode }, set: { modeRaw = $0.rawValue })) {
-            ForEach(SidebarMode.allCases) { m in Text(m.label).tag(m) }
-        }
-        .pickerStyle(.segmented)
-        .listRowBackground(Theme.panel)
-        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-        .listRowSeparator(.hidden)
     }
 
     @ViewBuilder
