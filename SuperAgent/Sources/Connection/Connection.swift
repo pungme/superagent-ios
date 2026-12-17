@@ -368,13 +368,20 @@ final class Connection {
             if g.name != Self.flatGroupName, !g.workspaces.isEmpty, mine.isEmpty { return nil }
             var copy = g; copy.workspaces = mine; return copy
         }
-        let c = chats.filter { chat in
-            if chat.workspaceId == Self.computerRow { return (chat.spaceId ?? first) == sp }
-            if let s = owner[chat.workspaceId] { return s == sp }
-            return true
-        }
+        let c = Self.scoped(chats, owner: owner, space: sp, first: first)
         if visibleTree != t { visibleTree = t }
         if visibleChats != c { visibleChats = c }
+    }
+
+    /// The chats of one workspace. A project's chats follow the project; a loose chat follows its own workspace.
+    /// A Conductor chat whose project the phone does not know (removed, archived, not in the tree yet) belongs
+    /// to no workspace, so it shows in none: it used to show in every one, another workspace's Conductor.
+    static func scoped(_ chats: [WireChat], owner: [String: String], space sp: String, first: String?) -> [WireChat] {
+        chats.filter { chat in
+            if chat.workspaceId == computerRow { return (chat.spaceId ?? first) == sp }
+            if let s = owner[chat.workspaceId] { return s == sp }
+            return chat.conductor == nil
+        }
     }
 
     func selectSpace(_ id: String) {
@@ -458,14 +465,16 @@ final class Connection {
         if ProcessInfo.processInfo.arguments.contains("-realShape") { seedRealShape(now: now) }
     }
 
-    /// The person's own shape (`-withSpaces -realShape`): Default and WePush, five projects each with a Conductor.
+    /// The person's own shape (`-withSpaces -realShape`): Default, WePush and Hobby, projects each with a Conductor.
     static let realShapeOwners: [(id: String, name: String, space: String)] = [
         ("r-wepush", "wepush", "wepush"), ("r-superagent", "superagent", "default"), ("r-mff", "mff-landingpage", "default"),
-        ("r-film", "film-projects", "default"), ("r-supercut", "supercut", "default")]
+        ("r-film", "film-projects", "default"), ("r-supercut", "supercut", "default"),
+        ("r-garden", "garden-notes", "hobby"), ("r-bike", "bike-trips", "hobby")]
 
     private func seedRealShape(now: Double) {
         spaces = [WireSpace(id: "default", name: "Default", position: 0, icon: .init(kind: "neutral")),
-                  WireSpace(id: "wepush", name: "WePush", position: 1, icon: .init(kind: "letters", text: "W", color: "#0090ff"))]
+                  WireSpace(id: "wepush", name: "WePush", position: 1, icon: .init(kind: "letters", text: "W", color: "#0090ff")),
+                  WireSpace(id: "hobby", name: "Hobby", position: 2, icon: .init(kind: "letters", text: "H", color: "#30a46c"))]
         macActiveSpace = "default"
         let projects = Self.realShapeOwners.map { o in
             var w = WireWorkspace(id: o.id, name: o.name, path: "/Users/you/HOBBY/" + o.name, kind: "app", status: .idle,
@@ -2687,10 +2696,13 @@ extension Connection {
             for (id, n) in [("c1", 101), ("c6", 102)] {
                 if let i = c.chats.firstIndex(where: { $0.id == id }) { c.chats[i].conductor = "session"; c.chats[i].ticket = n }
             }
-            c.chats.append(WireChat(id: "cm", workspaceId: "w-site", title: "Conductor", updatedAt: now - 5_000,
-                                    live: false, preview: "Started #102 for the footer.", conductor: "main"))
-            c.chats.append(WireChat(id: "cm-api", workspaceId: "w-api", title: "Conductor", updatedAt: now - 9_000,
-                                    live: false, preview: "Started #201 for the rate limiter.", conductor: "main"))
+            // `-realShape` has its own projects and Conductors; these two belong to the made-up ones.
+            if !ProcessInfo.processInfo.arguments.contains("-realShape") {
+                c.chats.append(WireChat(id: "cm", workspaceId: "w-site", title: "Conductor", updatedAt: now - 5_000,
+                                        live: false, preview: "Started #102 for the footer.", conductor: "main"))
+                c.chats.append(WireChat(id: "cm-api", workspaceId: "w-api", title: "Conductor", updatedAt: now - 9_000,
+                                        live: false, preview: "Started #201 for the rate limiter.", conductor: "main"))
+            }
             // `CONDUCTOR_STATES`: the real agents are conversations too (the Mac lists them), so a card opens its
             // session, not the quick look; `CONDUCTOR_AGENT_EVENTS=<dir>` holds their transcripts (<chatId>.json).
             for (wsId, sessions) in Self.harnessRealAgents ?? [:] {
