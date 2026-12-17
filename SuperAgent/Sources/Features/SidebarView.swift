@@ -333,6 +333,7 @@ struct SidebarView: View {
             .frame(minHeight: 36).contentShape(Rectangle())
         }
         .buttonStyle(.plain).textCase(nil)
+        .padding(.top, SectionHeaderTuck.top)
         .accessibilityIdentifier("conductor-header")
         .accessibilityLabel("Conductor, \(conductorOpen ? "expanded" : "folded")\(needs > 0 ? ", \(needs) need you" : "")")
     }
@@ -385,6 +386,9 @@ struct SidebarView: View {
             .listSectionSeparator(asSidebar ? .hidden : .automatic)
         }
         .listStyle(.plain)
+        // The gap above each section header, tight and the same everywhere (the picker to Conductor was a hand's width).
+        .listSectionSpacing(.compact)
+        .environment(\.defaultMinListHeaderHeight, 0)
         .environment(\.inSidebar, asSidebar)
         .listRowSeparatorTint(Theme.border)
         // Beside a conversation it is a sidebar, as on the Mac: one surface,
@@ -1001,6 +1005,8 @@ struct SidebarView: View {
             Section {
                 SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
                     .listRowBackground(rowBackground(false))
+                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                    .listRowSeparator(.hidden)
             }
         }
     }
@@ -1864,12 +1870,16 @@ struct ProjectGlyph: View {
 /// The one section label every list uses. Activity and the Chat tab said
 /// "Pinned" and "Chats" in the system's larger grey, beside Projects' small
 /// caps — three screens of the same rows with two kinds of heading.
+/// The system leaves a hand's width above every plain-list section header; the Mac's sidebar has a few points.
+enum SectionHeaderTuck { static let top: CGFloat = -14 }
+
 struct SmallCapsHeader: View {
     let title: String
     var body: some View {
         Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
             .foregroundStyle(Theme.textSecondary)
             .frame(minHeight: 36, alignment: .leading)
+            .padding(.top, SectionHeaderTuck.top)
             .textCase(nil)
     }
 }
