@@ -455,6 +455,29 @@ final class Connection {
         if let i = chats.firstIndex(where: { $0.id == "c3" }) { chats[i].favorite = true; chats[i].favoriteAt = now - 2_000 }
         if let i = chats.firstIndex(where: { $0.id == "c5" }) { chats[i].spaceId = "default" }
         pickedSpace = nil
+        if ProcessInfo.processInfo.arguments.contains("-realShape") { seedRealShape(now: now) }
+    }
+
+    /// The person's own shape (`-withSpaces -realShape`): Default and WePush, five projects each with a Conductor.
+    static let realShapeOwners: [(id: String, name: String, space: String)] = [
+        ("r-wepush", "wepush", "wepush"), ("r-superagent", "superagent", "default"), ("r-mff", "mff-landingpage", "default"),
+        ("r-film", "film-projects", "default"), ("r-supercut", "supercut", "default")]
+
+    private func seedRealShape(now: Double) {
+        spaces = [WireSpace(id: "default", name: "Default", position: 0, icon: .init(kind: "neutral")),
+                  WireSpace(id: "wepush", name: "WePush", position: 1, icon: .init(kind: "letters", text: "W", color: "#0090ff"))]
+        macActiveSpace = "default"
+        let projects = Self.realShapeOwners.map { o in
+            var w = WireWorkspace(id: o.id, name: o.name, path: "/Users/you/HOBBY/" + o.name, kind: "app", status: .idle,
+                                  branch: "main", browserUrl: nil, subrepos: [])
+            w.spaceId = o.space
+            return w
+        }
+        tree = tree.filter { $0.id == "computer" } + [WireGroup(id: "flat", name: Self.flatGroupName, color: "#fff", workspaces: projects)]
+        chats = chats.filter { $0.workspaceId == Self.computerRow } + Self.realShapeOwners.map { o in
+            WireChat(id: "m-" + o.id, workspaceId: o.id, title: "Conductor", updatedAt: now - 5_000, live: false,
+                     preview: "Started an agent for \(o.name).", conductor: "main")
+        }
     }
 
     func setFavorite(chatId: String, on: Bool) async throws {
@@ -1925,6 +1948,11 @@ extension Connection {
         if machine.id == "harness" {
             // A harness Mac has a Conductor project only when asked for one (-withConductor), or once one was started.
             guard ProcessInfo.processInfo.arguments.contains("-withConductor") else { return conductorRowsFromChats() }
+            if ProcessInfo.processInfo.arguments.contains("-realShape") {
+                return Self.realShapeOwners.enumerated().map { i, o in
+                    WireConductorOverview(workspaceId: o.id, name: o.name, mainChatId: "m-" + o.id, total: 3 + i, needsYou: i % 2, working: 1 + i % 3)
+                }.filter { harnessRemoved[$0.workspaceId] == nil }
+            }
             let many = ProcessInfo.processInfo.arguments.contains("-conductorMany")
             if ProcessInfo.processInfo.arguments.contains("-conductorNone") { return [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: 0, needsYou: 0, working: 0)] }
             var rows = [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 18 : 8, needsYou: 2, working: many ? 3 : 2, waiting: many ? 4 : 2, idle: 0, done: many ? 9 : 2),

@@ -80,7 +80,7 @@ struct CommandPalette: View {
         }
         .background(Theme.panel)
         .onAppear { focused = true }
-        .task { conductors = await connection.conductorOverview().filter { $0.total > 0 || $0.needsYou > 0 } }
+        .task(id: connection.currentSpaceId) { conductors = await connection.conductorOverview().filter { $0.total > 0 || $0.needsYou > 0 } }
         // A new query is a new list: start from its top.
         .onChange(of: query) { _, _ in selected = 0 }
         .presentationDetents([.large])

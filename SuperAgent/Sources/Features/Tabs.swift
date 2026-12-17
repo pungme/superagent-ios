@@ -96,7 +96,7 @@ struct SearchTabView: View {
         .navigationTitle("Search")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: "Go to a chat or project, or search what was said")
-        .task { conductors = await connection.conductorOverview().filter { $0.total > 0 || $0.needsYou > 0 } }
+        .task(id: connection.currentSpaceId) { conductors = await connection.conductorOverview().filter { $0.total > 0 || $0.needsYou > 0 } }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
             guard !q.isEmpty else { hits = []; return }
@@ -265,8 +265,8 @@ struct TodayTab: View {
             .background(Theme.panel)
         }
         .refreshable { await load() }
-        .task(id: connection.state == .connected) {
-            // Kept fresh while the tab is on screen: the Mac's lists change under it.
+        .task(id: "\(connection.state == .connected)|\(connection.currentSpaceId ?? "")") {
+            // A workspace switch reloads at once. Kept fresh while the tab is on screen: the Mac's lists change under it.
             while !Task.isCancelled {
                 await load()
                 try? await Task.sleep(for: .seconds(15))
