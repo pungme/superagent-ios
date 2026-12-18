@@ -105,7 +105,11 @@ final class ConductorGateTests: XCTestCase {
         let m = PairedMachine(id: "gate-test", name: "Mac", relay: "wss://example.invalid", deviceId: "d",
                               secret: Data(repeating: 1, count: 32), token: "t", pairedAt: .now)
         let c = Connection(machine: m)
-        c._applyForTests(.welcome(machine: mac("2.1.3-beta.78"), tree: [], chats: [main(), agent(1)]))
+        let project = WireWorkspace(id: "w1", name: "Project", path: "/project", kind: "app", status: .idle)
+        let tree = [WireGroup(id: "g1", name: "Projects", color: "", workspaces: [project])]
+        // Only a known project's Conductor contributes to the entry; stale unknown rows stay hidden.
+        c._applyForTests(.welcome(machine: mac("2.1.3-beta.78"), tree: tree,
+                                 chats: [main(), agent(1), main("unknown-project")]))
         XCTAssertEqual(c.conductorLevel, 1)
         XCTAssertEqual(c.conductorRowsFromChats().count, 1)
         XCTAssertEqual(ConductorGate.entry(machine: c.info, rows: c.conductorRowsFromChats()), .projects(c.conductorRowsFromChats()))
