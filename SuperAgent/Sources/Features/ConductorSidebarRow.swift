@@ -97,8 +97,14 @@ struct ConductorSidebarRow: View {
                     .frame(width: 3).padding(.vertical, 14)
             }
         }
-        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .hoverEffect(.highlight)
+        // A pointer lights the card from inside the row. The system's hover platter (`.hoverEffect(.highlight)`)
+        // is a floating copy of the row; in a List that is swiped, scrolled and refreshed it could be left
+        // behind, drawn offset over its neighbour with a gap where the row was. This one cannot leave the row.
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(hovering && !selected ? (scheme == .dark ? 0.07 : 0.04) : 0))
+                .allowsHitTesting(false)
+        }
         .onHover { hovering = $0 }
         .contentShape(Rectangle())
         .onTapGesture { Haptics.tap(); open() }
@@ -161,7 +167,6 @@ struct ConductorSidebarRow: View {
                 .frame(width: 28, height: 22).contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain)
-        .hoverEffect(.highlight)
         .accessibilityLabel("More for \(row.name)'s Conductor")
         .accessibilityIdentifier("sidebar-conductor-more")
     }

@@ -477,10 +477,21 @@ final class Connection {
     }
 
     /// The person's own shape (`-withSpaces -realShape`): Default, WePush and Hobby, projects each with a Conductor.
-    static let realShapeOwners: [(id: String, name: String, space: String)] = [
+    static var realShapeOwners: [(id: String, name: String, space: String)] {
+        var owners: [(id: String, name: String, space: String)] = [
         ("r-wepush", "wepush", "wepush"), ("r-superagent", "superagent", "default"), ("r-mff", "mff-landingpage", "default"),
         ("r-film", "film-projects", "default"), ("r-supercut", "supercut", "default"),
         ("r-garden", "garden-notes", "hobby"), ("r-bike", "bike-trips", "hobby")]
+        // The sidebar cancellation regression needs the rows below supercut too:
+        // a displaced card left its empty slot between film-projects and shotcaller.
+        if ProcessInfo.processInfo.arguments.contains("-sidebarGesture") {
+            let extra: [(id: String, name: String, space: String)] = [
+                ("r-shotcaller", "shotcaller", "default"), ("r-opencrew", "opencrew", "default"),
+                ("r-superdraft", "superdraft", "default"), ("r-levantto", "levantto", "default")]
+            owners.insert(contentsOf: extra, at: 5)
+        }
+        return owners
+    }
 
     private func seedRealShape(now: Double) {
         spaces = [WireSpace(id: "default", name: "Default", position: 0, icon: .init(kind: "neutral")),
