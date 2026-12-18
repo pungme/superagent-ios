@@ -36,7 +36,7 @@ struct SearchTabView: View {
     /// "New chat"), a project, a new chat, Settings.
     var current: WireWorkspace? = nil
     var openProject: (WireWorkspace) -> Void = { _ in }
-    var newChat: (WireWorkspace) -> Void = { _ in }
+    var newChat: (WireWorkspace, String) -> Void = { _, _ in }
     var openSettings: () -> Void = {}
     @Environment(AppState.self) private var app
     @Environment(\.openConductorAgent) private var openConductorAgent
@@ -113,7 +113,8 @@ struct SearchTabView: View {
             workspaces: connection.visibleTree.flatMap(\.workspaces),
             current: current,
             conductors: conductors,
-            allChats: connection.chats)
+            allChats: connection.chats,
+            draftFallback: false)
     }
 
     private func paletteRow(_ item: CommandPaletteModel.Item) -> some View {
@@ -121,7 +122,8 @@ struct SearchTabView: View {
             switch item.action {
             case let .chat(chat): push(chat)
             case let .project(ws): openProject(ws)
-            case let .newChat(ws): newChat(ws)
+            case let .newChat(ws): newChat(ws, "")
+            case let .newDraft(ws, draft): newChat(ws, draft)
             case .settings: openSettings()
             case let .ask(main, text):
                 connection.sendMessage(chatId: main.id, text: text)

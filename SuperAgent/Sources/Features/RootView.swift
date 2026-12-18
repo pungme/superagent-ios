@@ -64,6 +64,8 @@ struct RootView: View {
     @State private var lastOpened: WireChat?
     /// ⌘K's palette (CommandPalette): the Mac's way of going anywhere.
     @State private var showPalette = false
+    @State private var navigationRevision = 0
+    @State private var chatCreationError: String?
     /// Split view (iPad): the conversations side by side in the second column,
     /// two to four of them, or empty for one conversation as before.
     @State private var tiles: [WireChat] = []
@@ -108,6 +110,10 @@ struct RootView: View {
                 NavigationStack { WelcomeView(onPair: { showPair = true }, onDemo: { app.useHarness() }).toolbar { settingsButton } }
             }
         }
+        #if DEBUG
+        .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-paletteScope")
+            ? (UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? .dark : .light) : nil)
+        #endif
         // ⌘K, from anywhere in the app, as on the Mac. A button the eye never
         // sees but the keyboard does: it is also what holding ⌘ on an iPad
         // lists, so the shortcut can be found without being told.
@@ -157,6 +163,10 @@ struct RootView: View {
         .onAppear {
             if ProcessInfo.processInfo.arguments.contains("-palette") { showPalette = true }
         }
+        .alert("Couldn’t open the new chat", isPresented: Binding(
+            get: { chatCreationError != nil }, set: { if !$0 { chatCreationError = nil } })) {
+            Button("OK") { chatCreationError = nil }
+        } message: { Text(chatCreationError ?? "") }
         .sheet(isPresented: $showPair) { PairView() }
         // item-based, so the sheet always sees the payload that opened it.
         .sheet(item: $incomingPair) { payload in PairView(initial: payload) }
@@ -243,9 +253,9 @@ extension RootView {
             Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {
                 NavigationStack(path: $searchPath) {
                     destinations(SearchTabView(connection: c, path: $searchPath,
-                                               current: (shown ?? lastOpened).map { workspace(c, for: $0) },
+                                               current: paletteProject(c),
                                                openProject: { ws in openProject(ws, c) },
-                                               newChat: { ws in startChat(in: ws, c) },
+                                               newChat: { ws, draft in startChat(in: ws, c, draft: draft) },
                                                openSettings: { tab = .settings }), c, $searchPath)
                 }
             }
@@ -744,6 +754,9 @@ extension RootView {
     /// always goes to All agents. Pushed straight onto whatever was there, the agent's Back went to Projects or
     /// Today (phone), or it replaced the Conductor with no Back at all (iPad) (2026-12-07).
     private func openAgent(_ agent: WireChat, _ c: Connection, tab target: AppTab? = nil) {
+        navigationRevision += 1
+        let revision = navigationRevision
+        let space = c.currentSpaceId
         let main = conductorMain(c, for: agent)
         let list = WorkspacePanel(kind: .conductor, workspace: workspace(c, for: main ?? agent))
         if width == .regular {
@@ -775,6 +788,7 @@ extension RootView {
         // bar was lost.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(60))
+            guard revision == navigationRevision, c === currentConnection, c.currentSpaceId == space else { return }
             switch t {
             case .projects: projectsPath = p
             case .activity: activityPath = p
@@ -790,6 +804,9 @@ extension RootView {
     /// on a stack of its own, never pushed over whatever was open before (a split, another project's agent,
     /// Files) where it showed as a plain chat with no agents.
     private func openMain(_ main: WireChat, _ c: Connection, tab target: AppTab? = nil) {
+        navigationRevision += 1
+        let revision = navigationRevision
+        let space = c.currentSpaceId
         if width == .regular {
             setTiles([])
             path = NavigationPath()
@@ -807,6 +824,7 @@ extension RootView {
         tab = t
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(60))
+            guard revision == navigationRevision, c === currentConnection, c.currentSpaceId == space else { return }
             switch t {
             case .projects: projectsPath = p
             case .activity: activityPath = p
@@ -855,20 +873,26 @@ extension RootView {
             let c = app.connection(for: machine)
             CommandPalette(
                 connection: c,
-                current: (shown ?? lastOpened).map { workspace(c, for: $0) },
+                current: paletteProject(c),
                 openChat: { go(to: $0) },
                 openProject: { ws in openProject(ws, c) },
-                newChat: { ws in startChat(in: ws, c) },
+                newChat: { ws, draft in startChat(in: ws, c, draft: draft) },
                 openSettings: { showSettings = true },
                 close: { showPalette = false })
         }
     }
 
     /// Put a conversation on screen, in whichever shape the app is in.
-    private func go(to chat: WireChat) {
+    private func go(to candidate: WireChat) {
+        guard let c = currentConnection, let chat = c.selectDestination(chatId: candidate.id) else { return }
+        navigationRevision += 1
+
         if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c); return }
         if chat.isConductorMain, let c = currentConnection { openMain(chat, c, tab: .projects); return }
         if width == .regular {
+            setTiles([])
+            agentChat = nil; narrowAgent = nil
+            agentsPath = NavigationPath(); agentsCue = nil
             path = NavigationPath()
             shown = chat
         } else {
@@ -878,9 +902,13 @@ extension RootView {
         }
     }
 
-    /// A project from ⌘K: its most recent conversation, or a new one if it has none.
-    private func openProject(_ ws: WireWorkspace, _ c: Connection) {
-        if let latest = c.chats.filter({ $0.workspaceId == ws.id }).max(by: { $0.updatedAt < $1.updatedAt }) {
+    /// A project from ⌘K: its Main, latest ordinary chat, or a new chat; never an arbitrary agent.
+    private func openProject(_ candidate: WireWorkspace, _ c: Connection) {
+        guard let ws = c.tree.flatMap(\.workspaces).first(where: { $0.id == candidate.id }) else { return }
+        if let space = ws.spaceId { c.selectSpace(space) }
+        let projectChats = c.chats.filter { $0.workspaceId == ws.id }
+        if let latest = projectChats.first(where: { $0.isConductorMain })
+            ?? projectChats.filter({ $0.conductor == nil }).max(by: { $0.updatedAt < $1.updatedAt }) {
             go(to: latest)
         } else {
             startChat(in: ws, c)
@@ -895,11 +923,30 @@ extension RootView {
         startChat(in: ws, c)
     }
 
-    private func startChat(in ws: WireWorkspace, _ c: Connection) {
+    private func paletteProject(_ c: Connection) -> WireWorkspace? {
+        if let chat = agentChat ?? narrowAgent ?? shown ?? lastOpened,
+           let ws = c.visibleTree.flatMap(\.workspaces).first(where: { $0.id == chat.workspaceId }) { return ws }
+        return c.visibleTree.flatMap(\.workspaces).first { $0.isComputer }
+    }
+
+    private func startChat(in ws: WireWorkspace, _ c: Connection, draft: String = "") {
+        navigationRevision += 1
+        let revision = navigationRevision
+        let space = c.currentSpaceId
         Task {
-            guard let id = try? await c.createChat(workspaceId: ws.id),
-                  let chat = c.chats.first(where: { $0.id == id }) else { return }
-            go(to: chat)
+            do {
+                let id = try await c.createChat(workspaceId: ws.id)
+                if !draft.isEmpty { UserDefaults.standard.set(draft, forKey: "draft:" + id) }
+                // The Mac may have a different workspace selected. A failed move must never
+                // open a conversation there and silently pretend it is in the phone's workspace.
+                if ws.isComputer, let space { try await c.moveChat(chatId: id, toSpace: space) }
+                guard revision == navigationRevision, c === currentConnection, c.currentSpaceId == space,
+                      let chat = c.chats.first(where: { $0.id == id }) else { return }
+                go(to: chat)
+            } catch {
+                guard revision == navigationRevision, c === currentConnection else { return }
+                chatCreationError = error.localizedDescription
+            }
         }
     }
 

@@ -12,13 +12,14 @@ struct CommandPalette: View {
     let current: WireWorkspace?
     let openChat: (WireChat) -> Void
     let openProject: (WireWorkspace) -> Void
-    let newChat: (WireWorkspace) -> Void
+    let newChat: (WireWorkspace, String) -> Void
     let openSettings: () -> Void
     /// Put the palette away: a sheet on a phone, a card over the window on an
     /// iPad, so whoever shows it says how it goes.
     let close: () -> Void
     @State private var query = ""
-    @State private var selected = 0
+    @State private var selectedID: String?
+    @State private var didRun = false
     /// Every Conductor with its agents (`conductor.overview`), for Needs you, Conductors and Ask.
     @State private var conductors: [WireConductorOverview] = []
     @FocusState private var focused: Bool
@@ -26,12 +27,13 @@ struct CommandPalette: View {
     var body: some View {
         let items = CommandPaletteModel.items(
             query: query,
-            chats: connection.visibleChats,
-            workspaces: connection.visibleTree.flatMap(\.workspaces),
+            chats: connection.chats,
+            workspaces: connection.tree.flatMap(\.workspaces),
             current: current,
             conductors: conductors,
             allChats: connection.chats
         )
+        let selected = CommandPaletteModel.selectedIndex(selectedID, in: items)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
@@ -43,8 +45,8 @@ struct CommandPalette: View {
                     .submitLabel(.go)
                     .accessibilityIdentifier("palette-field")
                     .onSubmit { run(items, at: selected) }
-                    .onKeyPress(.downArrow) { move(+1, count: items.count); return .handled }
-                    .onKeyPress(.upArrow) { move(-1, count: items.count); return .handled }
+                    .onKeyPress(.downArrow) { move(1, items: items); return .handled }
+                    .onKeyPress(.upArrow) { move(-1, items: items); return .handled }
                     .onKeyPress(.escape) { closeNow(); return .handled }
                 Text("esc").superFont(11, weight: .medium).foregroundStyle(Theme.textTertiary)
                     .padding(.horizontal, 6).padding(.vertical, 2)
@@ -65,9 +67,11 @@ struct CommandPalette: View {
                                 SmallCapsHeader(title: item.section.rawValue)
                                     .padding(.horizontal, 16)
                             }
-                            row(item, selected: index == selected)
-                                .id(item.id)
-                                .onTapGesture { run(items, at: index) }
+                            Button { run(item.action) } label: {
+                                row(item, selected: index == selected)
+                            }
+                            .buttonStyle(.plain)
+                            .id(item.id)
                         }
                     }
                     .padding(.bottom, 8)
@@ -80,9 +84,13 @@ struct CommandPalette: View {
         }
         .background(Theme.panel)
         .onAppear { focused = true }
-        .task(id: connection.currentSpaceId) { conductors = await connection.conductorOverview().filter { $0.total > 0 || $0.needsYou > 0 } }
+        .task {
+            let rows = await connection.conductorOverviewAll()
+            guard !Task.isCancelled else { return }
+            conductors = rows
+        }
         // A new query is a new list: start from its top.
-        .onChange(of: query) { _, _ in selected = 0 }
+        .onChange(of: query) { _, _ in selectedID = nil }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
     }
@@ -115,6 +123,7 @@ struct CommandPalette: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityValue(selected ? "Selected" : "")
         .accessibilityIdentifier("palette-row")
     }
 
@@ -125,19 +134,26 @@ struct CommandPalette: View {
         withTransaction(instant) { close() }
     }
 
-    private func move(_ by: Int, count: Int) {
-        guard count > 0 else { return }
-        selected = (selected + by + count) % count
+    private func move(_ by: Int, items: [CommandPaletteModel.Item]) {
+        guard !items.isEmpty else { return }
+        let index = CommandPaletteModel.selectedIndex(selectedID, in: items)
+        selectedID = items[(index + by + items.count) % items.count].id
     }
 
     private func run(_ items: [CommandPaletteModel.Item], at index: Int) {
         guard items.indices.contains(index) else { return }
-        let action = items[index].action
+        run(items[index].action)
+    }
+
+    private func run(_ action: CommandPaletteModel.Action) {
+        guard !didRun else { return }
+        didRun = true
         closeNow()
         switch action {
         case let .chat(chat): openChat(chat)
         case let .project(ws): openProject(ws)
-        case let .newChat(ws): newChat(ws)
+        case let .newChat(ws): newChat(ws, "")
+        case let .newDraft(ws, text): newChat(ws, text)
         case .settings: openSettings()
         case let .ask(main, text):
             // As the Mac's ⇥ ask mode: the words go to that Conductor's Main, and its chat opens.
@@ -159,6 +175,7 @@ enum CommandPaletteModel {
         case chat(WireChat)
         case project(WireWorkspace)
         case newChat(WireWorkspace)
+        case newDraft(WireWorkspace, String)
         case settings
         /// Send the text to this Conductor's Main and open it.
         case ask(WireChat, String)
@@ -172,6 +189,13 @@ enum CommandPaletteModel {
         let systemImage: String
         let workspace: WireWorkspace?
         let action: Action
+    }
+
+    /// Keep a keyboard choice attached to its ID when an asynchronous overview inserts rows.
+    static func selectedIndex(_ id: String?, in items: [Item]) -> Int {
+        guard let id else { return 0 }
+        // A vanished choice is not permission to open a different conversation.
+        return items.firstIndex { $0.id == id } ?? -1
     }
 
     /// Every word of the query somewhere in the text, in any order — how the
@@ -188,10 +212,12 @@ enum CommandPaletteModel {
         workspaces: [WireWorkspace],
         current: WireWorkspace?,
         conductors: [WireConductorOverview] = [],
-        allChats: [WireChat] = []
+        allChats: [WireChat] = [],
+        draftFallback: Bool = true
     ) -> [Item] {
-        let query = raw.trimmingCharacters(in: .whitespaces)
+        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let byId = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let conductors = conductors.filter { byId[$0.workspaceId] != nil }
         let name = { (id: String) -> String in
             id == "__desktop_chat__" ? "Computer" : (byId[id]?.name ?? "")
         }
@@ -233,7 +259,7 @@ enum CommandPaletteModel {
                         systemImage: "square.stack.3d.up", workspace: byId[o.workspaceId], action: .chat(main))
         }
 
-        let newestFirst = chats.sorted { $0.updatedAt > $1.updatedAt }
+        let newestFirst = chats.filter { $0.conductor == nil || byId[$0.workspaceId] != nil }.sorted { $0.updatedAt > $1.updatedAt }
         if query.isEmpty {
             // Where you are likely going: who needs you, the last few conversations, the Conductors, then actions.
             let recent = newestFirst.filter { c in !needs.contains { $0.id == "needs:\(c.id)" } }.prefix(8).map { chatItem($0, .recent) }
@@ -251,7 +277,7 @@ enum CommandPaletteModel {
         var found: [Found] = []
         for (n, chat) in newestFirst.enumerated() {
             let score = agentScore(chat)
-            let text = "\(chat.title ?? "New chat") \(name(chat.workspaceId))"
+            let text = "\(chat.displayTitle) \(name(chat.workspaceId))"
             if score > 0 || matches(query, text) { found.append(Found(chat: chat, n: n, score: score)) }
         }
         found.sort { $0.score != $1.score ? $0.score > $1.score : $0.n < $1.n }
@@ -271,6 +297,12 @@ enum CommandPaletteModel {
             [Item(id: "ask:\(o.workspaceId)", section: .ask, title: "Ask the \(o.name) Conductor", subtitle: "“\(query)”",
                   systemImage: "paperplane", workspace: nil, action: .ask(main, query))]
         } } ?? []
-        return foundConductors + foundChats + foundProjects + foundActions + ask
+        let matches = foundConductors + foundChats + foundProjects + foundActions
+        if draftFallback, matches.isEmpty, let ws = current {
+            return [Item(id: "draft:\(ws.id)", section: .actions, title: "New chat",
+                         subtitle: "in \(ws.isComputer ? "Computer" : ws.name) · “\(query)”",
+                         systemImage: "square.and.pencil", workspace: nil, action: .newDraft(ws, raw))] + ask
+        }
+        return matches + ask
     }
 }

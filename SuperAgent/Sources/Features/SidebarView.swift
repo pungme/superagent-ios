@@ -192,7 +192,8 @@ struct SidebarView: View {
     /// The rows to show: what the Mac's overview said, else read from the chat list (which the phone already holds,
     /// so the section is there at launch and while the Mac is away, not only after the first answer).
     private var conductorRows: [WireConductorOverview] {
-        conductors.isEmpty ? connection.conductorRowsFromChats() : connection.inCurrentSpace(conductors)
+        let scoped = connection.inCurrentSpace(conductors)
+        return scoped.isEmpty ? connection.conductorRowsFromChats() : scoped
     }
 
     /// Own section like Pinned and Projects. Never silently nothing: a Mac with a Conductor lists its projects, one
@@ -207,7 +208,7 @@ struct SidebarView: View {
         // list alone have no order, so those put who needs you first.
         let rows = conductors.isEmpty
             ? conductorRows.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
-            : conductors
+            : conductorRows
         let entry = ConductorGate.entry(machine: connection.info, rows: rows)
         let listing: Bool = { if case .projects = entry { return true } else { return false } }()
         let line = listing ? nil : ConductorGate.line(for: entry)

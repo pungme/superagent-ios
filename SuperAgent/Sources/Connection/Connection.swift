@@ -390,6 +390,17 @@ final class Connection {
         UserDefaults.standard.set(id, forKey: Self.spaceKey(machine.id))
     }
 
+    /// Resolve ownership from IDs, never from whichever workspace happens to be visible.
+    func selectDestination(chatId: String) -> WireChat? {
+        guard let chat = chats.first(where: { $0.id == chatId }) else { return nil }
+        let project = tree.flatMap(\.workspaces).first { $0.id == chat.workspaceId }
+        guard chat.conductor == nil || project != nil else { return nil }
+        let space = chat.workspaceId == Self.computerRow
+            ? (chat.spaceId ?? spaces.first?.id) : project?.spaceId
+        if let space { selectSpace(space) }
+        return chat
+    }
+
     /// Ask the Mac for its workspaces. An older Mac answers with an error: no workspaces, nothing scoped.
     func loadSpaces(force: Bool = false) async {
         guard state == .connected else { return }
@@ -1536,7 +1547,9 @@ final class Connection {
         struct R: Decodable { var chatId: String }
         var params: [String: JSONValue] = ["workspaceId": .string(workspaceId)]
         if root { params["root"] = .bool(true) }
-        let id = try await rpc("chat.create", .object(params), as: R.self).chatId
+        let id: String
+        if machine.id == "harness" { id = "new-" + UUID().uuidString }
+        else { id = try await rpc("chat.create", .object(params), as: R.self).chatId }
         // Show it at once; the Mac's `chats` frame will confirm shortly.
         if !chats.contains(where: { $0.id == id }) {
             chats.append(WireChat(id: id, workspaceId: workspaceId, title: nil, updatedAt: Date().timeIntervalSince1970 * 1000, live: false))
@@ -1855,6 +1868,16 @@ extension Connection {
     }
 
     private func harnessConductorState(workspaceId: String) async throws -> WireConductorState {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-paletteScope") {
+            let own = chats.filter { $0.workspaceId == workspaceId }
+            return WireConductorState(chatId: own.first { $0.isConductorMain }?.id ?? "",
+                routing: "confirm", sessions: own.filter { $0.conductor == "session" }.map {
+                    WireConductorSession(chatId: $0.id, title: $0.title ?? "Agent", ticket: $0.ticket,
+                                         summary: "", status: "idle", updatedAt: $0.updatedAt)
+                })
+        }
+        #endif
         // `CONDUCTOR_STATES`: a JSON file of real agents per harness project ({"w-site": [...], "w-api": [...]}),
         // taken read-only from a Mac's store, so the page can be checked against real titles, counts and states.
         if let real = Self.harnessRealAgents?[workspaceId] {
@@ -1960,10 +1983,10 @@ extension Connection {
         return rows.filter { mine.contains($0.workspaceId) }
     }
 
-    private func conductorOverviewAll() async -> [WireConductorOverview] {
+    func conductorOverviewAll() async -> [WireConductorOverview] {
         if machine.id == "harness" {
             // A harness Mac has a Conductor project only when asked for one (-withConductor), or once one was started.
-            guard ProcessInfo.processInfo.arguments.contains("-withConductor") else { return conductorRowsFromChats() }
+            guard ProcessInfo.processInfo.arguments.contains("-withConductor") else { return conductorRowsFromChats(allSpaces: true) }
             if ProcessInfo.processInfo.arguments.contains("-realShape") {
                 var out: [WireConductorOverview] = []
                 for o in Self.realShapeOwners where harnessRemoved[o.id] == nil {
@@ -2010,13 +2033,14 @@ extension Connection {
             struct R: Decodable { var projects: [WireConductorOverview] }
             if let r = try? await rpc("conductor.overview", as: R.self) { return r.projects }
         }
-        return conductorRowsFromChats()
+        return conductorRowsFromChats(allSpaces: true)
     }
 
     /// The rows read from the chat list alone: what the phone knows without asking (and while the Mac is away).
-    func conductorRowsFromChats() -> [WireConductorOverview] {
-        let names = Dictionary(visibleTree.flatMap(\.workspaces).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-        return ConductorGate.rows(fromChats: visibleChats, names: names)
+    func conductorRowsFromChats(allSpaces: Bool = false) -> [WireConductorOverview] {
+        let names = Dictionary((allSpaces ? tree : visibleTree).flatMap(\.workspaces).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let knownChats = (allSpaces ? chats : visibleChats).filter { names[$0.workspaceId] != nil }
+        return ConductorGate.rows(fromChats: knownChats, names: names)
     }
 
     /// A picture an agent sent, as the Mac's phone-sized JPEG; nil when this Mac cannot give it.
@@ -3173,6 +3197,15 @@ extension Connection {
         }
         #if DEBUG
         if stormOn { c.chats.append(contentsOf: stormChats()); c.startStorm() }
+        if args.contains("-paletteScope"),
+           let url = Bundle.main.url(forResource: "PaletteScopeFixture", withExtension: "json"),
+           let data = try? Data(contentsOf: url) {
+            struct Fixture: Decodable { var spaces: [WireSpace]; var tree: [WireGroup]; var chats: [WireChat] }
+            if let fixture = try? JSONDecoder().decode(Fixture.self, from: data) {
+                c.spaces = fixture.spaces; c.macActiveSpace = fixture.spaces.first?.id; c.pickedSpace = nil
+                c.tree = fixture.tree; c.chats = fixture.chats
+            }
+        }
         #endif
         return c
     }
