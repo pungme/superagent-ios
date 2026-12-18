@@ -11,6 +11,7 @@ final class RelayLimitPromptUITests: XCTestCase {
             let upgrade = app.buttons["relay-upgrade"]
             XCTAssertTrue(upgrade.waitForExistence(timeout: 15))
             XCTAssertTrue(app.staticTexts["Better. Now check it on a phone."].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["chat-title"].isHittable, "The banner must leave navigation accessible")
             let draft = app.composerField
             draft.tap()
             let previous = draft.value as? String ?? ""
@@ -28,6 +29,25 @@ final class RelayLimitPromptUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Better. Now check it on a phone."].exists)
             app.terminate()
         }
+    }
+
+    func testUnavailableProductOffersRecoveryWithoutPurchase() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-relayUsage", "over", "-relayQuota", "-plusProductUnavailable"]
+        app.launch()
+        let upgrade = app.buttons["relay-upgrade"]
+        XCTAssertTrue(upgrade.waitForExistence(timeout: 15))
+        upgrade.tap()
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["get-plus-button"].isEnabled)
+        retry.tap()
+        XCTAssertTrue(retry.exists)
+        XCTAssertFalse(app.buttons["get-plus-button"].isEnabled)
+        shot(app, "plus-unavailable")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(upgrade.waitForExistence(timeout: 5))
+        app.terminate()
     }
 
     func testPaidQuotaDoesNotOfferUpgrade() {

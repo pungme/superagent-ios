@@ -46,6 +46,10 @@ final class PlusStore {
     func load() async {
         loading = true
         defer { loading = false }
+        #if DEBUG
+        // Exercise the StoreKit-unavailable recovery without changing a real product or account.
+        if ProcessInfo.processInfo.arguments.contains("-plusProductUnavailable") { return }
+        #endif
         guard !PlusConfig.productId.isEmpty else { return }
         product = try? await Product.products(for: [PlusConfig.productId]).first
     }

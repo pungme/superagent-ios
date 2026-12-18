@@ -190,7 +190,6 @@ struct RelayLimitBanner: View {
         .padding(12)
         .foregroundStyle(Theme.textPrimary)
         .background(Theme.panel)
-        .accessibilityIdentifier("relay-limit-banner")
         .sheet(isPresented: $showPlus) { PlusSheet(machineId: connection.machine.id) }
     }
 }
