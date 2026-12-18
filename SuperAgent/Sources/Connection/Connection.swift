@@ -289,7 +289,12 @@ final class Connection {
     /// What the relay says today has cost, so it can be seen climbing rather
     /// than discovered as an outage when the budget runs out. Sent by the room
     /// once per megabyte and when this phone joins.
-    private(set) var relayUsage: RelayUsage?
+    private(set) var relayUsage: RelayUsage? {
+        didSet { if let tier = relayUsage?.tier { RelayLimitPrompt.rememberTier(tier, machineId: machine.id) } }
+    }
+    /// The plan this Mac was last seen on. A cold start at the limit gets only
+    /// `{"t":"offline","reason":"quota"}`, with no usage and no plan: this decides the upsell then.
+    var lastKnownRelayTier: String? { RelayLimitPrompt.rememberedTier(machineId: machine.id) }
     /// The agent asked (via `open_file`) that a file be shown. Whoever is on
     /// screen for that chat picks it up and pushes the viewer, then clears it.
     var openFileRequest: OpenFileRequest?
@@ -2622,12 +2627,16 @@ extension Connection {
         let args = ProcessInfo.processInfo.arguments
         func arg(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
         // `-relayUsage free|near|over|plus|plusbusy` and `-plusForSale`: what the Relay section looks like in each state.
+        // `-relayTierKnown plus|free|forget`: the plan remembered from an earlier session (forget: none).
+        if let t = arg("-relayTierKnown") { RelayLimitPrompt.rememberTier(t == "forget" ? nil : t, machineId: c.machine.id) }
         if let u = arg("-relayUsage") {
             let day = "2026-12-12"
             switch u {
             case "near": c.relayUsage = RelayUsage(day: day, bytes: 431_000_000, limit: 500_000_000)
             case "over": c.relayUsage = RelayUsage(day: day, bytes: 500_000_000, limit: 500_000_000)
             case "plus": c.relayUsage = RelayUsage(day: day, bytes: 612_000_000, limit: 5_000_000_000, tier: "plus")
+            // `none`: a cold start at the limit; the relay's quota frame brings no usage and no plan.
+            case "none": c.relayUsage = nil
             // A number is the bytes used on a free day: `-relayUsage 382000000`.
             default: c.relayUsage = RelayUsage(day: day, bytes: Int(u) ?? 38_000_000, limit: 500_000_000)
             }

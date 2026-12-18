@@ -180,7 +180,8 @@ struct RelayLimitBanner: View {
                 .font(.subheadline.weight(.semibold))
             Text("Relay access resets at midnight UTC. Your chat and draft stay here; you can keep working on your Mac.")
                 .font(.caption).foregroundStyle(Theme.textSecondary)
-            if RelayLimitPrompt.offersUpgrade(state: connection.state, usage: connection.relayUsage) {
+            if RelayLimitPrompt.offersUpgrade(state: connection.state, usage: connection.relayUsage,
+                                              lastKnownTier: connection.lastKnownRelayTier) {
                 Button("Upgrade to Plus") { showPlus = true }
                     .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("relay-upgrade")

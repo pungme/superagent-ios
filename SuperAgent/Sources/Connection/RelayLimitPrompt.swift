@@ -6,8 +6,22 @@ enum RelayLimitPrompt {
         state == .quotaExhausted || usage?.isOver == true
     }
 
-    static func offersUpgrade(state: Connection.State, usage: RelayUsage?) -> Bool {
-        isExhausted(state: state, usage: usage) && usage?.tier == "free"
+    /// The plan comes from today's usage when the relay sent one; otherwise from the plan this Mac was
+    /// last seen on; otherwise free, as an old relay that names no plan is (`RelayUsage.tier`). Only a
+    /// free plan is upsold: Plus and any plan this build doesn't know never are.
+    static func offersUpgrade(state: Connection.State, usage: RelayUsage?, lastKnownTier: String? = nil) -> Bool {
+        isExhausted(state: state, usage: usage) && (usage?.tier ?? lastKnownTier ?? "free") == "free"
+    }
+
+    private static func tierKey(_ machineId: String) -> String { "relayTier.\(machineId)" }
+
+    static func rememberTier(_ tier: String?, machineId: String, defaults: UserDefaults = .standard) {
+        guard !machineId.isEmpty else { return }
+        defaults.set(tier, forKey: tierKey(machineId))
+    }
+
+    static func rememberedTier(machineId: String, defaults: UserDefaults = .standard) -> String? {
+        machineId.isEmpty ? nil : defaults.string(forKey: tierKey(machineId))
     }
 
     static func offlineUsage(_ text: String) -> RelayUsage? {
