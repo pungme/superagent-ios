@@ -31,6 +31,36 @@ final class RelayLimitPromptUITests: XCTestCase {
         }
     }
 
+    /// The phone opens while the Mac is already locked out: the relay's only word is
+    /// `{"t":"offline","reason":"quota"}`, with no usage and no plan.
+    func testColdStartAtLimitOffersUpgrade() {
+        for dark in [false, true] {
+            XCUIDevice.shared.appearance = dark ? .dark : .light
+            let app = XCUIApplication()
+            app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-relayUsage", "none", "-relayTierKnown", "forget", "-relayQuota"]
+            app.launch()
+            let upgrade = app.buttons["relay-upgrade"]
+            XCTAssertTrue(upgrade.waitForExistence(timeout: 15), "Cold start at the limit must still offer Plus")
+            XCTAssertTrue(app.staticTexts["Better. Now check it on a phone."].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["chat-title"].isHittable)
+            shot(app, dark ? "coldstart-dark" : "coldstart-light")
+            upgrade.tap()
+            XCTAssertTrue(app.staticTexts["Superagent Plus"].waitForExistence(timeout: 5))
+            app.buttons["Done"].tap()
+            XCTAssertTrue(upgrade.waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
+    func testColdStartOnRememberedPlusDoesNotOfferUpgrade() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-relayUsage", "none", "-relayTierKnown", "plus", "-relayQuota"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Daily relay limit reached"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["relay-upgrade"].exists)
+        app.terminate()
+    }
+
     func testUnavailableProductOffersRecoveryWithoutPurchase() {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-relayUsage", "over", "-relayQuota", "-plusProductUnavailable"]
