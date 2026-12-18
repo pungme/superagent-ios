@@ -18,6 +18,13 @@ final class SidebarGestureUITests: XCTestCase {
         app.launch()
         let rows = app.descendants(matching: .any).matching(identifier: "conductor-row")
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
+        // Landscape can open with the sidebar folded away; the card has to be on screen for the checks to mean anything.
+        if !rows.firstMatch.isHittable {
+            let toggle = app.buttons["Toggle Sidebar"].firstMatch
+            if toggle.waitForExistence(timeout: 3) { toggle.tap() }
+        }
+        let onScreen = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: rows.firstMatch)
+        wait(for: [onScreen], timeout: 5)
         let card = rows.matching(NSPredicate(format: "label == %@", "supercut Conductor")).firstMatch
         XCTAssertTrue(app.reveal(card).waitForExistence(timeout: 5))
         let initial = card.frame
