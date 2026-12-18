@@ -48,7 +48,13 @@ struct RootView: View {
     /// Bumped each time a Conductor is picked in the sidebar, even the one already open: the sidebar steps aside
     /// again (a re-pick from the sidebar the button brought back left the list on top of the chat).
     @State private var conductorPicks = 0
-    @State private var handledPicks = 0
+    /// Whether the sidebar is on screen now, as measured, not as `columns` says: the split view can show it
+    /// (its own button) or keep it (a change dropped mid-animation) without the binding hearing of it.
+    @State private var sidebarShown = true
+    /// A Conductor was just picked and the sidebar is still stepping aside for it: lay it out for the width it is
+    /// getting, not the one it has for those few frames. Laid out narrow and then wide, its chat was built twice
+    /// and showed empty while the second one loaded — on every tap of the Conductor in portrait (2026-12-18).
+    @State private var conductorSettling = false
     /// The conversation the second column is showing.
     ///
     /// Two columns select; they do not push. Appending to the detail stack put
@@ -293,6 +299,7 @@ extension RootView {
                     if chat.isConductorMain { agentsPath = NavigationPath(); agentsCue = nil; agentChat = nil; narrowAgent = nil }
                     shown = chat
                     conductorPicks += 1
+                    conductorSettling = true
                 },
                 openId: tiles.indices.contains(focusedTile) ? tiles[focusedTile].id : shown?.id,
                 asSidebar: true,
@@ -306,6 +313,9 @@ extension RootView {
             )
             .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
             .toolbar { settingsButton }
+            // Stepped aside, the column sits off the window's left edge (or leaves the hierarchy).
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxX > 40 } action: { sidebarShown = $0 }
+            .onDisappear { sidebarShown = false }
         } detail: {
             Group {
                 if tiles.count >= 2 {
@@ -343,19 +353,25 @@ extension RootView {
             // Roomy (landscape iPad): the sidebar stays; only a narrow window needs the whole width.
             let isConductor = conductorOpen(c)
             let open = isConductor && splitWidth < Self.sidebarBesideConductorMinWidth
+            let want: NavigationSplitViewVisibility = open ? .detailOnly : .all
+            if !isConductor { agentsPath = NavigationPath(); agentsCue = nil }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            // The sidebar button can show the sidebar without the binding hearing of it, so "already detail only"
-            // is not proof it is hidden: leave and come back, or a re-pick changes nothing.
-            let repick = conductorPicks != handledPicks
-            handledPicks = conductorPicks
-            if open, repick, columns == .detailOnly {
-                columns = .all
-                try? await Task.sleep(for: .milliseconds(50))
+            // Already so, on screen too: nothing to move. Tapping the open Conductor again and again bounced the
+            // columns (all, then detail only) on every tap; each bounce narrowed the detail column below two
+            // panes and back, which rebuilt the Conductor's chat (an empty column while it reloaded), and with
+            // fast taps a bounce got lost, leaving the sidebar over a squeezed chat (2026-12-18).
+            if columns == want, sidebarShown == (want != .detailOnly) { conductorSettling = false; return }
+            await setColumns(want)
+            // The split view drops a change made while the last one still animates: look again once it settled.
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            if columns == want, sidebarShown != (want != .detailOnly) {
+                await setColumns(want)
+                try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled else { return }
             }
-            withAnimation(.snappy(duration: 0.25)) { columns = open ? .detailOnly : .all }
-            if !isConductor { agentsPath = NavigationPath(); agentsCue = nil }
+            conductorSettling = false
         }
         .onChange(of: app.chatsVersion) { _, _ in restoreTiles(c) }
         .onAppear { restoreTiles(c) }
@@ -366,6 +382,17 @@ extension RootView {
     /// Clips what spills to the left or right of a pane, never what reaches below its bottom edge.
     private struct SidewaysClip: Shape {
         func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 200)) }
+    }
+
+    /// The columns to `want`. When the binding already says so but the screen does not (the sidebar's own button
+    /// showed it), leave and come back, or the change is no change at all.
+    private func setColumns(_ want: NavigationSplitViewVisibility) async {
+        if columns == want {
+            columns = want == .detailOnly ? .all : .detailOnly
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
+        }
+        withAnimation(.snappy(duration: 0.25)) { columns = want }
     }
 
     private struct ConductorSidebarKey: Equatable { let id: String?; let roomy: Bool; let picks: Int }
@@ -418,7 +445,7 @@ extension RootView {
     private func conductorSplit(_ c: Connection, _ chat: WireChat) -> some View {
         let ws = workspace(c, for: chat)
         GeometryReader { geo in
-        if !ConductorPanes.isSplit(width: geo.size.width) {
+        if !ConductorPanes.isSplit(width: conductorSettling ? max(geo.size.width, splitWidth) : geo.size.width) {
             // Too narrow for two panes (an iPad in portrait, Split View): the
             // phone's way — the chat, with the agents one tap away. An agent
             // opened for the right pane goes on this stack instead, its list under it.
@@ -816,6 +843,7 @@ extension RootView {
             narrowAgent = nil
             shown = main
             conductorPicks += 1
+            conductorSettling = true
             return
         }
         var p = NavigationPath()
