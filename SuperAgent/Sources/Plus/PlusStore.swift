@@ -2,6 +2,9 @@ import CryptoKit
 import Foundation
 import StoreKit
 import SwiftUI
+import os
+
+private let plusLog = Logger(subsystem: "dev.pungme.superagent.ios", category: "plus")
 
 /// Superagent Plus on iOS: one auto-renewable subscription, bought with StoreKit 2.
 ///
@@ -54,14 +57,20 @@ final class PlusStore {
         product = try? await Product.products(for: [PlusConfig.productId]).first
     }
 
+    /// How a purchase is started. The view passes SwiftUI's `PurchaseAction`, which knows the window
+    /// to show Apple's confirmation in; a bare `product.purchase()` has to guess it, and on iPadOS
+    /// (windowed apps, a sheet on a sheet) it can guess wrong and the purchase never starts.
+    typealias Purchase = (Product, Set<Product.PurchaseOption>) async throws -> Product.PurchaseResult
+
     /// Buy Plus for `machineId`, then hand the signed transaction to the verifier.
-    func buy(machineId: String) async {
+    func buy(machineId: String, purchase: Purchase? = nil) async {
         guard PlusConfig.isAvailable, !machineId.isEmpty, let product else {
             state = .failed("Plus is unavailable. Try again later; relay access resets at midnight UTC."); return
         }
         state = .purchasing
         do {
-            let result = try await product.purchase(options: [.appAccountToken(PlusToken.forMachine(machineId))])
+            let options: Set<Product.PurchaseOption> = [.appAccountToken(PlusToken.forMachine(machineId))]
+            let result = if let purchase { try await purchase(product, options) } else { try await product.purchase(options: options) }
             switch result {
             case .success(let verification):
                 guard case .verified(let tx) = verification else { state = .failed("The purchase couldn't be verified."); return }
@@ -74,7 +83,8 @@ final class PlusStore {
             @unknown default: state = .idle
             }
         } catch {
-            state = .failed("Couldn't complete the purchase. You weren't charged twice; try Restore.")
+            plusLog.error("purchase failed: \(String(describing: error), privacy: .public)")
+            state = .failed(Self.explain(error, what: "complete the purchase"))
         }
     }
 
@@ -95,7 +105,8 @@ final class PlusStore {
             }
             state = restored ? .done : .failed("No Plus purchase was found for this Mac and Apple Account.")
         } catch {
-            state = .failed("Couldn't restore Plus. Check your connection and try again.")
+            plusLog.error("restore failed: \(String(describing: error), privacy: .public)")
+            state = .failed(Self.explain(error, what: "restore Plus"))
         }
     }
 
@@ -105,8 +116,42 @@ final class PlusStore {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["machineId": machineId, "signedTransaction": jws])
-        let (_, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let (body, resp) = try await URLSession.shared.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw VerifierError(status: status, message: VerifierError.message(in: body)) }
+    }
+
+    /// Says what went wrong in words someone can act on, with the cause, instead of one fixed line
+    /// for every failure (which hid why a TestFlight purchase failed on the iPad).
+    nonisolated static func explain(_ error: Error, what: String) -> String {
+        switch error {
+        case let e as VerifierError:
+            return "Apple took the payment, but Superagent couldn't switch Plus on (\(e.detail)). Tap Restore purchase to try again; you won't be charged twice."
+        case let e as StoreKitError:
+            switch e {
+            case .networkError: return "Couldn't reach the App Store to \(what). Check your connection and try again."
+            case .userCancelled: return "Cancelled. Nothing was charged."
+            case .notAvailableInStorefront: return "Plus isn't sold in your App Store country yet. Nothing was charged."
+            case .notEntitled: return "This Apple Account can't \(what) here. Nothing was charged."
+            default: return "The App Store couldn't \(what) (\(e.localizedDescription)). Nothing was charged; try again."
+            }
+        case let e as Product.PurchaseError:
+            return "The App Store couldn't \(what) (\(e.localizedDescription)). Nothing was charged; try again."
+        default:
+            return "Couldn't \(what) (\(error.localizedDescription)). You won't be charged twice; try Restore purchase."
+        }
+    }
+}
+
+/// The Plus verifier said no: its HTTP status and, when it gave one, its reason.
+struct VerifierError: Error, Equatable {
+    let status: Int
+    let message: String?
+    var detail: String { message.map { "\($0), \(status)" } ?? "error \(status)" }
+
+    static func message(in body: Data) -> String? {
+        struct Body: Decodable { let error: String? }
+        return (try? JSONDecoder().decode(Body.self, from: body))?.error
     }
 }
 
@@ -115,11 +160,13 @@ final class PlusStore {
 struct PlusUpgradeButton: View {
     let machineId: String
     @State private var store = PlusStore()
+    /// Knows which window this button is in, so Apple's confirmation opens there (iPad windows).
+    @Environment(\.purchase) private var purchase
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                Task { await store.buy(machineId: machineId) }
+                Task { await store.buy(machineId: machineId) { try await purchase($0, options: $1) } }
             } label: {
                 HStack {
                     Image(systemName: "sparkles")

@@ -1,3 +1,4 @@
+import StoreKit
 import XCTest
 @testable import SuperAgent
 
@@ -64,5 +65,35 @@ final class RelayLimitPromptTests: XCTestCase {
         RelayLimitPrompt.rememberTier("free", machineId: "mac-a", defaults: defaults)
         XCTAssertEqual(RelayLimitPrompt.rememberedTier(machineId: "mac-a", defaults: defaults), "free")
         defaults.removePersistentDomain(forName: "RelayLimitPromptTests")
+    }
+}
+
+final class PlusPurchaseErrorTests: XCTestCase {
+    func testVerifierRefusalNamesItsReasonAndPointsToRestore() {
+        let body = Data(#"{"error":"environment Sandbox not accepted"}"#.utf8)
+        let e = VerifierError(status: 400, message: VerifierError.message(in: body))
+        XCTAssertEqual(e.detail, "environment Sandbox not accepted, 400")
+        let text = PlusStore.explain(e, what: "complete the purchase")
+        XCTAssertTrue(text.contains("environment Sandbox not accepted"))
+        XCTAssertTrue(text.contains("Restore purchase"))
+    }
+
+    func testVerifierWithoutBodyStillSaysTheStatus() {
+        let e = VerifierError(status: 502, message: VerifierError.message(in: Data("<html>".utf8)))
+        XCTAssertEqual(e.detail, "error 502")
+    }
+
+    func testStoreErrorsSayNothingWasCharged() {
+        XCTAssertTrue(PlusStore.explain(StoreKitError.networkError(URLError(.notConnectedToInternet)), what: "complete the purchase")
+            .contains("connection"))
+        XCTAssertTrue(PlusStore.explain(StoreKitError.notAvailableInStorefront, what: "complete the purchase")
+            .contains("Nothing was charged"))
+        XCTAssertTrue(PlusStore.explain(StoreKitError.unknown, what: "complete the purchase")
+            .contains("Nothing was charged"))
+    }
+
+    func testOtherErrorsCarryTheirDescription() {
+        let text = PlusStore.explain(URLError(.timedOut), what: "restore Plus")
+        XCTAssertTrue(text.hasPrefix("Couldn't restore Plus ("))
     }
 }
