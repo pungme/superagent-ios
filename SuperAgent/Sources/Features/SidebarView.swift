@@ -76,7 +76,6 @@ struct SidebarView: View {
     @State private var busy = false
     @State private var error: String?
     @Environment(\.horizontalSizeClass) private var width
-    @Environment(\.openConductorAgent) private var routeAgent
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
     @State private var hits: [WireSearchHit] = []
@@ -264,15 +263,6 @@ struct SidebarView: View {
         }
     }
 
-    /// A card in the row's stack: that agent's own conversation (the Mac's `openAgent`).
-    private func openConductorAgent(_ c: WireConductorOverview, chatId: String) {
-        Haptics.tap()
-        // On the agents list's stack, never alone: alone its Back went to Projects (phone) or it had none (iPad).
-        if let chat = connection.visibleChats.first(where: { $0.id == chatId }) {
-            if let routeAgent { routeAgent(chat) } else { open(chat) }
-        } else { openConductor(c) }
-    }
-
     @ViewBuilder
     private func conductorProjectRows(_ rows: [WireConductorOverview]) -> some View {
         if conductorOpen { ForEach(rows) { c in
@@ -281,7 +271,6 @@ struct SidebarView: View {
                 workspace: connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == c.workspaceId }),
                 selected: openId == c.mainChatId,
                 open: { openConductor(c) },
-                openAgent: { openConductorAgent(c, chatId: $0) },
                 remove: connection.canRemoveConductor ? { askRemoveConductor(c.workspaceId) } : nil)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)

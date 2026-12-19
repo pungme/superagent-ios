@@ -3,7 +3,8 @@ import SwiftUI
 /// One project's card in the sidebar's Conductor section, as the Mac draws it (Sidebar.tsx `ConductorRow`,
 /// main.css `.sidebar-conductor-row`): a soft raised card with the project's tile beside the name and the total,
 /// a ⋯ button with the card's menu, one line on the state ("Needs you · 1 working", only as many counts as fit
-/// whole), and the agents themselves as a fanned stack of small cards that each open their agent. Selected (its
+/// whole), and the agents themselves as a fanned stack of small cards. The whole card is one tap: the Conductor
+/// (its small cards open nothing of their own; a tap on one opening that agent confused, 2026-12-19). Selected (its
 /// Main is the open chat): a solid face with a thin accent ring. Needs you: a quiet amber edge on the left.
 struct ConductorSidebarRow: View {
     let connection: Connection
@@ -11,7 +12,6 @@ struct ConductorSidebarRow: View {
     let workspace: WireWorkspace?
     var selected = false
     var open: () -> Void = {}
-    var openAgent: (String) -> Void = { _ in }
     /// The card's menu (the Mac's `conductorCardMenu`): Open Conductor · Remove Conductor…; nil leaves Remove out.
     var remove: (() -> Void)? = nil
 
@@ -84,7 +84,7 @@ struct ConductorSidebarRow: View {
                     }
                 }
                 lead
-                AgentStack(agents: row.agents ?? [], total: row.total, openAgent: openAgent)
+                AgentStack(agents: row.agents ?? [], total: row.total)
                     .padding(.top, 5)
             }
         }
@@ -195,11 +195,10 @@ struct ProjectTileView: View {
 
 /// A project's agents as a stack of small cards fanned left to right (the Mac's `AgentStack`): each its topic icon,
 /// an amber ring when it needs you (the only colour), a small breathing dot when it works, a darker edge for Later,
-/// faded when done. As many as fit (at most 8), then "+N". A tap opens that agent.
+/// faded when done. As many as fit (at most 8), then "+N". A picture only: a tap goes to the card, the Conductor.
 struct AgentStack: View {
     let agents: [WireOverviewAgent]
     let total: Int
-    let openAgent: (String) -> Void
     @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 22
     @Environment(\.colorScheme) private var scheme
 
@@ -223,9 +222,7 @@ struct AgentStack: View {
             let more = count - visible.count
             HStack(spacing: step - cell) {
                 ForEach(Array(visible.enumerated()), id: \.element.id) { i, a in
-                    Button { openAgent(a.chatId) } label: { StackCard(agent: a, size: cell) }
-                        .buttonStyle(.plain)
-                        .hoverEffect(.lift)
+                    StackCard(agent: a, size: cell)
                         .zIndex(Double(visible.count - i))
                         .accessibilityLabel("\(a.title) (\(a.stateWord))")
                         .accessibilityIdentifier("sidebar-conductor-agent")
@@ -246,6 +243,8 @@ struct AgentStack: View {
             .frame(maxHeight: .infinity, alignment: .leading)
         }
         .frame(height: cell + 2)
+        // Never a target of its own: the touch lands on the card under it.
+        .allowsHitTesting(false)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-conductor-strip")
     }

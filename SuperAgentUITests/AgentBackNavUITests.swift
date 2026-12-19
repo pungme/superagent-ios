@@ -1,7 +1,7 @@
 import XCTest
 
 /// An agent always has its agents list under it (2026-12-07, "in the Conductor I go inside an agent and can't go
-/// back to the agent list anymore"). A card in the sidebar's Conductor row, Today and a notification pushed the agent
+/// back to the agent list anymore"). Today and a notification pushed the agent
 /// alone: on a phone its Back went to Projects or Today, on an iPad it replaced the Conductor with no Back at all;
 /// the iPad's agent pane had no swipe back. Every way in now lands on [Conductor chat, All agents, agent].
 /// Runs on iPhone and iPad (both orientations of the iPad in the pane tests). `SHOTS_DIR` keeps screenshots.
@@ -110,18 +110,29 @@ final class AgentBackNavUITests: XCTestCase {
 
     // MARK: From the sidebar's Conductor row
 
-    /// A card in the row's agent stack: the agent, with All agents under it (was: Back to Projects / no Back).
-    func testSidebarAgentCardHasTheListUnderIt() {
-        let app = launch()
-        let card = any(app, "sidebar-conductor-agent")
-        XCTAssertTrue(app.reveal(card).waitForExistence(timeout: 15))
-        card.tap()
-        let back = assertInAgent(app, "agent from the sidebar card")
-        shot(app, "sidebar-card-agent")
-        back.tap()
-        assertOnList(app, "Back from the sidebar's agent")
-        shot(app, "sidebar-card-back")
+    /// A tap on the small agent icons of the row is a tap on the row: the Conductor, never one agent (2026-12-19,
+    /// "tap on the small icon of the conductor should not go to specific agent. It is confusing!").
+    private func iconTapOpensTheConductor(dark: Bool) {
+        let app = launch(dark: dark)
+        let row = any(app, "conductor-row")
+        XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 15))
+        shot(app, "sidebar-icons-\(dark ? "dark" : "light")")
+        // The icon strip is the card's bottom line, starting under the project's name.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.78)).tap()
+        XCTAssertTrue(app.composerField.waitForExistence(timeout: 10), "the Conductor's chat is open")
+        if isPad {
+            XCTAssertTrue(any(app, "conductor-agents").waitForExistence(timeout: 10), "its agents list is beside it")
+        } else {
+            XCTAssertTrue(any(app, "conductor-summary").waitForExistence(timeout: 10), "the bar names the project and its agents")
+        }
+        sleep(2)
+        XCTAssertFalse(app.buttons["All agents"].exists, "not inside an agent")
+        XCTAssertFalse(any(app, "pane-back").exists, "no agent open in the pane")
+        shot(app, "sidebar-icon-tap-\(dark ? "dark" : "light")")
     }
+
+    func testSidebarAgentIconOpensTheConductorLight() { iconTapOpensTheConductor(dark: false) }
+    func testSidebarAgentIconOpensTheConductorDark() { iconTapOpensTheConductor(dark: true) }
 
     // MARK: From a notification
 
