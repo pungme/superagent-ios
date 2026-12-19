@@ -128,11 +128,16 @@ enum PushAvatar {
 
     /// iOS shows no second line on a notification with a picture, and that
     /// line ("MacBook · wepush") is where the project's name was. So the name
-    /// moves up beside the title: "Claude needs you · wepush".
+    /// leads the title, which is what you look for first: "wepush · Claude
+    /// needs you". A very long name is cut so the title stays one line.
+    static let projectMax = 24
+
     static func title(_ title: String, subtitle: String) -> String {
         guard let dot = subtitle.range(of: " · ") else { return title }
-        let project = subtitle[dot.upperBound...].trimmingCharacters(in: .whitespaces)
-        return project.isEmpty ? title : "\(title) · \(project)"
+        var project = subtitle[dot.upperBound...].trimmingCharacters(in: .whitespaces)
+        if project.isEmpty { return title }
+        if project.count > projectMax { project = String(project.prefix(projectMax - 1)) + "…" }
+        return "\(project) · \(title)"
     }
 
     /// The message "from the project" that carries the picture. The sender's

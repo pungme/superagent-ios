@@ -103,12 +103,17 @@ struct PushAvatarTests {
         #expect(other.conversationIdentifier == "ws-2")
     }
 
-    @Test func theProjectsNameMovesUpBesideTheTitle() {
+    @Test func theProjectsNameLeadsTheTitle() {
         // iOS drops the subtitle of a notification with a picture.
-        #expect(PushAvatar.title("Claude needs you", subtitle: "MacBook · wepush") == "Claude needs you · wepush")
-        #expect(PushAvatar.title("Claude is done", subtitle: "Pung's Mac · a · b") == "Claude is done · a · b")
+        #expect(PushAvatar.title("Claude needs you", subtitle: "MacBook · wepush") == "wepush · Claude needs you")
+        #expect(PushAvatar.title("Claude is done", subtitle: "MacBook · opencrew") == "opencrew · Claude is done")
+        #expect(PushAvatar.title("Approve git push?", subtitle: "Pung's Mac · a · b") == "a · b · Approve git push?")
         #expect(PushAvatar.title("Claude needs you", subtitle: "MacBook") == "Claude needs you")
         #expect(PushAvatar.title("Claude needs you", subtitle: "") == "Claude needs you")
+        #expect(PushAvatar.title("Claude needs you", subtitle: "MacBook ·  ") == "Claude needs you")
+        // A very long project name is cut, so the title stays on one line.
+        let long = PushAvatar.title("Claude is done", subtitle: "MacBook · " + String(repeating: "x", count: 60))
+        #expect(long == String(repeating: "x", count: 23) + "… · Claude is done")
     }
 
     @Test func dressingKeepsEverythingTheAppRoutesOn() throws {
