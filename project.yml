@@ -58,6 +58,9 @@ targets:
         NSSpeechRecognitionUsageDescription: Your dictation is transcribed on this device, so you can review it before sending. Only the words, never the sound, may go to your paired Mac to be tidied.
         NSPhotoLibraryAddUsageDescription: Superagent saves a picture to your photos only when you tap Save on it.
         UIUserInterfaceStyle: Automatic
+        # A push shows its project's icon with the app's as the badge (Shared/PushAvatar.swift).
+        # Goes with the com.apple.developer.usernotifications.communication entitlement.
+        NSUserActivityTypes: [INSendMessageIntent]
         CFBundleURLTypes:
           - CFBundleURLName: dev.superagent.pair
             CFBundleURLSchemes: [superagent]

@@ -43,6 +43,10 @@
 	<string>Superagent saves a picture to your photos only when you tap Save on it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Your dictation is transcribed on this device, so you can review it before sending. Only the words, never the sound, may go to your paired Mac to be tidied.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
 	<key>PlusVerifierURL</key>
 	<string>https://superagent-relay.superagent-relay.workers.dev/plus</string>
 	<key>SAPrivateCloudCompute</key>

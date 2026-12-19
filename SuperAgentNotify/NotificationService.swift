@@ -6,6 +6,8 @@ import UserNotifications
 /// and a sealed blob; this runs on the phone, with the pairing secret from the
 /// app group's Keychain.
 ///
+/// Then it gives the notification its project's icon (Shared/PushAvatar.swift).
+///
 /// Anything that goes wrong (no pairing readable yet — the phone has not been
 /// unlocked since it restarted — an unknown Mac, a tampered blob, the system's
 /// time running out) delivers the neutral alert as it arrived. The work is a
@@ -24,7 +26,9 @@ final class NotificationService: UNNotificationServiceExtension {
             return
         }
         PushCrypto.process(content) { MachineStore.peek().map { (id: $0.id, secret: $0.secret) } }
-        finish(content)
+        // Its project's icon, large, with ours as the badge (Shared/PushAvatar.swift).
+        // Whatever stops that leaves the notification as it is here.
+        finish(PushAvatar.dress(content))
     }
 
     override func serviceExtensionTimeWillExpire() {

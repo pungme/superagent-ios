@@ -51,6 +51,8 @@ final class ProjectIconCache {
         guard !checkedDisk.contains(key) else { return nil }
         checkedDisk.insert(key)
         guard let loaded = readDisk(key) else { return nil }
+        // Icons cached before pushes showed them: hand them over once.
+        sharePushIcon(key, loaded, onlyIfMissing: true)
         // Not during a view update: the next run loop, so observation sees it cleanly.
         Task { @MainActor in self.icons[key] = loaded }
         return loaded
@@ -75,6 +77,27 @@ final class ProjectIconCache {
             guard let icon, icons[key] != icon else { return }
             icons[key] = icon
             writeDisk(key, icon)
+            sharePushIcon(key, icon, onlyIfMissing: false)
+        }
+    }
+
+    // MARK: Pushes
+
+    /// The project id inside a cache key ("machine|workspace|path|rev").
+    nonisolated static func workspaceId(inKey key: String) -> String? {
+        let parts = key.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+        return parts.count >= 2 && !parts[1].isEmpty ? String(parts[1]) : nil
+    }
+
+    /// Leaves the icon where the notification extension reads it, so a push
+    /// from this project shows it (Shared/PushAvatar.swift). A project with
+    /// only a glyph has no picture: the push draws its initial instead.
+    private func sharePushIcon(_ key: String, _ icon: Icon, onlyIfMissing: Bool) {
+        guard let id = Self.workspaceId(inKey: key) else { return }
+        let image: UIImage? = if case let .image(img) = icon { img } else { nil }
+        Task.detached(priority: .utility) {
+            if onlyIfMissing, PushAvatarStore.has(workspaceId: id) { return }
+            PushAvatarStore.save(workspaceId: id, png: image.flatMap(PushAvatarStore.normalized))
         }
     }
 
