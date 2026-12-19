@@ -3,20 +3,25 @@ import XCTest
 /// Tapping a Conductor again and again (2026-12-18, the person: "if u press conductor again and again it broken. Like
 /// show empty page"): fast repeat taps on the sidebar row, on Today's Conductor chip and on the Conductor's own title
 /// must keep the Conductor on screen with its content, and one Back must leave it (nothing stacked twice).
-/// iPhone and iPad, light and dark. `SHOTS_DIR` keeps the screenshots.
+/// iPhone, iPad and the iPhone Duo (folded it is a phone; unfolded, two columns), light and dark. `SHOTS_DIR` keeps
+/// the screenshots.
 @MainActor
 final class ConductorRepeatTapUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    /// Two columns: an iPad, or an unfolded iPhone Duo (a phone by idiom, about 950 pt wide).
+    private var isWide = false
+    private var device: String { isPad ? "ipad" : isWide ? "duo-open" : "iphone" }
 
-    private func launch(tab: String = "projects", dark: Bool) -> XCUIApplication {
+    private func launch(tab: String = "projects", dark: Bool, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.appearance = dark ? .dark : .light
         if isPad { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMany", "-tab", tab, "-sidebar.mode", "projects",
-                               "-sidebar.conductorOpen", "YES", "-draft:cm", "", "-restore.chatId", ""]
+                               "-sidebar.conductorOpen", "YES", "-draft:cm", "", "-restore.chatId", ""] + extra
         app.launch()
+        isWide = isPad || app.windows.firstMatch.frame.width >= 700
         return app
     }
 
@@ -30,7 +35,7 @@ final class ConductorRepeatTapUITests: XCTestCase {
         a.lifetime = .keepAlways
         add(a)
         guard let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"] else { return }
-        let file = "repeat-\(isPad ? "ipad" : "iphone")-\(name).png"
+        let file = "repeat-\(device)-\(name).png"
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
     }
 
@@ -40,7 +45,7 @@ final class ConductorRepeatTapUITests: XCTestCase {
         XCTAssertTrue(app.composerField.exists, "\(why): Main's chat is open")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Two separate pieces of work"))
             .firstMatch.waitForExistence(timeout: 10), "\(why): Main's messages show (not an empty page)")
-        if isPad {
+        if isWide {
             XCTAssertTrue(any(app, "conductor-agents").waitForExistence(timeout: 10), "\(why): the agents list is beside Main")
         } else {
             XCTAssertTrue(any(app, "conductor-summary").waitForExistence(timeout: 10), "\(why): Main's bar names its agents")
@@ -62,7 +67,7 @@ final class ConductorRepeatTapUITests: XCTestCase {
 
     /// Back once, on a phone: the screen under the Conductor, never a second copy of it.
     private func assertOneBackLeaves(_ app: XCUIApplication, _ why: String) {
-        guard !isPad else { return }
+        guard !isWide else { return }
         back(app)
         XCTAssertTrue(any(app, "conductor-row").waitForExistence(timeout: 5) || any(app, "today-conductor").exists,
                       "\(why): one Back leaves the Conductor (it was not stacked twice)")
@@ -78,6 +83,7 @@ final class ConductorRepeatTapUITests: XCTestCase {
             row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).doubleTap()
             assertConductor(app, "a double tap on the row")
             if isPad {
+                // (The unfolded Duo's inner screen takes no test taps: testRepeatPicksOnAWideScreen covers it.)
                 // Again and again on the one already open: the sidebar back, then fast taps on the same row.
                 for round in 1...3 {
                     showSidebar(app)
@@ -98,9 +104,9 @@ final class ConductorRepeatTapUITests: XCTestCase {
     }
 
     func testRepeatTapsOnTheConductorTitle() throws {
-        try XCTSkipIf(isPad, "the phone's bar title opens the agents list")
         for dark in [false, true] {
             let app = launch(dark: dark)
+            if isWide { app.terminate(); throw XCTSkip("the phone's bar title opens the agents list") }
             let row = any(app, "conductor-row")
             XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 15))
             row.tapConductorRow()
@@ -125,6 +131,33 @@ final class ConductorRepeatTapUITests: XCTestCase {
             assertConductor(app, "repeat taps on Today's chip")
             shot(app, "today-\(dark ? "dark" : "light")")
             assertOneBackLeaves(app, "Today's chip")
+            app.terminate()
+        }
+    }
+
+    /// Two columns, picked again and again with the sidebar coming back between picks, as fast taps do: the
+    /// Conductor's chat keeps its messages on screen the whole time. On an unfolded iPhone Duo (about 950 pt) the
+    /// sidebar left the chat under the two-pane width, so each pick switched the Conductor narrow and wide again,
+    /// built its chat anew, and the new one stayed blank until it landed: an empty page for as long as the taps
+    /// went on (2026-12-19). The simulator's taps do not reach the Duo's inner screen, so the harness picks
+    /// (`-repeatConductorPicks`, the sidebar row's own action) and this watches.
+    func testRepeatPicksOnAWideScreenKeepTheChat() throws {
+        for dark in [false, true] {
+            let app = launch(dark: dark, extra: ["-repeatConductorPicks", "8", "-repeatConductorGapMs", "250",
+                                                 "-repeatConductorShowSidebar"])
+            if !isWide { app.terminate(); throw XCTSkip("two columns only (an iPad, an unfolded iPhone Duo)") }
+            let messages = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Two separate pieces of work")).firstMatch
+            // The first pick opens it (landing takes a moment); from then on it never goes blank.
+            XCTAssertTrue(messages.waitForExistence(timeout: 15), "the first pick opens the Conductor with its messages")
+            var blank = 0
+            let until = Date().addingTimeInterval(5)
+            while Date() < until {
+                if !messages.exists || !app.composerField.exists { blank += 1 }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            XCTAssertEqual(blank, 0, "the Conductor's chat never goes blank while it is picked again and again")
+            assertConductor(app, "after the picks")
+            shot(app, "picks-\(dark ? "dark" : "light")")
             app.terminate()
         }
     }

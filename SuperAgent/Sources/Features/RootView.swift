@@ -283,25 +283,7 @@ extension RootView {
                 path: $path,
                 // Selecting, not pushing: the conversation becomes the second
                 // column's root, and anything already stacked on it goes.
-                open: { chat in
-                    // In the split: go to its window. Anything else leaves the
-                    // split — it waits to be opened beside again — as on the Mac.
-                    if let i = tiles.firstIndex(where: { $0.id == chat.id }) {
-                        focusedTile = i
-                        return
-                    }
-                    setTiles([])
-                    path = NavigationPath()
-                    // Another Conductor: its agents column starts from its own list, in the same update, so the
-                    // last project's pushed agent or cue never shows over it.
-                    if shown?.id != chat.id { agentsPath = NavigationPath(); agentsCue = nil }
-                    // A tap on a Conductor is the Conductor: its list in the agents column, never the agent that
-                    // was open there last (also when this Conductor is the one already on screen).
-                    if chat.isConductorMain { agentsPath = NavigationPath(); agentsCue = nil; agentChat = nil; narrowAgent = nil }
-                    shown = chat
-                    conductorPicks += 1
-                    conductorSettling = true
-                },
+                open: { chat in pickInSidebar(chat) },
                 openId: tiles.indices.contains(focusedTile) ? tiles[focusedTile].id : shown?.id,
                 asSidebar: true,
                 openBeside: { chat in openBeside(chat) },
@@ -376,9 +358,56 @@ extension RootView {
         }
         .onChange(of: app.chatsVersion) { _, _ in restoreTiles(c) }
         .onAppear { restoreTiles(c) }
+        #if DEBUG
+        .task { await repeatConductorPicks(c) }
+        #endif
         // The agent open in the Conductor's pane comes back after a relaunch too.
         .onChange(of: [agentChat?.id, narrowAgent?.id]) { _, _ in rememberOpen() }
     }
+
+    /// A conversation picked in the split's sidebar. Selecting, not pushing: it becomes the second column's root,
+    /// and anything already stacked on it goes.
+    private func pickInSidebar(_ chat: WireChat) {
+        // In the split: go to its window. Anything else leaves the
+        // split — it waits to be opened beside again — as on the Mac.
+        if let i = tiles.firstIndex(where: { $0.id == chat.id }) {
+            focusedTile = i
+            return
+        }
+        setTiles([])
+        path = NavigationPath()
+        // Another Conductor: its agents column starts from its own list, in the same update, so the
+        // last project's pushed agent or cue never shows over it.
+        if shown?.id != chat.id { agentsPath = NavigationPath(); agentsCue = nil }
+        // A tap on a Conductor is the Conductor: its list in the agents column, never the agent that
+        // was open there last (also when this Conductor is the one already on screen).
+        if chat.isConductorMain { agentsPath = NavigationPath(); agentsCue = nil; agentChat = nil; narrowAgent = nil }
+        shown = chat
+        conductorPicks += 1
+        conductorSettling = true
+    }
+
+    #if DEBUG
+    /// `-repeatConductorPicks N [-repeatConductorGapMs G] [-repeatConductorVia sidebar|today]`: a harness picks the
+    /// first Conductor N times, G ms apart, as fast taps would — for a screen the simulator's taps do not reach
+    /// (the unfolded iPhone Duo's inner screen).
+    private func repeatConductorPicks(_ c: Connection) async {
+        let args = ProcessInfo.processInfo.arguments
+        func value(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+        guard args.contains("-sidebarHarness"), let n = value("-repeatConductorPicks").flatMap(Int.init), n > 0 else { return }
+        let gap = value("-repeatConductorGapMs").flatMap(Int.init) ?? 120
+        let viaToday = value("-repeatConductorVia") == "today"
+        try? await Task.sleep(for: .seconds(2))
+        guard let main = c.chats.first(where: { $0.isConductorMain }) else { return }
+        // -repeatConductorShowSidebar: the sidebar's button first, each time, so the row is there to tap.
+        let showSidebar = args.contains("-repeatConductorShowSidebar")
+        for _ in 0..<n {
+            if showSidebar { withAnimation(.snappy(duration: 0.25)) { columns = .all }; try? await Task.sleep(for: .milliseconds(gap)) }
+            if viaToday { openMain(main, c) } else { pickInSidebar(main) }
+            try? await Task.sleep(for: .milliseconds(gap))
+        }
+    }
+    #endif
 
     /// Clips what spills to the left or right of a pane, never what reaches below its bottom edge.
     private struct SidewaysClip: Shape {
@@ -446,7 +475,13 @@ extension RootView {
     private func conductorSplit(_ c: Connection, _ chat: WireChat) -> some View {
         let ws = workspace(c, for: chat)
         GeometryReader { geo in
-        if !ConductorPanes.isSplit(width: conductorSettling ? max(geo.size.width, splitWidth) : geo.size.width) {
+        // Shaped for the width the Conductor settles at, not for the moment the sidebar is over it: short of
+        // roomy, the sidebar steps aside, so that is the whole split view. Shaped for the moment, an unfolded
+        // iPhone Duo (about 950 pt; 630 beside the sidebar) went narrow each time the sidebar came and wide
+        // again as it left, and each change built the chat anew, blank until it landed: tap the Conductor
+        // again and again and it stayed an empty page (2026-12-19).
+        let settles = splitWidth < Self.sidebarBesideConductorMinWidth ? splitWidth : 0
+        if !ConductorPanes.isSplit(width: conductorSettling ? max(geo.size.width, splitWidth) : max(geo.size.width, settles)) {
             // Too narrow for two panes (an iPad in portrait, Split View): the
             // phone's way — the chat, with the agents one tap away. An agent
             // opened for the right pane goes on this stack instead, its list under it.

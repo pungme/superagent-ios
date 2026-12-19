@@ -702,6 +702,23 @@ struct ChatView: View {
             metrics.atBottom = new.atEnd
             metrics.gapToEnd = new.endOffset - new.offsetY
             if !landed, new.contentHeight > 40, abs(new.endOffset - new.offsetY) <= 1 { landed = true }
+            // Not landed yet and the column still changing under it (a sidebar stepping aside, the rows re-wrapping
+            // at the settled width): the bottom anchor does not follow a re-wrap, and a scroll to the end asked for
+            // mid-change stops short, so it sat 82 pt short of the end, invisible, until the 1.5 s fallback showed
+            // it (the unfolded iPhone Duo's Conductor, 2026-12-19). Go to the end again; the next layout lands it.
+            // Once there, nothing changes, so this asks no more.
+            else if !landed, new.contentHeight > 40, new != old {
+                // To the end's own offset (the position already says "bottom edge": asking for it again is no
+                // change). When that cannot move it, it is as far down as it goes: the end, whatever the measure
+                // says. The Conductor's chat beside its agents measured its end 82 pt past where it could scroll.
+                let end = new.endOffset, at = new.offsetY
+                Task { @MainActor in
+                    guard !landed else { return }
+                    position.scrollTo(y: end)
+                    try? await Task.sleep(for: .milliseconds(60))
+                    if !landed, scrollMetrics.top == at { landed = true }
+                }
+            }
             // Emptied (the Mac told the phone to drop its copy and is sending it again): the refill
             // lands like a first open, so it is hidden until it is at its end, as then.
             if landed, new.contentHeight <= 40, old.contentHeight > 40 { hideUntilLanded() }
