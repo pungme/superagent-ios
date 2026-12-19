@@ -108,6 +108,7 @@ struct RootView: View {
                     // that ends short) is the app's own surface on an iPad, never the window's black.
                     .background { if UIDevice.current.userInterfaceIdiom == .pad { Theme.panel.ignoresSafeArea() } }
                     .background { WindowSurface().frame(width: 0, height: 0) }
+                    .modifier(PushIconsKept(connection: c))
                     .environment(\.openConductorAgent, { chat in
                         // An agent opens with its list under it, a Conductor's Main on its own view (chat + agents).
                         if chat.isConductorMain { openMain(chat, c) } else { openAgent(chat, c) }
@@ -1166,5 +1167,31 @@ struct WelcomeView: View {
         .padding(.top, 6)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("welcome-conductor")
+    }
+}
+
+/// Saves every project's icon for pushes (ProjectIconCache.keepForPushes) once
+/// the phone is connected, and again when the project list or an icon changes.
+private struct PushIconsKept: ViewModifier {
+    let connection: Connection
+
+    private var projects: [WireWorkspace] {
+        connection.tree.flatMap(\.workspaces).filter { !$0.isBrowser && !$0.isComputer }
+    }
+    private var key: String {
+        guard connection.state == .connected else { return "" }
+        return projects.map { ProjectIconCache.key(machine: connection.machine.id, workspace: $0) }.joined(separator: "\n")
+    }
+
+    func body(content: Content) -> some View {
+        content.task(id: key) {
+            guard !key.isEmpty else { return }
+            let c = connection
+            for ws in projects {
+                ProjectIconCache.shared.keepForPushes(key: ProjectIconCache.key(machine: c.machine.id, workspace: ws)) {
+                    try await c.projectIcon(workspaceId: ws.id, path: ws.path)
+                }
+            }
+        }
     }
 }

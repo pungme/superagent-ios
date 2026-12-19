@@ -56,6 +56,28 @@ struct PushAvatarTests {
         }
     }
 
+    /// Every project's icon is asked for once when the phone connects (not only
+    /// rows that were drawn), and not again for the same icon.
+    @MainActor @Test func everyProjectsIconIsAskedForOncePerIcon() async throws {
+        let ws = "ws-\(UUID().uuidString)"
+        let key = "mac-1|\(ws)|/Users/x/p|rev1"
+        final class Count: @unchecked Sendable { var n = 0 }
+        let calls = Count()
+        let fetch: () async throws -> ProjectIconResult? = { calls.n += 1; return .kind("music") }
+        ProjectIconCache.shared.keepForPushes(key: key, fetch: fetch)
+        for _ in 0..<100 where calls.n == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(calls.n == 1)
+        ProjectIconCache.shared.keepForPushes(key: key, fetch: fetch)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(calls.n == 1)
+        // A new icon on the Mac (new iconRev) is a new key: asked for again.
+        let next = "mac-1|\(ws)|/Users/x/p|rev2"
+        ProjectIconCache.shared.keepForPushes(key: next, fetch: fetch)
+        for _ in 0..<100 where calls.n == 1 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(calls.n == 2)
+    }
+
     @Test func readsTheProjectOutOfTheCacheKey() {
         #expect(ProjectIconCache.workspaceId(inKey: "mac-1|ws-9|/Users/x/code|rev3") == "ws-9")
         #expect(ProjectIconCache.workspaceId(inKey: "mac-1|ws-9|/Users/x/a|b") == "ws-9")

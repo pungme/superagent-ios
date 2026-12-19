@@ -59,7 +59,7 @@ final class ProjectIconCache {
     }
 
     /// Ask the Mac, unless it was asked recently or is being asked now.
-    func refresh(key: String, fetch: @escaping () async throws -> ProjectIconResult?) {
+    func refresh(key: String, fetch: @escaping () async throws -> ProjectIconResult?, got: (@MainActor () -> Void)? = nil) {
         if inflight.contains(key) { return }
         if let at = fetchedAt[key], Date().timeIntervalSince(at) < Self.freshFor { return }
         inflight.insert(key)
@@ -74,14 +74,42 @@ final class ProjectIconCache {
             case let .kind(k):
                 icon = .kind(k)
             }
-            guard let icon, icons[key] != icon else { return }
+            guard let icon else { return }
+            got?()
+            // Pushes read it from the app group even when it is the icon already on screen.
+            sharePushIcon(key, icon, onlyIfMissing: icons[key] == icon)
+            guard icons[key] != icon else { return }
             icons[key] = icon
             writeDisk(key, icon)
-            sharePushIcon(key, icon, onlyIfMissing: false)
         }
     }
 
     // MARK: Pushes
+
+    /// Every project's icon, saved for pushes as soon as the phone is connected,
+    /// not only those whose row happened to be drawn: on 2026-12-19 a push from
+    /// opencrew showed its letter although the project has its own picture,
+    /// because no screen had shown opencrew's row since the update. Each
+    /// project (and each new icon of it: the key carries `iconRev`) is asked
+    /// for once; what is already on disk is handed over without asking.
+    func keepForPushes(key: String, fetch: @escaping () async throws -> ProjectIconResult?) {
+        if Self.keptForPushes.contains(key) { return }
+        if icon(for: key) != nil {
+            Self.markKept(key)
+            return
+        }
+        refresh(key: key, fetch: fetch, got: { Self.markKept(key) })
+    }
+
+    private static let keptDefaultsKey = "pushIconsKept"
+    private static var keptForPushes: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: keptDefaultsKey) ?? [])
+    }
+    private static func markKept(_ key: String) {
+        var kept = keptForPushes
+        kept.insert(key)
+        UserDefaults.standard.set(Array(kept), forKey: keptDefaultsKey)
+    }
 
     /// The project id inside a cache key ("machine|workspace|path|rev").
     nonisolated static func workspaceId(inKey key: String) -> String? {
