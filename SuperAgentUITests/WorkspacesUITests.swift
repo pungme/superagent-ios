@@ -113,4 +113,53 @@ final class WorkspacesUITests: XCTestCase {
         XCTAssertTrue(menuItem(app, "Default").exists)
         shot(app, "avatars-menu-\(tag)")
     }
+
+    // The person's own shape: SA_REAL_SHAPE (TEST_RUNNER_SA_REAL_SHAPE for xcodebuild) is a file exported
+    // from a read-only copy of the Mac's data. Skipped without it.
+    func testRealShapeSwitchLight() throws { try realShape(dark: false) }
+    func testRealShapeSwitchDark() throws { try realShape(dark: true) }
+
+    private struct Shape: Decodable {
+        struct Space: Decodable { var id: String; var name: String }
+        struct Project: Decodable { var id: String; var name: String; var spaceId: String }
+        var spaces: [Space]; var active: String; var projects: [Project]
+    }
+
+    private func realShape(dark: Bool) throws {
+        guard let path = ProcessInfo.processInfo.environment["SA_REAL_SHAPE"],
+              let data = FileManager.default.contents(atPath: path) else { throw XCTSkip("set SA_REAL_SHAPE") }
+        let shape = try JSONDecoder().decode(Shape.self, from: data)
+        let tag = dark ? "dark" : "light"
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-withSpaces", "-tab", "projects", "-sidebar.mode", "projects"]
+        app.launchEnvironment["SA_REAL_SHAPE"] = path
+        app.launch()
+        XCTAssertTrue(app.buttons["space-switcher"].waitForExistence(timeout: 15))
+        for sp in shape.spaces {
+            let a = app.buttons["space-avatar-\(sp.id)"]
+            XCTAssertTrue(a.exists, "a circle for \(sp.name)")
+            XCTAssertEqual(a.label, sp.name)
+            XCTAssertEqual(a.isSelected, sp.id == shape.active, "only the workspace on screen is selected")
+        }
+        shot(app, "real-\(shape.spaces.first { $0.id == shape.active }?.name ?? "start")-\(tag)")
+        // Every workspace in turn: one tap, the ring moves, the Conductors and projects are its own.
+        for sp in shape.spaces where sp.id != shape.active {
+            app.buttons["space-avatar-\(sp.id)"].tap()
+            XCTAssertTrue(wait(app, "Workspace: \(sp.name)"), "one tap switches to \(sp.name)")
+            XCTAssertTrue(app.buttons["space-avatar-\(sp.id)"].isSelected)
+            let mine = Set(shape.projects.filter { $0.spaceId == sp.id }.map(\.name))
+            // A project of another workspace whose name is not part of any of this one's names.
+            let other = shape.projects.first { p in
+                p.spaceId != sp.id && !mine.contains(where: { m in m.contains(p.name) || p.name.contains(m) })
+            }
+            if let first = shape.projects.first(where: { $0.spaceId == sp.id }) {
+                XCTAssertTrue(app.reveal(app.staticTexts.matching(NSPredicate(format: "label == %@", first.name)).firstMatch).waitForExistence(timeout: 8), "\(sp.name) shows \(first.name)")
+            }
+            if let other { XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", other.name)).firstMatch.exists, "\(other.name) belongs elsewhere") }
+            shot(app, "real-\(sp.name)-\(tag)")
+        }
+        // And back.
+        app.buttons["space-avatar-\(shape.active)"].tap()
+        XCTAssertTrue(app.buttons["space-avatar-\(shape.active)"].isSelected)
+    }
 }

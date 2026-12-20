@@ -525,6 +525,35 @@ final class Connection {
         }
     }
 
+    private struct RealShapeFile: Decodable {
+        struct Project: Decodable { var id: String; var name: String; var spaceId: String }
+        struct Chat: Decodable { var id: String; var workspaceId: String; var title: String; var updatedAt: Double
+                                 var favorite: Bool; var pinned: Bool; var main: Bool }
+        var spaces: [WireSpace]; var active: String; var projects: [Project]; var chats: [Chat]
+    }
+
+    func seedRealShapeFile(_ path: String) {
+        guard let data = FileManager.default.contents(atPath: path),
+              let f = try? JSONDecoder().decode(RealShapeFile.self, from: data) else { return }
+        spaces = f.spaces
+        macActiveSpace = f.active
+        pickedSpace = nil
+        let projects = f.projects.map { p in
+            var w = WireWorkspace(id: p.id, name: p.name, path: "/Users/you/HOBBY/" + p.name, kind: "app", status: .idle,
+                                  branch: "main", browserUrl: nil, subrepos: [])
+            w.spaceId = p.spaceId
+            return w
+        }
+        tree = tree.filter { $0.id == "computer" } + [WireGroup(id: "flat", name: Self.flatGroupName, color: "#fff", workspaces: projects)]
+        chats = chats.filter { $0.workspaceId == Self.computerRow && $0.spaceId != nil } + f.chats.map { c in
+            var w = WireChat(id: c.id, workspaceId: c.workspaceId, title: c.title, updatedAt: c.updatedAt, live: false,
+                             preview: nil, conductor: c.main ? "main" : nil)
+            if c.favorite { w.favorite = true; w.favoriteAt = c.updatedAt }
+            if c.pinned { w.pinned = true; w.pinnedAt = c.updatedAt }
+            return w
+        }
+    }
+
     func setFavorite(chatId: String, on: Bool) async throws {
         if machine.id != "harness" { _ = try await rpc("chat.favorite", .object(["chatId": .string(chatId), "on": .bool(on)])) }
         let now = Date().timeIntervalSince1970 * 1000
@@ -2743,6 +2772,9 @@ extension Connection {
         }
         // `-withSpaces`: three workspaces, the projects and loose chats spread over them, a few favorites.
         if ProcessInfo.processInfo.arguments.contains("-withSpaces") { c.seedHarnessSpaces(now: now) }
+        // `SA_REAL_SHAPE=<file>`: the person's own workspaces, projects and recent chats, exported from a
+        // read-only copy of the Mac's data (names, which workspace, Conductor mains, favorites; no messages).
+        if let path = ProcessInfo.processInfo.environment["SA_REAL_SHAPE"] { c.seedRealShapeFile(path) }
         // `-withConductor`: a Main chat and two numbered sessions in the first project.
         if ProcessInfo.processInfo.arguments.contains("-withConductor") {
             for (id, n) in [("c1", 101), ("c6", 102)] {
