@@ -33,8 +33,8 @@ struct PlusSheet: View {
                 }
                 if case .failed(let why) = store.state {
                     Section {
-                        Label(why, systemImage: "exclamationmark.circle")
-                            .font(.subheadline)
+                        Text(why)
+                            .font(.footnote)
                             .foregroundStyle(Theme.danger)
                             .accessibilityIdentifier("plus-error")
                     }
@@ -43,8 +43,7 @@ struct PlusSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.panel)
-            .safeAreaInset(edge: .bottom, spacing: 0) { if status == .free { subscribeBar } }
-            .navigationTitle("")
+            .navigationTitle("Plus")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .manageSubscriptionsSheet(isPresented: $showManage)
@@ -68,43 +67,35 @@ struct PlusSheet: View {
         }
     }
 
+    /// The same card the sheet always opened with: the app's own sparkles, black and grey.
     private var hero: some View {
         Section {
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
-                    .background(LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing),
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
                 Text("Superagent Plus").font(.title2.weight(.bold))
-                Text("10× the relay data, so your phone keeps reaching your Mac on a heavy day.")
-                    .font(.subheadline)
+                Text("More room on the relay, so your phone keeps reaching your Mac on a heavy day.")
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
         }
-        .listRowBackground(Color.clear)
-        .listSectionSpacing(.compact)
+        .listRowBackground(Theme.card)
     }
 
     // MARK: Active
 
     @ViewBuilder private var activeSections: some View {
         Section {
-            statusRow(icon: "checkmark.circle.fill", tint: .green, title: "Plus is on",
-                      line: "5 GB of relay data a day for this Mac.")
+            statusRow(icon: "checkmark.circle.fill", title: "Plus is on", line: "5 GB of relay data a day for this Mac.")
             if let until = connection?.relayUsage?.until {
                 LabeledContent("Renews", value: until.formatted(date: .abbreviated, time: .omitted))
             }
             if let usage = connection?.relayUsage {
                 LabeledContent("Used today", value: "\(RelayUsage.size(usage.bytes)) of \(RelayUsage.size(usage.limit))")
             }
-        }
-        .listRowBackground(Theme.card)
-        Section {
-            Button { showManage = true } label: { Text("Manage Subscription").foregroundStyle(.purple) }
+            Button("Manage Subscription") { showManage = true }
+                .foregroundStyle(Theme.accent)
         }
         .listRowBackground(Theme.card)
     }
@@ -112,58 +103,54 @@ struct PlusSheet: View {
     // MARK: Not subscribed
 
     @ViewBuilder private var offerSections: some View {
-        Section {
-            benefit("arrow.up.circle", "5 GB of relay data a day", "Instead of 500 MB.")
-            benefit("rectangle.on.rectangle", "Mirror all day", "Pages and the simulator, without running out.")
-            benefit("iphone", "Every phone and iPad", "Paired with this Mac.")
+        Section("What you get") {
+            Label("5 GB of relay data a day, instead of 500 MB", systemImage: "arrow.up.circle")
+            Label("Mirror pages and the simulator all day", systemImage: "rectangle.on.rectangle")
+            Label("For every phone paired with this Mac", systemImage: "iphone")
         }
         .listRowBackground(Theme.card)
-    }
-
-    /// Subscribe, pinned under the list so it is always on screen (a short iPad sheet included).
-    private var subscribeBar: some View {
-        VStack(spacing: 10) {
-            Button {
-                Task { await store.buy(machineId: machineId) { try await purchase($0, options: $1) } }
-            } label: {
-                Group {
-                    if store.busy { ProgressView().tint(.white) }
-                    else if let price = store.product?.displayPrice { Text("Subscribe for \(price) a month") }
-                    else { Text(store.loading ? "Loading price…" : "Subscribe") }
-                }
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 34)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            // Plus's own colour, not the app accent (which is white in dark mode).
-            .tint(.purple)
-            .disabled(store.product == nil || !PlusConfig.isAvailable || machineId.isEmpty || store.busy)
-            .accessibilityIdentifier("plus-subscribe")
-            Group {
-                if store.product == nil && !store.loading {
-                    HStack(spacing: 6) {
-                        Text("The App Store isn't answering. Nothing was charged.")
-                            .accessibilityIdentifier("plus-product-unavailable")
-                        Button("Try Again") { Task { await store.load() } }.fontWeight(.semibold)
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    Task { await store.buy(machineId: machineId) { try await purchase($0, options: $1) } }
+                } label: {
+                    HStack {
+                        Image(systemName: "sparkles")
+                        Text(store.busy ? "Working…" : "Get Superagent Plus").fontWeight(.semibold)
+                        Spacer()
+                        if let price = store.product?.displayPrice { Text("\(price) a month").opacity(0.7) }
                     }
-                } else {
-                    Text("Renews monthly until you cancel. Cancel anytime in Settings.")
+                    // The accent is near-black in light and white in dark: the label takes the
+                    // opposite of the page, so it reads on the button in both.
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .padding(.vertical, 2)
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .disabled(store.product == nil || !PlusConfig.isAvailable || machineId.isEmpty || store.busy)
+                .accessibilityIdentifier("plus-subscribe")
+                if store.product == nil {
+                    Text(store.loading ? "Loading App Store price…" : "The App Store isn't answering right now. Nothing was charged.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("plus-product-unavailable")
+                    if !store.loading {
+                        Button("Try Again") { Task { await store.load() } }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Theme.accent)
+                    }
+                }
+                Button("Restore Purchase") { Task { await store.fix(machineId: machineId, fromAppStore: true) } }
+                    .disabled(store.busy)
+                    .font(.footnote)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("plus-restore")
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            Button("Restore Purchase") { Task { await store.fix(machineId: machineId, fromAppStore: true) } }
-                .font(.footnote.weight(.semibold))
-                .disabled(store.busy)
-                .accessibilityIdentifier("plus-restore")
+        } footer: {
+            Text("Renews monthly until you cancel. Cancel anytime in Settings.")
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .background(Theme.panel)
+        .listRowBackground(Theme.card)
     }
 
     // MARK: Everything in between: one line, one button
@@ -177,21 +164,20 @@ struct PlusSheet: View {
             case .checking:
                 statusRow(progress: true, title: "Checking your plan…", line: "Asking the App Store and your Mac.")
             case .offline:
-                statusRow(icon: "wifi.slash", tint: .orange, title: "Can't reach your Mac",
+                statusRow(icon: "wifi.slash", title: "Can't reach your Mac",
                           line: "Your subscription is safe. Plus shows as on once your Mac is back online.")
-                Button { connection?.retryNow(); tick = Date() } label: {
-                    Text("Try Again").fontWeight(.semibold).foregroundStyle(.purple)
-                }
+                Button("Try Again") { connection?.retryNow(); tick = Date() }
+                    .foregroundStyle(Theme.accent)
                     .accessibilityIdentifier("plus-retry")
             default:
-                statusRow(icon: "exclamationmark.triangle.fill", tint: .orange, title: "Not switched on yet",
+                statusRow(icon: "exclamationmark.circle", title: "Not switched on yet",
                           line: "You're subscribed in the App Store, but your Mac is still on the free 500 MB.")
                 Button {
                     Task { await store.fix(machineId: machineId, fromAppStore: true) }
                 } label: {
-                    HStack { Text("Switch Plus On").fontWeight(.semibold); if store.busy { Spacer(); ProgressView() } }
-                        .foregroundStyle(.purple)
+                    HStack { Text("Switch Plus On"); if store.busy { Spacer(); ProgressView() } }
                 }
+                .foregroundStyle(Theme.accent)
                 .disabled(store.busy)
                 .accessibilityIdentifier("plus-fix")
             }
@@ -199,28 +185,15 @@ struct PlusSheet: View {
         .listRowBackground(Theme.card)
     }
 
-    private func statusRow(icon: String = "", tint: Color = .secondary, progress: Bool = false,
-                           title: String, line: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+    private func statusRow(icon: String = "", progress: Bool = false, title: String, line: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             Group {
-                if progress { ProgressView() } else { Image(systemName: icon).foregroundStyle(tint) }
+                if progress { ProgressView() } else { Image(systemName: icon).foregroundStyle(Theme.accent) }
             }
-            .font(.title3)
-            .frame(width: 28)
+            .frame(width: 22)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).accessibilityIdentifier("plus-status-title")
-                Text(line).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func benefit(_ icon: String, _ title: String, _ detail: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon).font(.title3).foregroundStyle(.purple).frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold))
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                Text(title).fontWeight(.semibold).accessibilityIdentifier("plus-status-title")
+                Text(line).font(.footnote).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)
