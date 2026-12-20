@@ -122,7 +122,8 @@ final class WorkspacesUITests: XCTestCase {
     private struct Shape: Decodable {
         struct Space: Decodable { var id: String; var name: String }
         struct Project: Decodable { var id: String; var name: String; var spaceId: String }
-        var spaces: [Space]; var active: String; var projects: [Project]
+        struct Chat: Decodable { var title: String? }
+        var spaces: [Space]; var active: String; var projects: [Project]; var chats: [Chat]?
     }
 
     private func realShape(dark: Bool) throws {
@@ -148,9 +149,12 @@ final class WorkspacesUITests: XCTestCase {
             XCTAssertTrue(wait(app, "Workspace: \(sp.name)"), "one tap switches to \(sp.name)")
             XCTAssertTrue(app.buttons["space-avatar-\(sp.id)"].isSelected)
             let mine = Set(shape.projects.filter { $0.spaceId == sp.id }.map(\.name))
-            // A project of another workspace whose name is not part of any of this one's names.
+            // A project of another workspace whose name is not part of any of this one's names, nor a chat
+            // title (the iPad shows Today beside the sidebar, and its Recent list names chats such as "Chat").
+            let titles = Set((shape.chats ?? []).compactMap(\.title))
             let other = shape.projects.first { p in
-                p.spaceId != sp.id && !mine.contains(where: { m in m.contains(p.name) || p.name.contains(m) })
+                p.spaceId != sp.id && !titles.contains(p.name)
+                    && !mine.contains(where: { m in m.contains(p.name) || p.name.contains(m) })
             }
             if let first = shape.projects.first(where: { $0.spaceId == sp.id }) {
                 XCTAssertTrue(app.reveal(app.staticTexts.matching(NSPredicate(format: "label == %@", first.name)).firstMatch).waitForExistence(timeout: 8), "\(sp.name) shows \(first.name)")
