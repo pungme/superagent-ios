@@ -819,6 +819,8 @@ struct RelayUsage: Sendable, Equatable {
     var limit: Int
     /// "free" or "plus". Old relays send neither, which reads as free.
     var tier: String = "free"
+    /// When the relay's Plus grant runs out (it sends this only for Plus).
+    var until: Date? = nil
 
     var isPlus: Bool { tier == "plus" }
     var fraction: Double { limit > 0 ? min(1, Double(bytes) / Double(limit)) : 0 }

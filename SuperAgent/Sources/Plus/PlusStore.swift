@@ -41,10 +41,18 @@ enum PlusToken {
 @MainActor
 @Observable
 final class PlusStore {
-    enum State: Equatable { case idle, purchasing, verifying, done, failed(String) }
+    enum State: Equatable { case idle, purchasing, verifying, failed(String) }
     private(set) var state: State = .idle
     private(set) var product: Product?
     private(set) var loading = false
+    /// The App Store's answer for this Mac: does this Apple Account pay for Plus for it? `nil` until asked.
+    private(set) var storeHasPlus: Bool?
+    /// A purchase or fix was handed to the relay at this moment; "switching" until it confirms.
+    private(set) var sentAt: Date?
+    private var latest: VerificationResult<StoreKit.Transaction>?
+
+    var busy: Bool { state == .purchasing || state == .verifying }
+    var justSent: Bool { sentAt.map { Date().timeIntervalSince($0) < 20 } ?? false }
 
     func load() async {
         loading = true
@@ -57,15 +65,39 @@ final class PlusStore {
         product = try? await Product.products(for: [PlusConfig.productId]).first
     }
 
+    /// Ask the App Store (on this device, no network needed) whether Plus is paid for this Mac.
+    func refreshEntitlement(machineId: String) async {
+        #if DEBUG
+        // `-plusStore subscribed|none`: what the App Store says, for the harness.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-plusStore"), i + 1 < args.count { storeHasPlus = args[i + 1] == "subscribed"; return }
+        #endif
+        let found = await Self.entitlement(for: machineId)
+        latest = found
+        storeHasPlus = found != nil
+    }
+
+    static func entitlement(for machineId: String) async -> VerificationResult<StoreKit.Transaction>? {
+        guard !machineId.isEmpty else { return nil }
+        for await result in StoreKit.Transaction.currentEntitlements {
+            guard case .verified(let tx) = result, tx.productID == PlusConfig.productId, tx.revocationDate == nil,
+                  tx.appAccountToken == PlusToken.forMachine(machineId),
+                  (tx.expirationDate ?? .distantFuture) > Date() else { continue }
+            return result
+        }
+        return nil
+    }
+
     /// How a purchase is started. The view passes SwiftUI's `PurchaseAction`, which knows the window
     /// to show Apple's confirmation in; a bare `product.purchase()` has to guess it, and on iPadOS
     /// (windowed apps, a sheet on a sheet) it can guess wrong and the purchase never starts.
     typealias Purchase = (Product, Set<Product.PurchaseOption>) async throws -> Product.PurchaseResult
 
-    /// Buy Plus for `machineId`, then hand the signed transaction to the verifier.
+    /// Buy Plus for `machineId`, then hand the signed transaction to the relay. It is not "on" until
+    /// the relay says so: this only marks it as on its way.
     func buy(machineId: String, purchase: Purchase? = nil) async {
         guard PlusConfig.isAvailable, !machineId.isEmpty, let product else {
-            state = .failed("Plus is unavailable. Try again later; relay access resets at midnight UTC."); return
+            state = .failed("Plus can't be bought right now. Nothing was charged."); return
         }
         state = .purchasing
         do {
@@ -73,13 +105,15 @@ final class PlusStore {
             let result = if let purchase { try await purchase(product, options) } else { try await product.purchase(options: options) }
             switch result {
             case .success(let verification):
-                guard case .verified(let tx) = verification else { state = .failed("The purchase couldn't be verified."); return }
+                guard case .verified(let tx) = verification else { state = .failed("The App Store couldn't confirm the purchase."); return }
+                storeHasPlus = true
+                latest = verification
                 state = .verifying
-                try await send(verification.jwsRepresentation, machineId: machineId)
+                try await hand(verification, machineId: machineId)
                 await tx.finish()
-                state = .done
+                state = .idle
             case .userCancelled: state = .idle
-            case .pending: state = .failed("Waiting for approval. Plus turns on once it goes through.")
+            case .pending: state = .failed("Waiting for approval. Plus switches on once it goes through.")
             @unknown default: state = .idle
             }
         } catch {
@@ -88,29 +122,40 @@ final class PlusStore {
         }
     }
 
-    /// Restore / renew: current entitlements go to the verifier again (it is idempotent).
-    func restore(machineId: String) async {
+    /// Hand the App Store's current purchase for this Mac to the relay again (it is idempotent).
+    /// `fromAppStore`: sync with Apple first (Restore Purchase; it may ask to sign in).
+    func fix(machineId: String, fromAppStore: Bool = false) async {
         guard PlusConfig.isAvailable, !machineId.isEmpty else {
-            state = .failed("Restore is unavailable right now. Try again later."); return
+            state = .failed("Plus can't be checked right now. Try again later."); return
         }
         state = .verifying
         do {
-            try await AppStore.sync()
-            var restored = false
-            for await result in Transaction.currentEntitlements {
-                guard case .verified(let tx) = result, tx.productID == PlusConfig.productId,
-                      tx.appAccountToken == PlusToken.forMachine(machineId) else { continue }
-                try await send(result.jwsRepresentation, machineId: machineId)
-                restored = true
+            if fromAppStore { try await AppStore.sync() }
+            await refreshEntitlement(machineId: machineId)
+            guard let latest else {
+                state = fromAppStore ? .failed("No Plus subscription was found for this Mac on this Apple Account.") : .idle
+                return
             }
-            state = restored ? .done : .failed("No Plus purchase was found for this Mac and Apple Account.")
+            try await hand(latest, machineId: machineId)
+            state = .idle
         } catch {
-            plusLog.error("restore failed: \(String(describing: error), privacy: .public)")
-            state = .failed(Self.explain(error, what: "restore Plus"))
+            plusLog.error("fix failed: \(String(describing: error), privacy: .public)")
+            state = .failed(Self.explain(error, what: "switch Plus on"))
         }
     }
 
-    private func send(_ jws: String, machineId: String) async throws {
+    private func hand(_ verification: VerificationResult<StoreKit.Transaction>, machineId: String) async throws {
+        let tier = try await send(verification.jwsRepresentation, machineId: machineId)
+        if tier == "free" {
+            // The relay checked it with Apple and it has ended: say so, never "on".
+            storeHasPlus = false
+            throw VerifierError(status: 200, message: "subscription has ended")
+        }
+        sentAt = Date()
+    }
+
+    /// The relay's answer: the tier it granted.
+    private func send(_ jws: String, machineId: String) async throws -> String? {
         guard let url = PlusConfig.verifierURL?.appendingPathComponent("apple/transaction") else { throw URLError(.badURL) }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -119,14 +164,29 @@ final class PlusStore {
         let (body, resp) = try await URLSession.shared.data(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw VerifierError(status: status, message: VerifierError.message(in: body)) }
+        struct Granted: Decodable { let tier: String? }
+        return (try? JSONDecoder().decode(Granted.self, from: body))?.tier
+    }
+
+    /// Renewals arrive on the phone as StoreKit updates. Hand each one to the relay for the Mac it
+    /// belongs to, so Plus doesn't lapse at the end of a period while the app is in use.
+    static func forwardRenewals(machineIds: @escaping @MainActor () -> [String]) async {
+        for await update in StoreKit.Transaction.updates {
+            guard case .verified(let tx) = update, tx.productID == PlusConfig.productId else { continue }
+            let id = machineIds().first { PlusToken.forMachine($0) == tx.appAccountToken }
+            if let id { _ = try? await PlusStore().send(update.jwsRepresentation, machineId: id) }
+            await tx.finish()
+        }
     }
 
     /// Says what went wrong in words someone can act on, with the cause, instead of one fixed line
     /// for every failure (which hid why a TestFlight purchase failed on the iPad).
     nonisolated static func explain(_ error: Error, what: String) -> String {
         switch error {
+        case let e as VerifierError where e.status == 200:
+            return "Your App Store subscription for this Mac has ended. Subscribe again to switch Plus back on."
         case let e as VerifierError:
-            return "Apple took the payment, but Superagent couldn't switch Plus on (\(e.detail)). Tap Restore purchase to try again; you won't be charged twice."
+            return "Apple took the payment, but Superagent couldn't switch Plus on (\(e.detail)). Tap Try Again; you won't be charged twice."
         case let e as StoreKitError:
             switch e {
             case .networkError: return "Couldn't reach the App Store to \(what). Check your connection and try again."
@@ -155,121 +215,3 @@ struct VerifierError: Error, Equatable {
     }
 }
 
-/// "Get Plus": the in-place upgrade in the Relay section. Never a dead end: it says
-/// what happened, offers Restore, and the limit explanation stays above it.
-struct PlusUpgradeButton: View {
-    let machineId: String
-    @State private var store = PlusStore()
-    /// Knows which window this button is in, so Apple's confirmation opens there (iPad windows).
-    @Environment(\.purchase) private var purchase
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                Task { await store.buy(machineId: machineId) { try await purchase($0, options: $1) } }
-            } label: {
-                HStack {
-                    Image(systemName: "sparkles")
-                    Text(store.state == .purchasing || store.state == .verifying ? "Working…" : "Get Superagent Plus")
-                        .fontWeight(.semibold)
-                    Spacer()
-                    Text(store.product?.displayPrice ?? "5 GB a day").opacity(0.7)
-                }
-                // The accent is near-black in light and white in dark: the label takes the
-                // opposite of the page, so it reads on the button in both.
-                .foregroundStyle(Color(uiColor: .systemBackground))
-                .padding(.vertical, 2)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
-            .disabled(store.product == nil || !PlusConfig.isAvailable || store.state == .purchasing || store.state == .verifying)
-            .accessibilityIdentifier("get-plus-button")
-            if store.product == nil {
-                Text(store.loading ? "Loading App Store price…" : "Plus is unavailable in the App Store right now. Relay access resets at midnight UTC; you can keep working on your Mac.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("plus-product-unavailable")
-                Button("Try again") { Task { await store.load() } }
-                    .disabled(store.loading)
-            }
-            if case .failed(let why) = store.state {
-                Text(why).font(.footnote).foregroundStyle(Theme.danger)
-            }
-            if store.state == .done {
-                Text("Plus is active. The relay will reconnect automatically.").font(.footnote)
-            }
-            Button("Restore purchase") { Task { await store.restore(machineId: machineId) } }
-                .disabled(store.state == .purchasing || store.state == .verifying)
-                .font(.footnote)
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-        }
-        .task { await store.load() }
-    }
-}
-
-/// What "Upgrade to Plus" opens. Never a dead end: it says what Plus gives, and
-/// either sells it or says plainly that it can't be bought yet, with Done to go back.
-struct PlusSheet: View {
-    let machineId: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var product: Product?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 34, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                        Text("Superagent Plus").font(.title2.weight(.bold))
-                        Text("More room on the relay, so your phone keeps reaching your Mac on a heavy day.")
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 6)
-                }
-                .listRowBackground(Theme.card)
-                Section("What you get") {
-                    Label("5 GB of relay data a day, instead of 500 MB", systemImage: "arrow.up.circle")
-                    Label("Mirror pages and the simulator all day", systemImage: "rectangle.on.rectangle")
-                    Label("For every phone paired with this Mac", systemImage: "iphone")
-                }
-                .listRowBackground(Theme.card)
-                Section {
-                    if PlusConfig.isAvailable && !machineId.isEmpty {
-                        PlusUpgradeButton(machineId: machineId)
-                    } else if let price = product?.displayPrice {
-                        // The product is real and loaded; buying opens once the server that
-                        // turns a purchase into 5 GB is running, so nobody is charged for nothing.
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("Superagent Plus · \(price) a month", systemImage: "sparkles")
-                                .font(.headline)
-                            Text("Buying is unavailable right now. Relay access resets at midnight UTC; you can keep working on your Mac. Nothing is charged.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        .accessibilityIdentifier("plus-coming")
-                    } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("Not available yet", systemImage: "clock")
-                                .font(.headline)
-                            Text("Plus can't be bought right now. The free 500 MB a day resets at midnight UTC, and nothing is charged.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        .accessibilityIdentifier("plus-not-available")
-                    }
-                }
-                .listRowBackground(Theme.card)
-            }
-            .scrollContentBackground(.hidden)
-            .background(Theme.panel)
-            .navigationTitle("Plus")
-            .task { product = try? await Product.products(for: [PlusConfig.productId]).first }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-    }
-}

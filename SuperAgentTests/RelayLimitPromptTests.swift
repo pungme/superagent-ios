@@ -69,13 +69,13 @@ final class RelayLimitPromptTests: XCTestCase {
 }
 
 final class PlusPurchaseErrorTests: XCTestCase {
-    func testVerifierRefusalNamesItsReasonAndPointsToRestore() {
+    func testVerifierRefusalNamesItsReasonAndOffersRetry() {
         let body = Data(#"{"error":"environment Sandbox not accepted"}"#.utf8)
         let e = VerifierError(status: 400, message: VerifierError.message(in: body))
         XCTAssertEqual(e.detail, "environment Sandbox not accepted, 400")
         let text = PlusStore.explain(e, what: "complete the purchase")
         XCTAssertTrue(text.contains("environment Sandbox not accepted"))
-        XCTAssertTrue(text.contains("Restore purchase"))
+        XCTAssertTrue(text.contains("Try Again"))
     }
 
     func testVerifierWithoutBodyStillSaysTheStatus() {

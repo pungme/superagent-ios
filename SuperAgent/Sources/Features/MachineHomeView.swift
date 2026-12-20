@@ -191,6 +191,6 @@ struct RelayLimitBanner: View {
         .padding(12)
         .foregroundStyle(Theme.textPrimary)
         .background(Theme.panel)
-        .sheet(isPresented: $showPlus) { PlusSheet(machineId: connection.machine.id) }
+        .sheet(isPresented: $showPlus) { PlusSheet(connection: connection) }
     }
 }

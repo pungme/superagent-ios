@@ -63,17 +63,17 @@ final class RelayLimitPromptUITests: XCTestCase {
 
     func testUnavailableProductOffersRecoveryWithoutPurchase() {
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-relayUsage", "over", "-relayQuota", "-plusProductUnavailable"]
+        app.launchArguments = ["-sidebarHarness", "-relayUsage", "over", "-relayQuota", "-plusProductUnavailable", "-plusStore", "none"]
         app.launch()
         let upgrade = app.buttons["relay-upgrade"]
         XCTAssertTrue(upgrade.waitForExistence(timeout: 15))
         upgrade.tap()
-        let retry = app.buttons["Try again"]
+        let retry = app.buttons["Try Again"]
         XCTAssertTrue(retry.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["get-plus-button"].isEnabled)
+        XCTAssertFalse(app.buttons["plus-subscribe"].isEnabled)
         retry.tap()
         XCTAssertTrue(retry.exists)
-        XCTAssertFalse(app.buttons["get-plus-button"].isEnabled)
+        XCTAssertFalse(app.buttons["plus-subscribe"].isEnabled)
         shot(app, "plus-unavailable")
         app.buttons["Done"].tap()
         XCTAssertTrue(upgrade.waitForExistence(timeout: 5))

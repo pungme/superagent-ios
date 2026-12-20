@@ -80,6 +80,8 @@ struct SuperAgentApp: App {
                 .forcedWidthForChecks()
                 .id(accent)
                 .environment(app)
+                // App Store renewals reach the relay from here, so Plus doesn't lapse at the end of a period.
+                .task { await PlusStore.forwardRenewals { app.machines.map(\.id) } }
                 .onAppear {
                     PushDelegate.app = app
                     HangGuard.shared.start()

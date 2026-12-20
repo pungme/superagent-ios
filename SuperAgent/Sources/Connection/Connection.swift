@@ -2532,10 +2532,12 @@ extension Connection {
             var bytes: Int
             var limit: Int
             var tier: String?
+            var until: Double?
         }
         guard let data = text.data(using: .utf8),
               let f = try? JSONDecoder().decode(Frame.self, from: data), f.t == "usage" else { return }
-        relayUsage = RelayUsage(day: f.day, bytes: f.bytes, limit: f.limit, tier: f.tier ?? "free")
+        relayUsage = RelayUsage(day: f.day, bytes: f.bytes, limit: f.limit, tier: f.tier ?? "free",
+                                until: f.until.map { Date(timeIntervalSince1970: $0 / 1000) })
     }
 
     func simShot(chatId: String, have: String? = nil) async throws -> WireSimulatorShot {
@@ -2707,7 +2709,8 @@ extension Connection {
             switch u {
             case "near": c.relayUsage = RelayUsage(day: day, bytes: 431_000_000, limit: 500_000_000)
             case "over": c.relayUsage = RelayUsage(day: day, bytes: 500_000_000, limit: 500_000_000)
-            case "plus": c.relayUsage = RelayUsage(day: day, bytes: 612_000_000, limit: 5_000_000_000, tier: "plus")
+            case "plus": c.relayUsage = RelayUsage(day: day, bytes: 612_000_000, limit: 5_000_000_000, tier: "plus",
+                                                    until: Date(timeIntervalSince1970: 1_798_761_600))
             // `none`: a cold start at the limit; the relay's quota frame brings no usage and no plan.
             case "none": c.relayUsage = nil
             // A number is the bytes used on a free day: `-relayUsage 382000000`.

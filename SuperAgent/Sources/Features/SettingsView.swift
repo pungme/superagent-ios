@@ -132,13 +132,14 @@ struct SettingsView: View {
                         .padding(.vertical, 2)
                         // The way up sits right under the number, always: not in a menu,
                         // and not only once the day is nearly spent.
-                        if !usage.isPlus {
+                        Group {
                             Button { showPlus = true } label: {
                                 HStack {
-                                    Label("Upgrade to Plus", systemImage: "sparkles")
+                                    Label(usage.isPlus ? "Superagent Plus" : "Upgrade to Plus", systemImage: "sparkles")
                                         .foregroundStyle(Theme.accent)
                                     Spacer()
-                                    Text("5 GB a day").foregroundStyle(.secondary)
+                                    // "On" only from the relay's own word; everything else is an offer.
+                                    Text(usage.isPlus ? "On" : "5 GB a day").foregroundStyle(.secondary)
                                     Image(systemName: "chevron.right")
                                         .font(.footnote.weight(.semibold))
                                         .foregroundStyle(.tertiary)
@@ -183,7 +184,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if showsDone { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
-            .sheet(isPresented: $showPlus) { PlusSheet(machineId: app.selectedMachineId ?? "") }
+            .sheet(isPresented: $showPlus) { PlusSheet(connection: app.connections[app.selectedMachineId ?? ""]) }
         }
     }
 }
