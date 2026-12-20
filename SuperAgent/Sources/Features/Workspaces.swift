@@ -4,8 +4,11 @@ import SwiftUI
 /// everything below it — projects, chats, Favorites — is the selected workspace's only, as on the Mac.
 /// What it wears (WorkspaceSwitcher.tsx): the picture most of its projects share, else letters on a colour.
 
+/// A workspace's round picture, like a profile: its projects' shared logo, else letters on a colour;
+/// Default is its letters on plain grey. An older Mac sends Default without letters: its first letter.
 struct SpaceBadge: View {
     let icon: WireSpace.Icon
+    var name: String = ""
     var size: CGFloat = 22
 
     var body: some View {
@@ -14,25 +17,29 @@ struct SpaceBadge: View {
             case "image":
                 if let uri = icon.dataUri, let img = decodeDataURI(uri) {
                     Image(uiImage: img).resizable().scaledToFill()
-                } else { neutral }
+                } else { letters(on: Theme.textTertiary) }
             case "letters":
-                ZStack {
-                    Color(spaceHex: icon.color ?? "#6f6e77")
-                    Text(icon.text ?? "?").font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(.white)
-                }
+                letters(on: Color(spaceHex: icon.color ?? "#6f6e77"))
             default:
-                neutral
+                letters(on: Theme.textTertiary)
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .clipShape(Circle())
         .accessibilityHidden(true)
     }
 
-    private var neutral: some View {
+    private var text: String {
+        if let t = icon.text, !t.isEmpty { return t }
+        return name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?"
+    }
+
+    private func letters(on fill: Color) -> some View {
         ZStack {
-            Theme.hover
-            Image(systemName: "square.grid.2x2").font(.system(size: size * 0.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
+            fill
+            Text(text).font(.system(size: size * (text.count > 1 ? 0.4 : 0.48), weight: .bold))
+                .foregroundStyle(icon.kind == "letters" ? Color.white : Theme.panel)
+                .minimumScaleFactor(0.6).lineLimit(1)
         }
     }
 }
@@ -46,43 +53,41 @@ extension Color {
     }
 }
 
-/// The row at the top of the sidebar: the workspace on screen, and a menu to switch, make, rename or delete.
+/// The row at the top of the sidebar: every workspace as a circle (one tap switches, the one on screen
+/// ringed), then its name, which opens the menu to switch, make, rename or delete. A long press on a
+/// circle renames or deletes that one.
 struct SpaceSwitcherRow: View {
     let connection: Connection
     /// Said when the Mac refuses (the last workspace stays).
     var run: (@escaping () async throws -> Void) -> Void
     @State private var creating = false
-    @State private var renaming = false
-    @State private var deleting = false
+    @State private var renaming: WireSpace?
+    @State private var deleting: WireSpace?
     @State private var name = ""
+
+    private static let avatar: CGFloat = 30
+    private static let step: CGFloat = 40   // a circle, its ring and the gap
 
     var body: some View {
         if let current = connection.currentSpace {
-            Menu {
-                ForEach(connection.spaces) { sp in
-                    Button { connection.selectSpace(sp.id) } label: {
-                        if sp.id == current.id { Label(sp.name, systemImage: "checkmark") } else { Text(sp.name) }
+            HStack(spacing: 8) {
+                avatars(current)
+                Menu { menu(current) } label: {
+                    HStack(spacing: 6) {
+                        Text(current.name).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").superFont(10, weight: .semibold).foregroundStyle(Theme.textTertiary)
+                        Spacer(minLength: 0)
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                Divider()
-                Button { name = ""; creating = true } label: { Label("New workspace…", systemImage: "plus") }
-                Button { name = current.name; renaming = true } label: { Label("Rename “\(current.name)”…", systemImage: "pencil") }
-                if connection.spaces.count > 1 {
-                    Button(role: .destructive) { deleting = true } label: { Label("Delete “\(current.name)”…", systemImage: "trash") }
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    SpaceBadge(icon: current.icon, size: 24)
-                    Text(current.name).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down").superFont(10, weight: .semibold).foregroundStyle(Theme.textTertiary)
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: 40)
-                .contentShape(Rectangle())
+                .layoutPriority(1)
+                .frame(minWidth: 72)
+                .accessibilityIdentifier("space-switcher")
+                .accessibilityLabel("Workspace: \(current.name)")
+                .accessibilityHint("Switch, make, rename or delete workspaces")
             }
             .disabled(connection.state != .connected && connection.spaces.count < 2)
-            .accessibilityIdentifier("space-switcher")
-            .accessibilityLabel("Workspace: \(current.name)")
             .alert("New workspace", isPresented: $creating) {
                 TextField("Name", text: $name)
                 Button("Cancel", role: .cancel) {}
@@ -91,20 +96,87 @@ struct SpaceSwitcherRow: View {
                     run { _ = try await connection.createSpace(name: n.isEmpty ? "New workspace" : n) }
                 }
             }
-            .alert("Rename workspace", isPresented: $renaming) {
+            .alert("Rename workspace", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $name)
                 Button("Cancel", role: .cancel) {}
                 Button("Save") {
                     let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !n.isEmpty { run { try await connection.renameSpace(id: current.id, name: n) } }
+                    if let sp = renaming, !n.isEmpty { run { try await connection.renameSpace(id: sp.id, name: n) } }
                 }
             }
-            .alert("Delete “\(current.name)”?", isPresented: $deleting) {
+            .alert("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) { run { try await connection.deleteSpace(id: current.id) } }
+                Button("Delete", role: .destructive) {
+                    if let sp = deleting { run { try await connection.deleteSpace(id: sp.id) } }
+                }
             } message: {
                 Text("Its projects move to another workspace. Nothing else is deleted.")
             }
+        }
+    }
+
+    /// The circles, in the Mac's order. More than fit scroll sideways, the current one kept in view.
+    private func avatars(_ current: WireSpace) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Self.step - Self.avatar - 8) {
+                    ForEach(connection.spaces) { sp in avatar(sp, on: sp.id == current.id).id(sp.id) }
+                }
+                .padding(.horizontal, 2).padding(.vertical, 4)
+            }
+            .frame(maxWidth: CGFloat(min(connection.spaces.count, 5)) * Self.step + 2)
+            // More than fit: the row's ends fade instead of cutting a circle off.
+            .mask {
+                if connection.spaces.count > 5 {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.05),
+                                           .init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
+                                   startPoint: .leading, endPoint: .trailing)
+                } else { Color.black }
+            }
+            .onAppear { proxy.scrollTo(current.id, anchor: .center) }
+            .onChange(of: current.id) { _, id in withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) } }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Workspaces")
+    }
+
+    private func avatar(_ sp: WireSpace, on: Bool) -> some View {
+        Button {
+            guard !on else { return }
+            Haptics.tap()
+            connection.selectSpace(sp.id)
+        } label: {
+            SpaceBadge(icon: sp.icon, name: sp.name, size: Self.avatar)
+                .opacity(on ? 1 : 0.72)
+                .overlay(Circle().stroke(on ? Theme.textPrimary : .clear, lineWidth: 2).padding(-3))
+                .frame(width: Self.avatar + 8, height: Self.avatar + 8)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button { name = sp.name; renaming = sp } label: { Label("Rename “\(sp.name)”…", systemImage: "pencil") }
+            if connection.spaces.count > 1 {
+                Button(role: .destructive) { deleting = sp } label: { Label("Delete “\(sp.name)”…", systemImage: "trash") }
+            }
+        }
+        .accessibilityLabel(sp.name)
+        .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
+        .accessibilityHint(on ? "Current workspace" : "Switches to this workspace")
+        .accessibilityIdentifier("space-avatar-\(sp.id)")
+    }
+
+    @ViewBuilder
+    private func menu(_ current: WireSpace) -> some View {
+        ForEach(connection.spaces) { sp in
+            Button { connection.selectSpace(sp.id) } label: {
+                if sp.id == current.id { Label(sp.name, systemImage: "checkmark") } else { Text(sp.name) }
+            }
+        }
+        Divider()
+        Button { name = ""; creating = true } label: { Label("New workspace…", systemImage: "plus") }
+        Button { name = current.name; renaming = current } label: { Label("Rename “\(current.name)”…", systemImage: "pencil") }
+        if connection.spaces.count > 1 {
+            Button(role: .destructive) { deleting = current } label: { Label("Delete “\(current.name)”…", systemImage: "trash") }
         }
     }
 }

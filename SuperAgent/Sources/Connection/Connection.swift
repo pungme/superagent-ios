@@ -499,9 +499,18 @@ final class Connection {
     }
 
     private func seedRealShape(now: Double) {
-        spaces = [WireSpace(id: "default", name: "Default", position: 0, icon: .init(kind: "neutral")),
+        spaces = [WireSpace(id: "default", name: "Default", position: 0, icon: .init(kind: "neutral", text: "D")),
                   WireSpace(id: "wepush", name: "WePush", position: 1, icon: .init(kind: "letters", text: "W", color: "#0090ff")),
                   WireSpace(id: "hobby", name: "Hobby", position: 2, icon: .init(kind: "letters", text: "H", color: "#30a46c"))]
+        // `-manySpaces`: more workspaces than fit, two starting with W (the Mac sends them as "We" and "Wo")
+        // and a long name, as the Mac's distinctLetters would send them.
+        if ProcessInfo.processInfo.arguments.contains("-manySpaces") {
+            spaces[1].icon.text = "We"
+            spaces += [WireSpace(id: "work", name: "Work", position: 3, icon: .init(kind: "letters", text: "Wo", color: "#e5484d")),
+                       WireSpace(id: "film", name: "Film festival submissions and distribution", position: 4,
+                                 icon: .init(kind: "letters", text: "FF", color: "#8e4ec6")),
+                       WireSpace(id: "music", name: "Music", position: 5, icon: .init(kind: "letters", text: "M", color: "#f76b15"))]
+        }
         macActiveSpace = "default"
         let projects = Self.realShapeOwners.map { o in
             var w = WireWorkspace(id: o.id, name: o.name, path: "/Users/you/HOBBY/" + o.name, kind: "app", status: .idle,
