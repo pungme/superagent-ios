@@ -141,14 +141,10 @@ struct MiniAgentsStrip: View {
     let state: WireConductorState?
     let open: (String) -> Void
     let showAll: () -> Void
-    /// The page's one header row (a phone, a folded Duo; 2026-12-12: "get rid of the top line and combine it with
-    /// the second"): Back, the project with its counts in place of "34 AGENTS", the cards, and the chat's ⋯.
-    /// The navigation bar is hidden then; nil keeps the plain strip under a bar of its own.
+    /// The page's header row under the system bar (a phone, a folded Duo, a narrow split): the project icon with its
+    /// counts in place of "34 AGENTS", then the cards. Back and ⋯ are the navigation bar's own (2026-12-21: "native
+    /// back button"); nil keeps the plain strip.
     var header: Header? = nil
-    /// The screen keeps its status column at the side (a folded Duo's outer screen): Back goes to the right, where the
-    /// thumb is, next to that column (2026-12-12: "back button should be on the right, Duo when folded").
-    var backOnRight = false
-
     /// A trailing safe area with nothing at the leading edge is the side status column. `-backOnRight` forces it (harness).
     static func hasSideStatusColumn() -> Bool {
         if ProcessInfo.processInfo.arguments.contains("-backOnRight") { return true }
@@ -163,8 +159,6 @@ struct MiniAgentsStrip: View {
         let projectName: String
         /// The project's own icon: all the left block shows now (2026-12-13: "just the project icon", more room for agents).
         var icon: AnyView = AnyView(EmptyView())
-        let back: () -> Void
-        let menu: AnyView
     }
 
     var body: some View {
@@ -181,12 +175,11 @@ struct MiniAgentsStrip: View {
         let needs = list.filter { $0.group == .needsYou }.count
         return HStack(spacing: 0) {
             if let header {
-                if !backOnRight { backButton(header, leading: true) }
                 Button { Haptics.tap(); showAll() } label: {
                     header.icon
                         .frame(width: MiniAgentsStrip.iconBox, height: MiniAgentsStrip.iconBox)
-                        // With Back at the other end, the icon needs the margin Back's padding gave it.
-                        .padding(.leading, backOnRight ? 14 : 4).padding(.trailing, 6)
+                        // Back and ⋯ are the system navigation bar's, above the strip (ChatView.stripIsHeader).
+                        .padding(.leading, 14).padding(.trailing, 6)
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
@@ -227,13 +220,6 @@ struct MiniAgentsStrip: View {
                     if header != nil { LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 10) }
                 }
             }
-            // With a side status column, Back and ⋯ are the system navigation bar's, in that column (ChatView.nativeSideBar).
-            if let header, !backOnRight {
-                header.menu
-                    .font(.system(size: 19))
-                    .frame(width: 42, height: 60).contentShape(Rectangle())
-                    .padding(.trailing, 4)
-            }
         }
         .frame(height: 78)
         .background(Theme.panel)
@@ -241,11 +227,6 @@ struct MiniAgentsStrip: View {
         // A container, so Back, the counts and ⋯ keep their own ids under it.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mini-agents-strip")
-    }
-
-    private func backButton(_ header: Header, leading: Bool) -> some View {
-        MiniAgentsBackButton(header: header)
-            .padding(leading ? .leading : .trailing, 4)
     }
 
     /// One agent as a small rectangular card, drawn as the sidebar's Conductor card is (ConductorSidebarRow.card): the
@@ -302,17 +283,3 @@ private struct MiniStripCard: View {
 }
 
 
-struct MiniAgentsBackButton: View {
-    let header: MiniAgentsStrip.Header
-    var body: some View {
-        Button(action: header.back) {
-            Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(Theme.textPrimary)
-                .frame(width: 34, height: 60).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .keyboardShortcut("[", modifiers: .command)
-        .accessibilityLabel("Back")
-        .accessibilityIdentifier("conductor-back")
-    }
-}

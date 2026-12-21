@@ -141,7 +141,7 @@ final class ConductorSwitchUITests: XCTestCase {
             agent.tap()
         } else {
             // The phone's header is the strip of agent cards: one tap goes inside that agent.
-            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "conductor-back").firstMatch.waitForExistence(timeout: 15), "the Conductor's chat is open")
+            XCTAssertTrue(app.buttons["BackButton"].waitForExistence(timeout: 15), "the Conductor's chat is open")
             XCTAssertTrue(miniStrip.waitForExistence(timeout: 15), "the strip is the Conductor's header")
             let card = app.descendants(matching: .any).matching(identifier: "mini-agent").firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 10))
