@@ -124,11 +124,11 @@ final class WorkspacesUITests: XCTestCase {
         XCTAssertGreaterThan(sw.midY, screen.height * 0.6, "in the lower part of the sidebar", file: file, line: line)
         XCTAssertLessThanOrEqual(sw.maxY, screen.maxY, file: file, line: line)
         XCTAssertLessThan(abs(sw.midY - first.midY), 3, "circles and name on one line", file: file, line: line)
+        // The harness always has an account, so usage must be there, under the circles.
         let usage = app.buttons["usage-footer"]
-        if usage.exists {
-            XCTAssertLessThanOrEqual(sw.maxY, usage.frame.minY + 1, "above usage", file: file, line: line)
-            XCTAssertLessThan(usage.frame.minY - sw.maxY, 16, "right above it", file: file, line: line)
-        }
+        XCTAssertTrue(usage.waitForExistence(timeout: 8), "usage still shows under the circles", file: file, line: line)
+        XCTAssertLessThanOrEqual(sw.maxY, usage.frame.minY + 1, "above usage", file: file, line: line)
+        XCTAssertLessThan(usage.frame.minY - sw.maxY, 16, "right above it", file: file, line: line)
     }
 
     // The person's own shape: SA_REAL_SHAPE (TEST_RUNNER_SA_REAL_SHAPE for xcodebuild) is a file exported

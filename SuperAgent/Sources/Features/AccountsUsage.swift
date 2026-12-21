@@ -196,6 +196,10 @@ struct UsageFooter: View {
                         .presentationDetents([.medium, .large])
                         .presentationDragIndicator(.visible)
                 }
+            } else {
+                // Something to hang the reading task on: an empty Group inside the sidebar's foot (under the
+                // workspace circles) is no view at all, its .task never ran and usage never appeared.
+                Color.clear.frame(height: 0)
             }
         }
         // Read on connecting, then every few minutes while the sidebar is up:
