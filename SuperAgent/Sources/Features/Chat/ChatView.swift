@@ -472,9 +472,9 @@ struct ChatView: View {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(8))
                     let asks = AskLink.asks(in: transcript.events)
-                    let open = asks.contains { a in
-                        shownAskAnswers[a.messageId]?[a.index] == nil
-                    }
+                    // A copy the Mac settled without a pick ("No longer open") is asked about too: it
+                    // can open again (AskLink.stillAsking).
+                    let open = AskLink.stillAsking(asks, local: askAnswers, mac: macAsks.answers)
                     if open, connection.state == .connected { refreshMacAsks() }
                 }
             }

@@ -34,6 +34,24 @@ struct AskLinkTests {
         #expect(m.notes["a1"]?[1] == "No longer open: #145 moved on")
     }
 
+    /// 2026-12-21, #590: the Mac said "No longer open: #590 moved on" while #590 still asked. The
+    /// phone keeps asking about such a copy, and the Mac's next "open" makes it clickable again.
+    @Test func aGoneCopyIsAskedAgainAndReopens() throws {
+        let e = WireEvent(chatId: "main", seq: 1, ts: 1, data: .assistant(id: "a1", text: Self.relayed))
+        let asks = AskLink.asks(in: [e])
+        let gone = try view(#"{"state":"gone","agent":{"chatId":"w","ticket":590,"title":"Landing"}}"#)
+        let first = AskLink.merge(asks, [gone])
+        #expect(first.notes["a1"]?[0] == "No longer open: #590 moved on")
+        #expect(AskLink.stillAsking(asks, local: [:], mac: first.answers))
+        let again = AskLink.merge(asks, [try view(#"{"state":"open","agent":{"chatId":"w","ticket":590,"title":"Landing"}}"#)])
+        #expect(again.answers["a1"]?[0] == nil)
+        #expect(again.notes["a1"]?[0] == nil)
+        // Picked (here or on the Mac): final, nothing more to ask.
+        let picked = AskLink.merge(asks, [try view(#"{"state":"answered","choice":["Not yet"],"via":"card"}"#)])
+        #expect(!AskLink.stillAsking(asks, local: [:], mac: picked.answers))
+        #expect(!AskLink.stillAsking(asks, local: ["a1": [0: ["Not yet"]]], mac: [:]))
+    }
+
     @Test func linesMatchTheMac() throws {
         #expect(try view(#"{"state":"answered","choice":["Not yet"],"via":"agent","agent":{"chatId":"w","ticket":123,"title":"x"}}"#).line == "You chose: Not yet, sent to #123")
         #expect(try view(#"{"state":"answered","choice":["iOS","Android"],"via":"phone"}"#).line == "You chose: iOS, Android on your phone")

@@ -88,6 +88,17 @@ enum AskLink {
         return .object(o)
     }
 
+    /// Whether the phone should ask the Mac again about these questions: one is still open here, or
+    /// the Mac had settled it without a pick ("No longer open: #590 moved on", "Answered"). Such a
+    /// verdict can turn back to open (the agent asked the very same question again, or an earlier
+    /// Mac judged a Conductor's side message as the person's answer, 2026-12-21 #590), and the copy
+    /// must come back clickable without reopening the chat. A copy with the person's pick is final.
+    static func stillAsking(_ asks: [Ask], local: AskAnswers.Map, mac: AskAnswers.Map) -> Bool {
+        asks.contains { a in
+            local[a.messageId]?[a.index] == nil && (mac[a.messageId]?[a.index]?.isEmpty ?? true)
+        }
+    }
+
     /// The Mac's views laid over the conversation's own reading: a settled copy shows its picks
     /// (or none, "Answered") and the Mac's line.
     static func merge(_ asks: [Ask], _ views: [View]) -> (answers: AskAnswers.Map, notes: Notes) {
