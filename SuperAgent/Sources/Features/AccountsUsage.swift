@@ -139,23 +139,30 @@ struct UsageFooter: View {
     let connection: Connection
     /// The conversation beside the sidebar (the iPad), whose account is shown.
     var chatId: String?
+    /// Inside the sidebar's foot panel (SidebarFootPanel): the panel is the surface, so no box of its own.
+    var inPanel = false
     @State private var showing = false
 
-    private var live: Bool {
+    private var live: Bool { Self.live(connection) }
+    private var current: WireAccount? { Self.current(connection, chatId: chatId) }
+
+    static func live(_ connection: Connection) -> Bool {
         #if DEBUG
         if connection.machine.id == "harness" { return true }
         #endif
         return connection.state == .connected
     }
 
-    private var list: WireAccounts? {
-        if let chatId, let l = connection.accounts[chatId], l.current != nil { return l }
-        return connection.accounts[""]
-    }
-
-    private var current: WireAccount? {
+    static func current(_ connection: Connection, chatId: String?) -> WireAccount? {
+        var list = connection.accounts[""]
+        if let chatId, let l = connection.accounts[chatId], l.current != nil { list = l }
         guard let list, let id = list.current else { return nil }
         return (list.claude + list.codex + list.antigravity).first { $0.id == id }
+    }
+
+    /// Whether the bar shows at all (a live Mac and an account to show).
+    static func shows(_ connection: Connection, chatId: String?) -> Bool {
+        live(connection) && current(connection, chatId: chatId) != nil
     }
 
     var body: some View {
@@ -181,13 +188,13 @@ struct UsageFooter: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .padding(.horizontal, inPanel ? 14 : 12).padding(.vertical, inPanel ? 11 : 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.hover, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(inPanel ? Color.clear : Theme.hover, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.hoverPlain)
-                .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 6)
+                .padding(.horizontal, inPanel ? 0 : 12).padding(.top, inPanel ? 0 : 4).padding(.bottom, inPanel ? 0 : 6)
                 .accessibilityIdentifier("usage-footer")
                 .accessibilityLabel("\(current.shortName), \(used.map { "\($0)% used" } ?? "usage not read yet")")
                 .accessibilityHint("Shows every account's allowance")

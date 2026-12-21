@@ -399,11 +399,7 @@ struct SidebarView: View {
         // The workspaces, then how much allowance is left, at the foot as on the Mac's sidebar ("move
         // this to the bottom… above the usage"): always in reach, never scrolled away with the list.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                spaceSwitcherFoot
-                UsageFooter(connection: connection, chatId: openId)
-            }
-            .background(Theme.panel)
+            SidebarFootPanel(connection: connection, chatId: openId) { work in Task { await run(work) } }
         }
         // The keyboard belongs to the conversation beside it. Without this the
         // foot rode up with an iPad's keyboard and sat over the middle of the
@@ -983,17 +979,6 @@ struct SidebarView: View {
         .id(wt.path)
     }
 
-    /// The workspace circles above usage: a hairline sets them off from the list, no box of their own.
-    @ViewBuilder
-    private var spaceSwitcherFoot: some View {
-        if !connection.spaces.isEmpty {
-            VStack(spacing: 0) {
-                Rectangle().fill(Theme.border).frame(height: 0.5)
-                SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
-                    .padding(.leading, 18).padding(.trailing, 16).padding(.top, 2).padding(.bottom, 4)
-            }
-        }
-    }
 
     /// Favorites: the chats you work in, above Projects (the Mac's section), of this workspace only.
     @AppStorage("sidebar.favoritesAll") private var favoritesAll = false
@@ -1901,6 +1886,47 @@ struct MacBatteryBadge: View {
         case ..<63: return "battery.50"
         case ..<88: return "battery.75"
         default: return "battery.100"
+        }
+    }
+}
+
+/// The sidebar's own sticky foot, as on the Mac ("make the bottom part nicer please. like its own nice
+/// sticky bottom"): one calm panel pinned to the bottom with the workspace circles on top and usage below
+/// an inset hairline, the first circle and the usage mark on one column. Black and grey: a faint tint and
+/// edge, the list fading out above it.
+struct SidebarFootPanel: View {
+    let connection: Connection
+    var chatId: String?
+    var run: (@escaping () async throws -> Void) -> Void
+
+    var body: some View {
+        let spaces = !connection.spaces.isEmpty
+        let usage = UsageFooter.shows(connection, chatId: chatId)
+        VStack(spacing: 0) {
+            if spaces {
+                SpaceSwitcherRow(connection: connection, run: run)
+                    .padding(.leading, 9).padding(.trailing, 10).padding(.top, 5).padding(.bottom, 3)
+            }
+            if spaces && usage {
+                Rectangle().fill(Theme.border).frame(height: 0.5).padding(.horizontal, 14)
+            }
+            // Always in the tree (it reads usage); draws nothing until there is an account to show.
+            UsageFooter(connection: connection, chatId: chatId, inPanel: true)
+        }
+        .background {
+            if spaces || usage {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.hover.opacity(0.7))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+            }
+        }
+        .padding(.horizontal, 12).padding(.top, spaces || usage ? 6 : 0).padding(.bottom, spaces || usage ? 8 : 0)
+        .background(Theme.panel)
+        // The list fades out above the panel instead of stopping at a rule.
+        .overlay(alignment: .top) {
+            if spaces || usage {
+                LinearGradient(colors: [Theme.panel.opacity(0), Theme.panel], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 18).offset(y: -18).allowsHitTesting(false)
+            }
         }
     }
 }
