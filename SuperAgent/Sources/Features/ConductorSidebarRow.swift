@@ -79,8 +79,9 @@ struct ConductorSidebarRow: View {
                         Text("\(row.total)").superFont(12).monospacedDigit().foregroundStyle(Theme.textTertiary)
                             .opacity(hovering || selected ? 0 : 1)
                             .accessibilityIdentifier("sidebar-conductor-total")
-                        moreMenu.opacity(hovering || selected ? 1 : 0)
-                            .allowsHitTesting(hovering || selected)
+                        // Its place only: the menu itself is laid over the card (below), outside the card's tap.
+                        Color.clear.frame(width: 28, height: 22)
+                            .anchorPreference(key: MoreSlot.self, value: .bounds) { $0 }
                     }
                 }
                 lead
@@ -114,6 +115,21 @@ struct ConductorSidebarRow: View {
         .accessibilityLabel("\(row.name) Conductor")
         .accessibilityValue(Self.overviewText(row))
         .accessibilityAction { open() }
+        // The ⋯ over the card, not inside it: under the card's tap gesture the tap opened the Conductor instead
+        // of the menu, which on an unfolded Duo also put the sidebar away, so ⋯ seemed to do nothing (2026-12-21).
+        .overlayPreferenceValue(MoreSlot.self) { slot in
+            if let slot, hovering || selected {
+                GeometryReader { geo in
+                    let r = geo[slot]
+                    moreMenu.position(x: r.midX, y: r.midY)
+                }
+            }
+        }
+    }
+
+    private struct MoreSlot: PreferenceKey {
+        static let defaultValue: Anchor<CGRect>? = nil
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
     }
 
     // MARK: Card face (`.sidebar-conductor-row`, `.active`, `[data-needs]`)
@@ -163,8 +179,10 @@ struct ConductorSidebarRow: View {
                 Button(role: .destructive) { remove() } label: { Label("Remove Conductor…", systemImage: "xmark.circle") }
             }
         } label: {
+            // A finger-sized target around the small glyph.
             Image(systemName: "ellipsis").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary)
-                .frame(width: 28, height: 22).contentShape(Rectangle())
+                .frame(width: 28, height: 22)
+                .frame(width: 44, height: 40).contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain)
         .accessibilityLabel("More for \(row.name)'s Conductor")
