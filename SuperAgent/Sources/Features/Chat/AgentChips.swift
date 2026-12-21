@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// An `agent WD-516 (#251) "title"` reference in a sent message (what a card dropped into the
 /// Conductor's box on the Mac writes), drawn as a chip in the bubble: the Mac's
@@ -56,6 +57,109 @@ enum AgentChips {
                 out += id
                 out += title
             }
+        }
+        return out
+    }
+}
+
+// MARK: An agent dropped on the Conductor's box (the Mac's agentChip / attachAgent / withAgents)
+
+
+extension AgentChips {
+    /// An agent attached to the Conductor's message box, like a dropped picture: shown as a chip above the
+    /// field, sent as one `agent WD-516 (#251) "title"` line at the top of the message, exactly as the Mac
+    /// sends a card dropped on its box, so the Conductor reads the same thing from either.
+    struct Chip: Equatable, Identifiable, Codable, Sendable {
+        /// "#232 Reference video stats everywhere", cut to ~56 characters.
+        var label: String
+        /// What the Conductor receives.
+        var sent: String
+        var ticket: Int?
+        var key: String?
+        /// The whole title, without its tracker key.
+        var title: String
+        /// The id it leads with: "WD-516" or "#251".
+        var ref: String
+        /// Looked up when it was picked up, for the chip's tile and dot.
+        var chatId: String?
+        var topic: String?
+        var group: String?
+        var id: String { sent }
+    }
+
+    /// The drag's own type: a text field never takes it as words, the sidebar never takes it as a chat.
+    static let dragType = UTType(exportedAs: "dev.superagent.agent-ref", conformingTo: .data)
+
+    private static let maxTitle = 44
+
+    /// The Mac's `agentChip`: nil when the agent has no id to name it by.
+    static func chip(title rawTitle: String, ticket: Int?, key: String?) -> Chip? {
+        let trackerKey: String? = rawTitle.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}\b"#, options: .regularExpression)
+            .map { rawTitle[$0].trimmingCharacters(in: .whitespaces) }
+        let k = (key?.isEmpty == false ? key : nil) ?? trackerKey
+        let num = ticket.map { "#\($0)" }
+        guard let ref = k ?? num else { return nil }
+        let name = k.map { key in num.map { "\(key) (\($0))" } ?? key } ?? ref
+        var stripped = rawTitle
+        if trackerKey != nil, let r = rawTitle.range(of: #"^\s*[A-Z][A-Z0-9]{1,9}-\d{1,6}[\s:–-]*"#, options: .regularExpression) {
+            let rest = String(rawTitle[r.upperBound...])
+            if !rest.isEmpty { stripped = rest }
+        }
+        let full = stripped.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        var short = full
+        if short.count > maxTitle {
+            let head = String(short.prefix(maxTitle))
+            let cut = head.replacingOccurrences(of: #"\s+\S*$"#, with: "", options: .regularExpression)
+            short = (cut.isEmpty ? head : cut).replacingOccurrences(of: #"[.,;:!?\s]+$"#, with: "", options: .regularExpression) + "…"
+        }
+        let label = short.isEmpty ? "agent \(ref)" : "\(ref) \(short)"
+        let sent = full.isEmpty ? "agent \(name)" : "agent \(name) \"\(full.replacingOccurrences(of: "\"", with: "'"))\""
+        return Chip(label: label, sent: sent, ticket: ticket, key: k, title: full, ref: ref)
+    }
+
+    static func chip(for s: WireConductorSession) -> Chip? {
+        guard var c = chip(title: s.title, ticket: s.ticket, key: s.key) else { return nil }
+        c.chatId = s.chatId
+        c.topic = s.topic.rawValue
+        c.group = s.group.rawValue
+        return c
+    }
+
+    /// The same agent dropped twice stays one chip.
+    static func attach(_ list: [Chip], _ chip: Chip) -> [Chip] {
+        list.contains { $0.sent == chip.sent } ? list : list + [chip]
+    }
+
+    /// The message that is sent: each attached agent on its own line, then what was typed.
+    static func withAgents(_ text: String, _ agents: [Chip]) -> String {
+        guard !agents.isEmpty else { return text }
+        let head = agents.map(\.sent).joined(separator: "\n")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? head : "\(head)\n\(text)"
+    }
+
+    /// The card being dragged right now, so the drop target can name it while it hovers.
+    @MainActor static var dragging: Chip?
+
+    /// What a dragged card carries: the chip, as JSON, under its own type.
+    static func itemProvider(_ chip: Chip) -> NSItemProvider {
+        let p = NSItemProvider()
+        let data = (try? JSONEncoder().encode(chip)) ?? Data()
+        p.registerDataRepresentation(forTypeIdentifier: dragType.identifier, visibility: .ownProcess) { done in
+            done(data, nil); return nil
+        }
+        p.suggestedName = chip.label
+        return p
+    }
+
+    /// The chips in a drop, in order.
+    @MainActor static func load(_ providers: [NSItemProvider]) async -> [Chip] {
+        var out: [Chip] = []
+        for p in providers where p.hasItemConformingToTypeIdentifier(dragType.identifier) {
+            let data: Data? = await withCheckedContinuation { done in
+                _ = p.loadDataRepresentation(forTypeIdentifier: dragType.identifier) { d, _ in done.resume(returning: d) }
+            }
+            if let data, let c = try? JSONDecoder().decode(Chip.self, from: data) { out.append(c) }
         }
         return out
     }

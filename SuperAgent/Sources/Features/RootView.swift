@@ -528,6 +528,7 @@ extension RootView {
                         .id("\(ws.id)|\(agentsCue ?? "")"),
                     c, $agentsPath)
             }
+            .environment(\.conductorChatBeside, true)
             .frame(minWidth: 320, maxWidth: .infinity)
             // Files, a file or another chat opened from inside the agent go on the agents' stack: shown over the
             // agent (it waits underneath and comes back with their Back), never pushed out of sight behind it.

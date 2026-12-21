@@ -66,6 +66,8 @@ struct AgentCue: Equatable { var chatId: String; var token = UUID() }
 /// card's status dot, a filter row (Active / Needs you / Closed) instead of group headers. Tap a card to go inside it.
 /// The routing switch and Main's memory sit on top.
 struct ConductorAgentsView: View {
+    /// The Conductor's chat is on screen beside this list: its cards can be dragged onto it.
+    @Environment(\.conductorChatBeside) private var dragToChat
     let connection: Connection
     let workspace: WireWorkspace
     /// Open with this agent pulsed (a receipt in Main was tapped).
@@ -477,6 +479,9 @@ struct ConductorAgentsView: View {
             .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 14, style: .continuous).inset(by: 4))
             .hoverEffect(.highlight)
             .onTapGesture { Haptics.tap(); goInside(s) }
+            // Beside the Conductor's chat (iPad, an unfolded Duo): hold a card and drag it onto the chat, and it
+            // goes in the message box as an attachment, as on the Mac (AgentChips.Chip).
+            .modifier(AgentCardDrag(session: s, on: dragToChat))
             .listRowBackground(Theme.content).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets())
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -1974,5 +1979,49 @@ struct AgentAskBox: View {
         .padding(.top, 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-ask")
+    }
+}
+
+extension EnvironmentValues {
+    /// The agents list sits beside the Conductor's chat (the split): its cards can be dropped on the chat.
+    @Entry var conductorChatBeside: Bool = false
+}
+
+/// A card lifted to be dropped on the Conductor's chat: it carries the agent's chip, and the finger holds a
+/// compact copy of the card (tile, id, title, state) rather than the whole row.
+private struct AgentCardDrag: ViewModifier {
+    let session: WireConductorSession
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on, let chip = AgentChips.chip(for: session) {
+            content.onDrag {
+                AgentChips.dragging = chip
+                Haptics.tap()
+                return AgentChips.itemProvider(chip)
+            } preview: {
+                AgentDragPreview(session: session)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// What the finger carries: the agent as a small floating card.
+struct AgentDragPreview: View {
+    let session: WireConductorSession
+    var body: some View {
+        HStack(spacing: 8) {
+            AgentTile(topic: session.topic, size: 24)
+            AgentRefPill(session: session)
+            Text(session.titleWithoutKey).superFont(14, weight: .semibold)
+                .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                .frame(maxWidth: 240, alignment: .leading)
+            Circle().fill(CD.color(session.group)).frame(width: 8, height: 8)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Theme.content, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.border))
+        .contentShape(.dragPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

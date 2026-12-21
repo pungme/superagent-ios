@@ -37,6 +37,9 @@ struct Composer: View {
     var photosLoading = 0
     /// Files on their way to the agent — anything, not just pictures.
     @Binding var files: [PickedFile]
+    /// Agents dropped on the Conductor's chat (AgentChips.Chip): chips above the field, sent as one
+    /// `agent #N "title"` line each at the top of the message, as the Mac sends them.
+    var agents: Binding<[AgentChips.Chip]> = .constant([])
     /// "Uploading … 42%" while a file is on its way to the Mac.
     var uploadStatus: String? = nil
     /// What the Mac's composer holds for this chat, and how to tell the Mac
@@ -591,7 +594,7 @@ struct Composer: View {
     /// assignment, so the words stayed while the message went. Guarded so it can
     /// never eat something typed in between.
     private func submit() {
-        let text = draft
+        let text = takeAgents(draft)
         // With a hardware keyboard the cursor comes back whichever way the
         // message went — Return, or Send pressed with the trackpad, which took
         // focus off the box on its way and left the next message a tap away.
@@ -657,7 +660,7 @@ struct Composer: View {
     /// Save for later: what is being written goes aside for this chat and the
     /// box is cleared for another prompt (⌘S on a keyboard, or the send menu).
     private func setAside() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = takeAgents(draft.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !text.isEmpty else { return }
         onSaveForLater(text)
         dictationSpent = true
@@ -716,20 +719,43 @@ struct Composer: View {
     }
 
     private func holdForLater() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !agents.wrappedValue.isEmpty else { return }
         // Nothing running to wait for → just send it now. (The Mac applies the
         // same rule if this phone's `working` is a moment stale.)
         guard working else { submit(); return }
-        onQueue(text)
+        onQueue(takeAgents(draft.trimmingCharacters(in: .whitespacesAndNewlines)))
         dictationSpent = true
         draft = ""
         saveDraft()
         Haptics.tap()
     }
 
+    /// The message as it goes: the attached agents' lines first, then the words. Empties the chips.
+    private func takeAgents(_ text: String) -> String {
+        let list = agents.wrappedValue
+        guard !list.isEmpty else { return text }
+        agents.wrappedValue = []
+        return AgentChips.withAgents(text, list)
+    }
+
+    private var agentRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(agents.wrappedValue) { a in
+                    AgentAttachmentChip(chip: a) {
+                        withAnimation(.easeOut(duration: 0.15)) { agents.wrappedValue.removeAll { $0.id == a.id } }
+                    }
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .accessibilityIdentifier("agent-attachments")
+    }
+
     private var canSend: Bool {
-        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !files.isEmpty)
+        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !files.isEmpty
+            || !agents.wrappedValue.isEmpty)
     }
     private var slashQuery: String? {
         guard draft.hasPrefix("/"), !draft.contains(" "), !commands.isEmpty else { return nil }
@@ -849,6 +875,7 @@ struct Composer: View {
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if !agents.wrappedValue.isEmpty { agentRow }
             if !attachments.isEmpty || photosLoading > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -1454,5 +1481,49 @@ private struct SketchCanvas: UIViewRepresentable {
             let now = v.drawing.strokes.isEmpty
             if empty.wrappedValue != now { empty.wrappedValue = now }
         }
+    }
+}
+
+/// An agent attached to the Conductor's box (the Mac's `AgentAttachment`): its tile, id, title and state dot,
+/// with an × to take it off.
+struct AgentAttachmentChip: View {
+    let chip: AgentChips.Chip
+    var onRemove: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let topic = chip.topic.flatMap(AgentTopic.init(rawValue:)) ?? .default
+        let tint = chip.key != nil ? topic.tint : nil
+        HStack(spacing: 6) {
+            AgentTile(topic: topic, size: 20)
+            Text(chip.ref)
+                .font(.system(.caption2, design: .monospaced, weight: .medium))
+                .foregroundStyle(tint ?? Theme.textSecondary)
+                .brightness(tint == nil ? 0 : (scheme == .dark ? 0.12 : -0.16))
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill((tint ?? Color.gray).opacity(tint == nil ? 0.14 : (scheme == .dark ? 0.18 : 0.13))))
+                .fixedSize()
+            Text(chip.title.isEmpty ? "Untitled" : chip.title)
+                .superFont(12.5, weight: .medium).foregroundStyle(Theme.textPrimary)
+                .lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: 220, alignment: .leading)
+            if let g = chip.group.flatMap(AgentGroup.init(rawValue:)) {
+                Circle().fill(CD.color(g)).frame(width: 7, height: 7)
+            }
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill").superFont(14)
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.hoverPlain)
+            .accessibilityLabel("Remove agent \(chip.ref)")
+            .accessibilityIdentifier("agent-attachment-remove")
+        }
+        .padding(.leading, 6).padding(.trailing, 2).padding(.vertical, 3)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Agent \(chip.ref) \(chip.title)")
+        .accessibilityIdentifier("agent-attachment")
     }
 }

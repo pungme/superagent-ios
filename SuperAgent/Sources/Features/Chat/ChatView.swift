@@ -44,6 +44,9 @@ struct ChatView: View {
     @State private var pickerItems: [PhotosPickerItem] = []
     /// A picture dragged over the conversation (from Photos, Files or Safari beside it on an iPad).
     @State private var dropTargeted = false
+    /// Agents dropped on the Conductor's chat from the list beside it (AgentChips.Chip), waiting in the box.
+    @State private var droppedAgents: [AgentChips.Chip] = []
+    @State private var agentDropTargeted = false
     @State private var photosLoading = 0
     @State private var files: [PickedFile] = []
     @State private var uploadStatus: String?
@@ -251,6 +254,26 @@ struct ChatView: View {
         return connection.chats.first { $0.id == chat.id }?.live ?? false
     }
 
+    private var isConductorMain: Bool { connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true }
+
+    /// The chat lit up while an agent card hovers over it, naming the agent that will be attached.
+    private var agentDropHighlight: some View {
+        let name = AgentChips.dragging.map(\.ref)
+        return RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+            .background(Theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                Label(name.map { "Drop to attach \($0)" } ?? "Drop to attach the agent", systemImage: "paperclip")
+                    .superFont(15, weight: .semibold).foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .accessibilityIdentifier("agent-drop-target")
+            }
+            .padding(8)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+    }
+
     var body: some View {
         events(sheets(chrome))
             // Drop a picture anywhere on the conversation: it joins the message being written, as on the Mac.
@@ -287,6 +310,23 @@ struct ChatView: View {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: dropTargeted)
+            // An agent card from the list beside the Conductor: it goes in the box as a chip (the Mac's drop).
+            .onDrop(of: isConductorMain ? [AgentChips.dragType] : [], isTargeted: $agentDropTargeted) { providers in
+                Task { @MainActor in
+                    let chips = await AgentChips.load(providers)
+                    AgentChips.dragging = nil
+                    guard !chips.isEmpty else { return }
+                    withAnimation(.snappy(duration: 0.25)) {
+                        for c in chips { droppedAgents = AgentChips.attach(droppedAgents, c) }
+                    }
+                    Haptics.tap()
+                }
+                return true
+            }
+            .overlay {
+                if agentDropTargeted { agentDropHighlight }
+            }
+            .animation(.easeOut(duration: 0.15), value: agentDropTargeted)
             .overlay(alignment: .topTrailing) {
                 if inSplitTile {
                     moreMenu
@@ -1001,7 +1041,7 @@ struct ChatView: View {
 
     private var composerBar: some View {
         Composer(
-            chatID: chat.id, attachments: $attachments, pickerItems: $pickerItems, photosLoading: photosLoading, files: $files, uploadStatus: uploadStatus,
+            chatID: chat.id, attachments: $attachments, pickerItems: $pickerItems, photosLoading: photosLoading, files: $files, agents: $droppedAgents, uploadStatus: uploadStatus,
             remoteDraft: connection.remoteDrafts[chat.id],
             pushDraft: { [connection, id = chat.id] text in await connection.pushDraft(chatId: id, text: text) },
             dictation: dictation, connected: connection.state == .connected,

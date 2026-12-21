@@ -69,5 +69,18 @@
 	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Automatic</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Superagent agent</string>
+			<key>UTTypeIdentifier</key>
+			<string>dev.superagent.agent-ref</string>
+		</dict>
+	</array>
 </dict>
 </plist>
