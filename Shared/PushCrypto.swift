@@ -27,6 +27,9 @@ struct PushContent: Codable, Equatable, Sendable {
     var chatId: String?
     var workspaceId: String?
     var approvalId: String?
+    /// One question with its options, answered from the notification (Shared/AskActions.swift).
+    /// Absent from older Macs and from every push that is not exactly one question.
+    var ask: PushAsk?
 }
 
 enum PushCrypto {
@@ -72,6 +75,11 @@ enum PushCrypto {
         if let v = c.chatId { sa["chatId"] = v }
         if let v = c.workspaceId { sa["workspaceId"] = v }
         if let v = c.approvalId { sa["approvalId"] = v }
+        if let a = c.ask {
+            var d: [String: Any] = ["question": a.question, "options": a.options]
+            if let at = a.at { d["at"] = at }
+            sa["ask"] = d
+        }
         return sa
     }
 
@@ -81,7 +89,9 @@ enum PushCrypto {
         content.title = c.title
         content.subtitle = c.subtitle ?? ""
         content.body = c.body
-        content.categoryIdentifier = c.category
+        // A question's own buttons (registered by the extension before it shows): only for a
+        // question the Mac sent with its options; anything else keeps the Mac's category.
+        content.categoryIdentifier = c.category == "ASK" ? (c.ask.map(AskActions.categoryId) ?? "DONE") : c.category
         content.threadIdentifier = c.threadId
         content.interruptionLevel = c.interruption == "time-sensitive" ? .timeSensitive : .active
         var info = content.userInfo

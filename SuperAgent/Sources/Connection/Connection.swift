@@ -2119,11 +2119,17 @@ extension Connection {
     /// Answer a question through the Mac, which claims it first. "agent": the Mac sent it to the
     /// agent (a relayed copy in Main's chat); "self": send it into this chat as before; nil from a
     /// Mac before it (send as before). Throws RpcError `gone` when any copy was answered already.
-    func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String) async throws -> String? {
-        guard conductorLevel >= 6, machine.id != "harness" else { return nil }
+    ///
+    /// `deliver`: answered from a notification's button (Shared/AskActions.swift), with no chat open
+    /// to send it in: the Mac sends it to the agent itself. Only a Mac that put the question in its
+    /// push is asked this, so a Mac from before never sees it. The level is not checked then: the
+    /// app may not have heard the Mac's hello yet when iOS wakes it for a button.
+    func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String, deliver: Bool = false) async throws -> String? {
+        guard deliver || conductorLevel >= 6, machine.id != "harness" else { return nil }
         struct R: Decodable { var route: String }
         guard case var .object(o) = AskLink.request(chatId: chatId, at: at, choices: choices) else { return nil }
         o["text"] = .string(text)
+        if deliver { o["deliver"] = .bool(true) }
         return try await rpc("asks.answer", .object(o), as: R.self).route
     }
 

@@ -26,8 +26,23 @@ final class NotificationService: UNNotificationServiceExtension {
             return
         }
         PushCrypto.process(content) { MachineStore.peek().map { (id: $0.id, secret: $0.secret) } }
-        // Its project's icon, large, with ours as the badge (Shared/PushAvatar.swift).
-        // Whatever stops that leaves the notification as it is here.
+        // A question with options: its buttons are registered before it shows
+        // (Shared/AskActions.swift). The neutral alert never has any.
+        guard let ask = PushAsk(routing: content.userInfo) else {
+            // Its project's icon, large, with ours as the badge (Shared/PushAvatar.swift).
+            // Whatever stops that leaves the notification as it is here.
+            finish(PushAvatar.dress(content))
+            return
+        }
+        let done = UncheckedBox(self, content)
+        Task {
+            await AskActions.register(ask)
+            done.finish()
+        }
+    }
+
+    /// Hands the dressed notification back once the question's buttons are registered.
+    fileprivate func finishDressed(_ content: UNMutableNotificationContent) {
         finish(PushAvatar.dress(content))
     }
 
@@ -36,9 +51,25 @@ final class NotificationService: UNNotificationServiceExtension {
         if let original { finish(original) }
     }
 
+    /// Once only, whoever comes first: the question's Task or the system's time running out.
+    private let lock = NSLock()
     private func finish(_ content: UNNotificationContent) {
-        guard let deliver else { return }
+        lock.lock()
+        let deliver = self.deliver
         self.deliver = nil
-        deliver(content)
+        lock.unlock()
+        deliver?(content)
     }
+}
+
+/// The extension object and its content, carried into the Task that registers the buttons. Both are
+/// touched only by that Task until it hands the content back, once (`finish` ignores a second call).
+private struct UncheckedBox: @unchecked Sendable {
+    let service: NotificationService
+    let content: UNMutableNotificationContent
+    init(_ service: NotificationService, _ content: UNMutableNotificationContent) {
+        self.service = service
+        self.content = content
+    }
+    func finish() { service.finishDressed(content) }
 }
