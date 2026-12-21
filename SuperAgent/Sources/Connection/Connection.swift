@@ -227,6 +227,9 @@ final class Connection {
     private(set) var visibleTree: [WireGroup] = []
     private(set) var visibleChats: [WireChat] = []
     @ObservationIgnored private var lastSpacesLoad = Date.distantPast
+    /// A load asked for inside the 3 s gap: it runs at the gap's end instead of being dropped, so a
+    /// workspace icon changed on the Mac right after a load still reaches the phone.
+    @ObservationIgnored private var trailingSpacesLoad: Task<Void, Never>?
     /// A Conductor removal Undo can still put back, in the harness (the Mac keeps its own).
     @ObservationIgnored var harnessRemoved: [String: [(id: String, mark: String?)]] = [:]
     /// The harness's changed icons (PNG data URIs), per project.
@@ -409,7 +412,18 @@ final class Connection {
     /// Ask the Mac for its workspaces. An older Mac answers with an error: no workspaces, nothing scoped.
     func loadSpaces(force: Bool = false) async {
         guard state == .connected else { return }
-        if !force, Date().timeIntervalSince(lastSpacesLoad) < 3 { return }
+        let since = Date().timeIntervalSince(lastSpacesLoad)
+        if !force, since < 3 {
+            guard trailingSpacesLoad == nil else { return }
+            trailingSpacesLoad = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3 - since))
+                guard let self else { return }
+                self.trailingSpacesLoad = nil
+                await self.loadSpaces(force: true)
+            }
+            return
+        }
+        trailingSpacesLoad?.cancel(); trailingSpacesLoad = nil
         lastSpacesLoad = Date()
         guard let r = try? await rpc("spaces.list", as: WireSpaces.self) else { return }
         applySpaces(r)
@@ -511,6 +525,18 @@ final class Connection {
                                  icon: .init(kind: "letters", text: "FF", color: "#8e4ec6")),
                        WireSpace(id: "music", name: "Music", position: 5, icon: .init(kind: "letters", text: "M", color: "#f76b15"))]
         }
+        #if DEBUG
+        // `-customSpaceIcons`: workspaces wearing their projects' own icons (a letters badge, an emoji
+        // badge, an app icon) exactly as the Mac sends them.
+        if ProcessInfo.processInfo.arguments.contains("-customSpaceIcons"),
+           let url = Bundle.main.url(forResource: "SpaceIconsFixture", withExtension: "json"),
+           let data = try? Data(contentsOf: url) {
+            struct Fixture: Decodable { var icons: [String: WireSpace.Icon] }
+            if let fixture = try? JSONDecoder().decode(Fixture.self, from: data) {
+                spaces = spaces.map { var s = $0; if let i = fixture.icons[s.id] { s.icon = i }; return s }
+            }
+        }
+        #endif
         macActiveSpace = "default"
         let projects = Self.realShapeOwners.map { o in
             var w = WireWorkspace(id: o.id, name: o.name, path: "/Users/you/HOBBY/" + o.name, kind: "app", status: .idle,
