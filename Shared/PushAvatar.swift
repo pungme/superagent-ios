@@ -45,6 +45,22 @@ enum PushAvatarStore {
         try? png.write(to: url, options: .atomic)
     }
 
+    /// A project with no picture but a kind (design, music…): the share sheet draws the app's glyph for it.
+    static func saveKind(workspaceId: String, kind: String?, in dir: URL? = directory) {
+        guard let dir, let url = file(workspaceId: workspaceId, in: dir)?.deletingPathExtension().appendingPathExtension("kind") else { return }
+        guard let kind, !kind.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? kind.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    static func kind(workspaceId: String, in dir: URL? = directory) -> String? {
+        guard let url = file(workspaceId: workspaceId, in: dir)?.deletingPathExtension().appendingPathExtension("kind") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
     static func has(workspaceId: String, in dir: URL? = directory) -> Bool {
         file(workspaceId: workspaceId, in: dir).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }

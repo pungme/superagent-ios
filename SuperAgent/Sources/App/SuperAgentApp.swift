@@ -25,34 +25,18 @@ struct SuperAgentApp: App {
 
 
     /// Shares the sheet aimed but could not deliver (Mac unreachable at the
-    /// time): send them now, silently — the user already said where.
+    /// time): send them now, silently — the user already said where. Again on
+    /// every reconnect (Connection.onConnected), so a Mac that wakes while
+    /// the app is open gets them without the app being reopened.
     private func deliverQueuedShares() {
-        for item in ShareInbox.items() {
-            guard let machineId = item.machineId, let workspaceId = item.workspaceId,
-                  let machine = app.machines.first(where: { $0.id == machineId }) else { continue }
+        Connection.onConnected = { conn in Task { await ShareDelivery.deliverWaiting(via: conn) } }
+        let waiting = Set(ShareInbox.items().compactMap { $0.workspaceId == nil ? nil : $0.machineId })
+        for machine in app.machines where waiting.contains(machine.id) {
             let conn = app.connection(for: machine)
             conn.connect()
             Task {
                 guard await conn.waitUntilConnected() else { return }
-                let images = ShareInbox.imageDatas(item).map { (mediaType: "image/jpeg", data: $0) }
-                let note = item.note ?? ""
-                let text = note.isEmpty ? item.text : (item.text.isEmpty ? note : note + "\n\n" + item.text)
-                let target: String
-                if let chatId = item.chatId {
-                    target = chatId
-                } else {
-                    guard let created = try? await conn.createChat(workspaceId: workspaceId) else {
-                        return
-                    }
-                    target = created
-                }
-                do {
-                    try await conn.sendMessageNow(chatId: target, text: text, images: images)
-                    ShareInbox.remove(item)
-                } catch {
-                    // Keep the original inbox item and its image for the next
-                    // foreground attempt. Never turn a failed send into loss.
-                }
+                await ShareDelivery.deliverWaiting(via: conn)
             }
         }
     }

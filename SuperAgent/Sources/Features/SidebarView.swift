@@ -1745,18 +1745,6 @@ func decodeDataURI(_ uri: String) -> UIImage? {
     return UIImage(data: data)
 }
 
-/// An app/screenplay/design/music/documents project with no picture to show
-/// for it — the same symbolic categories desktop's glyph set covers.
-private func glyphSystemName(for kind: String) -> String {
-    switch kind {
-    case "screenplay": "film"
-    case "design": "pencil.tip.crop.circle"
-    case "music": "music.note"
-    case "documents": "doc.text"
-    default: "folder"
-    }
-}
-
 /// A project's icon, as the sidebar shows it — also used by search results.
 struct ProjectGlyph: View {
     @ScaledMetric(relativeTo: .footnote) private var scaledBox: CGFloat = 19

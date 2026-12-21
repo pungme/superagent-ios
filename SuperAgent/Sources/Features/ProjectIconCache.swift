@@ -123,7 +123,10 @@ final class ProjectIconCache {
     private func sharePushIcon(_ key: String, _ icon: Icon, onlyIfMissing: Bool) {
         guard let id = Self.workspaceId(inKey: key) else { return }
         let image: UIImage? = if case let .image(img) = icon { img } else { nil }
+        let kind: String? = if case let .kind(k) = icon { k } else { nil }
         Task.detached(priority: .utility) {
+            // The share sheet draws a kind's glyph; kept whether or not the picture below is.
+            PushAvatarStore.saveKind(workspaceId: id, kind: kind)
             if onlyIfMissing, PushAvatarStore.has(workspaceId: id) { return }
             PushAvatarStore.save(workspaceId: id, png: image.flatMap(PushAvatarStore.normalized))
         }

@@ -431,7 +431,11 @@ final class Connection {
 
     private func applySpaces(_ r: WireSpaces) {
         macActiveSpace = r.active
-        if spaces != r.spaces { spaces = r.spaces }
+        if spaces != r.spaces {
+            spaces = r.spaces
+            // The share sheet groups Conductors by workspace and wears their pictures.
+            writeShareSnapshot()
+        }
         OfflineCache.save(machine.id, "spaces", r)
     }
 
@@ -967,21 +971,30 @@ final class Connection {
     private func writeShareSnapshot() {
         let projectGroups = tree.filter { $0.id != "computer" }
         let workspaces = projectGroups.flatMap { group in
-            group.workspaces.map { ShareSnapshot.Workspace(id: $0.id, name: $0.name, groupId: group.id) }
+            group.workspaces.map {
+                ShareSnapshot.Workspace(id: $0.id, name: $0.name, groupId: group.id, spaceId: $0.spaceId, kind: $0.kind)
+            }
         }
         let snapChats = chats.map {
             ShareSnapshot.Chat(id: $0.id, workspaceId: $0.workspaceId, title: $0.title,
-                               updatedAt: $0.updatedAt, pinned: $0.pinned)
+                               updatedAt: $0.updatedAt, pinned: $0.pinned, conductor: $0.conductor)
+        }
+        let snapSpaces = spaces.map {
+            ShareSnapshot.Space(id: $0.id, name: $0.name, position: $0.position, iconKind: $0.icon.kind,
+                                iconText: $0.icon.text, iconColor: $0.icon.color, iconDataUri: $0.icon.dataUri)
         }
         let snapshot = ShareSnapshot.Machine(
             id: machine.id, name: machine.name, workspaces: workspaces, chats: snapChats,
-            groups: projectGroups.map { .init(id: $0.id, name: $0.name) }
+            groups: projectGroups.map { .init(id: $0.id, name: $0.name) },
+            spaces: snapSpaces.isEmpty ? nil : snapSpaces
         )
         // Read, decode, encode and write of a file shared with the extension: not on the main thread, and
         // one at a time, so two writes cannot overtake each other.
         Self.shareQueue.async { ShareSnapshot.update(machine: snapshot) }
     }
     private static let shareQueue = DispatchQueue(label: "share-snapshot", qos: .utility)
+    /// Called each time a Mac's link comes up (welcome): the app sends shares that waited for it.
+    static var onConnected: ((Connection) -> Void)?
 
     /// Tests: a frame as if it had arrived from the Mac.
     func _applyForTests(_ frame: ServerFrame) { apply(frame) }
@@ -1042,6 +1055,8 @@ final class Connection {
             }
             startPing()
             flushOutbox()
+            // Shares queued while this Mac was away go now (SuperAgentApp sets it; the share sheet does not).
+            Self.onConnected?(self)
         case .paired:
             break // pairing is handled by PairFlow, not here
         case .bye(let reason):
@@ -1306,10 +1321,11 @@ final class Connection {
     /// be terminated as soon as they complete, so an unobserved delivery Task
     /// is not sufficient there.
     func sendMessageNow(chatId: String, text: String,
-                        images: [(mediaType: String, data: Data)] = []) async throws {
+                        images: [(mediaType: String, data: Data)] = [], localId: String? = nil) async throws {
+        // A fixed id (a queued share) makes a second attempt a no-op on the Mac: it was already taken.
         var params: [String: JSONValue] = [
             "chatId": .string(chatId), "text": .string(text),
-            "localId": .string("S-" + UUID().uuidString.prefix(8))
+            "localId": .string(localId ?? "S-" + UUID().uuidString.prefix(8))
         ]
         if !images.isEmpty {
             params["images"] = .array(images.map {

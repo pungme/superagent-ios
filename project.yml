@@ -125,6 +125,8 @@ targets:
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsImageWithMaxCount: 10
+              # A PDF or a document from Files, Mail or any app: sent as a file the agent can open.
+              NSExtensionActivationSupportsFileWithMaxCount: 5
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.share

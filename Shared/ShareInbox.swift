@@ -32,6 +32,19 @@ enum ShareInbox {
         var chatId: String?
         /// The user's words, typed in the share sheet, sent above the item.
         var note: String?
+        /// Files shared beside the words (a PDF, a document): uploaded to the
+        /// Mac first, their paths sent as text, as the chat's own attach does.
+        var files: [File]? = nil
+        /// Aimed at a project's Conductor from the share sheet: the app shows
+        /// it waiting in that Conductor and sends it as soon as the Mac is back.
+        var conductor: Bool? = nil
+
+        struct File: Codable, Hashable {
+            /// The name the person sees, as the sharing app gave it.
+            var name: String
+            /// Its bytes, inside the inbox directory.
+            var stored: String
+        }
     }
 
     static var dir: URL? {
@@ -46,7 +59,8 @@ enum ShareInbox {
     }
 
     @discardableResult
-    static func save(text: String, imageDatas: [Data], destination: Item? = nil) -> Item? {
+    static func save(text: String, imageDatas: [Data], sharedFiles: [(name: String, data: Data)] = [],
+                     destination: Item? = nil) -> Item? {
         guard let dir else { return nil }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let id = UUID().uuidString
@@ -56,6 +70,7 @@ enum ShareInbox {
             item.workspaceId = destination.workspaceId
             item.chatId = destination.chatId
             item.note = destination.note
+            item.conductor = destination.conductor
         }
         var files: [String] = []
         for (index, imageData) in imageDatas.enumerated() {
@@ -65,8 +80,16 @@ enum ShareInbox {
             }
         }
         item.imageFiles = files.isEmpty ? nil : files
+        var kept: [Item.File] = []
+        for (index, file) in sharedFiles.enumerated() {
+            let stored = id + "-file\(index)"
+            if (try? file.data.write(to: dir.appendingPathComponent(stored))) != nil {
+                kept.append(.init(name: file.name, stored: stored))
+            }
+        }
+        item.files = kept.isEmpty ? nil : kept
         if let data = try? JSONEncoder().encode(item) {
-            try? data.write(to: dir.appendingPathComponent(id + ".json"))
+            try? data.write(to: dir.appendingPathComponent(id + ".json"), options: .atomic)
         }
         return item
     }
@@ -99,6 +122,21 @@ enum ShareInbox {
         return files.compactMap { try? Data(contentsOf: dir.appendingPathComponent($0)) }
     }
 
+    static func fileDatas(_ item: Item) -> [(name: String, data: Data)] {
+        guard let dir else { return [] }
+        return (item.files ?? []).compactMap { f in
+            (try? Data(contentsOf: dir.appendingPathComponent(f.stored))).map { (name: f.name, data: $0) }
+        }
+    }
+
+    /// The words that go to the agent: the note on top, then what was shared.
+    static func message(note: String, shared: String) -> String {
+        let words = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = shared.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.isEmpty { return body }
+        return body.isEmpty ? words : words + "\n\n" + body
+    }
+
     static func remove(_ item: Item) {
         guard let dir else { return }
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(item.id + ".json"))
@@ -107,6 +145,9 @@ enum ShareInbox {
         }
         for file in item.imageFiles ?? [] {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
+        }
+        for file in item.files ?? [] {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(file.stored))
         }
     }
 }
