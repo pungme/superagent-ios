@@ -70,6 +70,10 @@ struct Composer: View {
     var onAccount: (String) -> Void = { _ in }
     var browserChoices: BrowserChoices? = nil
     var onBrowser: (String) -> Void = { _ in }
+    /// The Conductor's Main only: its Answers (false Off, true Obvious), the Mac's pill beside Routing.
+    /// nil everywhere else, and from a Mac too old to know it.
+    var answers: Bool? = nil
+    var onAnswers: (Bool) -> Void = { _ in }
     /// The composer clears itself and hands the text up; ChatView does the rest
     /// (attachments, reply quote, delivery) and never touches the draft.
     let onSend: (String) -> Void
@@ -358,6 +362,23 @@ struct Composer: View {
         }
     }
 
+    private var answersLabel: String { answers == true ? "Obvious" : "Off" }
+
+    /// Whether the Conductor answers agents' questions for the person (the Mac's AnswersPill).
+    @ViewBuilder
+    private var answersChoices: some View {
+        Section {
+            ForEach([(false, "Off", "Every question an agent asks comes to you"),
+                     (true, "Obvious", "Answers obvious, low-risk ones and tells you")], id: \.1) { v, label, hint in
+                Button { onAnswers(v) } label: {
+                    Label { Text(label); Text(hint) } icon: { if answers == v { Image(systemName: "checkmark") } }
+                }
+            }
+        } footer: {
+            Text("Never releases, merges, deleting, mail, tickets, payments or permissions.")
+        }
+    }
+
     /// The mini composer's one control: everything the pills hold, as the
     /// Mac's folded list is — one setting to a row, its name and its value,
     /// each opening its choices. Then the figures (usage, memory) last.
@@ -385,6 +406,13 @@ struct Composer: View {
             modeChoices
         } label: {
             Text("Mode"); Text(modeLabel)
+        }
+        if answers != nil {
+            Menu {
+                answersChoices
+            } label: {
+                Text("Answers"); Text(answersLabel)
+            }
         }
         if let b = browserChoices, b.browsers.count > 1 {
             Menu {
@@ -453,6 +481,14 @@ struct Composer: View {
                     modeChoices
                 } label: {
                     ControlPill { HStack(spacing: 4) { if labels && !compact { Text("Mode").foregroundStyle(Theme.textTertiary) }; Text(modeLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                }
+                if answers != nil {
+                    Menu {
+                        answersChoices
+                    } label: {
+                        ControlPill { HStack(spacing: 4) { if labels && !compact { Text("Answers").foregroundStyle(Theme.textTertiary) }; Text(answersLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                    }
+                    .accessibilityIdentifier("answers-pill")
                 }
                 if let b = browserChoices, b.browsers.count > 1 {
                     Menu {

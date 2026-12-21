@@ -200,6 +200,9 @@ struct WireConductorState: Codable, Hashable, Sendable {
     var cleanupAsks: Bool? = nil
     /// The Conductor's Auto-allow switch (Mac level 13). Absent from older Macs: then the phone shows no switch.
     var autoAllow: WireAutoAllow? = nil
+    /// This Conductor's "Answers: Off / Obvious" (Mac level 14): true lets it answer agents' obvious,
+    /// low-risk questions itself. Absent from older Macs: then the phone shows no Answers pill.
+    var selfAnswer: Bool? = nil
 }
 
 /// Auto-allow: every permission request of this Conductor's agents is allowed at once (not computer use,

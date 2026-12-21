@@ -114,6 +114,7 @@ struct SettingsView: View {
                         Text("The Mac installs updates when it restarts. This phone: \(Bundle.main.shortVersion) (\(Bundle.main.buildNumber)).")
                     }
                     .listRowBackground(Theme.card)
+                    ConductorAnswersSection(connection: c)
                 }
                 // What today has cost on the relay. It has a daily ceiling per Mac,
                 // and when it runs out everything simply stops reaching the Mac —
@@ -265,6 +266,44 @@ struct SkillsView: View {
             self.error = connection.state == .connected
                 ? "The Mac could not list them. It may need a newer Superagent."
                 : "Not connected to the Mac."
+        }
+    }
+}
+
+/// Every Conductor on this Mac with its Answers switch: the Mac's Settings → Conductor list and the same
+/// per-Conductor value as the Answers pill in each Conductor's composer (here and on the Mac).
+private struct ConductorAnswersSection: View {
+    let connection: Connection
+
+    var body: some View {
+        let rows = connection.conductorRowsFromChats(allSpaces: true)
+        if connection.conductorAnswersSupported, !rows.isEmpty {
+            Section {
+                ForEach(rows) { row in
+                    Toggle(isOn: Binding(
+                        get: { connection.conductorAnswers[row.workspaceId] ?? false },
+                        set: { on in
+                            Haptics.tap()
+                            Task { await connection.conductorSetSelfAnswer(workspaceId: row.workspaceId, on: on) }
+                        })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.name).lineLimit(1)
+                            Text(connection.conductorAnswers[row.workspaceId] == true ? "Answers obvious questions" : "Asks you every time")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(Theme.accent)
+                    .accessibilityIdentifier("answers-switch-\(row.workspaceId)")
+                }
+            } header: {
+                Text("Conductor answers")
+            } footer: {
+                Text("On, a Conductor answers its agents' obvious, low-risk questions and tells you in one line. Never releases, merges, deleting, mail, tickets, payments or permissions.")
+            }
+            .listRowBackground(Theme.card)
+            .task(id: rows.map(\.workspaceId)) {
+                for row in rows { await connection.conductorSelfAnswer(workspaceId: row.workspaceId) }
+            }
         }
     }
 }

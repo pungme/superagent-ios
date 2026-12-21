@@ -237,6 +237,10 @@ final class Connection {
 
     /// The harness's Auto-allow switches, per project.
     @ObservationIgnored var harnessAutoAllow: [String: WireAutoAllow] = [:]
+    /// Each Conductor's Answers (Off / Obvious) as last heard from the Mac, by project: every
+    /// `conductor.get` refreshes it, so the composer pill and Settings follow a flip made on the Mac.
+    var conductorAnswers: [String: Bool] = [:]
+    @ObservationIgnored var harnessSelfAnswer: [String: Bool] = [:]
     @ObservationIgnored var harnessChurn = 0
     struct HarnessAgentEdit { var hand: WireConductorSession.Hand?; var keepOff: Bool?; var keepUntilDone: Bool? }
     @ObservationIgnored var harnessAgentEdits: [String: HarnessAgentEdit] = [:]
@@ -1935,11 +1939,52 @@ extension Connection {
             var st = try await harnessConductorState(workspaceId: workspaceId)
             let groups = (harnessGroups[workspaceId] ?? []).filter { g in g.members.contains { m in st.sessions.contains { $0.chatId == m } } }
             st.groups = groups
+            st.selfAnswer = harnessSelfAnswer[workspaceId] ?? false
+            noteAnswers(workspaceId, st.selfAnswer)
             return st
         }
         var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
         state.sessions = state.sessions.map { $0.normalized() }
+        noteAnswers(workspaceId, state.selfAnswer)
         return state
+    }
+
+    private func noteAnswers(_ workspaceId: String, _ on: Bool?) {
+        guard let on, conductorAnswers[workspaceId] != on else { return }
+        conductorAnswers[workspaceId] = on
+    }
+
+    /// The Mac answers this Conductor's Answers switch (level 14).
+    var conductorAnswersSupported: Bool { machine.id == "harness" || conductorLevel >= 14 }
+
+    /// Read one Conductor's Answers (Off / Obvious) without its whole state: Settings' list.
+    @discardableResult
+    func conductorSelfAnswer(workspaceId: String) async -> Bool? {
+        if machine.id == "harness" {
+            let on = harnessSelfAnswer[workspaceId] ?? false
+            noteAnswers(workspaceId, on)
+            return on
+        }
+        guard conductorLevel >= 14 else { return nil }
+        struct R: Decodable { var on: Bool }
+        guard let r = try? await rpc("conductor.selfAnswer", .object(["workspaceId": .string(workspaceId)]), as: R.self) else { return nil }
+        noteAnswers(workspaceId, r.on)
+        return r.on
+    }
+
+    /// Set one Conductor's Answers: the same value as the Mac's pill beside Routing, so the Mac follows at once.
+    /// Shows the new value straight away and goes back to what the Mac says if it refuses.
+    func conductorSetSelfAnswer(workspaceId: String, on: Bool) async {
+        let was = conductorAnswers[workspaceId]
+        conductorAnswers[workspaceId] = on
+        if machine.id == "harness" { harnessSelfAnswer[workspaceId] = on; return }
+        struct R: Decodable { var on: Bool }
+        do {
+            let r = try await rpc("conductor.selfAnswer", .object(["workspaceId": .string(workspaceId), "on": .bool(on)]), as: R.self)
+            conductorAnswers[workspaceId] = r.on
+        } catch {
+            conductorAnswers[workspaceId] = was
+        }
     }
 
     /// A real harness agent after the person's moves: an answered question makes it work, and the entries in the

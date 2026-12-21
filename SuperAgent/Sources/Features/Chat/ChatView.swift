@@ -1043,6 +1043,11 @@ struct ChatView: View {
                     catch { self.error = error.localizedDescription }
                 }
             },
+            answers: isConductorMainChat && connection.conductorAnswersSupported ? (connection.conductorAnswers[workspace.id] ?? false) : nil,
+            onAnswers: { on in
+                Haptics.tap()
+                Task { await connection.conductorSetSelfAnswer(workspaceId: workspace.id, on: on) }
+            },
             onSend: { text in send(text: text) },
             onStop: { Task { try? await connection.interrupt(chatId: chat.id) } },
             heldSends: connection.transcripts[chat.id]?.heldSends ?? [],
@@ -1052,6 +1057,15 @@ struct ChatView: View {
             onSaveForLater: { text in Task { try? await connection.addSaved(chatId: chat.id, text: text) } },
             onRemoveSaved: { id in Task { try? await connection.removeSaved(chatId: chat.id, id: id) } },
             focused: $composerFocused)
+        // The Answers pill's first value; after that every Conductor state the page polls (its summary,
+        // or the agents column beside it) keeps it current, a flip on the Mac included.
+        .task(id: isConductorMainChat ? workspace.id : "") {
+            if isConductorMainChat { await connection.conductorSelfAnswer(workspaceId: workspace.id) }
+        }
+    }
+
+    private var isConductorMainChat: Bool {
+        connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true
     }
 
     private var emptyState: some View {
