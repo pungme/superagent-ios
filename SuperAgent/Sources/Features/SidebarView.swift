@@ -352,7 +352,6 @@ struct SidebarView: View {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchSection
             } else {
-                spaceSwitcherSection
                 conductorSection
                 splitsSection
                 pinnedShortcutsSection
@@ -397,10 +396,14 @@ struct SidebarView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: connection.state == .connected)
-        // How much allowance is left, at the foot as on the Mac's sidebar.
+        // The workspaces, then how much allowance is left, at the foot as on the Mac's sidebar ("move
+        // this to the bottom… above the usage"): always in reach, never scrolled away with the list.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            UsageFooter(connection: connection, chatId: openId)
-                .background(Theme.panel)
+            VStack(spacing: 0) {
+                spaceSwitcherFoot
+                UsageFooter(connection: connection, chatId: openId)
+            }
+            .background(Theme.panel)
         }
         // The keyboard belongs to the conversation beside it. Without this the
         // foot rode up with an iPad's keyboard and sat over the middle of the
@@ -980,14 +983,14 @@ struct SidebarView: View {
         .id(wt.path)
     }
 
+    /// The workspace circles above usage: a hairline sets them off from the list, no box of their own.
     @ViewBuilder
-    private var spaceSwitcherSection: some View {
+    private var spaceSwitcherFoot: some View {
         if !connection.spaces.isEmpty {
-            Section {
+            VStack(spacing: 0) {
+                Rectangle().fill(Theme.border).frame(height: 0.5)
                 SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
-                    .listRowBackground(rowBackground(false))
-                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-                    .listRowSeparator(.hidden)
+                    .padding(.leading, 18).padding(.trailing, 16).padding(.top, 2).padding(.bottom, 4)
             }
         }
     }

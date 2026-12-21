@@ -91,6 +91,7 @@ final class WorkspacesUITests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["space-avatar-default"].isSelected, "the workspace on screen is selected")
         XCTAssertFalse(app.buttons["space-avatar-hobby"].isSelected)
+        atTheFoot(app)
         shot(app, "avatars-default-\(tag)")
 
         app.buttons["space-avatar-hobby"].tap()
@@ -112,6 +113,22 @@ final class WorkspacesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["New workspace…"].waitForExistence(timeout: 5))
         XCTAssertTrue(menuItem(app, "Default").exists)
         shot(app, "avatars-menu-\(tag)")
+    }
+
+    /// "move this to the bottom… above the usage": the circles and the name sit in the sidebar's foot,
+    /// right above the usage bar when there is one, on one line, whole on screen.
+    private func atTheFoot(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let sw = app.buttons["space-switcher"].frame
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space-avatar-'")).firstMatch.frame
+        let screen = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(sw.midY, screen.height * 0.6, "in the lower part of the sidebar", file: file, line: line)
+        XCTAssertLessThanOrEqual(sw.maxY, screen.maxY, file: file, line: line)
+        XCTAssertLessThan(abs(sw.midY - first.midY), 3, "circles and name on one line", file: file, line: line)
+        let usage = app.buttons["usage-footer"]
+        if usage.exists {
+            XCTAssertLessThanOrEqual(sw.maxY, usage.frame.minY + 1, "above usage", file: file, line: line)
+            XCTAssertLessThan(usage.frame.minY - sw.maxY, 16, "right above it", file: file, line: line)
+        }
     }
 
     // The person's own shape: SA_REAL_SHAPE (TEST_RUNNER_SA_REAL_SHAPE for xcodebuild) is a file exported
@@ -142,6 +159,7 @@ final class WorkspacesUITests: XCTestCase {
             XCTAssertEqual(a.label, sp.name)
             XCTAssertEqual(a.isSelected, sp.id == shape.active, "only the workspace on screen is selected")
         }
+        atTheFoot(app)
         shot(app, "real-\(shape.spaces.first { $0.id == shape.active }?.name ?? "start")-\(tag)")
         // Every workspace in turn: one tap, the ring moves, the Conductors and projects are its own.
         for sp in shape.spaces where sp.id != shape.active {

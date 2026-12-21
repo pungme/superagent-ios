@@ -1,15 +1,19 @@
 import SwiftUI
 
-/// The Mac's workspaces ("Spaces": work, hobby…) on the phone: a switcher at the top of the sidebar, and
+/// The Mac's workspaces ("Spaces": work, hobby…) on the phone: a switcher at the foot of the sidebar, just
+/// above usage (as on the Mac), and
 /// everything below it — projects, chats, Favorites — is the selected workspace's only, as on the Mac.
 /// What it wears (WorkspaceSwitcher.tsx): the picture most of its projects share, else letters on a colour.
 
 /// A workspace's round picture, like a profile: its projects' shared logo, else letters on a colour;
-/// Default is its letters on plain grey. An older Mac sends Default without letters: its first letter.
+/// Default is the Superagent app icon (the Mac sends it; an older Mac sends a plain grey circle, drawn
+/// here as the same icon from the app's own assets).
 struct SpaceBadge: View {
     let icon: WireSpace.Icon
     var name: String = ""
     var size: CGFloat = 22
+    /// The Default workspace: the app icon whatever an older Mac sends instead of a picture.
+    var isDefault = false
 
     var body: some View {
         Group {
@@ -21,7 +25,9 @@ struct SpaceBadge: View {
             case "letters":
                 letters(on: Color(spaceHex: icon.color ?? "#6f6e77"))
             default:
+                if isDefault { Image("SuperagentMark").resizable().scaledToFill() } else {
                 letters(on: Theme.textTertiary)
+                }
             }
         }
         .frame(width: size, height: size)
@@ -53,7 +59,7 @@ extension Color {
     }
 }
 
-/// The row at the top of the sidebar: every workspace as a circle (one tap switches, the one on screen
+/// The row at the foot of the sidebar, above usage: every workspace as a circle (one tap switches, the one on screen
 /// ringed), then its name, which opens the menu to switch, make, rename or delete. A long press on a
 /// circle renames or deletes that one.
 struct SpaceSwitcherRow: View {
@@ -146,8 +152,10 @@ struct SpaceSwitcherRow: View {
             Haptics.tap()
             connection.selectSpace(sp.id)
         } label: {
-            SpaceBadge(icon: sp.icon, name: sp.name, size: Self.avatar)
+            SpaceBadge(icon: sp.icon, name: sp.name, size: Self.avatar, isDefault: sp.id == "default")
                 .opacity(on ? 1 : 0.72)
+                // The app icon is dark on a dark sidebar: a hairline keeps its edge.
+                .overlay(Circle().stroke(sp.id == "default" && !on ? Theme.border : .clear, lineWidth: 1))
                 .overlay(Circle().stroke(on ? Theme.textPrimary : .clear, lineWidth: 2).padding(-3))
                 .frame(width: Self.avatar + 8, height: Self.avatar + 8)
                 .contentShape(Circle())
