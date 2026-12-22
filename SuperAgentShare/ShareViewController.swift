@@ -292,9 +292,12 @@ final class ShareModel {
 struct ShareSheet: View {
     @Bindable var model: ShareModel
     @FocusState private var noteFocused: Bool
+    /// The picker is pushed by value so it can be closed from here: its own
+    /// dismiss() does nothing once its search has been active.
+    @State private var path: [String] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if model.machines.isEmpty {
                     EmptyShareState(symbol: "macbook.and.iphone", title: "Pair your Mac first",
@@ -316,15 +319,18 @@ struct ShareSheet: View {
                 }
                 if !model.targets.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button { model.send() } label: {
-                            if model.phase == .sending { ProgressView() } else { Text("Send").bold() }
-                        }
+                        // No spinner: Send only writes to the queue (a blink), and the toolbar's
+                        // cross-fade drew a spinner over the word. It dims until the result shows.
+                        Button { model.send() } label: { Text("Send").bold() }
                         .disabled(!model.canSend)
                         .accessibilityIdentifier("share-send")
                     }
                 }
             }
             .overlay { ResultOverlay(model: model) }
+            .navigationDestination(for: String.self) { _ in
+                ConductorPicker(model: model) { path = [] }
+            }
         }
     }
 
@@ -335,9 +341,7 @@ struct ShareSheet: View {
                     .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
             }
             Section {
-                NavigationLink {
-                    ConductorPicker(model: model)
-                } label: {
+                NavigationLink(value: "picker") {
                     if let t = model.target { DestinationRow(target: t) }
                 }
                 .accessibilityIdentifier("share-destination")
@@ -555,8 +559,9 @@ struct ImageStack: View {
 
 struct ConductorPicker: View {
     @Bindable var model: ShareModel
-    @Environment(\.dismiss) private var dismiss
+    let done: () -> Void
     @State private var query = ""
+    @State private var searching = false
 
     var body: some View {
         let sections = ConductorTargets.sections(model.targets, query: query)
@@ -566,17 +571,20 @@ struct ConductorPicker: View {
                     ForEach(section.targets) { t in
                         Button {
                             model.target = t
-                            dismiss()
+                            searching = false
+                            done()
                         } label: {
                             HStack(spacing: 12) {
                                 ProjectTile(workspace: t.workspace, size: 30)
                                 Text(t.name).foregroundStyle(.primary).lineLimit(1)
                                 Spacer()
                                 if t.id == model.target?.id {
-                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.accentColor)
+                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color(.systemBlue))
                                 }
                             }
                         }
+                        // A list row, not a link: names in the label colour, icons in their own.
+                        .tint(Color(.label))
                         .accessibilityIdentifier("share-target-\(t.name)")
                     }
                 } header: {
@@ -592,7 +600,7 @@ struct ConductorPicker: View {
         .overlay {
             if sections.isEmpty { ContentUnavailableView.search(text: query) }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Projects")
+        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Projects")
         .navigationTitle("Send to Conductor")
         .navigationBarTitleDisplayMode(.inline)
     }
