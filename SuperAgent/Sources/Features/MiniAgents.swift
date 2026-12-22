@@ -152,6 +152,14 @@ struct MiniAgentsStrip: View {
         return w.safeAreaInsets.right > 24 && w.safeAreaInsets.left < 8
     }
 
+    /// This phone puts its bar in a side status column (an iPhone Duo). Once seen it stays true: the insets come and go
+    /// while the screen folds, and a bar decided by them would change its items in the middle of that.
+    static func phoneHasSideColumn() -> Bool {
+        if !seenSideColumn, UIDevice.current.userInterfaceIdiom == .phone { seenSideColumn = hasSideStatusColumn() }
+        return seenSideColumn
+    }
+    private static var seenSideColumn = false
+
     /// The project icon's side in the header row.
     static let iconBox: CGFloat = 34
 

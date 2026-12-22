@@ -892,7 +892,11 @@ struct ChatView: View {
             }
             .accessibilityLabel(pinned ? "Unpin" : "Pin")
             .accessibilityIdentifier("pin-chat")
-            if !tasks.isEmpty {
+            // Not on a Duo: these items share one glass, and the system draws pin and ⋯ in its side column but Tasks
+            // elsewhere. On a real one the glass spanned all three, an empty sheet over the chat (2026-12-22: "What is
+            // going on"; read from the picture's geometry, never reproduced in the simulator). There Tasks is in ⋯, so
+            // an arriving list no longer rebuilds the bar either, which threw an open menu away.
+            if !tasks.isEmpty, !tasksInMore {
                 ChatTasksButton(openCount: tasks.filter { !$0.isDone }.count) { showTasks = true }
                     .equatable()
             }
@@ -904,6 +908,9 @@ struct ChatView: View {
     private var paneMore: Bool {
         regular && UIDevice.current.userInterfaceIdiom == .phone && paneBack == nil && !inSplitTile
     }
+
+    /// Tasks is an entry of ⋯ instead of a button of its own in the bar.
+    private var tasksInMore: Bool { stripIsHeader || paneMore || MiniAgentsStrip.phoneHasSideColumn() }
 
     /// The header of an agent opened in the Conductor's right pane: back to the agents, its title (tap to rename),
     /// and its own pin and ⋯, in the pane they act on.
@@ -994,7 +1001,7 @@ struct ChatView: View {
                     }
                 } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
             }
-            if stripIsHeader || paneMore, !tasks.isEmpty {
+            if tasksInMore, !tasks.isEmpty {
                 Button { showTasks = true } label: {
                     Label("Tasks (\(tasks.filter { !$0.isDone }.count) open)", systemImage: "checklist")
                 }

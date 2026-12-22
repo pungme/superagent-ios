@@ -3234,6 +3234,29 @@ extension Connection {
                 WireSavedPrompt(id: "s2", text: "Check the sign-up form on a phone", at: 1)
             ]
         }
+        // `-chatTitle "A long one"`: the first chat's title, to see the bar with real ones.
+        if let title = UserDefaults.standard.string(forKey: "chatTitle"),
+           let i = c.chats.firstIndex(where: { $0.id == "c1" }) { c.chats[i].title = title }
+        // `-planAt 6`: the agent writes its to-do list 6 s after launch, so the bar gets its Tasks button while you
+        // look at (or have open) something in it. `-planFlips 2` goes on emptying and refilling it every 2 s.
+        let planAt = UserDefaults.standard.double(forKey: "planAt")
+        if planAt > 0 {
+            let flips = UserDefaults.standard.double(forKey: "planFlips")
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(planAt))
+                var filled = true
+                while true {
+                    let todos = filled ? [TaskInfo.Todo(text: "Check the review states", status: "in_progress"),
+                                          TaskInfo.Todo(text: "Send the build", status: "completed")] : []
+                    let seq = (c.transcripts["c1"]?.lastSeq ?? 0) + 1
+                    c.apply(.event(WireEvent(chatId: "c1", seq: seq, ts: Date().timeIntervalSince1970 * 1000,
+                                             data: .tool(id: "plan\(seq)", name: "TodoWrite", detail: "", task: TaskInfo(todos: todos)))))
+                    guard flips > 0 else { return }
+                    try? await Task.sleep(for: .seconds(flips))
+                    filled.toggle()
+                }
+            }
+        }
         // `-finishTurn`: a whole turn, the way the Mac sends one, over and
         // over: text streams in, the agent works with tools, streams again,
         // and the turn ends — every other round on an ask block. The moment a
