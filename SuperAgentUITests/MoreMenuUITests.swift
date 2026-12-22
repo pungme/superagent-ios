@@ -33,8 +33,15 @@ final class MoreMenuUITests: XCTestCase {
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("more-\(name).png"))
     }
 
+    /// The card's ⋯, by its label: the list row's identifier (`conductor-row`) replaces the button's own.
+    private func cardMore(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'More for ' AND label ENDSWITH 'Conductor'")).firstMatch
+    }
+
     private func showSidebar(_ app: XCUIApplication) {
-        if any(app, "sidebar-conductor-more").exists, any(app, "sidebar-conductor-more").isHittable { return }
+        // The button toggles: only when the card is not on screen, or it would put the sidebar away.
+        let more = cardMore(app)
+        if more.waitForExistence(timeout: 4), more.frame.minX >= 0 { return }
         let b = app.buttons.matching(NSPredicate(format: "identifier == 'ToggleSidebar' OR label CONTAINS[c] 'sidebar'")).firstMatch
         if b.exists, b.isHittable { b.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.04)).tap() }
     }
@@ -50,7 +57,7 @@ final class MoreMenuUITests: XCTestCase {
             row.tapConductorRow()
             XCTAssertTrue(app.composerField.waitForExistence(timeout: 15), "the Conductor is open")
             showSidebar(app)
-            let more = any(app, "sidebar-conductor-more")
+            let more = cardMore(app)
             XCTAssertTrue(more.waitForExistence(timeout: 5), "the open Conductor's card shows ⋯")
             more.tap()
             let item = app.buttons["Open Conductor"].firstMatch
