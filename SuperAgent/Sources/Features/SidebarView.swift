@@ -400,6 +400,7 @@ struct SidebarView: View {
         // this to the bottom… above the usage"): always in reach, never scrolled away with the list.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SidebarFootPanel(connection: connection, chatId: openId) { work in Task { await run(work) } }
+                .modifier(AboveKeyboard())
         }
         // The keyboard belongs to the conversation beside it. Without this the
         // foot rode up with an iPad's keyboard and sat over the middle of the
@@ -1916,5 +1917,62 @@ struct SidebarFootPanel: View {
                     .frame(height: 18).offset(y: -18).allowsHitTesting(false)
             }
         }
+    }
+}
+
+
+/// Keeps the sidebar's sticky foot in sight above the keyboard (2026-12-22, the person, an iPad photo: "when keyboard
+/// show up it covers it. Can we have it sticky"). The sidebar ignores the keyboard on purpose (the list must not
+/// squeeze for a keyboard that belongs to the chat beside it), so the foot sat under it. It lifts by exactly the part
+/// the keyboard covers, measured against the window, and only that: a keyboard that ends beside the column (a split
+/// keyboard, the Mac-style strip off to the side) or a phone's own chat keyboard changes nothing. As the list's bottom
+/// inset it takes the rows' last line up with it, so nothing runs under it.
+struct AboveKeyboard: ViewModifier {
+    @State private var keyboard: CGRect = .null
+    @State private var bottom: CGFloat = 0
+    @State private var span: ClosedRange<CGFloat> = 0...0
+
+    private var lift: CGFloat {
+        guard !keyboard.isNull, keyboard.minX < span.upperBound, keyboard.maxX > span.lowerBound else { return 0 }
+        return max(0, bottom - keyboard.minY)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.bottom, lift)
+            // The band the foot rose from is the sidebar's surface: rows never show through under it.
+            .background(alignment: .bottom) { Theme.panel.frame(height: lift) }
+            // Measured with the lift inside it: the foot's own bottom stays the column's, whatever the lift.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
+                bottom = f.maxY
+                span = f.minX...max(f.minX, f.maxX)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+                let inWindow = window.map { $0.convert(end, from: $0.screen.coordinateSpace) } ?? end
+                let gone = inWindow.minY >= (window?.bounds.height ?? UIScreen.main.bounds.height) - 1
+                withAnimation(.easeOut(duration: Self.duration(note))) { keyboard = gone ? .null : inWindow }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+                withAnimation(.easeOut(duration: Self.duration(note))) { keyboard = .null }
+            }
+            #if DEBUG
+            // `-fakeKeyboard 400` (UI tests): a keyboard that tall across the window's bottom, for simulators that
+            // only show a hardware keyboard's strip.
+            .task {
+                let h = UserDefaults.standard.double(forKey: "fakeKeyboard")
+                guard h > 0 else { return }
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    keyboard = CGRect(x: 0, y: w.bounds.height - h, width: w.bounds.width, height: h)
+                }
+            }
+            #endif
+    }
+
+    private static func duration(_ note: Notification) -> Double {
+        (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
     }
 }
