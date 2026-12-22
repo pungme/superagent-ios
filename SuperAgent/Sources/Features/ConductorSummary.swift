@@ -276,7 +276,9 @@ struct ConductorSummary: View {
                 // (two fifths of the chat column, less the header strip and the title row).
                 let room = max(130, (maxHeight ?? UIScreen.main.bounds.height * 0.4) - 150)
                 ScrollView {
-                    ChoicesView(choices: c, choose: { text in send(s, text) },
+                    ChoicesView(choices: c, shown: AskShown(hold: connection.askCardHold(chatId: s.chatId, c)),
+                                retry: { connection.retryAsk(chatId: s.chatId, choices: c) },
+                                choose: { picked in send(s, c, picked) },
                                 dismiss: { AskDismissals.shared.dismiss(s.chatId, c) }, compact: true)
                         .id("\(s.chatId):\(c.question)")
                         .padding(.bottom, contentHeight > room ? 22 : 0)
@@ -340,11 +342,10 @@ struct ConductorSummary: View {
     }
 
     /// An option of an agent's question, sent to it as your reply.
-    private func send(_ s: WireConductorSession, _ text: String) {
-        Task {
-            try? await connection.conductorSend(chatId: s.chatId, text: text)
-            Haptics.success()
-            if let next = try? await connection.conductorState(workspaceId: workspace.id) { state = next }
+    private func send(_ s: WireConductorSession, _ c: AskChoices, _ picked: [String]) {
+        connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, route: .card) { ok in
+            if ok { Haptics.success() }
+            Task { if let next = try? await connection.conductorState(workspaceId: workspace.id) { state = next } }
         }
     }
 

@@ -53,7 +53,7 @@ enum AskLink {
     struct Ask: Equatable, Sendable {
         var messageId: String
         var index: Int
-        var at: Double
+        var at: Double?
         var choices: AskChoices
     }
 
@@ -110,4 +110,13 @@ enum AskLink {
         }
         return (answers, notes)
     }
+}
+
+/// Whether a picked option is sent with its question quoted. Bare, "Yes,
+/// delete it" means something only while the question is the last thing either
+/// side said and the agent is waiting on it. Once anything has been written
+/// since, or the agent is at work on something else, the answer arrives out of
+/// place and has to say what it answers. The Mac's rule (answer-context.ts).
+func answerNeedsQuestion(lastMessageId: String?, questionId: String, working: Bool) -> Bool {
+    working || lastMessageId != questionId
 }

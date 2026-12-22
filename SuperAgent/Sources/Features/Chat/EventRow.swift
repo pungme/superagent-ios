@@ -93,6 +93,10 @@ struct TurnView: View, Equatable {
     var askAnswers: AskAnswers.Map = [:]
     /// What the Mac says happened to a question answered elsewhere ("You chose: … on its card").
     var askNotes: AskLink.Notes = [:]
+    /// Of `askAnswers`, what the conversation itself says (the rest is the Mac's word).
+    var askSaid: AskAnswers.Map = [:]
+    /// Answers tapped here and still on their way, or not sent (AskSends).
+    var askHolds = AskHolds()
     let answer: (String, Bool) -> Void
     let choose: (ChoicePick) -> Void
     /// Hold a message to answer that one specifically.
@@ -102,6 +106,7 @@ struct TurnView: View, Equatable {
     nonisolated static func == (lhs: TurnView, rhs: TurnView) -> Bool {
         lhs.turn == rhs.turn && lhs.pendingApprovals == rhs.pendingApprovals && lhs.timeIds == rhs.timeIds
             && lhs.askAnswers == rhs.askAnswers && lhs.askNotes == rhs.askNotes
+            && lhs.askSaid == rhs.askSaid && lhs.askHolds == rhs.askHolds
     }
 
     var body: some View {
@@ -114,7 +119,7 @@ struct TurnView: View, Equatable {
                                  pending: pendingApprovals.contains(approvalId(e) ?? ""),
                                  showTime: timeIds.contains(e.id),
                                  answered: askAnswers,
-                                 notes: askNotes,
+                                 notes: askNotes, said: askSaid, holds: askHolds,
                                  answer: answer, choose: choose, reply: reply)
                     case .steps(let g):
                         StepGroupRow(connection: connection, group: g)
@@ -335,6 +340,8 @@ struct EventRow: View {
     var answered: AskAnswers.Map = [:]
     /// The Mac's line for a question settled elsewhere (AskLink).
     var notes: AskLink.Notes = [:]
+    var said: AskAnswers.Map = [:]
+    var holds = AskHolds()
     let answer: (String, Bool) -> Void
     let choose: (ChoicePick) -> Void
     let reply: (ReplyQuote) -> Void
@@ -504,10 +511,12 @@ struct EventRow: View {
                             .superFont(10).foregroundStyle(Theme.textTertiary)
                     }
                 }
-                AskParts(parts: parts, answered: answered[id] ?? [:], notes: notes[id] ?? [:]) { choices, picked in
+                AskParts(parts: parts, answered: answered[id] ?? [:], notes: notes[id] ?? [:], said: said[id] ?? [:],
+                         holds: holds, askedAt: event.ts,
+                         retry: { connection.retryAsk(chatId: event.chatId, choices: $0) }) { choices, picked in
                     // With what it answers, should it turn out to be
                     // answered late: the question, else what was said.
-                    choose(ChoicePick(answer: picked, messageId: id,
+                    choose(ChoicePick(picked: picked, messageId: id,
                                       question: choices.question.isEmpty ? body : choices.question,
                                       choices: choices, at: event.ts))
                 }
@@ -621,23 +630,14 @@ struct StreamingDot: View {
 
 /// An option picked from an agent's question, with the question it was picked from.
 struct ChoicePick {
-    let answer: String
+    let picked: [String]
     /// The id of the agent's message that asked.
     let messageId: String
     let question: String
     /// The question itself and when it was asked (the event's ts): the Mac claims it before the
     /// answer goes, so a copy answered elsewhere never sends a second one (AskLink).
-    var choices: AskChoices? = nil
+    let choices: AskChoices
     var at: Double? = nil
-}
-
-/// Whether a picked option is sent with its question quoted. Bare, "Yes,
-/// delete it" means something only while the question is the last thing either
-/// side said and the agent is waiting on it. Once anything has been written
-/// since, or the agent is at work on something else, the answer arrives out of
-/// place and has to say what it answers. The Mac's rule (answer-context.ts).
-func answerNeedsQuestion(lastMessageId: String?, questionId: String, working: Bool) -> Bool {
-    working || lastMessageId != questionId
 }
 
 /// A reply's ask blocks, under its words: each question with its options, a quiet line for one
@@ -647,14 +647,21 @@ struct AskParts: View {
     /// Block index → the labels already picked.
     var answered: [Int: Set<String>] = [:]
     var notes: [Int: String] = [:]
-    let choose: (AskChoices, String) -> Void
+    /// Of `answered`, what the conversation itself says.
+    var said: [Int: Set<String>] = [:]
+    var holds = AskHolds()
+    var askedAt: Double? = nil
+    var retry: (AskChoices) -> Void = { _ in }
+    let choose: (AskChoices, [String]) -> Void
 
     var body: some View {
         let asks = AskBlock.asks(parts)
         ForEach(Array(asks.enumerated()), id: \.offset) { i, part in
             switch part {
             case let .ask(c):
-                ChoicesView(choices: c, answered: answered[i], note: notes[i], choose: { choose(c, $0) })
+                ChoicesView(choices: c, shown: AskShown(said: said[i], mac: answered[i], note: notes[i],
+                                                        hold: holds.hold(c, askedAt: askedAt)),
+                            retry: { retry(c) }, choose: { choose(c, $0) })
             case .pending:
                 AskPlaceholder(text: "Writing a question…")
             case .unreadable:
@@ -688,22 +695,21 @@ struct AskPlaceholder: View {
 /// dim, and nothing more can be sent from it.
 struct ChoicesView: View {
     let choices: MarkdownParser.Choices
-    /// Picked already, as the conversation says (nil: still open).
-    var answered: Set<String>? = nil
-    /// The Mac's words for how it was settled ("You chose: Not yet on its card"); replaces "Sent".
-    var note: String? = nil
-    let choose: (String) -> Void
+    /// Where it stands: open, picked (and whether that has arrived), or not sent. Held outside this
+    /// view, which may be built again at any moment.
+    var shown = AskShown()
+    /// "Try again" after an answer that was not sent.
+    var retry: () -> Void = {}
+    let choose: ([String]) -> Void
     /// "Not now": put the question aside without answering. Nothing is sent and the agent keeps
     /// asking; nil where the question cannot be put aside (inside the chat's own history).
     var dismiss: (() -> Void)? = nil
     /// The Conductor's small card: a description is one line, cleanly cut, and the rows are tighter.
     var compact = false
     @State private var picked: Set<String> = []
-    /// Sent from here, before the conversation has caught up with it.
-    @State private var sent: Set<String>?
     @Environment(\.highlightRequest) private var highlight
 
-    private var done: Set<String>? { answered ?? sent }
+    private var done: Set<String>? { shown.done }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -728,6 +734,21 @@ struct ChoicesView: View {
                 .padding(.top, 2)
                 .accessibilityIdentifier("ask-send")
             }
+            if let f = shown.failure {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("“\(f.answer)” was not sent: \(f.why).", systemImage: "exclamationmark.triangle")
+                        .superFont(12.5, weight: .medium).foregroundStyle(Theme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("ask-failed")
+                    Button { Haptics.tap(); retry() } label: {
+                        Text("Try again").superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                            .frame(minHeight: 40).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Sends the same answer again")
+                    .accessibilityIdentifier("ask-retry")
+                }
+            }
             if done == nil, let dismiss {
                 Button { Haptics.tap(); dismiss() } label: {
                     Text("Not now").superFont(14, weight: .medium).foregroundStyle(Theme.textSecondary)
@@ -738,8 +759,8 @@ struct ChoicesView: View {
                 .accessibilityHint("Hides this question. Nothing is sent; the agent keeps waiting and you can answer it later from the agent.")
                 .accessibilityIdentifier("ask-dismiss")
             }
-            if let done {
-                Label(note ?? (done.isEmpty ? "Answered" : "Sent"), systemImage: "checkmark")
+            if shown.failure == nil, let done {
+                Label(shown.note ?? (done.isEmpty ? "Answered" : "Sent"), systemImage: onItsWay ? "clock" : "checkmark")
                     .superFont(11.5, weight: .medium).foregroundStyle(Theme.textTertiary)
                     .accessibilityIdentifier("ask-answered")
             }
@@ -752,9 +773,9 @@ struct ChoicesView: View {
 
     private func send(_ labels: [String]) {
         guard done == nil, !labels.isEmpty else { return }
-        sent = Set(labels)
-        choose(labels.joined(separator: ", "))
+        choose(labels)
     }
+    private var onItsWay: Bool { shown.onItsWay }
 
     private func option(_ opt: AskChoices.Option) -> some View {
         let isDone = done != nil

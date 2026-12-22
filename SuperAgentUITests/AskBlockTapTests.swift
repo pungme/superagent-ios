@@ -41,6 +41,75 @@ final class AskBlockTapTests: XCTestCase {
         XCTAssertLessThanOrEqual(sentWait.count, 1, "a second answer was not sent (only the option's own label may show)")
     }
 
+    /// The agent goes on (its next step arrives) while the answer is still on its way: the question
+    /// stays answered and takes no second answer (2026-12-22: its buttons came back to life).
+    func testAnAnswerOnItsWayStaysAnsweredWhenTheAgentGoesOn() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-withAsk", "-askLate", "-planAt", "8", "-openChat", "c1", "-tab", "projects"]
+        app.launch()
+        let ship = app.buttons["Ship it"].firstMatch
+        XCTAssertTrue(ship.waitForExistence(timeout: 15))
+        ship.tap()
+        let answered = app.descendants(matching: .any).matching(identifier: "ask-answered").firstMatch
+        XCTAssertTrue(answered.waitForExistence(timeout: 5))
+        // The next step has landed.
+        Thread.sleep(forTimeInterval: 9)
+        shot(app, "ask-still-sending")
+        XCTAssertTrue(answered.exists, "still answered while the reply is on its way")
+        let wait = app.buttons.matching(NSPredicate(format: "identifier == 'ask-option' AND label == 'Wait'")).firstMatch
+        if wait.exists { wait.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Waiting for the Mac' OR label == 'Sending'")).count, 1, "one answer went out, not two")
+    }
+
+    /// Sending holds the question; a refusal says so and lets the person try again, in the chat and on
+    /// an agent's card.
+    func testAnAnswerThatWasNotSentSaysSoAndCanGoAgain() {
+        for style in ["light", "dark"] {
+            for mac in ["slow", "fail"] {
+                let app = XCUIApplication()
+                app.launchArguments = ["-sidebarHarness", "-withAsk", "-askMac", mac, "-openChat", "c1", "-tab", "projects"]
+                XCUIDevice.shared.appearance = style == "dark" ? .dark : .light
+                app.launch()
+                let ship = app.buttons["Ship it"].firstMatch
+                XCTAssertTrue(ship.waitForExistence(timeout: 15))
+                ship.tap()
+                check(app, mac, "chat-\(mac)-\(style)", other: "Wait")
+
+                app.launchArguments = ["-sidebarHarness", "-withConductor", "-askMac", mac, "-openChat", "cm", "-tab", "projects"]
+                app.launch()
+                let summary = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
+                XCTAssertTrue(summary.waitForExistence(timeout: 20))
+                summary.tap()
+                let yes = app.reveal(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Yes, run it'")).firstMatch)
+                XCTAssertTrue(yes.waitForExistence(timeout: 20))
+                yes.tap()
+                check(app, mac, "card-\(mac)-\(style)", other: nil)
+            }
+        }
+        XCUIDevice.shared.appearance = .light
+    }
+
+    private func check(_ app: XCUIApplication, _ mac: String, _ name: String, other: String?) {
+        let any = app.descendants(matching: .any)
+        let failed = any.matching(identifier: "ask-failed").firstMatch
+        let held = any.matching(identifier: "ask-answered").firstMatch
+        if mac == "slow" {
+            XCTAssertTrue(held.waitForExistence(timeout: 5), "held while it is sending: \(name)")
+            Thread.sleep(forTimeInterval: 1.5)
+            XCTAssertTrue(held.exists && !failed.exists)
+        } else {
+            XCTAssertTrue(failed.waitForExistence(timeout: 6), "it says it was not sent: \(name)")
+            XCTAssertFalse(held.exists)
+            XCTAssertTrue(app.buttons["ask-retry"].firstMatch.exists)
+        }
+        shot(app, name)
+        if mac == "fail" {
+            app.buttons["ask-retry"].firstMatch.tap()
+            XCTAssertTrue(held.waitForExistence(timeout: 3), "trying again holds it again: \(name)")
+        }
+    }
+
     func testSeveralChoicesAreTickedAndSentTogether() {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withAskMulti", "-openChat", "c1", "-tab", "projects"]

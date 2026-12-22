@@ -456,7 +456,7 @@ struct ConductorAgentsView: View {
                  showCommand: shownCommands.contains(s.chatId),
                  toggleCommand: { toggle(s.chatId) },
                  answer: { approve in answer(s, approve) },
-                 answerAsk: { text in answerAsk(s, text) },
+                 answerAsk: { c, picked in answerAsk(s, c, picked) },
                  replyToAsk: { goInside(s) },
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
@@ -700,11 +700,10 @@ struct ConductorAgentsView: View {
     }
 
     /// An option tapped on the card: sent to the agent as your reply, as the Mac's card does.
-    private func answerAsk(_ s: WireConductorSession, _ text: String) {
-        Task {
-            try? await connection.conductorSend(chatId: s.chatId, text: text)
-            Haptics.success()
-            await load()
+    private func answerAsk(_ s: WireConductorSession, _ c: AskChoices, _ picked: [String]) {
+        connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, route: .card) { ok in
+            if ok { Haptics.success() }
+            Task { await load() }
         }
     }
 
@@ -856,7 +855,7 @@ struct AgentRow: View {
     var toggleCommand: () -> Void = {}
     var answer: (Bool) -> Void = { _ in }
     /// An option of its open question, sent as your reply.
-    var answerAsk: (String) -> Void = { _ in }
+    var answerAsk: (AskChoices, [String]) -> Void = { _, _ in }
     /// It asked in plain words: open it to write an answer of your own.
     var replyToAsk: () -> Void = {}
     /// Pulse this card (the baton lands: a wire pulse, then a bloom).
@@ -933,7 +932,7 @@ struct AgentRow: View {
             meta
             if needs, let a = session.approval { approval(a) }
             else if needs, let c = session.ask?.choices {
-                AgentAskBox(chatId: session.chatId, choices: c, answer: answerAsk, reply: replyToAsk,
+                AgentAskBox(connection: connection, chatId: session.chatId, choices: c, answer: { answerAsk(c, $0) }, reply: replyToAsk,
                             pictures: session.localAskImages.isEmpty ? nil
                                 : AskPictures(connection: connection, workspaceId: workspaceId,
                                               chatId: session.chatId, images: session.localAskImages))
@@ -1887,9 +1886,10 @@ struct SessionInspectorSheet: View {
 /// the Mac's card shows it (ConductorCardAsk). One tap sends the answer; the card says what went.
 /// For a question it asked in plain words there is always a Reply to write your own.
 struct AgentAskBox: View {
+    let connection: Connection
     let chatId: String
     let choices: AskChoices
-    let answer: (String) -> Void
+    let answer: ([String]) -> Void
     let reply: () -> Void
     /// The pictures the agent showed with the question, above it (nil when there are none).
     var pictures: AskPictures? = nil
@@ -1914,7 +1914,8 @@ struct AgentAskBox: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let pictures { pictures }
-            ChoicesView(choices: choices, choose: answer,
+            ChoicesView(choices: choices, shown: AskShown(hold: connection.askCardHold(chatId: chatId, choices)),
+                        retry: { connection.retryAsk(chatId: chatId, choices: choices) }, choose: answer,
                         dismiss: { AskDismissals.shared.dismiss(chatId, choices) })
                 .id("\(chatId):\(choices.question):\(choices.options.count)")
             if choices.fromText {

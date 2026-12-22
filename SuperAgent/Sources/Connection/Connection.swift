@@ -253,6 +253,8 @@ final class Connection {
     let unread: Unread
     private(set) var transcripts: [String: Transcript] = [:]
     private(set) var lastError: String?
+    /// Answers to agents' questions tapped here, by chat and question (AskSends.swift).
+    var askSends: [String: AskSend] = [:]
     /// Slash commands the agent reported for a chat's session (for the "/" menu).
     private(set) var commands: [String: [String]] = [:]
     /// What each conversation has open in the Mac's browser pane.
@@ -1007,6 +1009,7 @@ final class Connection {
     func _connectForTests() {
         state = .connected
         flushOutbox()
+        flushAsks()
     }
     func _dropForTests() {
         closeTransport()
@@ -1059,6 +1062,7 @@ final class Connection {
             }
             startPing()
             flushOutbox()
+            flushAsks()
             // Shares queued while this Mac was away go now (SuperAgentApp sets it; the share sheet does not).
             Self.onConnected?(self)
         case .paired:
@@ -1306,8 +1310,9 @@ final class Connection {
 
     /// Queue a message for the Mac. Returns at once; the bubble appears in the
     /// transcript's outbox and is delivered now or as soon as the link is back.
+    @discardableResult
     func sendMessage(chatId: String, text: String, images: [(mediaType: String, data: Data)] = [],
-                     model: String? = nil, mode: String? = nil, replyTo: ReplyQuote? = nil) {
+                     model: String? = nil, mode: String? = nil, replyTo: ReplyQuote? = nil) -> String {
         let msg = Outgoing(id: MessageOrigin.newId(), chatId: chatId, text: text,
                            images: images.map { Outgoing.Image(mediaType: $0.mediaType, data: $0.data) },
                            ts: Date().timeIntervalSince1970 * 1000, model: model, mode: mode,
@@ -1319,6 +1324,7 @@ final class Connection {
         t.outbox.append(msg)
         transcripts[chatId] = t
         Task { await deliver(chatId: chatId, id: msg.id) }
+        return msg.id
     }
 
     /// Send and wait until the Mac accepts the message. Share extensions can
@@ -1346,6 +1352,7 @@ final class Connection {
 
     func discard(chatId: String, id: String) {
         transcripts[chatId]?.outbox.removeAll { $0.id == id }
+        noteAskMessage(chatId: chatId, id: id, discarded: true)
     }
 
     private func setOutgoing(chatId: String, id: String, status: Outgoing.Status) {
@@ -1360,6 +1367,7 @@ final class Connection {
         guard state == .connected, let msg = transcripts[chatId]?.outbox.first(where: { $0.id == id }),
               msg.status == .queued else { return }
         setOutgoing(chatId: chatId, id: id, status: .sending)
+        defer { noteAskMessage(chatId: chatId, id: id) }
         var params: [String: JSONValue] = [
             "chatId": .string(chatId),
             "text": .string(msg.text),
@@ -1941,11 +1949,13 @@ extension Connection {
             st.groups = groups
             st.selfAnswer = harnessSelfAnswer[workspaceId] ?? false
             noteAnswers(workspaceId, st.selfAnswer)
+            noteAskCards(st.sessions)
             return st
         }
         var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
         state.sessions = state.sessions.map { $0.normalized() }
         noteAnswers(workspaceId, state.selfAnswer)
+        noteAskCards(state.sessions)
         return state
     }
 
@@ -2212,12 +2222,29 @@ extension Connection {
     /// push is asked this, so a Mac from before never sees it. The level is not checked then: the
     /// app may not have heard the Mac's hello yet when iOS wakes it for a button.
     func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String, deliver: Bool = false) async throws -> String? {
-        guard deliver || conductorLevel >= 6, machine.id != "harness" else { return nil }
-        struct R: Decodable { var route: String }
+        if machine.id == "harness" { try await Self.harnessAskMac(); return nil }
+        guard deliver || conductorLevel >= 6 else { return nil }
+        // No route: the Mac did something else with it (it opened a sign-in window) and has it.
+        struct R: Decodable { var route: String? }
         guard case var .object(o) = AskLink.request(chatId: chatId, at: at, choices: choices) else { return nil }
         o["text"] = .string(text)
         if deliver { o["deliver"] = .bool(true) }
-        return try await rpc("asks.answer", .object(o), as: R.self).route
+        return try await rpc("asks.answer", .object(o), as: R.self).route ?? "agent"
+    }
+
+    private static var harnessRefused = false
+    /// `-askMac slow | fail`: the harness's Mac never answers an answer to a question, or refuses
+    /// the first one and is slow about the next.
+    private static func harnessAskMac() async throws {
+        switch UserDefaults.standard.string(forKey: "askMac") {
+        case "slow": try await Task.sleep(for: .seconds(600))
+        case "fail":
+            if harnessRefused { try await Task.sleep(for: .seconds(600)) }
+            harnessRefused = true
+            try await Task.sleep(for: .seconds(1))
+            throw RpcError(code: "unavailable", message: "the agent could not be reached")
+        default: break
+        }
     }
 
     // MARK: Dictation cleanup (`conductor: 8`)
@@ -2346,6 +2373,7 @@ extension Connection {
 
     func conductorSend(chatId: String, text: String, images: [(mediaType: String, data: Data)] = []) async throws {
         if machine.id == "harness" {
+            try await Self.harnessAskMac()
             harnessConductorSent[chatId] = images.isEmpty ? text : text + " [\(images.count) picture\(images.count == 1 ? "" : "s")]"
             return
         }

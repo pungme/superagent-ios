@@ -643,6 +643,7 @@ struct ChatView: View {
                     .accessibilityIdentifier("safe-mode-banner")
                 }
                 let window = self.window
+                let askHolds = connection.askHolds(chatId: chat.id)
                 if window.hidden > 0 {
                     Button {
                         showEarlier()
@@ -657,7 +658,8 @@ struct ChatView: View {
                 }
                 ForEach(window.turns) { turn in
                     TurnView(connection: connection, turn: turn, pendingApprovals: pendingApprovals,
-                             timeIds: timeIds, askAnswers: shownAskAnswers, askNotes: macAsks.notes, answer: answer,
+                             timeIds: timeIds, askAnswers: shownAskAnswers, askNotes: macAsks.notes,
+                             askSaid: askAnswers, askHolds: askHolds, answer: answer,
                              choose: { pick($0) },
                              reply: beginReply)
                         .equatable()
@@ -667,7 +669,7 @@ struct ChatView: View {
                 streamingTail
                 ForEach(queuedTurns) { turn in
                     TurnView(connection: connection, turn: turn, pendingApprovals: pendingApprovals,
-                             timeIds: timeIds, answer: answer,
+                             timeIds: timeIds, askHolds: askHolds, answer: answer,
                              choose: { pick($0) },
                              reply: beginReply)
                         .equatable()
@@ -1152,7 +1154,8 @@ struct ChatView: View {
             // without going through rebuild(). Follow it too — from inside the
             // bubble, so a word redraws the bubble and not this whole view.
             StreamingReply(stream: live, onText: { [gate = rebuildGate] in gate.streamed = $0 },
-                           finished: lastReply, choose: { pick($0) }) {
+                           finished: lastReply, holds: { connection.askHolds(chatId: chat.id) },
+                           retry: { connection.retryAsk(chatId: chat.id, choices: $0) }, choose: { pick($0) }) {
                 if following { scheduleScrollToEnd() }
             }
                 .accessibilityIdentifier("streaming-reply")
@@ -1168,8 +1171,9 @@ struct ChatView: View {
             let body = AskBlock.prose(parts)
             VStack(alignment: .leading, spacing: 8) {
                 if !body.isEmpty || parts.count == 1 { AssistantBubble(text: body, streaming: false) }
-                AskParts(parts: parts) { c, picked in
-                    pick(ChoicePick(answer: picked, messageId: "", question: c.question.isEmpty ? body : c.question))
+                AskParts(parts: parts, holds: connection.askHolds(chatId: chat.id),
+                         retry: { connection.retryAsk(chatId: chat.id, choices: $0) }) { c, picked in
+                    pick(ChoicePick(picked: picked, messageId: "", question: c.question.isEmpty ? body : c.question, choices: c))
                 }
             }
                 .accessibilityIdentifier("finished-reply")
@@ -1736,44 +1740,13 @@ struct ChatView: View {
 
     private func pick(_ p: ChoicePick) {
         // Claimed on the Mac first (AskLink): a relayed copy goes straight to its agent, and a copy
-        // answered anywhere else sends nothing.
-        if let choices = p.choices, connection.conductorLevel >= 6 {
-            let c = connection
-            let id = chat.id
-            Task {
-                do {
-                    let route = try await c.askAnswer(chatId: id, at: p.at, choices: choices, text: p.answer)
-                    await MainActor.run {
-                        if route == "agent" { Haptics.tap(); refreshMacAsks() } else { sendPick(p) }
-                    }
-                } catch let e as RpcError where e.code == "gone" {
-                    await MainActor.run { error = "Already answered."; refreshMacAsks() }
-                } catch let e {
-                    await MainActor.run { error = e.localizedDescription }
-                }
-            }
-            return
-        }
-        sendPick(p)
-    }
-
-    private func sendPick(_ p: ChoicePick) {
-        let last = transcript.events.last { e in
-            switch e.data {
-            case .user, .assistant: return true
-            default: return false
-            }
-        }
-        var lastId: String?
-        switch last?.data {
-        case let .user(id, _, _, _, _)?: lastId = id
-        case let .assistant(id, _)?: lastId = id
-        default: break
-        }
-        let late = !transcript.outbox.isEmpty
-            || answerNeedsQuestion(lastMessageId: lastId, questionId: p.messageId, working: isWorking)
-        send(text: p.answer, fromComposer: false,
-             quoting: late ? ReplyQuote(role: .assistant, text: String(p.question.prefix(600))) : nil)
+        // answered anywhere else sends nothing. Until it is through, the connection holds it.
+        let took = connection.answerAsk(
+            chatId: chat.id, choices: p.choices, picked: p.picked, askedAt: p.at,
+            route: .chat(messageId: p.messageId, quote: p.question,
+                         model: app.preferredModel.isEmpty ? nil : app.preferredModel, mode: app.preferredMode)
+        ) { _ in refreshMacAsks() }
+        if took { Haptics.tap() }
     }
 
     private func send(text: String, fromComposer: Bool = true, filesHandled: Bool = false,
@@ -2611,6 +2584,8 @@ private struct StreamingReply: View {
     /// still on screen after it landed (its clearing missed): not shown twice, and its question
     /// not answerable twice.
     let finished: String?
+    let holds: () -> AskHolds
+    let retry: (AskChoices) -> Void
     let choose: (ChoicePick) -> Void
     let onGrow: () -> Void
     /// How many characters of the reply are on screen. It arrives in bursts;
@@ -2635,9 +2610,9 @@ private struct StreamingReply: View {
                 if !body.isEmpty || parts.count == 1 {
                     AssistantBubble(text: body, streaming: true, arriving: !reduceMotion)
                 }
-                AskParts(parts: parts) { c, picked in
-                    choose(ChoicePick(answer: picked, messageId: "",
-                                      question: c.question.isEmpty ? body : c.question))
+                AskParts(parts: parts, holds: holds(), retry: retry) { c, picked in
+                    choose(ChoicePick(picked: picked, messageId: "",
+                                      question: c.question.isEmpty ? body : c.question, choices: c))
                 }
             }
         }
