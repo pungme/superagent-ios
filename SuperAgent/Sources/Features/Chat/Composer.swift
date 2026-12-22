@@ -751,7 +751,6 @@ struct Composer: View {
             }
             .padding(.horizontal, 12)
         }
-        .accessibilityIdentifier("agent-attachments")
     }
 
     private var canSend: Bool {

@@ -274,25 +274,38 @@ struct ChatView: View {
             .transition(.opacity)
     }
 
+    private func addDroppedImages(_ images: [NSItemProvider]) {
+        Task { @MainActor in
+            for p in images {
+                let data: Data? = await withCheckedContinuation { done in
+                    _ = p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { d, _ in done.resume(returning: d) }
+                }
+                if let data, let a = Attachment(imageData: data) { attachments.append(a) }
+            }
+            Haptics.tap()
+        }
+    }
+
+    private func addDroppedAgents(_ providers: [NSItemProvider]) {
+        Task { @MainActor in
+            let chips = await AgentChips.load(providers)
+            AgentChips.dragging = nil
+            guard !chips.isEmpty else { return }
+            withAnimation(.snappy(duration: 0.25)) {
+                for c in chips { droppedAgents = AgentChips.attach(droppedAgents, c) }
+            }
+            Haptics.tap()
+        }
+    }
+
     var body: some View {
         events(sheets(chrome))
-            // Drop a picture anywhere on the conversation: it joins the message being written, as on the Mac.
-            .onDrop(of: [.image], isTargeted: $dropTargeted) { providers in
-                let images = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
-                guard !images.isEmpty else { return false }
-                Task { @MainActor in
-                    for p in images {
-                        let data: Data? = await withCheckedContinuation { done in
-                            _ = p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { d, _ in done.resume(returning: d) }
-                        }
-                        if let data, let a = Attachment(imageData: data) {
-                            attachments.append(a)
-                        }
-                    }
-                    if !images.isEmpty { Haptics.tap() }
-                }
-                return true
-            }
+            // Drop a picture anywhere on the conversation: it joins the message being written, as on the Mac. On the
+            // Conductor, an agent card from the list beside it goes in the box as a chip (the Mac's drop). One drop
+            // target for both: two stacked ones, the inner one caught the agent and the outer never saw it.
+            .onDrop(of: isConductorMain ? [AgentChips.dragType, .image] : [.image],
+                    delegate: ChatDrop(picture: $dropTargeted, agent: $agentDropTargeted,
+                                       onImages: addDroppedImages, onAgents: addDroppedAgents))
             .overlay {
                 if dropTargeted {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -310,19 +323,6 @@ struct ChatView: View {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: dropTargeted)
-            // An agent card from the list beside the Conductor: it goes in the box as a chip (the Mac's drop).
-            .onDrop(of: isConductorMain ? [AgentChips.dragType] : [], isTargeted: $agentDropTargeted) { providers in
-                Task { @MainActor in
-                    let chips = await AgentChips.load(providers)
-                    AgentChips.dragging = nil
-                    guard !chips.isEmpty else { return }
-                    withAnimation(.snappy(duration: 0.25)) {
-                        for c in chips { droppedAgents = AgentChips.attach(droppedAgents, c) }
-                    }
-                    Haptics.tap()
-                }
-                return true
-            }
             .overlay {
                 if agentDropTargeted { agentDropHighlight }
             }
@@ -2701,4 +2701,33 @@ enum StreamPace {
 
 extension UIResponder {
     @MainActor @objc func superagentCaptureFirstResponder() { FirstResponder.capture(self) }
+}
+
+/// The conversation's one drop target: pictures join the message, agent cards (on the Conductor) become chips.
+/// Each kind lights its own highlight while it hovers.
+private struct ChatDrop: DropDelegate {
+    @Binding var picture: Bool
+    @Binding var agent: Bool
+    let onImages: ([NSItemProvider]) -> Void
+    let onAgents: ([NSItemProvider]) -> Void
+
+    private func isAgent(_ info: DropInfo) -> Bool { info.hasItemsConforming(to: [AgentChips.dragType]) }
+
+    func validateDrop(info: DropInfo) -> Bool { isAgent(info) || info.hasItemsConforming(to: [.image]) }
+    func dropEntered(info: DropInfo) {
+        if isAgent(info) { agent = true } else { picture = true }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .copy) }
+    func dropExited(info: DropInfo) { picture = false; agent = false }
+    func performDrop(info: DropInfo) -> Bool {
+        defer { picture = false; agent = false }
+        if isAgent(info) {
+            onAgents(info.itemProviders(for: [AgentChips.dragType]))
+            return true
+        }
+        let images = info.itemProviders(for: [.image])
+        guard !images.isEmpty else { return false }
+        onImages(images)
+        return true
+    }
 }
