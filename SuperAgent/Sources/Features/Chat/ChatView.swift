@@ -328,7 +328,7 @@ struct ChatView: View {
             }
             .animation(.easeOut(duration: 0.15), value: agentDropTargeted)
             .overlay(alignment: .topTrailing) {
-                if inSplitTile {
+                if inSplitTile || paneMore {
                     moreMenu
                         .superFont(15, weight: .medium)
                         .foregroundStyle(Theme.textSecondary)
@@ -873,7 +873,11 @@ struct ChatView: View {
             .equatable()
             }
         }
-        ToolbarItemGroup(placement: .topBarTrailing) {
+        // An unfolded iPhone Duo: the system draws this bar's trailing items in the side status column at the
+        // window's right edge (outside the Conductor's pane, too), where a tap on ⋯ did nothing (2026-12-21: "3 dot
+        // menu on ios does nothing on duo when unfold"). There ⋯ floats in the chat's own corner instead
+        // (`paneMore`), with Pin and Tasks inside it.
+        if !paneMore { ToolbarItemGroup(placement: .topBarTrailing) {
             // No Agents button here: on a phone the title opens them, and on an iPad they are already beside the chat
             // (a button that only pulsed a list on screen was one more icon in an already full bar).
             // Pin from inside the conversation, not only by holding its row.
@@ -893,7 +897,12 @@ struct ChatView: View {
                     .equatable()
             }
             moreMenu
-        }
+        } }
+    }
+
+    /// A phone at a regular width (an unfolded iPhone Duo): ⋯ in the chat's own corner, not in the bar.
+    private var paneMore: Bool {
+        regular && UIDevice.current.userInterfaceIdiom == .phone && paneBack == nil && !inSplitTile
     }
 
     /// The header of an agent opened in the Conductor's right pane: back to the agents, its title (tap to rename),
@@ -976,7 +985,7 @@ struct ChatView: View {
                     Label("Branch: \(b)", systemImage: "arrow.triangle.branch")
                 }
             }
-            if inSplitTile || stripIsHeader {
+            if inSplitTile || stripIsHeader || paneMore {
                 let pinned = connection.chats.first { $0.id == chat.id }?.isPinned ?? false
                 Button {
                     Task {
@@ -985,7 +994,7 @@ struct ChatView: View {
                     }
                 } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
             }
-            if stripIsHeader, !tasks.isEmpty {
+            if stripIsHeader || paneMore, !tasks.isEmpty {
                 Button { showTasks = true } label: {
                     Label("Tasks (\(tasks.filter { !$0.isDone }.count) open)", systemImage: "checklist")
                 }
