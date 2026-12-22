@@ -160,13 +160,12 @@ struct ConductorAgentsView: View {
         return ScrollViewReader { proxy in
             List {
                 if let state {
-                    mainSection(state)
-                    if let aa = state.autoAllow { autoAllowSection(aa) }
                     if sessions.isEmpty {
+                        agentsRoot(state).listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
                         emptySection
                     } else {
                         VStack(spacing: 0) {
-                            agentsRoot
+                            agentsRoot(state)
                             AgentFilterRow(filter: $filter, closed: closedCount, needs: needing)
                             if filter == .closed, let days = state.cleanupDays {
                                 // The Mac's rule for closed agents, as its Closed list says it.
@@ -214,7 +213,6 @@ struct ConductorAgentsView: View {
         // The title its agents' Back carries (the bar shows the project and counts instead).
         .navigationTitle("All agents")
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(AgentSearch(enabled: searchable, query: $query))
         // One pill width for the whole list (its longest id), so the titles line up.
         .environment(\.agentRefChars, sessions.compactMap { $0.ref?.count }.max() ?? 0)
         .toolbar {
@@ -327,82 +325,71 @@ struct ConductorAgentsView: View {
 
     // MARK: Main
 
-    private func routingWords(_ state: WireConductorState) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.triangle.branch").superFont(16).foregroundStyle(Theme.textSecondary).frame(width: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Routing").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                Text(state.routing == "auto" ? "Routes agents by itself" : "Asks before routing")
-                    .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
-            }
-            .fixedSize()
-        }
-    }
-
-    private func routingPicker(_ state: WireConductorState) -> some View {
-        Picker("Routing", selection: Binding(get: { state.routing }, set: { setRouting($0) })) {
-            Text("Confirm").tag("confirm")
-            Text("Auto").tag("auto")
-        }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("conductor-routing")
-    }
-
-    private func mainSection(_ state: WireConductorState) -> some View {
-        Group {
-            // One line where it fits; on a narrow column (iPad Slide Over) the switch goes under its words, which
-            // were broken a letter a line beside it ("Routin / g").
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    routingWords(state)
-                    Spacer(minLength: 4)
-                    routingPicker(state).frame(width: 150)
+    /// Routing and Auto-allow, in the agents panel's ⋯ (2026-12-22: as two rows they took the top of the screen).
+    /// Each shows where it stands: a check on the routing mode, a check on Auto-allow, and its words as headers.
+    private func settingsMenu(_ state: WireConductorState) -> some View {
+        Menu {
+            // Two checkable items, not an inline Picker: in a menu that dropped the section's "Routing" header.
+            Section("Routing") {
+                Toggle(isOn: Binding(get: { state.routing != "auto" }, set: { if $0 { setRouting("confirm") } })) {
+                    Text("Confirm"); Text("Asks before routing")
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    routingWords(state)
-                    routingPicker(state).frame(maxWidth: .infinity)
+                Toggle(isOn: Binding(get: { state.routing == "auto" }, set: { if $0 { setRouting("auto") } })) {
+                    Text("Auto"); Text("Routes agents by itself")
                 }
-                .padding(.vertical, 6)
             }
-            .frame(minHeight: 44)
-            .listRowBackground(Theme.content)
-        }
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-    }
-
-    /// The Mac's Auto-allow switch (`AutoAllow.tsx`): every permission request of this Conductor's agents
-    /// is allowed at once, with a line in Main's chat. Computer use, saved logins and the phone remote still ask.
-    private func autoAllowSection(_ aa: WireAutoAllow) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: Binding(get: { aa.on }, set: { setAutoAllow($0) })) {
-                HStack(spacing: 12) {
-                    Image(systemName: aa.on ? "checkmark.shield.fill" : "checkmark.shield")
-                        .superFont(16).foregroundStyle(aa.on ? ConductorSidebarRow.amberEdge : Theme.textSecondary).frame(width: 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Auto-allow").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
-                        Text(aa.on ? "Agents' permission requests are allowed at once" : "Agents ask before commands and edits")
-                            .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
+            if let aa = state.autoAllow {
+                Section {
+                    Toggle(isOn: Binding(get: { aa.on }, set: { setAutoAllow($0) })) {
+                        Text("Auto-allow")
+                        Text(aa.on ? "Permission requests are allowed at once" : "Agents ask before commands and edits")
                     }
+                    if aa.on {
+                        Toggle("Keep on after restart", isOn: Binding(get: { aa.keep }, set: { setAutoAllow(true, keep: $0) }))
+                    }
+                } header: {
+                    Text(aa.on ? "Auto-allow on · computer use, logins and the phone remote still ask" : "Auto-allow off")
                 }
             }
-            .tint(ConductorSidebarRow.amberEdge)
-            .accessibilityIdentifier("conductor-auto-allow")
-            if aa.on {
-                Text("Computer use, saved logins and the phone remote still ask.")
-                    .superFont(12).foregroundStyle(Theme.textTertiary).padding(.leading, 40)
-                Toggle(isOn: Binding(get: { aa.keep }, set: { setAutoAllow(true, keep: $0) })) {
-                    Text("Keep on after restart").superFont(14).foregroundStyle(Theme.textPrimary)
+        } label: {
+            HStack(spacing: 6) {
+                // Auto-allow on stays in sight: it lets agents run commands without asking.
+                if state.autoAllow?.on == true {
+                    Image(systemName: "checkmark.shield.fill").superFont(14).foregroundStyle(ConductorSidebarRow.amberEdge)
+                        .accessibilityIdentifier("conductor-auto-allow-on")
                 }
-                .padding(.leading, 40)
-                .accessibilityIdentifier("conductor-auto-allow-keep")
+                Image(systemName: "ellipsis").superFont(15, weight: .semibold).foregroundStyle(Theme.textSecondary)
+            }
+            .frame(minWidth: 36, minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Routing and Auto-allow")
+        .accessibilityIdentifier("conductor-settings-menu")
+    }
+
+    /// The agents' search, compact in the panel's own header row (never the window's bar, which on an unfolded
+    /// iPhone Duo drew it across the Conductor chat too).
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").superFont(13).foregroundStyle(Theme.textTertiary)
+            TextField(Self.searchPrompt, text: $query)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .submitLabel(.search)
+                .superFont(14).foregroundStyle(Theme.textPrimary)
+                .accessibilityIdentifier("agents-search")
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").superFont(13) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.textTertiary).accessibilityLabel("Clear search")
             }
         }
-        .padding(.vertical, 6)
-        .listRowBackground(Theme.content)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+        .padding(.horizontal, 10).frame(height: 30)
+        .background(Theme.card, in: Capsule())
+        .overlay(Capsule().stroke(Theme.border, lineWidth: 0.5))
+        .frame(maxWidth: 260)
     }
+
+    static let searchPrompt = "Search agents, #142 or WD-299"
 
     private var emptySection: some View {
         VStack(spacing: 8) {
@@ -418,18 +405,23 @@ struct ConductorAgentsView: View {
     // MARK: The tree
 
     /// "AGENTS 14" on the root dot of the spine.
-    private var agentsRoot: some View {
+    /// With the search (once the list is long) and the ⋯ for Routing and Auto-allow at its right.
+    private func agentsRoot(_ state: WireConductorState) -> some View {
         HStack(spacing: 8) {
             Text("AGENTS").superFont(11, weight: .semibold).tracking(0.8).foregroundStyle(Theme.textSecondary)
+                .fixedSize()
             Text("\(liveCount)").superFont(11, weight: .semibold).foregroundStyle(Theme.textSecondary)
                 .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.hover, in: Capsule())
-            Spacer()
+                .fixedSize()
+            Spacer(minLength: 4)
+            if searchable { searchField }
+            settingsMenu(state)
         }
-        .padding(.leading, Spine.cardX).frame(height: 34)
+        .padding(.leading, Spine.cardX).padding(.trailing, 8).frame(height: 44)
         .background(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
-                SpineLine(from: 17).stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5)
-                Circle().fill(Theme.textTertiary).frame(width: 10, height: 10).position(x: Spine.x, y: 17)
+                SpineLine(from: 22).stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5)
+                Circle().fill(Theme.textTertiary).frame(width: 10, height: 10).position(x: Spine.x, y: 22)
             }
         }
         .accessibilityAddTraits(.isHeader)
@@ -1888,44 +1880,6 @@ struct SessionInspectorSheet: View {
 
     private func load() async {
         if let m = try? await connection.conductorMessages(chatId: session.chatId), m != messages { messages = m }
-    }
-}
-
-/// The search field only when the list is long (more than about 8 agents).
-/// On the phone it is the navigation bar's search drawer. On iPad the chat and the agents sit side by
-/// side, each in its own NavigationStack, and the system hoists that drawer to a bar across both panes
-/// (2026-12-16: it lay over the Conductor chat's messages). There the field is part of the agents pane.
-private struct AgentSearch: ViewModifier {
-    let enabled: Bool
-    @Binding var query: String
-    private static let prompt = "Search agents, #142 or WD-299"
-
-    func body(content: Content) -> some View {
-        if !enabled {
-            content
-        } else if UIDevice.current.userInterfaceIdiom == .pad {
-            content.safeAreaInset(edge: .top, spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
-                    TextField(Self.prompt, text: $query)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .superFont(15).foregroundStyle(Theme.textPrimary)
-                        .accessibilityIdentifier("agents-search")
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .foregroundStyle(Theme.textTertiary).accessibilityLabel("Clear search")
-                    }
-                }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 0.5))
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Theme.content)
-            }
-        } else {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Self.prompt)
-        }
     }
 }
 

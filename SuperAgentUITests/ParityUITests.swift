@@ -108,14 +108,28 @@ final class ParityTwoUITests: XCTestCase {
         // The Conductor opens on its chat; Routing and Auto-allow are on its agents page.
         let all = app.descendants(matching: .any).matching(identifier: "mini-agents-all").firstMatch
         // An iPad opens the Conductor split: its chat and, beside it, its agents page. A phone shows the chat first.
-        if UIDevice.current.userInterfaceIdiom != .pad {
+        // An unfolded iPhone Duo is a phone with the split too: no strip to open the agents from.
+        if UIDevice.current.userInterfaceIdiom != .pad, !app.buttons["conductor-settings-menu"].firstMatch.waitForExistence(timeout: 5) {
             if all.waitForExistence(timeout: 10) { all.tap() } else { app.descendants(matching: .any)["conductor-summary"].firstMatch.tap() }
         }
-        let sw = app.switches["conductor-auto-allow"].firstMatch
-        XCTAssertTrue(sw.waitForExistence(timeout: 15), "the Conductor shows the Auto-allow switch")
-        XCTAssertFalse(app.switches["conductor-auto-allow-keep"].exists, "Keep on shows only while it is on")
-        sw.switches.firstMatch.exists ? sw.switches.firstMatch.tap() : sw.tap()
-        XCTAssertTrue(app.switches["conductor-auto-allow-keep"].firstMatch.waitForExistence(timeout: 8), "turned on, it offers Keep on after restart")
+        // 2026-12-22: Routing and Auto-allow live in the agents panel's ⋯, not as rows over the list.
+        let menu = app.buttons["conductor-settings-menu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 15), "the agents panel has the ⋯ for Routing and Auto-allow")
+        XCTAssertFalse(app.descendants(matching: .any)["conductor-auto-allow-on"].exists, "Auto-allow starts off")
+        menu.tap()
+        // A menu item's label carries its subtitle too ("Auto-allow, Agents ask before…").
+        func item(_ title: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", title, title + ",")).firstMatch
+        }
+        let sw = item("Auto-allow")
+        XCTAssertTrue(sw.waitForExistence(timeout: 8), "the ⋯ offers Auto-allow")
+        XCTAssertTrue(item("Auto").exists && item("Confirm").exists, "and the routing modes")
+        XCTAssertFalse(item("Keep on after restart").exists, "Keep on shows only while it is on")
+        sw.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["conductor-auto-allow-on"].firstMatch.waitForExistence(timeout: 8),
+                      "turned on, the panel says so beside its ⋯")
+        menu.tap()
+        XCTAssertTrue(item("Keep on after restart").waitForExistence(timeout: 8), "turned on, it offers Keep on after restart")
         shot(app, "auto-allow-on")
     }
 
