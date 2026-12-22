@@ -4,9 +4,9 @@ import XCTest
 /// below it are the selected workspace's only.
 final class WorkspacesUITests: XCTestCase {
     private func launch(dark: Bool) -> XCUIApplication {
+        XCUIDevice.shared.appearance = dark ? .dark : .light
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withSpaces", "-tab", "projects", "-sidebar.mode", "projects"]
-            + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
+        app.launchArguments = ["-sidebarHarness", "-withSpaces", "-tab", "projects", "-sidebar.mode", "projects", "-restore.chatId", "", "-splitTileIds", ""]
         app.launch()
         return app
     }
@@ -29,11 +29,19 @@ final class WorkspacesUITests: XCTestCase {
         a.name = name
         a.lifetime = .keepAlways
         add(a)
+        guard let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"] else { return }
+        let device = ProcessInfo.processInfo.environment["SHOTS_DEVICE"]
+            ?? (UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
+        // The screen's own picture: the app's is cut off on an iPad turned sideways. (An unfolded Duo gives black: use simctl.)
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("ios-\(device)-\(name).png"))
     }
 
-    /// A workspace in the switcher's menu (its circle beside the name carries the same name).
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait; XCUIDevice.shared.appearance = .light }
+
+    /// A workspace in the switcher's menu.
     private func menuItem(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'space-avatar-')", name)).firstMatch
+        app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
 
     func testSwitchingWorkspaceScopesTheSidebarLight() { run(dark: false) }
@@ -70,65 +78,126 @@ final class WorkspacesUITests: XCTestCase {
         shot(app, "hobby-final-\(tag)")
     }
 
-    // The circles: one per workspace, named for VoiceOver, the one on screen selected, one tap switches.
-    func testAvatarsSwitchInOneTapLight() { avatars(dark: false) }
-    func testAvatarsSwitchInOneTapDark() { avatars(dark: true) }
-
-    private func avatars(dark: Bool) {
-        let tag = dark ? "dark" : "light"
+    /// Real-shaped names and Conductors, with the arguments given on top.
+    private func shaped(_ extra: [String], dark: Bool) -> XCUIApplication {
+        XCUIDevice.shared.appearance = dark ? .dark : .light
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withConductor", "-withSpaces", "-realShape", "-manySpaces",
-                               "-tab", "projects", "-sidebar.mode", "projects"] + (dark ? ["-AppleInterfaceStyle", "Dark"] : [])
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-withSpaces", "-realShape",
+                               "-tab", "projects", "-sidebar.mode", "projects", "-restore.chatId", "", "-splitTileIds", ""] + extra
         app.launch()
-        let switcher = app.buttons["space-switcher"]
-        XCTAssertTrue(switcher.waitForExistence(timeout: 15))
-        let names = ["default": "Default", "wepush": "WePush", "hobby": "Hobby", "work": "Work",
-                     "film": "Film festival submissions and distribution", "music": "Music"]
-        for (id, name) in names {
-            let a = app.buttons["space-avatar-\(id)"]
-            XCTAssertTrue(a.exists, "a circle for \(name)")
-            XCTAssertEqual(a.label, name, "named for VoiceOver")
-        }
-        XCTAssertTrue(app.buttons["space-avatar-default"].isSelected, "the workspace on screen is selected")
-        XCTAssertFalse(app.buttons["space-avatar-hobby"].isSelected)
-        atTheFoot(app)
-        shot(app, "avatars-default-\(tag)")
-
-        app.buttons["space-avatar-hobby"].tap()
-        XCTAssertTrue(wait(app, "Workspace: Hobby"), "one tap switches")
-        XCTAssertTrue(app.buttons["space-avatar-hobby"].isSelected)
-        XCTAssertFalse(app.buttons["space-avatar-default"].isSelected)
-        XCTAssertTrue(wait(app, "garden-notes"), "Hobby's projects")
-        XCTAssertTrue(wait(app, "mff-landingpage", present: false), "not Default's")
-        shot(app, "avatars-hobby-\(tag)")
-
-        // The long name: further along the row (it scrolls), the name beside it truncates.
-        app.buttons["space-avatar-film"].tap()
-        XCTAssertTrue(wait(app, "Workspace: Film festival"))
-        XCTAssertTrue(app.buttons["space-avatar-film"].isHittable, "the selected circle is in view")
-        shot(app, "avatars-long-\(tag)")
-
-        // The name still opens the menu with every workspace and the ways to manage them.
-        switcher.tap()
-        XCTAssertTrue(app.buttons["New workspace…"].waitForExistence(timeout: 5))
-        XCTAssertTrue(menuItem(app, "Default").exists)
-        shot(app, "avatars-menu-\(tag)")
+        XCTAssertTrue(app.buttons["space-switcher"].waitForExistence(timeout: 15))
+        return app
     }
 
-    /// "move this to the bottom… above the usage": the circles and the name sit in the sidebar's foot,
-    /// right above the usage bar when there is one, on one line, whole on screen.
-    private func atTheFoot(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let sw = app.buttons["space-switcher"].frame
-        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space-avatar-'")).firstMatch.frame
-        let screen = app.windows.firstMatch.frame
-        XCTAssertGreaterThan(sw.midY, screen.height * 0.6, "in the lower part of the sidebar", file: file, line: line)
-        XCTAssertLessThanOrEqual(sw.maxY, screen.maxY, file: file, line: line)
-        XCTAssertLessThan(abs(sw.midY - first.midY), 3, "circles and name on one line", file: file, line: line)
-        // The harness always has an account, so usage must be there, under the circles.
+    // Seven workspaces, one with a long name: all in the menu, picked from it.
+    func testSevenWorkspacesLight() { seven(dark: false) }
+    func testSevenWorkspacesDark() { seven(dark: true) }
+
+    private func seven(dark: Bool) {
+        let tag = dark ? "dark" : "light"
+        let app = shaped(["-manySpaces", "-customSpaceIcons"], dark: dark)
+        let switcher = app.buttons["space-switcher"]
+        atTheTopLeft(app)
+        shot(app, "many-\(tag)")
+        switcher.tap()
+        for name in ["Default", "WePush", "Hobby", "Work", "Film festival submissions and distribution", "Music", "Teaching"] {
+            XCTAssertTrue(menuItem(app, name).waitForExistence(timeout: 5), "\(name) is in the menu")
+        }
+        shot(app, "many-menu-\(tag)")
+        menuItem(app, "Film festival submissions and distribution").tap()
+        XCTAssertTrue(wait(app, "Workspace: Film festival"))
+        XCTAssertEqual(switcher.value as? String, "No projects yet")
+        atTheTopLeft(app)
+        shot(app, "long-\(tag)")
+        // Any workspace can be renamed or deleted, not only the one on screen.
+        switcher.tap()
+        XCTAssertTrue(app.buttons["Rename"].waitForExistence(timeout: 5))
+        app.buttons["Rename"].tap()
+        XCTAssertTrue(app.buttons["Hobby…"].waitForExistence(timeout: 5))
+        app.buttons["Hobby…"].tap()
+        XCTAssertTrue(app.alerts["Rename workspace"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.alerts.textFields.firstMatch.value as? String, "Hobby")
+        app.alerts.buttons["Cancel"].tap()
+    }
+
+    // One workspace: still the profile; nothing to delete.
+    func testOneWorkspace() {
+        for dark in [false, true] {
+            let app = shaped(["-oneSpace"], dark: dark)
+            atTheTopLeft(app)
+            app.buttons["space-switcher"].tap()
+            XCTAssertTrue(app.buttons["New workspace…"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Delete"].exists)
+            shot(app, "one-menu-\(dark ? "dark" : "light")")
+            app.terminate()
+        }
+    }
+
+    // The largest ordinary text and an accessibility size: name and count stay whole, nothing overlaps.
+    func testLargeText() {
+        for (size, dark) in [("UICTContentSizeCategoryXXXL", false), ("UICTContentSizeCategoryAccessibilityXL", true)] {
+            let app = shaped(["-manySpaces", "-UIPreferredContentSizeCategoryName", size], dark: dark)
+            atTheTopLeft(app)
+            shot(app, "text-\(dark ? "ax-dark" : "xxxl-light")")
+            app.terminate()
+        }
+    }
+
+    // Sideways: the iPad's sidebar beside the desk, the phone's list.
+    func testLandscape() {
+        for dark in [false, true] {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let app = shaped(["-manySpaces"], dark: dark)
+            Thread.sleep(forTimeInterval: 1.5)
+            atTheTopLeft(app)
+            shot(app, "landscape-\(dark ? "dark" : "light")")
+            app.terminate()
+        }
+    }
+
+    // The iPad with a Conductor and its agents beside the sidebar, then with two conversations side by side.
+    func testBesideConversations() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        for dark in [false, true] {
+            let tag = dark ? "dark" : "light"
+            XCUIDevice.shared.orientation = .landscapeLeft
+            let app = shaped(["-manySpaces"], dark: dark)
+            app.staticTexts["superagent"].firstMatch.tap()
+            Thread.sleep(forTimeInterval: 2)
+            atTheTopLeft(app)
+            shot(app, "conductor-\(tag)")
+            app.terminate()
+
+            app.launchArguments = ["-sidebarHarness", "-withSpaces", "-withSplit", "-tab", "projects", "-sidebar.mode", "projects", "-restore.chatId", ""]
+            app.launch()
+            let split = app.buttons["split-row-s1"].firstMatch
+            XCTAssertTrue(split.waitForExistence(timeout: 15))
+            split.tap()
+            Thread.sleep(forTimeInterval: 2)
+            XCTAssertGreaterThanOrEqual(app.textViews.count + app.textFields.count, 2, "two message boxes: two conversations on screen")
+            atTheTopLeft(app)
+            shot(app, "split-\(tag)")
+            app.terminate()
+        }
+    }
+
+    /// "top left, like a profile": under the bar's buttons, on the left, above every row, whole on screen;
+    /// usage alone at the foot.
+    private func atTheTopLeft(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let el = app.buttons["space-switcher"]
+        let sw = el.frame, screen = app.windows.firstMatch.frame
+        XCTAssertTrue(el.isHittable, file: file, line: line)
+        XCTAssertLessThan(sw.minY, max(screen.height * 0.3, 190), "at the top", file: file, line: line)
+        XCTAssertLessThan(sw.minX - screen.minX, 90, "on the left", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(sw.height, 44, "a full touch target", file: file, line: line)
+        let compose = app.buttons["New chat"].firstMatch
+        if compose.exists { XCTAssertFalse(compose.frame.intersects(sw), "clear of the bar", file: file, line: line) }
+        let search = app.searchFields.firstMatch
+        if search.exists { XCTAssertFalse(search.frame.intersects(sw), "clear of search", file: file, line: line) }
         let usage = app.buttons["usage-footer"]
-        XCTAssertTrue(usage.waitForExistence(timeout: 8), "usage still shows under the circles", file: file, line: line)
-        XCTAssertLessThanOrEqual(sw.maxY, usage.frame.minY + 1, "above usage", file: file, line: line)
-        XCTAssertLessThan(usage.frame.minY - sw.maxY, 16, "right above it", file: file, line: line)
+        XCTAssertTrue(usage.waitForExistence(timeout: 8), "usage keeps the foot", file: file, line: line)
+        XCTAssertGreaterThan(usage.frame.midY, screen.midY, file: file, line: line)
+        XCTAssertLessThanOrEqual(usage.frame.maxY, screen.maxY, file: file, line: line)
     }
 
     // The person's own shape: SA_REAL_SHAPE (TEST_RUNNER_SA_REAL_SHAPE for xcodebuild) is a file exported
@@ -148,24 +217,18 @@ final class WorkspacesUITests: XCTestCase {
               let data = FileManager.default.contents(atPath: path) else { throw XCTSkip("set SA_REAL_SHAPE") }
         let shape = try JSONDecoder().decode(Shape.self, from: data)
         let tag = dark ? "dark" : "light"
+        XCUIDevice.shared.appearance = dark ? .dark : .light
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withSpaces", "-tab", "projects", "-sidebar.mode", "projects"]
+        app.launchArguments = ["-sidebarHarness", "-withSpaces", "-tab", "projects", "-sidebar.mode", "projects", "-restore.chatId", "", "-splitTileIds", ""]
         app.launchEnvironment["SA_REAL_SHAPE"] = path
         app.launch()
         XCTAssertTrue(app.buttons["space-switcher"].waitForExistence(timeout: 15))
-        for sp in shape.spaces {
-            let a = app.buttons["space-avatar-\(sp.id)"]
-            XCTAssertTrue(a.exists, "a circle for \(sp.name)")
-            XCTAssertEqual(a.label, sp.name)
-            XCTAssertEqual(a.isSelected, sp.id == shape.active, "only the workspace on screen is selected")
-        }
-        atTheFoot(app)
+        atTheTopLeft(app)
         shot(app, "real-\(shape.spaces.first { $0.id == shape.active }?.name ?? "start")-\(tag)")
-        // Every workspace in turn: one tap, the ring moves, the Conductors and projects are its own.
+        // Every workspace in turn: the Conductors and projects are its own.
         for sp in shape.spaces where sp.id != shape.active {
-            app.buttons["space-avatar-\(sp.id)"].tap()
-            XCTAssertTrue(wait(app, "Workspace: \(sp.name)"), "one tap switches to \(sp.name)")
-            XCTAssertTrue(app.buttons["space-avatar-\(sp.id)"].isSelected)
+            pick(app, sp.name)
+            XCTAssertTrue(wait(app, "Workspace: \(sp.name)"), "switches to \(sp.name)")
             let mine = Set(shape.projects.filter { $0.spaceId == sp.id }.map(\.name))
             // A project of another workspace whose name is not part of any of this one's names, nor a chat
             // title (the iPad shows Today beside the sidebar, and its Recent list names chats such as "Chat").
@@ -181,7 +244,15 @@ final class WorkspacesUITests: XCTestCase {
             shot(app, "real-\(sp.name)-\(tag)")
         }
         // And back.
-        app.buttons["space-avatar-\(shape.active)"].tap()
-        XCTAssertTrue(app.buttons["space-avatar-\(shape.active)"].isSelected)
+        if let home = shape.spaces.first(where: { $0.id == shape.active }) {
+            pick(app, home.name)
+            XCTAssertTrue(wait(app, "Workspace: \(home.name)"))
+        }
+    }
+
+    private func pick(_ app: XCUIApplication, _ name: String) {
+        app.buttons["space-switcher"].tap()
+        XCTAssertTrue(menuItem(app, name).waitForExistence(timeout: 5))
+        menuItem(app, name).tap()
     }
 }

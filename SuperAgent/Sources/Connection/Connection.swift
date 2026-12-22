@@ -533,8 +533,11 @@ final class Connection {
             spaces += [WireSpace(id: "work", name: "Work", position: 3, icon: .init(kind: "letters", text: "Wo", color: "#e5484d")),
                        WireSpace(id: "film", name: "Film festival submissions and distribution", position: 4,
                                  icon: .init(kind: "letters", text: "FF", color: "#8e4ec6")),
-                       WireSpace(id: "music", name: "Music", position: 5, icon: .init(kind: "letters", text: "M", color: "#f76b15"))]
+                       WireSpace(id: "music", name: "Music", position: 5, icon: .init(kind: "letters", text: "M", color: "#f76b15")),
+                       WireSpace(id: "teaching", name: "Teaching", position: 6, icon: .init(kind: "letters", text: "T", color: "#12a594"))]
         }
+        // `-oneSpace`: only Default, holding every project.
+        if ProcessInfo.processInfo.arguments.contains("-oneSpace") { spaces = [spaces[0]] }
         #if DEBUG
         // `-customSpaceIcons`: workspaces wearing their projects' own icons (a letters badge, an emoji
         // badge, an app icon) exactly as the Mac sends them.
@@ -551,7 +554,7 @@ final class Connection {
         let projects = Self.realShapeOwners.map { o in
             var w = WireWorkspace(id: o.id, name: o.name, path: "/Users/you/HOBBY/" + o.name, kind: "app", status: .idle,
                                   branch: "main", browserUrl: nil, subrepos: [])
-            w.spaceId = o.space
+            w.spaceId = spaces.count == 1 ? "default" : o.space
             return w
         }
         tree = tree.filter { $0.id == "computer" } + [WireGroup(id: "flat", name: Self.flatGroupName, color: "#fff", workspaces: projects)]

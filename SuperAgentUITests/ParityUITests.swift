@@ -58,7 +58,7 @@ final class ParityUITests: XCTestCase {
         let switcher = app.buttons["space-switcher"]
         XCTAssertTrue(switcher.waitForExistence(timeout: 15))
         switcher.tap()
-        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'space-avatar-')", "WePush")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label == %@", "WePush")).firstMatch.tap()
         XCTAssertTrue(wait(app, "Book the venue"))
         XCTAssertTrue(wait(app, "Reply to the landlord"))
 
@@ -77,12 +77,12 @@ final class ParityUITests: XCTestCase {
         let move = app.buttons["Move to Workspace"]
         XCTAssertTrue(move.waitForExistence(timeout: 30), "the hold menu offers Move to Workspace")
         move.tap()
-        let hobby = app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'space-avatar-')", "Hobby")).firstMatch
+        let hobby = app.buttons.matching(NSPredicate(format: "label == %@", "Hobby")).firstMatch
         XCTAssertTrue(hobby.waitForExistence(timeout: 10))
         hobby.tap()
         XCTAssertTrue(wait(app, "Book the venue", present: false), "it left WePush")
         switcher.tap()
-        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'space-avatar-')", "Hobby")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label == %@", "Hobby")).firstMatch.tap()
         XCTAssertTrue(wait(app, "Book the venue"), "it is in Hobby now")
         shot(app, "moved-to-hobby")
     }

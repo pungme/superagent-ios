@@ -396,10 +396,18 @@ struct SidebarView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: connection.state == .connected)
-        // The workspaces, then how much allowance is left, at the foot as on the Mac's sidebar ("move
-        // this to the bottom… above the usage"): always in reach, never scrolled away with the list.
+        // The workspace on screen, top left like a profile, as on the Mac: always in reach, never
+        // scrolled away with the list.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if connection.currentSpace != nil {
+                SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
+                    .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
+                    .background(Theme.panel)
+            }
+        }
+        // How much allowance is left, at the foot as on the Mac's sidebar.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SidebarFootPanel(connection: connection, chatId: openId) { work in Task { await run(work) } }
+            SidebarFootPanel(connection: connection, chatId: openId)
                 .modifier(AboveKeyboard())
         }
         // The keyboard belongs to the conversation beside it. Without this the
@@ -410,8 +418,9 @@ struct SidebarView: View {
         // A large title needs a phone's width to breathe; in an iPad's sidebar
         // column it truncates the Mac's name to make room for itself. Keep the
         // multi-Mac title inline on phones too: a large title's menu only becomes
-        // reachable after scrolling, while this toolbar control is always there.
-        .navigationBarTitleDisplayMode(app.machines.count > 1 || width == .regular ? .inline : .large)
+        // reachable after scrolling, while this toolbar control is always there. And with workspaces the
+        // one on screen stands where the large title was.
+        .navigationBarTitleDisplayMode(connection.currentSpace != nil || app.machines.count > 1 || width == .regular ? .inline : .large)
         .toolbar {
             if app.machines.count > 1 {
                 ToolbarItem(placement: .principal) {
@@ -1880,46 +1889,33 @@ struct MacBatteryBadge: View {
 }
 
 /// The sidebar's own sticky foot, as on the Mac ("make the bottom part nicer please. like its own nice
-/// sticky bottom"): one calm panel pinned to the bottom with the workspace circles on top and usage below
-/// an inset hairline, the first circle and the usage mark on one column. Black and grey: a faint tint and
-/// edge, the list fading out above it.
+/// sticky bottom"): one calm panel pinned to the bottom with usage in it. Black and grey: a faint tint and
+/// edge, the list fading out above it. (The workspaces moved to the top left on 2026-12-22.)
 struct SidebarFootPanel: View {
     let connection: Connection
     var chatId: String?
-    var run: (@escaping () async throws -> Void) -> Void
 
     var body: some View {
-        let spaces = !connection.spaces.isEmpty
         let usage = UsageFooter.shows(connection, chatId: chatId)
-        VStack(spacing: 0) {
-            if spaces {
-                SpaceSwitcherRow(connection: connection, run: run)
-                    .padding(.leading, 9).padding(.trailing, 10).padding(.top, 5).padding(.bottom, 3)
+        // Always in the tree (it reads usage); draws nothing until there is an account to show.
+        UsageFooter(connection: connection, chatId: chatId, inPanel: true)
+            .background {
+                if usage {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.hover.opacity(0.7))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+                }
             }
-            if spaces && usage {
-                Rectangle().fill(Theme.border).frame(height: 0.5).padding(.horizontal, 14)
+            .padding(.horizontal, 12).padding(.top, usage ? 6 : 0).padding(.bottom, usage ? 8 : 0)
+            .background(Theme.panel)
+            // The list fades out above the panel instead of stopping at a rule.
+            .overlay(alignment: .top) {
+                if usage {
+                    LinearGradient(colors: [Theme.panel.opacity(0), Theme.panel], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 18).offset(y: -18).allowsHitTesting(false)
+                }
             }
-            // Always in the tree (it reads usage); draws nothing until there is an account to show.
-            UsageFooter(connection: connection, chatId: chatId, inPanel: true)
-        }
-        .background {
-            if spaces || usage {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.hover.opacity(0.7))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
-            }
-        }
-        .padding(.horizontal, 12).padding(.top, spaces || usage ? 6 : 0).padding(.bottom, spaces || usage ? 8 : 0)
-        .background(Theme.panel)
-        // The list fades out above the panel instead of stopping at a rule.
-        .overlay(alignment: .top) {
-            if spaces || usage {
-                LinearGradient(colors: [Theme.panel.opacity(0), Theme.panel], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 18).offset(y: -18).allowsHitTesting(false)
-            }
-        }
     }
 }
-
 
 /// Keeps the sidebar's sticky foot in sight above the keyboard (2026-12-22, the person, an iPad photo: "when keyboard
 /// show up it covers it. Can we have it sticky"). The sidebar ignores the keyboard on purpose (the list must not

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Mac's workspaces ("Spaces": work, hobby…) on the phone: a switcher at the foot of the sidebar, just
-/// above usage (as on the Mac), and
+/// The Mac's workspaces ("Spaces": work, hobby…) on the phone: a switcher at the top left of the sidebar,
+/// like a profile (as on the Mac, 2026-12-22), and
 /// everything below it — projects, chats, Favorites — is the selected workspace's only, as on the Mac.
 /// What it wears (WorkspaceSwitcher.tsx): the picture most of its projects share, else letters on a colour.
 
@@ -59,39 +59,25 @@ extension Color {
     }
 }
 
-/// The row at the foot of the sidebar, above usage: every workspace as a circle (one tap switches, the one on screen
-/// ringed), then its name, which opens the menu to switch, make, rename or delete. A long press on a
-/// circle renames or deletes that one.
+/// The workspace on screen at the top left of the sidebar, like a profile ("top left or something that
+/// feels like its a profile view"): its picture, its name and how many projects it holds. A tap opens the
+/// menu to switch, make, rename or delete.
 struct SpaceSwitcherRow: View {
     let connection: Connection
     /// Said when the Mac refuses (the last workspace stays).
     var run: (@escaping () async throws -> Void) -> Void
+    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = 36
     @State private var creating = false
     @State private var renaming: WireSpace?
     @State private var deleting: WireSpace?
     @State private var name = ""
 
-    private static let avatar: CGFloat = 30
-    private static let step: CGFloat = 40   // a circle, its ring and the gap
-
     var body: some View {
         if let current = connection.currentSpace {
-            HStack(spacing: 8) {
-                avatars(current)
-                Menu { menu(current) } label: {
-                    HStack(spacing: 6) {
-                        Text(current.name).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down").superFont(10, weight: .semibold).foregroundStyle(Theme.textTertiary)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .layoutPriority(1)
-                .frame(minWidth: 72)
-                .accessibilityIdentifier("space-switcher")
-                .accessibilityLabel("Workspace: \(current.name)")
-                .accessibilityHint("Switch, make, rename or delete workspaces")
+            // As wide as its words, so the menu opens under the name and not in the middle of the row.
+            HStack(spacing: 0) {
+                switcher(current)
+                Spacer(minLength: 0)
             }
             .disabled(connection.state != .connected && connection.spaces.count < 2)
             .alert("New workspace", isPresented: $creating) {
@@ -121,71 +107,88 @@ struct SpaceSwitcherRow: View {
         }
     }
 
-    /// The circles, in the Mac's order. More than fit scroll sideways, the current one kept in view.
-    private func avatars(_ current: WireSpace) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Self.step - Self.avatar - 8) {
-                    ForEach(connection.spaces) { sp in avatar(sp, on: sp.id == current.id).id(sp.id) }
-                }
-                .padding(.horizontal, 2).padding(.vertical, 4)
-            }
-            .frame(maxWidth: CGFloat(min(connection.spaces.count, 5)) * Self.step + 2)
-            // More than fit: the row's ends fade instead of cutting a circle off.
-            .mask {
-                if connection.spaces.count > 5 {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.05),
-                                           .init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
-                                   startPoint: .leading, endPoint: .trailing)
-                } else { Color.black }
-            }
-            .onAppear { proxy.scrollTo(current.id, anchor: .center) }
-            .onChange(of: current.id) { _, id in withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) } }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Workspaces")
+    private func switcher(_ current: WireSpace) -> some View {
+        Menu { menu(current) } label: { profile(current) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("space-switcher")
+            .accessibilityLabel("Workspace: \(current.name)")
+            .accessibilityValue(Self.count(projects))
+            .accessibilityHint("Switch, make, rename or delete workspaces")
     }
 
-    private func avatar(_ sp: WireSpace, on: Bool) -> some View {
-        Button {
-            guard !on else { return }
-            Haptics.tap()
-            connection.selectSpace(sp.id)
-        } label: {
-            SpaceBadge(icon: sp.icon, name: sp.name, size: Self.avatar, isDefault: sp.id == "default")
-                .opacity(on ? 1 : 0.72)
+    private func profile(_ current: WireSpace) -> some View {
+        HStack(spacing: 11) {
+            SpaceBadge(icon: current.icon, name: current.name, size: min(badge, 52), isDefault: current.id == "default")
                 // The app icon is dark on a dark sidebar: a hairline keeps its edge.
-                .overlay(Circle().stroke(sp.id == "default" && !on ? Theme.border : .clear, lineWidth: 1))
-                .overlay(Circle().stroke(on ? Theme.textPrimary : .clear, lineWidth: 2).padding(-3))
-                .frame(width: Self.avatar + 8, height: Self.avatar + 8)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button { name = sp.name; renaming = sp } label: { Label("Rename “\(sp.name)”…", systemImage: "pencil") }
-            if connection.spaces.count > 1 {
-                Button(role: .destructive) { deleting = sp } label: { Label("Delete “\(sp.name)”…", systemImage: "trash") }
+                .overlay(Circle().strokeBorder(Theme.border, lineWidth: 0.5))
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Text(current.name).superFont(18, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1).truncationMode(.tail)
+                    Image(systemName: "chevron.down").superFont(11, weight: .semibold).foregroundStyle(Theme.textTertiary)
+                }
+                Text(Self.count(projects)).superFont(13).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
         }
-        .accessibilityLabel(sp.name)
-        .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
-        .accessibilityHint(on ? "Current workspace" : "Switches to this workspace")
-        .accessibilityIdentifier("space-avatar-\(sp.id)")
+        .padding(.trailing, 10)
+        .frame(minWidth: 140, minHeight: 48, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    /// The folders of the workspace on screen, as the Mac counts them (no browser tabs, not the Computer row).
+    private var projects: Int {
+        connection.visibleTree.filter { $0.id != "computer" }.flatMap(\.workspaces).filter { !$0.isBrowser }.count
+    }
+
+    static func count(_ n: Int) -> String {
+        n == 0 ? "No projects yet" : "\(n) \(n == 1 ? "project" : "projects")"
     }
 
     @ViewBuilder
     private func menu(_ current: WireSpace) -> some View {
-        ForEach(connection.spaces) { sp in
-            Button { connection.selectSpace(sp.id) } label: {
-                if sp.id == current.id { Label(sp.name, systemImage: "checkmark") } else { Text(sp.name) }
+        Picker("Workspaces", selection: Binding(get: { current.id }, set: { id in
+            guard id != current.id else { return }
+            Haptics.tap()
+            connection.selectSpace(id)
+        })) {
+            ForEach(connection.spaces) { sp in
+                Label { Text(sp.name) } icon: { Image(uiImage: SpaceMenuIcon.image(sp)) }.tag(sp.id)
             }
         }
+        .pickerStyle(.inline)
         Divider()
         Button { name = ""; creating = true } label: { Label("New workspace…", systemImage: "plus") }
-        Button { name = current.name; renaming = current } label: { Label("Rename “\(current.name)”…", systemImage: "pencil") }
         if connection.spaces.count > 1 {
-            Button(role: .destructive) { deleting = current } label: { Label("Delete “\(current.name)”…", systemImage: "trash") }
+            // Any of them, not only the one on screen.
+            Menu {
+                ForEach(connection.spaces) { sp in Button("\(sp.name)…") { name = sp.name; renaming = sp } }
+            } label: { Label("Rename", systemImage: "pencil") }
+            Menu {
+                ForEach(connection.spaces) { sp in Button("\(sp.name)…", role: .destructive) { deleting = sp } }
+            } label: { Label("Delete", systemImage: "trash") }
+        } else {
+            Button { name = current.name; renaming = current } label: { Label("Rename “\(current.name)”…", systemImage: "pencil") }
         }
+    }
+}
+
+/// A workspace's round picture for the system menu, which draws images only. Kept, since the menu is
+/// rebuilt with every change of the connection.
+@MainActor
+enum SpaceMenuIcon {
+    private static var kept: [String: UIImage] = [:]
+
+    static func image(_ sp: WireSpace) -> UIImage {
+        let i = sp.icon
+        let key = [sp.id, sp.name, i.kind, i.text ?? "", i.color ?? "", String((i.dataUri ?? "").hashValue)].joined(separator: "\u{1}")
+        if let k = kept[key] { return k }
+        let r = ImageRenderer(content: SpaceBadge(icon: i, name: sp.name, size: 26, isDefault: sp.id == "default")
+            .overlay(Circle().strokeBorder(Color.gray.opacity(0.35), lineWidth: 0.5)))
+        r.scale = 3
+        guard let img = r.uiImage?.withRenderingMode(.alwaysOriginal) else { return UIImage() }
+        if kept.count > 60 { kept.removeAll() }
+        kept[key] = img
+        return img
     }
 }
 

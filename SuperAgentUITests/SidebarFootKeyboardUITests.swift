@@ -1,6 +1,6 @@
 import XCTest
 
-/// The sidebar's sticky foot (workspaces and usage) stays in sight above the keyboard (2026-12-22, the person, an iPad
+/// The sidebar's sticky foot (usage) stays in sight above the keyboard (2026-12-22, the person, an iPad
 /// photo: "when keyboard show up it covers it. Can we have it sticky"). An iPad with the sidebar beside a chat and a
 /// keyboard up: the foot ends above the keyboard, and the list's rows end above the foot.
 /// The simulators here keep a hardware keyboard connected (only its strip shows), so `-fakeKeyboard` stands in for a
@@ -33,7 +33,7 @@ final class SidebarFootKeyboardUITests: XCTestCase {
     func testFootStaysAboveTheKeyboard() {
         for dark in [false, true] {
             let app = launch(dark: dark, keyboard: true)
-            let foot = app.descendants(matching: .any)["space-switcher"].firstMatch
+            let foot = app.descendants(matching: .any)["usage-footer"].firstMatch
             XCTAssertTrue(foot.waitForExistence(timeout: 15), "the sidebar's foot shows")
             let bottom = app.windows.firstMatch.frame.maxY
             let deadline = Date().addingTimeInterval(8)
@@ -45,7 +45,7 @@ final class SidebarFootKeyboardUITests: XCTestCase {
 
             // No keyboard: the foot sits at the bottom as before.
             let rest = launch(dark: dark, keyboard: false)
-            let f = rest.descendants(matching: .any)["space-switcher"].firstMatch
+            let f = rest.descendants(matching: .any)["usage-footer"].firstMatch
             XCTAssertTrue(f.waitForExistence(timeout: 15))
             Thread.sleep(forTimeInterval: 2)
             XCTAssertGreaterThan(f.frame.maxY, rest.windows.firstMatch.frame.maxY - 160, "without a keyboard the foot is at the bottom")
