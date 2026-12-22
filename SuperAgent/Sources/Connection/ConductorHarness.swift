@@ -11,6 +11,28 @@ extension Connection {
         if ProcessInfo.processInfo.arguments.contains("-conductorMany") { return harnessManyAgents }
         if ProcessInfo.processInfo.arguments.contains("-conductorThirteen") { return harnessThirteenAgents }
         if ProcessInfo.processInfo.arguments.contains("-conductorDuo") { return harnessDuoAgents }
+        // `-conductorLater`: the user's 2026-12-22 unfolded Duo, upright: eight agents, Working, Later, Waiting and Done.
+        if ProcessInfo.processInfo.arguments.contains("-conductorLater") {
+            let now = Date().timeIntervalSince1970 * 1000
+            let rows: [(String, Int, String, String?, String)] = [
+                ("Stack overlapping assistant notes", 244, "working", nil, "design"),
+                ("Paused iPad selection speedup", 107, "idle", "later", "other"),
+                ("macOS TestFlight build 327", 264, "idle", "waiting", "release"),
+                ("Paused edit-speed work", 105, "idle", "waiting", "other"),
+                ("Assistant chat docked full right", 234, "idle", "waiting", "design"),
+                ("Review: Stack overlapping assistant notes", 265, "idle", "done", "docs"),
+                ("Review: Show which copy footage plays", 263, "idle", "done", "design"),
+                ("Review: Show which copy footage plays again", 262, "idle", "done", "design"),
+            ]
+            // `-conductorOnly 264`: just that one, in view in the folded strip without scrolling.
+            let only = UserDefaults.standard.integer(forKey: "conductorOnly")
+            return rows.filter { only == 0 || $0.1 == only }.enumerated().map { i, r in
+                var s = WireConductorSession(chatId: "l\(i)", title: r.0, ticket: r.1, summary: "", status: r.2,
+                                             updatedAt: now - Double(i) * 7 * 60_000, icon: r.4, messages: 12)
+                s.state = r.3
+                return s
+            }
+        }
         // `-conductorNineDone`: the user's 2026-11-30 iPad Conductor, nine agents, all done, nothing to answer.
         if ProcessInfo.processInfo.arguments.contains("-conductorNineDone") {
             let now = Date().timeIntervalSince1970 * 1000
@@ -334,6 +356,11 @@ final class ConductorHarnessMac {
                  : i % 5 == 4 ? "Reply \(i), the long one.\n\n" + long
                  : "Reply \(i): #\(101 + i % 7) is working; nothing needs you."])
             put(["kind": "turn_end", "ok": true, "subtype": "success", "costUsd": 0.4])
+        }
+        // `-conductorOpenAsk`: the chat ends on a question still waiting for its answer.
+        if ProcessInfo.processInfo.arguments.contains("-conductorOpenAsk") {
+            put(["kind": "assistant", "id": "ask-open", "text": "Build 327 is ready, with two fixes waiting.\n\n```ask\n{\"question\": \"Add both fixes before the upload?\", \"multiple\": false, \"options\": [{\"label\": \"Yes, fix then upload\", \"hint\": \"Both fixes go into main first\"}, {\"label\": \"Upload without the fixes\"}, {\"label\": \"Hold the build\"}]}\n```"])
+            put(["kind": "turn_end", "ok": true, "subtype": "success"])
         }
         return rows
     }

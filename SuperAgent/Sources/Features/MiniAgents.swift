@@ -60,7 +60,11 @@ private func a11y(_ s: WireConductorSession) -> String {
 
 // MARK: Column (wide)
 
-struct MiniAgentsColumn: View {
+struct MiniAgentsColumn: View, Equatable {
+    /// Only the agents decide what it draws. Its chat redraws with every streamed word, and cards redrawn that often
+    /// under a resting finger missed the lift of a drag (2026-12-22).
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.state == b.state }
+
     let state: WireConductorState?
     let open: (String) -> Void
     let showAll: () -> Void
@@ -129,6 +133,8 @@ struct MiniAgentsColumn: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // Hold and drag it onto the chat beside it: it goes in the message box as a chip.
+        .modifier(AgentCardDrag(session: s, small: true))
         .padding(.horizontal, 8).padding(.vertical, 2)
         .accessibilityLabel(a11y(s))
         .accessibilityIdentifier("mini-agent")
@@ -137,7 +143,10 @@ struct MiniAgentsColumn: View {
 
 // MARK: Strip (compact)
 
-struct MiniAgentsStrip: View {
+struct MiniAgentsStrip: View, Equatable {
+    /// As the column: not redrawn with every streamed word. (The header's icon is the project's own, told by its name.)
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.state == b.state && a.header?.projectName == b.header?.projectName }
+
     let state: WireConductorState?
     let open: (String) -> Void
     let showAll: () -> Void
@@ -285,6 +294,7 @@ private struct MiniStripCard: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .modifier(AgentCardDrag(session: s, small: true))
         .accessibilityLabel(a11y(s))
         .accessibilityIdentifier("mini-agent")
     }

@@ -559,7 +559,17 @@ struct AssistantBubble: View {
     /// (up to 8 s, once killed by iOS) was in a chat with one; the ones without were about 1 s.
     static let foldAbove = 5_000
     static let foldAt = 3_500
+    /// The fade repaints the whole paragraph for every new word, on the main thread. Past this many characters that
+    /// kept the thread full while a reply was written, and an agent card held to be dragged did not lift (2026-12-22):
+    /// from there the words come in at the same pace without the fade.
+    static let fadeUpTo = 400
     @State private var showAll = false
+
+    private var fades: Bool {
+        guard arriving else { return false }
+        let tail = text.suffix(Self.fadeUpTo + 1)
+        return tail.count <= Self.fadeUpTo || tail.contains("\n")
+    }
 
     /// The text up to a paragraph break near `foldAt`, when it is long and folded.
     private var shown: (text: String, hidden: Int) {
@@ -572,6 +582,7 @@ struct AssistantBubble: View {
 
     var body: some View {
         let view = shown
+        let fades = fades
         HStack {
             VStack(alignment: .leading, spacing: 0) {
                 MarkdownView(text: view.text)
@@ -579,8 +590,8 @@ struct AssistantBubble: View {
                     .foregroundStyle(Theme.textPrimary)
                     // What was already there stays as it is; what is new comes
                     // in out of nothing over a third of a second.
-                    .contentTransition(arriving ? .opacity : .identity)
-                    .animation(arriving ? .easeOut(duration: 0.32) : nil, value: text)
+                    .contentTransition(fades ? .opacity : .identity)
+                    .animation(fades ? .easeOut(duration: 0.32) : nil, value: text)
                 if view.hidden > 0 {
                     Button { showAll = true } label: {
                         Text("Show the rest · \(view.hidden.formatted()) more characters")

@@ -1943,10 +1943,12 @@ extension EnvironmentValues {
 }
 
 /// A card lifted to be dropped on the Conductor's chat: it carries the agent's chip, and the finger holds a
-/// compact copy of the card (tile, id, title, state) rather than the whole row.
-private struct AgentCardDrag: ViewModifier {
+/// compact copy of the card (tile, id, title, state) rather than the whole row. Every card shown beside or above
+/// that chat has it: the wide list, the slim column and the strip (MiniAgents).
+struct AgentCardDrag: ViewModifier {
     let session: WireConductorSession
-    let on: Bool
+    var on = true
+    var small = false
     func body(content: Content) -> some View {
         if on, let chip = AgentChips.chip(for: session) {
             content.onDrag {
@@ -1954,7 +1956,7 @@ private struct AgentCardDrag: ViewModifier {
                 Haptics.tap()
                 return AgentChips.itemProvider(chip)
             } preview: {
-                AgentDragPreview(session: session)
+                AgentDragPreview(session: session, small: small)
             }
         } else {
             content
@@ -1965,16 +1967,36 @@ private struct AgentCardDrag: ViewModifier {
 /// What the finger carries: the agent as a small floating card.
 struct AgentDragPreview: View {
     let session: WireConductorSession
+    /// Lifted off a mini card: two lines at that card's width. iOS shrinks a preview to the width of what it was
+    /// lifted from, and the one-line card came out too small to read.
+    var small = false
+    private var dot: some View { Circle().fill(CD.color(session.group)).frame(width: 8, height: 8) }
     var body: some View {
-        HStack(spacing: 8) {
-            AgentTile(topic: session.topic, size: 24)
-            AgentRefPill(session: session)
-            Text(session.titleWithoutKey).superFont(14, weight: .semibold)
-                .foregroundStyle(Theme.textPrimary).lineLimit(1)
-                .frame(maxWidth: 240, alignment: .leading)
-            Circle().fill(CD.color(session.group)).frame(width: 8, height: 8)
+        Group {
+            if small {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        AgentTile(topic: session.topic, size: 20)
+                        AgentRefPill(session: session)
+                        Spacer(minLength: 0)
+                        dot
+                    }
+                    Text(MiniAgents.title(session)).superFont(12.5, weight: .semibold)
+                        .foregroundStyle(Theme.textPrimary).lineLimit(2).multilineTextAlignment(.leading)
+                }
+                .frame(width: 144, alignment: .leading)
+            } else {
+                HStack(spacing: 8) {
+                    AgentTile(topic: session.topic, size: 24)
+                    AgentRefPill(session: session)
+                    Text(session.titleWithoutKey).superFont(14, weight: .semibold)
+                        .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        .frame(maxWidth: 240, alignment: .leading)
+                    dot
+                }
+            }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, small ? 10 : 12).padding(.vertical, small ? 8 : 10)
         .background(Theme.content, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.border))
         .contentShape(.dragPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))

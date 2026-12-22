@@ -274,6 +274,25 @@ struct ChatView: View {
             .transition(.opacity)
     }
 
+    private func chatDrop(agents: Bool) -> ChatDrop {
+        ChatDrop(picture: $dropTargeted, agent: $agentDropTargeted, takesAgents: agents, onImages: addDroppedImages, onAgents: addDroppedAgents)
+    }
+
+    /// The Conductor's messages and message box: an agent card let go here goes in the box as a chip (the Mac's
+    /// drop). Not the agents' column or strip on the same page, so a card put back down there attaches nothing.
+    /// It takes pictures too: the innermost drop target gets everything, the one around it never sees it.
+    @ViewBuilder
+    private func agentDropZone(_ content: some View) -> some View {
+        if isConductorMain {
+            content
+                .onDrop(of: [AgentChips.dragType, .image], delegate: chatDrop(agents: true))
+                .overlay { if agentDropTargeted { agentDropHighlight } }
+                .animation(.easeOut(duration: 0.15), value: agentDropTargeted)
+        } else {
+            content
+        }
+    }
+
     private func addDroppedImages(_ images: [NSItemProvider]) {
         Task { @MainActor in
             for p in images {
@@ -300,12 +319,9 @@ struct ChatView: View {
 
     var body: some View {
         events(sheets(chrome))
-            // Drop a picture anywhere on the conversation: it joins the message being written, as on the Mac. On the
-            // Conductor, an agent card from the list beside it goes in the box as a chip (the Mac's drop). One drop
-            // target for both: two stacked ones, the inner one caught the agent and the outer never saw it.
-            .onDrop(of: isConductorMain ? [AgentChips.dragType, .image] : [.image],
-                    delegate: ChatDrop(picture: $dropTargeted, agent: $agentDropTargeted,
-                                       onImages: addDroppedImages, onAgents: addDroppedAgents))
+            // Drop a picture anywhere on the conversation: it joins the message being written, as on the Mac.
+            // Agent cards land on the chat itself (`agentDropZone`).
+            .onDrop(of: [.image], delegate: chatDrop(agents: false))
             .overlay {
                 if dropTargeted {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -323,10 +339,6 @@ struct ChatView: View {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: dropTargeted)
-            .overlay {
-                if agentDropTargeted { agentDropHighlight }
-            }
-            .animation(.easeOut(duration: 0.15), value: agentDropTargeted)
             .overlay(alignment: .topTrailing) {
                 if inSplitTile || paneMore {
                     moreMenu
@@ -1283,14 +1295,16 @@ struct ChatView: View {
                     MiniAgentsStrip(state: conductorState, open: openMiniAgent,
                                     showAll: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) },
                                     header: stripHeader)
+                        .equatable()
                 }
-                conversationColumn
+                agentDropZone(conversationColumn)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if isMain && wide {
                 Rectangle().fill(Theme.border).frame(width: 0.5)
                 MiniAgentsColumn(state: conductorState, open: openMiniAgent,
                                  showAll: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace)) })
+                    .equatable()
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { chatWidth = $1 }
@@ -2699,12 +2713,14 @@ extension UIResponder {
 private struct ChatDrop: DropDelegate {
     @Binding var picture: Bool
     @Binding var agent: Bool
+    /// The types a drop target is registered for do not keep the others out: a nested target's reach the outer one too.
+    let takesAgents: Bool
     let onImages: ([NSItemProvider]) -> Void
     let onAgents: ([NSItemProvider]) -> Void
 
     private func isAgent(_ info: DropInfo) -> Bool { info.hasItemsConforming(to: [AgentChips.dragType]) }
 
-    func validateDrop(info: DropInfo) -> Bool { isAgent(info) || info.hasItemsConforming(to: [.image]) }
+    func validateDrop(info: DropInfo) -> Bool { isAgent(info) ? takesAgents : info.hasItemsConforming(to: [.image]) }
     func dropEntered(info: DropInfo) {
         if isAgent(info) { agent = true } else { picture = true }
     }
