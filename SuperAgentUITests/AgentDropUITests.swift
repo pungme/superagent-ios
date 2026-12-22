@@ -40,7 +40,7 @@ final class AgentDropUITests: XCTestCase {
         // Hold the card, carry it over the chat's messages, let go.
         let field = app.composerField
         let over = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: -220))
-        let hold = Double(ProcessInfo.processInfo.environment["DROP_HOLD"] ?? "") ?? 0.6
+        let hold = Double(ProcessInfo.processInfo.environment["DROP_HOLD"] ?? "") ?? 1.5
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.0, thenDragTo: over, withVelocity: .slow, thenHoldForDuration: hold)
 
         let chip = app.descendants(matching: .any).matching(identifier: "agent-attachment").firstMatch
