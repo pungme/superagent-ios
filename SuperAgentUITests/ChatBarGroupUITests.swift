@@ -70,6 +70,43 @@ final class ChatBarGroupUITests: XCTestCase {
         shot(app, "menu-stayed")
     }
 
+    /// Pin and ⋯ share one glass: apart, it is a sheet over the chat. (Unfolded, a Duo has only the ⋯ in the chat's corner.)
+    private func assertBarHoldsTogether(_ app: XCUIApplication, _ when: String) {
+        let more = app.buttons["chat-more"].firstMatch, pin = app.buttons["pin-chat"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 5), "⋯ is there \(when)")
+        if isDuo(app) { XCTAssertFalse(app.buttons["Tasks"].firstMatch.exists, "Tasks stays in ⋯ \(when)") }
+        guard pin.exists else { return }
+        let gap = hypot(more.frame.midX - pin.frame.midX, more.frame.midY - pin.frame.midY)
+        XCTAssertLessThan(gap, 130, "pin \(pin.frame) and ⋯ \(more.frame) came apart \(when)")
+    }
+
+    /// The moment in the picture: a question just answered, text in the box, the to-do list arriving.
+    func testTheBarRightAfterAnsweringAnAsk() {
+        let app = launch(["-withAsk", "-askLate", "-planAt", "6", "-planFlips", "2"])
+        let ship = app.buttons["Ship it"].firstMatch
+        XCTAssertTrue(ship.waitForExistence(timeout: 15))
+        ship.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "ask-answered").firstMatch.waitForExistence(timeout: 8))
+        assertBarHoldsTogether(app, "right after the answer")
+        shot(app, "after-answer")
+        app.composerField.tap()
+        app.composerField.typeText("What is in the aub")
+        for i in 0..<5 { assertBarHoldsTogether(app, "as the list comes and goes, \(i)"); Thread.sleep(forTimeInterval: 1) }
+        shot(app, "after-answer-typed")
+    }
+
+    func testTheBarWhenTheScreenTurns() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(["-planAt", "1"])
+        XCTAssertTrue(app.buttons["chat-more"].firstMatch.waitForExistence(timeout: 15))
+        for (name, to) in [("left", UIDeviceOrientation.landscapeLeft), ("down", .portraitUpsideDown), ("right", .landscapeRight), ("up", .portrait)] {
+            XCUIDevice.shared.orientation = to
+            Thread.sleep(forTimeInterval: 1.5)
+            assertBarHoldsTogether(app, "turned \(name)")
+            shot(app, "turned-\(name)")
+        }
+    }
+
     /// The way out of a broken bar: Back, then the chat again. The unsent text must still be there.
     func testUnsentTextSurvivesBackAndReopen() throws {
         let app = launch([])

@@ -32,10 +32,14 @@ final class PinFromChatTests: XCTestCase {
         app.launchArguments = ["-sidebarHarness", "-tab", "projects", "-sidebar.mode", "projects",
                                "-sidebar.collapsedGroups", ""]
         app.launch()
-        let row = app.staticTexts["api"]
-        for _ in 0..<6 where !row.waitForExistence(timeout: 1.5) { app.swipeUp() }
-        XCTAssertTrue(row.exists, "the api project is listed")
-        row.press(forDuration: 1.2)
+        // The project's row, by its branch chip: a pinned chat of that project says "api" too (its second line), so the
+        // bare text found two rows on an iPad and, on a phone, the pinned chat instead of the project.
+        let row = app.cells.containing(.staticText, identifier: "api")
+            .containing(NSPredicate(format: "label BEGINSWITH '⎇'")).firstMatch
+        XCTAssertTrue(app.reveal(row).exists, "the api project is listed")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
+        let conductor = app.buttons.matching(NSPredicate(format: "label == 'Start Conductor' OR label BEGINSWITH 'Remove Conductor'")).firstMatch
+        XCTAssertTrue(conductor.waitForExistence(timeout: 5), "it is the project's own menu, not a chat's")
         let pin = app.buttons.matching(NSPredicate(format: "label == 'Pin' OR label == 'Unpin'")).firstMatch
         XCTAssertTrue(pin.waitForExistence(timeout: 5), "holding the project offers Pin")
     }
