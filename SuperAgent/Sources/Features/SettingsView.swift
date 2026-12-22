@@ -292,7 +292,6 @@ private struct ConductorAnswersSection: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    .tint(Theme.accent)
                     .accessibilityIdentifier("answers-switch-\(row.workspaceId)")
                 }
             } header: {

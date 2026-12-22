@@ -489,7 +489,8 @@ struct Composer: View {
                     Menu {
                         answersChoices
                     } label: {
-                        ControlPill { HStack(spacing: 4) { if labels && !compact { Text("Answers").foregroundStyle(Theme.textTertiary) }; Text(answersLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                        // "Off" alone says nothing, so this pill keeps its name in every width.
+                        ControlPill { HStack(spacing: 4) { Text("Answers").foregroundStyle(Theme.textTertiary); Text(answersLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                     }
                     .accessibilityIdentifier("answers-pill")
                 }
