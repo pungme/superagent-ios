@@ -51,7 +51,7 @@ final class AppIconUITests: XCTestCase {
         b.tap()
         for host in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
             let ok = host.alerts.buttons["OK"].firstMatch
-            if ok.waitForExistence(timeout: 4) { ok.tap(); break }
+            if ok.waitForExistence(timeout: 4) { ok.tap(); _ = ok.waitForNonExistence(timeout: 4); sleep(1); break }
         }
         XCTAssertTrue(selected(b))
     }
