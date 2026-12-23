@@ -76,6 +76,28 @@ struct AgentCardWidthTests {
         #expect(fit.width > 340)
     }
 
+    /// Pictures of the Mac's real agents (`CONDUCTOR_STATES`) at a narrow phone's, the Duo's and an iPad's column.
+    @Test("pictures of real cards, narrow and wide", arguments: [340.0, 450.0, 700.0])
+    func picturesOfRealCards(width: Double) throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["SHOTS_DIR"], let path = env["CONDUCTOR_STATES"],
+              let data = FileManager.default.contents(atPath: path) else { return }
+        let real = try JSONDecoder().decode([String: [WireConductorSession]].self, from: data).values.flatMap { $0 }
+        let c = connection()
+        for (mode, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
+            let column = VStack(spacing: 0) {
+                ForEach(real.map { $0.normalized() }) { s in
+                    AgentRow(connection: c, workspaceId: "w", session: s, isLast: false).environment(\.agentRefChars, 4)
+                }
+            }
+            .frame(width: width).background(Theme.content).environment(\.colorScheme, scheme)
+            let r = ImageRenderer(content: column)
+            r.scale = 2
+            let png = try #require(r.uiImage?.pngData())
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("cards-real-\(Int(width))pt-\(mode).png"))
+        }
+    }
+
     /// Pictures of those cards at the Duo's right column (`SHOTS_DIR`, `CARDS_TAG`), light and dark, for a look.
     @Test("pictures of the cards in a narrow column")
     func picturesOfCards() throws {

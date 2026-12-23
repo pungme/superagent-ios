@@ -1337,8 +1337,11 @@ struct StatusPill: View {
     var progress: WireProgress? = nil
     /// A narrow card (desktop's `.cr-meter` under 400 px): the progress pill keeps its number only, one width still.
     var compact = false
-    /// Too long to sit beside a title on a phone: its row goes under the title.
-    static func isLong(_ group: AgentGroup, _ why: String?) -> Bool { words(group, why).count > 18 }
+    /// Too long to sit beside a title on a phone: its row goes under the title. A finished review's always does,
+    /// so every review's title keeps the whole first line and says which one found problems.
+    static func isLong(_ group: AgentGroup, _ why: String?) -> Bool {
+        (group == .done && ReviewOutcome(why: why) != nil) || words(group, why).count > 18
+    }
     /// "Ready to check · try it in TestFlight 233", "Done · in beta.87", else the group's word.
     static func words(_ group: AgentGroup, _ why: String?) -> String {
         if group == .stopped {

@@ -54,6 +54,8 @@ final class AgentStatesAgreeTests: XCTestCase {
             XCTAssertEqual(StatusPill.words(.done, why), "Reviewed · passed with notes")
         }
         XCTAssertEqual(StatusPill.words(.done, "verdict"), "Reviewed")
+        XCTAssertTrue(StatusPill.isLong(.done, "review passed"), "under the title, never beside it")
+        XCTAssertFalse(StatusPill.isLong(.done, nil))
 
         var s = WireConductorSession(chatId: "r", title: "Review: Select a time range to edit", ticket: 269, summary: "", status: "idle", updatedAt: 0)
         s.state = "done"; s.stateWhy = "review found problems"
