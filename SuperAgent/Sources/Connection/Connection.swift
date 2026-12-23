@@ -1767,9 +1767,11 @@ extension Connection {
     static var inFront: () -> Bool = { true }
     private static let cacheName = "direct"
 
+    /// `direct` says what this app can do, so the share sheet says it too though it stays on the relay:
+    /// it speaks as the same phone, and a hello without it tells the Mac to stop listening for us.
     private var hello: ClientFrame {
         .hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)",
-               caps: Self.directEnabled ? ["chats-delta", "direct"] : ["chats-delta"])
+               caps: ["chats-delta", "direct"])
     }
     private func directSeal(_ keys: DeviceKeys) -> (Sealer, Opener) {
         (Sealer(key: keys.p2m, aad: aad(machineId: machine.id, direction: .p2m)),
@@ -1812,9 +1814,11 @@ extension Connection {
     }
 
     /// Nothing is being typed out in a chat on screen and no remote control is going on: both
-    /// belong to one connection, so the move waits for them.
+    /// belong to one connection, so the move waits for them. And no message is without its answer: the
+    /// next one would go by the new link and could reach the agent first.
     private var calm: Bool {
         if let r = remote?.state, r != .idle { return false }
+        if transcripts.values.contains(where: { $0.outbox.contains { $0.status == .sending } }) { return false }
         return !watching.contains { streams[$0]?.active == true || pendingDeltas[$0] != nil }
     }
 
@@ -1889,7 +1893,8 @@ extension Connection {
         if pending.isEmpty { endLeaving() } else {
             let gen = generation
             direct.leaving?.limit = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(10))
+                // As long as any request waits for its answer (`rpc`).
+                try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled, let self, self.direct.leaving?.gen == gen else { return }
                 self.endLeaving()
             }

@@ -22,7 +22,8 @@ struct DirectLinkTests {
         let url = try #require(Bundle(for: Marker.self).url(forResource: "direct-vectors", withExtension: "json"))
         let v = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
         let own = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Self.hex(v["phonePrivateHex"]!))
-        let h = DirectHandshake(secret: Self.hex(v["secretHex"]!), machineId: v["machineId"]!, own: own)
+        let h = DirectHandshake(secret: Self.hex(v["secretHex"]!), machineId: v["machineId"]!, own: own,
+                                now: Date(timeIntervalSince1970: Double(v["unixSeconds"]!)!))
         #expect(h.hello == Self.hex(v["helloHex"]!))
         let answer = Self.hex(v["answerHex"]!)
         let keys = try #require(h.finish(answer))
@@ -147,10 +148,15 @@ struct DirectLinkTests {
         try relay.event(1, "one")
         await settle()
         c.sendMessage(chatId: "c", text: "sent on the relay")
+        let slow = Task { try await c.rpc("git.push") as JSONValue }
         await settle()
-        // Everything asked for on the relay so far (the splits, the workspaces, the message), unanswered.
-        let owed = relay.heard().filter { $0["t"] as? String == "req" }
-        let asked = try #require(owed.first { $0["method"] as? String == "chat.send" })
+        // Everything asked for on the relay so far (the splits, the workspaces, a slow push), unanswered
+        // but for the message: the link does not move while one is (see the next test).
+        var owed = relay.heard().filter { $0["t"] as? String == "req" }
+        let sent = try #require(owed.firstIndex { $0["method"] as? String == "chat.send" })
+        try relay.answer(owed.remove(at: sent)["id"] as! String)
+        let asked = try #require(owed.first { $0["method"] as? String == "git.push" })
+        await settle()
         // The Mac answers the handshake; the hello goes, still through the relay for everything else.
         near.socket.emit(.opened)
         await settle()
@@ -162,7 +168,7 @@ struct DirectLinkTests {
         #expect(c.state == .connected)
         // The answer still owed comes on the old socket, which is kept for it and only then let go.
         #expect(made.relay[0].closed == false)
-        #expect(c.transcripts["c"]?.outbox.first?.status == .sending)
+        #expect(c.transcripts["c"]?.outbox.first?.status == .sent)
         // The old link's last event, and the same one again on the new link, with the next.
         try relay.event(2, "two")
         for o in owed where o["id"] as? String != asked["id"] as? String { try relay.answer(o["id"] as! String) }
@@ -172,6 +178,7 @@ struct DirectLinkTests {
         try near.event(2, "two")
         try near.event(3, "three")
         await settle(120)
+        _ = try await slow.value
         #expect(made.relay[0].closed)
         #expect(c.transcripts["c"]?.outbox.first?.status == .sent)
         #expect(c.transcripts["c"]?.events.map(\.seq) == [1, 2, 3])
@@ -180,6 +187,43 @@ struct DirectLinkTests {
         #expect(said.contains { $0["method"] as? String == "device.presence" })
         #expect(said.first { $0["t"] as? String == "subscribe" }?["afterSeq"] as? Int == 1)
         #expect(!said.contains { $0["method"] as? String == "chat.send" })
+        c.disconnect()
+    }
+
+    /// Two messages written one after the other reach the agent in that order, whatever the relay does.
+    @Test func anUnansweredMessageKeepsTheLinkSoTheNextCannotOvertakeIt() async throws {
+        let (c, made, _, relay, near) = try await trying()
+        c.sendMessage(chatId: "c", text: "first")
+        await settle()
+        let first = try #require(relay.heard().first { $0["method"] as? String == "chat.send" })
+        near.socket.emit(.opened); await settle()
+        if !near.socket.closed { try near.welcome(); await settle() }
+        c.sendMessage(chatId: "c", text: "second")
+        await settle()
+        #expect(!near.heard().contains { $0["method"] as? String == "chat.send" }, "second must not go another way than first")
+        let second = try #require(relay.heard().first { $0["method"] as? String == "chat.send" })
+        #expect(c.route == .relay)
+        // Both answered: now it moves, by itself.
+        try relay.answer(first["id"] as! String)
+        try relay.answer(second["id"] as! String)
+        await settle(2300)
+        #expect(made.direct.count == 2)
+        c.disconnect()
+    }
+
+    /// Something slow asked for on the relay (its own limit is 30 s) is not called lost 10 s after the move.
+    @Test func anAnswerThatTakesLongerThanTenSecondsIsStillHeardAfterTheMove() async throws {
+        let (c, made, _, relay, near) = try await trying()
+        let slow = Task { try await c.rpc("git.push") as JSONValue }
+        await settle()
+        let asked = try #require(relay.heard().first { $0["method"] as? String == "git.push" })
+        near.socket.emit(.opened); await settle()
+        try near.welcome(); await settle()
+        #expect(c.route == .sameWiFi)
+        await settle(10_500)
+        #expect(made.relay[0].closed == false)
+        try relay.answer(asked["id"] as! String)
+        _ = try await slow.value
         c.disconnect()
     }
 
@@ -244,6 +288,25 @@ struct DirectLinkTests {
         made.direct[2].emit(.closed(code: -1, reason: "no answer")); await settle(400)
         #expect(made.direct.count == 3)
         #expect(relay.heard().filter { $0["t"] as? String == "hello" }.count == 1)
+        c.disconnect()
+    }
+
+    /// The share sheet speaks as this same phone. It never goes direct, but a hello without the word would
+    /// tell the Mac this app cannot, and the Mac would stop listening for the app itself.
+    @Test func theShareSheetDoesNotTellTheMacToStopListening() async throws {
+        let (c, made, machine) = setUp()
+        Connection.directEnabled = false
+        defer { Connection.directEnabled = true }
+        c.connect()
+        let relay = Mac(made.relay[0], machine)
+        made.relay[0].emit(.opened)
+        await settle()
+        let hello = try #require(relay.heard().first { $0["t"] as? String == "hello" })
+        #expect((hello["caps"] as? [String])?.contains("direct") == true)
+        try relay.welcome()
+        try relay.say(offer)
+        await settle()
+        #expect(made.direct.isEmpty)
         c.disconnect()
     }
 
