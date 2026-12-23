@@ -68,6 +68,7 @@ struct SuperAgentApp: App {
                 .task { await PlusStore.forwardRenewals { app.machines.map(\.id) } }
                 .onAppear {
                     PushDelegate.app = app
+                    _ = AppIcon.shared   // tells the share sheet which icon this phone wears
                     HangGuard.shared.start()
                     // Asked a little after launch: MetricKit hands over its
                     // reports shortly after the app starts.

@@ -6,27 +6,26 @@ import SwiftUI
 /// What it wears (WorkspaceSwitcher.tsx): the picture most of its projects share, else letters on a colour.
 
 /// A workspace's round picture, like a profile: its projects' shared logo, else letters on a colour;
-/// Default is the Superagent app icon (the Mac sends it; an older Mac sends a plain grey circle, drawn
-/// here as the same icon from the app's own assets).
+/// Default is this phone's own app icon, as chosen in Settings, whatever the Mac sends for it.
 struct SpaceBadge: View {
     let icon: WireSpace.Icon
     var name: String = ""
     var size: CGFloat = 22
-    /// The Default workspace: the app icon whatever an older Mac sends instead of a picture.
+    /// The Default workspace: the app icon this phone wears.
     var isDefault = false
 
     var body: some View {
         Group {
-            switch icon.kind {
-            case "image":
-                if let uri = icon.dataUri, let img = decodeDataURI(uri) {
-                    Image(uiImage: img).resizable().scaledToFill()
-                } else { letters(on: Theme.textTertiary) }
-            case "letters":
-                letters(on: Color(spaceHex: icon.color ?? "#6f6e77"))
-            default:
-                if isDefault { Image("SuperagentMark").resizable().scaledToFill() } else {
-                letters(on: Theme.textTertiary)
+            if isDefault { AppIconFace(colour: AppIcon.shared.colour, size: size) } else {
+                switch icon.kind {
+                case "image":
+                    if let uri = icon.dataUri, let img = decodeDataURI(uri) {
+                        Image(uiImage: img).resizable().scaledToFill()
+                    } else { letters(on: Theme.textTertiary) }
+                case "letters":
+                    letters(on: Color(spaceHex: icon.color ?? "#6f6e77"))
+                default:
+                    letters(on: Theme.textTertiary)
                 }
             }
         }
@@ -180,7 +179,8 @@ enum SpaceMenuIcon {
 
     static func image(_ sp: WireSpace) -> UIImage {
         let i = sp.icon
-        let key = [sp.id, sp.name, i.kind, i.text ?? "", i.color ?? "", String((i.dataUri ?? "").hashValue)].joined(separator: "\u{1}")
+        let mine = sp.id == "default" ? AppIcon.shared.colour.rawValue : ""
+        let key = [mine, sp.id, sp.name, i.kind, i.text ?? "", i.color ?? "", String((i.dataUri ?? "").hashValue)].joined(separator: "\u{1}")
         if let k = kept[key] { return k }
         let r = ImageRenderer(content: SpaceBadge(icon: i, name: sp.name, size: 26, isDefault: sp.id == "default")
             .overlay(Circle().strokeBorder(Color.gray.opacity(0.35), lineWidth: 0.5)))

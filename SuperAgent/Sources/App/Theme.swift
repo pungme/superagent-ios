@@ -37,11 +37,6 @@ enum Theme {
             case .amber: UIColor(red: 0.847, green: 0.529, blue: 0.227, alpha: 1)
             }
         }
-
-        /// The bundled alternate icon carrying this colour; nil = the shipped icon.
-        var iconName: String? {
-            self == .standard ? nil : "AppIcon" + rawValue.prefix(1).uppercased() + rawValue.dropFirst()
-        }
     }
 
     static var chosenAccent: Accent {

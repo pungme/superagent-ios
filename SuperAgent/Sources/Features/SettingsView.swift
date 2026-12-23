@@ -18,32 +18,32 @@ struct SettingsView: View {
             ScrollViewReader { proxy in
             List {
                 Section("Appearance") {
-                    // The same seven as the desktop, so one product, one pink.
-                    // Picking a colour also swaps the home-screen icon to match:
-                    // on iOS the icon is the one place the app shows its colour
-                    // when closed, and a bundled alternate icon changes it for
-                    // real — unlike the Mac, where only the running Dock icon can.
-                    HStack(spacing: 12) {
-                        ForEach(Theme.Accent.allCases, id: \.rawValue) { a in
-                            Button {
-                                UserDefaults.standard.set(a.rawValue, forKey: "accent")
-                                accentChoice = a.rawValue
-                                UIApplication.shared.setAlternateIconName(a.iconName)
-                            } label: {
-                                Circle()
-                                    .fill(a.colour.map(Color.init) ?? Theme.textPrimary)
-                                    .frame(width: 26, height: 26)
-                                    .overlay {
-                                        if accentChoice == a.rawValue || (accentChoice.isEmpty && a == .standard) {
-                                            Circle().strokeBorder(Theme.textPrimary, lineWidth: 2).padding(-4)
+                    // The same seven as the desktop, so one product, one pink. The accent colours the app;
+                    // the icon is a choice of its own below (2026-12-23), as on the Mac.
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Accent colour")
+                        HStack(spacing: 12) {
+                            ForEach(Theme.Accent.allCases, id: \.rawValue) { a in
+                                Button {
+                                    UserDefaults.standard.set(a.rawValue, forKey: "accent")
+                                    accentChoice = a.rawValue
+                                } label: {
+                                    Circle()
+                                        .fill(a.colour.map(Color.init) ?? Theme.textPrimary)
+                                        .frame(width: 26, height: 26)
+                                        .overlay {
+                                            if accentChoice == a.rawValue || (accentChoice.isEmpty && a == .standard) {
+                                                Circle().strokeBorder(Theme.textPrimary, lineWidth: 2).padding(-4)
+                                            }
                                         }
-                                    }
+                                }
+                                .buttonStyle(.hoverPlain)
+                                .accessibilityLabel(a == .standard ? "Default accent" : "\(a.rawValue) accent")
                             }
-                            .buttonStyle(.hoverPlain)
-                            .accessibilityLabel(a == .standard ? "Default accent" : "\(a.rawValue) accent")
                         }
                     }
                     .padding(.vertical, 4)
+                    if UIApplication.shared.supportsAlternateIcons { AppIconPicker() }
                 }
                 .listRowBackground(Theme.card)
 

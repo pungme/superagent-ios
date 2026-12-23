@@ -649,7 +649,13 @@ struct SpaceDot: View {
     let size: CGFloat
     var body: some View {
         Group {
-            if space.iconKind == "image", let uri = space.iconDataUri, let img = Self.decode(uri) {
+            if space.id == "default", AppIconColour.kept != .original {
+                // Default wears the app icon chosen on this phone (the app draws the same: AppIconFace).
+                Color(hex: AppIconColour.kept.hex).overlay {
+                    RoundedRectangle(cornerRadius: size * AppIconColour.markCorner).fill(Color(hex: AppIconColour.markHex))
+                        .frame(width: size * AppIconColour.markSide, height: size * AppIconColour.markSide)
+                }
+            } else if space.iconKind == "image", let uri = space.iconDataUri, let img = Self.decode(uri) {
                 Image(uiImage: img).resizable().scaledToFill()
             } else {
                 ZStack {
