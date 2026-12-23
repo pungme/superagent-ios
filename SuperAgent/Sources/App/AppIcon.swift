@@ -55,12 +55,15 @@ final class AppIcon {
 struct AppIconFace: View {
     let colour: AppIconColour
     var size: CGFloat
+    /// The shipped picture is a round one; a square place gets it drawn, with the icon's own shading.
+    var square = false
 
     var body: some View {
-        if colour == .original {
+        if colour == .original, !square {
             Image("SuperagentMark").resizable().scaledToFill().frame(width: size, height: size)
         } else {
-            Color(spaceHex: colour.hex)
+            LinearGradient(colors: colour == .original ? [Color(spaceHex: "#282a2d"), Color(spaceHex: "#121214")]
+                                                       : [Color(spaceHex: colour.hex)], startPoint: .top, endPoint: .bottom)
                 .overlay {
                     RoundedRectangle(cornerRadius: size * AppIconColour.markCorner)
                         .fill(Color(spaceHex: AppIconColour.markHex))
@@ -84,7 +87,7 @@ struct AppIconPicker: View {
                         Haptics.tap()
                         Task { await icon.choose(c) }
                     } label: {
-                        AppIconFace(colour: c, size: 30)
+                        AppIconFace(colour: c, size: 30, square: true)
                             .clipShape(RoundedRectangle(cornerRadius: 7))
                             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border, lineWidth: 0.5))
                             .overlay {

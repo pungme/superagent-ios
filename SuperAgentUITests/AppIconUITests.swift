@@ -30,6 +30,13 @@ final class AppIconUITests: XCTestCase {
         XCTAssertTrue(app.buttons["app-icon-original"].waitForExistence(timeout: 10), "the icon has its own choice")
     }
 
+    /// A new accent draws the whole app again, which can leave Settings: come back to it.
+    private func accent(_ app: XCUIApplication, _ name: String) {
+        app.buttons[name].tap()
+        sleep(2)
+        if !app.buttons["app-icon-original"].exists { openSettings(app) }
+    }
+
     private func leaveSettings(_ app: XCUIApplication) {
         if UIDevice.current.userInterfaceIdiom == .pad { app.buttons["Done"].firstMatch.tap() } else {
             app.buttons["Projects"].firstMatch.tap()
@@ -84,10 +91,10 @@ final class AppIconUITests: XCTestCase {
 
         // The accent is separate: the icon stays.
         openSettings(app)
-        app.buttons["pink accent"].tap()
+        accent(app, "pink accent")
         XCTAssertTrue(selected(app.buttons["app-icon-original"]))
         XCTAssertFalse(app.buttons["app-icon-pink"].isSelected)
-        app.buttons["Default accent"].tap()
+        accent(app, "Default accent")
         choose(app, "violet")
         shot("settings-violet-light")
         leaveSettings(app)
