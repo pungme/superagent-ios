@@ -39,6 +39,9 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var state: String? = nil
     /// The Mac's few words on why ("asks you: …", "left open: …", "stopped on an error").
     var stateWhy: String? = nil
+    /// A finished reviewer that found problems: the author its findings were sent to ("#268"). nil when they were
+    /// not, when it is not known, and from older Macs.
+    var sentBackTo: String? = nil
     var updatedAt: Double
     var approval: Approval?
     var branch: String?
@@ -577,6 +580,40 @@ struct WireReview: Codable, Hashable, Sendable {
         case "needs-fixes": "needs fixes"
         default: "review unclear"
         }
+    }
+}
+
+/// What a finished reviewer found, read from the Mac's reason (2026-12-23, "What do u mean done but verdict fail": a
+/// green "Done · verdict: fail"). The agent stays Done; the pill says "Reviewed · problems found", in red. Reads
+/// both the older Mac's "verdict: fail" and the newer one's "review found problems" (shared/review-words.ts).
+enum ReviewOutcome: Sendable {
+    case passed, notes, problems, unclear
+    init?(why: String?) {
+        switch why?.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "verdict: pass", "review passed": self = .passed
+        case "verdict: pass with notes", "verdict: pass-with-notes", "review passed with notes": self = .notes
+        case "verdict: fail", "review found problems": self = .problems
+        case "verdict", "review finished": self = .unclear
+        default: return nil
+        }
+    }
+    var label: String {
+        switch self {
+        case .passed: "Reviewed · passed"
+        case .notes: "Reviewed · passed with notes"
+        case .problems: "Reviewed · problems found"
+        case .unclear: "Reviewed"
+        }
+    }
+}
+
+extension WireConductorSession {
+    /// Set only on a finished review.
+    var reviewOutcome: ReviewOutcome? { group == .done ? ReviewOutcome(why: stateWhy) : nil }
+    /// "Sent back to #268", on a review that found problems, when the Mac knows it.
+    var sentBackLine: String? {
+        guard reviewOutcome == .problems, let to = sentBackTo, !to.isEmpty else { return nil }
+        return "Sent back to \(to)"
     }
 }
 

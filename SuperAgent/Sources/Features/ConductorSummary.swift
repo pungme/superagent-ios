@@ -181,7 +181,7 @@ struct ConductorSummary: View {
                 AgentTile(topic: s.topic, size: 26)
                     .padding(2).background(Theme.panel, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(alignment: .bottomTrailing) {
-                        Circle().fill(CD.color(s.group)).frame(width: 8, height: 8)
+                        Circle().fill(CD.color(s)).frame(width: 8, height: 8)
                             .overlay(Circle().stroke(Theme.panel, lineWidth: 1.5)).offset(x: 1, y: 1)
                     }
                     .zIndex(Double(shown.count - i))

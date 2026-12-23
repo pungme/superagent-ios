@@ -14,8 +14,8 @@ struct SessionLook {
     let tint: Color
     let word: String
     init(_ s: WireConductorSession) {
-        tint = CD.color(s.group)
-        word = s.group.label
+        tint = CD.color(s)
+        word = s.reviewOutcome?.label ?? s.group.label
     }
     /// The colour of a raw status, for a dot that just left it.
     static func tint(forStatus status: String) -> Color {

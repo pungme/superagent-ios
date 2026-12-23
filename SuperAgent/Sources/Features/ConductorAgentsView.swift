@@ -1006,7 +1006,8 @@ struct AgentRow: View {
     }
 
     private func dot(_ group: AgentGroup) -> some View {
-        let tint = CD.color(group)
+        // A dot that lingers in its old colour keeps it; else a review that found problems is red, not green.
+        let tint = group == session.group ? CD.color(session) : CD.color(group)
         return ZStack {
             if session.status == "closed" {
                 Circle().fill(Theme.content)
@@ -1114,6 +1115,7 @@ struct AgentRow: View {
         let open = s.status != "closed"
         let lines: [(String, String, Color)] = [
             s.hand?.note.flatMap { n in n.isEmpty ? nil : (s.hand?.state == "later" ? "Later: \(n)" : s.hand?.state == "idle" ? "Not finished: \(n)" : n) }.map { ("hand.raised", $0, Theme.textSecondary) },
+            open ? s.sentBackLine.map { ("arrow.uturn.backward", $0, Theme.textSecondary) } : nil,
             open ? s.check.map { ("exclamationmark.circle", $0, ConductorSidebarRow.amberEdge) } : nil,
             open && s.queued == true ? ("pause.circle", "Held: \(s.queuedShort ?? "the Mac is busy")", Theme.textSecondary) : nil,
             open && s.slot?.state == "waiting" ? ("hourglass", "Waiting for a \(s.slot?.kind ?? "build") slot", Theme.textSecondary) : nil
@@ -1335,8 +1337,11 @@ struct StatusPill: View {
     var progress: WireProgress? = nil
     /// A narrow card (desktop's `.cr-meter` under 400 px): the progress pill keeps its number only, one width still.
     var compact = false
-    /// Too long to sit beside a title on a phone: its row goes under the title.
-    static func isLong(_ group: AgentGroup, _ why: String?) -> Bool { words(group, why).count > 18 }
+    /// Too long to sit beside a title on a phone: its row goes under the title. A finished review's always does,
+    /// so every review's title keeps the whole first line and says which one found problems.
+    static func isLong(_ group: AgentGroup, _ why: String?) -> Bool {
+        (group == .done && ReviewOutcome(why: why) != nil) || words(group, why).count > 18
+    }
     /// "Ready to check · try it in TestFlight 233", "Done · in beta.87", else the group's word.
     static func words(_ group: AgentGroup, _ why: String?) -> String {
         if group == .stopped {
@@ -1344,15 +1349,17 @@ struct StatusPill: View {
             let word = w.isEmpty || ["not finished", "no report", "no report yet"].contains(w.lowercased()) ? "no report" : w
             return "Stopped · \(word.count > 34 ? String(word.prefix(33)) + "…" : word)"
         }
+        if group == .done, let r = ReviewOutcome(why: why) { return r.label }
         guard group == .ready || group == .done, let w = why?.trimmingCharacters(in: .whitespaces), !w.isEmpty,
               !w.hasPrefix("status line") else { return group.label }
         let short = w.count > 34 ? String(w.prefix(33)) + "…" : w
         return "\(group.label) · \(short)"
     }
     var body: some View {
-        let tint = CD.color(group)
+        let problems = group == .done && ReviewOutcome(why: why) == .problems
+        let tint = problems ? CD.problems : CD.color(group)
         let quiet = group == .idle || group == .later || group == .stopped || group == .closed
-        let fg = quiet ? Theme.textSecondary : tint
+        let fg = quiet ? Theme.textSecondary : problems ? CD.problemsText : tint
         let label = Self.words(group, why)
         Group {
             if let progress {
@@ -1970,7 +1977,7 @@ struct AgentDragPreview: View {
     /// Lifted off a mini card: two lines at that card's width. iOS shrinks a preview to the width of what it was
     /// lifted from, and the one-line card came out too small to read.
     var small = false
-    private var dot: some View { Circle().fill(CD.color(session.group)).frame(width: 8, height: 8) }
+    private var dot: some View { Circle().fill(CD.color(session)).frame(width: 8, height: 8) }
     var body: some View {
         Group {
             if small {

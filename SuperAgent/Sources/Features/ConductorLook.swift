@@ -22,6 +22,14 @@ enum CD {
         }
     }
 
+    /// A finished review that found problems (the Mac's --review-problems): the dot, and the pill's words, which are
+    /// darker on light and lighter on dark so they read on their own tint.
+    static let problems = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.898, green: 0.392, blue: 0.353, alpha: 1) : UIColor(red: 0.820, green: 0.271, blue: 0.231, alpha: 1) })
+    static let problemsText = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.941, green: 0.541, blue: 0.510, alpha: 1) : UIColor(red: 0.733, green: 0.227, blue: 0.188, alpha: 1) })
+
+    /// An agent's colour: its group's, except a finished review that found problems is never Done's green.
+    static func color(_ s: WireConductorSession) -> Color { s.reviewOutcome == .problems ? problems : color(s.group) }
+
     /// The approve button of the Mac: its accent (near-black in light, near-white in dark) with the inverse text.
     static let accent = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.94, alpha: 1) : UIColor(red: 0.09, green: 0.094, blue: 0.114, alpha: 1) })
     static let accentText = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.09, green: 0.094, blue: 0.114, alpha: 1) : .white })
