@@ -42,4 +42,38 @@ final class AgentStatesAgreeTests: XCTestCase {
         XCTAssertEqual(StatusPill.words(.stopped, "no DONE line"), "Stopped · no DONE line")
         XCTAssertEqual(StatusPill.words(.stopped, nil), "Stopped · no report")
     }
+
+    /// A finished reviewer says what it found (2026-12-23, "What do u mean done but verdict fail"), from an older Mac
+    /// ("verdict: fail") and a newer one ("review found problems") alike; it stays in Done, in red when it found problems.
+    func testFinishedReviewSaysWhatItFound() {
+        for why in ["verdict: fail", "review found problems"] {
+            XCTAssertEqual(StatusPill.words(.done, why), "Reviewed · problems found")
+        }
+        for why in ["verdict: pass", "review passed"] { XCTAssertEqual(StatusPill.words(.done, why), "Reviewed · passed") }
+        for why in ["verdict: pass with notes", "review passed with notes"] {
+            XCTAssertEqual(StatusPill.words(.done, why), "Reviewed · passed with notes")
+        }
+        XCTAssertEqual(StatusPill.words(.done, "verdict"), "Reviewed")
+
+        var s = WireConductorSession(chatId: "r", title: "Review: Select a time range to edit", ticket: 269, summary: "", status: "idle", updatedAt: 0)
+        s.state = "done"; s.stateWhy = "review found problems"
+        XCTAssertEqual(s.group, .done)
+        XCTAssertEqual(CD.color(s), CD.problems)
+        XCTAssertNil(s.sentBackLine, "not known: left out")
+        s.sentBackTo = "#268"
+        XCTAssertEqual(s.sentBackLine, "Sent back to #268")
+        s.stateWhy = "review passed with notes"
+        XCTAssertEqual(CD.color(s), CD.done)
+        XCTAssertNil(s.sentBackLine)
+        // Working again, or closed: its group's own colour.
+        s.stateWhy = "review found problems"; s.status = "working"
+        XCTAssertEqual(CD.color(s), CD.working)
+    }
+
+    func testSentBackDecodesAndOlderMacsLeaveItOut() throws {
+        let old = #"{"chatId":"r","title":"Review: x","summary":"","status":"idle","state":"done","stateWhy":"verdict: fail","updatedAt":1}"#
+        XCTAssertNil(try JSONDecoder().decode(WireConductorSession.self, from: Data(old.utf8)).sentBackTo)
+        let new = old.replacingOccurrences(of: #""updatedAt":1"#, with: #""updatedAt":1,"sentBackTo":"WD-268""#)
+        XCTAssertEqual(try JSONDecoder().decode(WireConductorSession.self, from: Data(new.utf8)).sentBackLine, "Sent back to WD-268")
+    }
 }

@@ -55,7 +55,7 @@ private struct MiniRef: View {
 }
 
 private func a11y(_ s: WireConductorSession) -> String {
-    "\(s.ref.map { "\($0), " } ?? "")\(MiniAgents.title(s)), \(s.group.label)"
+    "\(s.ref.map { "\($0), " } ?? "")\(MiniAgents.title(s)), \(s.reviewOutcome?.label ?? s.group.label)"
 }
 
 // MARK: Column (wide)
@@ -120,7 +120,7 @@ struct MiniAgentsColumn: View, Equatable {
                     AgentTile(topic: s.topic, size: 20)
                     MiniRef(session: s)
                     Spacer(minLength: 0)
-                    Circle().fill(CD.color(s.group)).frame(width: 7, height: 7)
+                    Circle().fill(CD.color(s)).frame(width: 7, height: 7)
                 }
                 Text(MiniAgents.title(s)).superFont(12.5, weight: .medium).foregroundStyle(Theme.textPrimary)
                     .lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -269,7 +269,7 @@ private struct MiniStripCard: View {
                     AgentTile(topic: s.topic, size: 20)
                     MiniRef(session: s)
                     Spacer(minLength: 0)
-                    Circle().fill(CD.color(s.group)).frame(width: 7, height: 7)
+                    Circle().fill(CD.color(s)).frame(width: 7, height: 7)
                 }
                 Text(MiniAgents.title(s)).superFont(12.5, weight: .medium).foregroundStyle(Theme.textPrimary)
                     .lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
