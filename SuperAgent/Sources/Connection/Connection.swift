@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import PDFKit
 import Observation
 import UIKit
@@ -308,10 +309,18 @@ final class Connection {
     /// screen for that chat picks it up and pushes the viewer, then clears it.
     var openFileRequest: OpenFileRequest?
 
+    /// How this phone reaches its Mac right now. Both carry the same sealed frames.
+    enum Route: Sendable { case relay, sameWiFi }
+    private(set) var route: Route = .relay
+    /// The same-Wi-Fi link's bookkeeping (Connection+Direct below).
+    @ObservationIgnored private var direct = DirectState()
+
     private var transport: (any Transport)?
     /// Which socket is the current one. An event from an earlier one is
     /// ignored: see `open()`.
     private var generation = 0
+    private var lastGeneration = 0
+    private func newGeneration() -> Int { lastGeneration += 1; return lastGeneration }
     private var eventTask: Task<Void, Never>?
     private var handshakeTask: Task<Void, Never>?
     /// Tests: a made-up socket in place of the one to the relay.
@@ -319,6 +328,11 @@ final class Connection {
     /// How long the Mac has to answer the hello, and a ping sent to check a
     /// link that may have died while the app was not in front.
     var _handshakeTimeout: Duration = .seconds(12)
+    /// Tests: a made-up direct socket, which addresses are "near", and the waits.
+    var _makeDirect: (@Sendable (String, @escaping @Sendable (RelayTransport.Event) -> Void) -> any Transport)?
+    var _near: ([String]) -> [String] = { DirectReach.near($0) }
+    var _directTimeout: Duration = .seconds(3)
+    var _directBackoff: TimeInterval = 5
     var _aliveTimeout: Duration = .seconds(8)
     private var sealer: Sealer
     private var opener: Opener
@@ -786,8 +800,9 @@ final class Connection {
     /// left to arrive.
     func connect() {
         wantConnected = true
+        watchNetwork()
         if transport != nil {
-            if state == .connected { checkAlive() }
+            if state == .connected { checkAlive(); tryDirectAgain() }
             if state == .connected || state == .connecting { return }
         }
         reconnectTask?.cancel()
@@ -809,13 +824,14 @@ final class Connection {
         simulators.removeAll()
         wantConnected = false
         reconnectTask?.cancel()
+        stopDirect()
         closeTransport()
         state = .idle
         for (_, c) in pending { c.resume(throwing: RpcError(code: "closed", message: "connection closed")) }
         pending.removeAll()
     }
 
-    private func open() {
+    private func open(viaRelay: Bool = false) {
         guard wantConnected else { return }
         state = .connecting
         let keys = DeviceKeys(secret: machine.secret, machineId: machine.id)
@@ -826,23 +842,21 @@ final class Connection {
         // One socket at a time, and only its events count.
         closeTransport()
         let gen = generation
-        // Through one stream, read by one task: a task per event did not
-        // promise their order, and a frame handled ahead of the one before it
-        // is refused as a replay, which reads as a gap in the chat.
-        let (events, feed) = AsyncStream<RelayTransport.Event>.makeStream()
-        let handler: @Sendable (RelayTransport.Event) -> Void = { feed.yield($0) }
-        let t: any Transport = _makeTransport?(handler) ?? RelayTransport(handler: handler)
-        transport = t
-        eventTask = Task { [weak self] in
-            for await event in events {
-                guard let self, self.generation == gen else { return }
-                self.handle(event)
-            }
+        // On the Mac's own Wi-Fi, where the direct link worked last time: straight there. Anything
+        // wrong with it and the relay is dialled at once.
+        let near = viaRelay ? nil : directHost(first: true)
+        route = near == nil ? .relay : .sameWiFi
+        direct.ready = false
+        let (t, reading) = link(gen) { handler in
+            if let near { return self.makeDirect(near, handler) }
+            return self._makeTransport?(handler) ?? RelayTransport(handler: handler)
         }
+        transport = t
+        eventTask = reading
         // The socket opening proves the relay is there, not the Mac. With no
         // limit on the wait for its welcome, a hello that got no answer left
         // the phone on "Connecting" until the app was closed.
-        let limit = _handshakeTimeout
+        let limit = near == nil ? _handshakeTimeout : _directTimeout
         handshakeTask = Task { [weak self] in
             try? await Task.sleep(for: limit)
             guard !Task.isCancelled, let self, self.generation == gen, self.transport != nil,
@@ -852,9 +866,31 @@ final class Connection {
         t.connect(relay: machine.relay, machineId: machine.id)
     }
 
+    /// A socket and the task that reads it. Its events go to whatever it is at that moment: the
+    /// link in use, one being tried beside it, or one being left once its last answers are in.
+    private func link(_ gen: Int, _ make: (@escaping @Sendable (RelayTransport.Event) -> Void) -> any Transport) -> (any Transport, Task<Void, Never>) {
+        // Through one stream, read by one task: a task per event did not
+        // promise their order, and a frame handled ahead of the one before it
+        // is refused as a replay, which reads as a gap in the chat.
+        let (events, feed) = AsyncStream<RelayTransport.Event>.makeStream()
+        let t = make { feed.yield($0) }
+        let reading = Task { [weak self] in
+            for await event in events {
+                guard let self else { return }
+                if self.generation == gen { self.handle(event) }
+                else if self.direct.trying?.gen == gen { self.handleTrying(event) }
+                else if self.direct.leaving?.gen == gen { self.handleLeaving(event) }
+                else { return }
+            }
+        }
+        return (t, reading)
+    }
+
     /// Let go of the socket in use, if any, and stop listening to it.
     private func closeTransport() {
-        generation += 1
+        generation = newGeneration()
+        stopTrying()
+        endLeaving()
         // Nothing sent on this socket will be answered now: say so at once rather than after
         // the 30 s time-out (a message cut off mid-send goes again on the next welcome).
         let cut = pending
@@ -871,6 +907,7 @@ final class Connection {
 
     /// The socket is no good (silent, or never answered): drop it and try again.
     private func dropAndRetry(_ reason: String) {
+        if route == .sameWiFi { return leaveDirect(-1, reason) }
         closeTransport()
         lastError = reason
         if state != .machineOffline && state != .quotaExhausted {
@@ -885,7 +922,7 @@ final class Connection {
     private func checkAlive() {
         let asked = Date()
         let gen = generation
-        let limit = _aliveTimeout
+        let limit = route == .sameWiFi ? min(_aliveTimeout, .seconds(2)) : _aliveTimeout
         send(.ping)
         Task { [weak self] in
             try? await Task.sleep(for: limit)
@@ -906,7 +943,13 @@ final class Connection {
             // request on the relay; two devices stuck in it exceed the free
             // tier's whole daily request budget on their own. The backoff is
             // reset only once the connection proves good (welcome received).
-            send(.hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)", caps: ["chats-delta"]))
+            if route == .sameWiFi {
+                // The Mac has proved itself; this connection's own keys from here on.
+                guard let keys = (transport as? any DirectLink)?.keys else { return leaveDirect(-1, "no keys") }
+                (sealer, opener) = directSeal(keys)
+                direct.ready = true
+            }
+            send(hello)
         case .text(let text):
             if text.hasPrefix("{") {
                 // Relay's own frames arrive in the clear.
@@ -940,6 +983,7 @@ final class Connection {
             guard let data = plain.data(using: .utf8), let frame = try? JSONDecoder().decode(ServerFrame.self, from: data) else { return }
             apply(frame)
         case .closed(let code, let reason):
+            if route == .sameWiFi { return leaveDirect(code, reason) }
             closeTransport()
             if state != .machineOffline && state != .quotaExhausted {
                 state = wantConnected ? .connecting : .idle
@@ -1030,15 +1074,18 @@ final class Connection {
         }
     }
 
-    private func apply(_ frame: ServerFrame) {
+    /// `moving`: a welcome on the direct link while the relay one was up; nothing on screen changes.
+    private func apply(_ frame: ServerFrame, moving: Bool = false) {
         switch frame {
         case let .welcome(machineInfo, tree, chats):
             // The connection is proven good: NOW reset the backoff. (Moved here
             // from .opened — see the note there. A storm of reconnects that
             // never reach welcome must keep backing off.)
             attempt = 0
-            remote = nil
-            battery = nil
+            if !moving {
+                remote = nil
+                battery = nil
+            }
             info = machineInfo
             self.tree = tree
             wireChats = chats
@@ -1064,6 +1111,9 @@ final class Connection {
                 transcripts[chatId]?.subscribed = true
             }
             startPing()
+            // The Mac keeps this per connection; without it a phone in use was sent banners.
+            if let p = direct.presence { reportPresence(active: p.active, pushToken: p.token) }
+            if route == .sameWiFi { directWorks() }
             flushOutbox()
             flushAsks()
             // Shares queued while this Mac was away go now (SuperAgentApp sets it; the share sheet does not).
@@ -1074,6 +1124,8 @@ final class Connection {
             lastError = reason
             state = .failed(reason)
             wantConnected = reason == "version" ? false : wantConnected
+        case .direct(let offer):
+            take(offer)
         case .event(let e):
             // Not applied one by one. A catch-up arrives as one frame per event
             // — hundreds of them for a long conversation — and every apply is a
@@ -1204,12 +1256,15 @@ final class Connection {
         lastPong = Date()
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(25))
-                guard let self else { return }
+                // Often on the direct link: it costs the relay nothing, and a Wi-Fi that stopped
+                // passing traffic is left for the relay sooner.
+                let near = self?.route == .sameWiFi
+                try? await Task.sleep(for: .seconds(near ? 10 : 25))
+                guard let self, !Task.isCancelled else { return }
                 // Two unanswered pings: the socket is half-open (relay restarted,
                 // network changed). Drop it and reconnect instead of waiting forever.
-                if Date().timeIntervalSince(self.lastPong) > 60 {
-                    self.dropAndRetry("the relay stopped answering")
+                if Date().timeIntervalSince(self.lastPong) > (near ? 22 : 60) {
+                    self.dropAndRetry(near ? "the Mac stopped answering" : "the relay stopped answering")
                     return
                 }
                 self.send(.ping)
@@ -1221,6 +1276,8 @@ final class Connection {
 
     func send(_ frame: ClientFrame) {
         if let hook = frameHook { hook(frame); return }
+        // Not before the Mac has proved itself (what matters is said again after the welcome).
+        if route == .sameWiFi, !direct.ready { return }
         guard let transport, let json = try? JSONEncoder().encode(frame), let text = String(data: json, encoding: .utf8) else { return }
         guard let sealed = try? sealer.seal(text) else { return }
         transport.send(sealed)
@@ -1525,6 +1582,7 @@ final class Connection {
     }
 
     func reportPresence(active: Bool, pushToken: String? = nil) {
+        direct.presence = (active, pushToken ?? direct.presence?.token)
         var params: [String: JSONValue] = ["active": .bool(active)]
         if let pushToken {
             params["pushToken"] = .string(pushToken)
@@ -1664,6 +1722,268 @@ final class Connection {
             chats.append(WireChat(id: id, workspaceId: workspaceId, title: nil, updatedAt: Date().timeIntervalSince1970 * 1000, live: false))
         }
         return id
+    }
+}
+
+// MARK: - The same Wi-Fi
+
+/// What a Connection needs of a direct socket beyond a relay one: the keys its handshake gave.
+protocol DirectLink: Transport {
+    var keys: DeviceKeys? { get }
+}
+extension DirectTransport: DirectLink {}
+
+/// Straight to the Mac when both are on one Wi-Fi, the relay otherwise. The Mac says where it
+/// listens over the link that is already up (`direct` frame); this phone checks that the address is
+/// on its own network, and only then tries, beside the link in use. The move happens once the Mac
+/// has welcomed the new link: new frames go there, and the old socket stays only for the answers
+/// still owed on it. A direct link that fails is left for the relay at once; a message cut off
+/// goes again under the same id and the Mac takes it once.
+struct DirectState {
+    struct Trying { var gen: Int; var transport: any Transport; var reading: Task<Void, Never>; var limit: Task<Void, Never>
+                    var sealer: Sealer?; var opener: Opener? }
+    struct Leaving { var gen: Int; var transport: any Transport; var reading: Task<Void, Never>?; var limit: Task<Void, Never>?
+                     var opener: Opener; var owed: Set<String> }
+    var offer: DirectOffer?
+    /// It worked with this offer: the next connection starts there.
+    var worked = false
+    /// The link in use is direct and its handshake is done.
+    var ready = false
+    var trying: Trying?
+    var leaving: Leaving?
+    var failures = 0
+    var notBefore = Date.distantPast
+    var since: Date?
+    var again: Task<Void, Never>?
+    var watch: NWPathMonitor?
+    var presence: (active: Bool, token: String?)?
+}
+
+extension Connection {
+    /// On in the app; never in the share sheet, where iOS could not even ask.
+    static var directEnabled = false
+    /// In use, with no system question over it: iOS asks about the local network at the first try, and
+    /// that must not land on top of (or be timed out behind) the one about notifications.
+    static var inFront: () -> Bool = { true }
+    private static let cacheName = "direct"
+
+    private var hello: ClientFrame {
+        .hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)",
+               caps: Self.directEnabled ? ["chats-delta", "direct"] : ["chats-delta"])
+    }
+    private func directSeal(_ keys: DeviceKeys) -> (Sealer, Opener) {
+        (Sealer(key: keys.p2m, aad: aad(machineId: machine.id, direction: .p2m)),
+         Opener(key: keys.m2p, aad: aad(machineId: machine.id, direction: .m2p), gapless: true))
+    }
+    private func makeDirect(_ host: String, _ handler: @escaping @Sendable (RelayTransport.Event) -> Void) -> any Transport {
+        _makeDirect?(host, handler) ?? DirectTransport(host: host, port: direct.offer?.port ?? 0, secret: machine.secret,
+                                                       machineId: machine.id, handler: handler)
+    }
+
+    /// The Mac's address to try now, or nil: not on its network, or it failed a moment ago.
+    /// `first`: to open with, before any link is up; only where it has worked.
+    private func directHost(first: Bool) -> String? {
+        guard Self.directEnabled else { return nil }
+        if first, direct.offer == nil, let kept = OfflineCache.load(machine.id, Self.cacheName, as: DirectOffer.self), kept.v == directVersion {
+            direct.offer = kept
+            direct.worked = true
+        }
+        guard let offer = direct.offer, !first || direct.worked, Date() >= direct.notBefore else { return nil }
+        let near = _near(offer.hosts)
+        return near.isEmpty ? nil : near[direct.failures % near.count]
+    }
+
+    /// The Mac said where it listens (or that it does not any more).
+    private func take(_ offer: DirectOffer) {
+        guard Self.directEnabled else { return }
+        guard offer.v == directVersion, !offer.hosts.isEmpty, (1...65535).contains(offer.port) else {
+            direct.offer = nil
+            direct.worked = false
+            OfflineCache.save(machine.id, Self.cacheName, nil as DirectOffer?)
+            return
+        }
+        if direct.offer != offer {
+            direct.offer = offer
+            direct.failures = 0
+            direct.notBefore = .distantPast
+            if route == .sameWiFi { OfflineCache.save(machine.id, Self.cacheName, offer) }
+        }
+        tryDirect()
+    }
+
+    /// Nothing is being typed out in a chat on screen and no remote control is going on: both
+    /// belong to one connection, so the move waits for them.
+    private var calm: Bool {
+        if let r = remote?.state, r != .idle { return false }
+        return !watching.contains { streams[$0]?.active == true || pendingDeltas[$0] != nil }
+    }
+
+    /// On the relay, connected, and the Mac may be on this very network: try beside the link in use.
+    private func tryDirect() {
+        guard route == .relay, state == .connected, wantConnected, direct.trying == nil, direct.leaving == nil,
+              direct.offer != nil else { return }
+        guard Date() >= direct.notBefore else { return tryDirect(in: direct.notBefore.timeIntervalSinceNow) }
+        guard let host = directHost(first: false) else { return }
+        guard calm, Self.inFront() else { return tryDirect(in: 2) }
+        let gen = newGeneration()
+        let (t, reading) = link(gen) { self.makeDirect(host, $0) }
+        let wait = _directTimeout
+        let limit = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self, self.direct.trying?.gen == gen else { return }
+            self.stopTrying()
+            self.directFailed(-1)
+        }
+        direct.trying = .init(gen: gen, transport: t, reading: reading, limit: limit)
+        t.connect(relay: "", machineId: machine.id)
+    }
+    private func tryDirect(in seconds: TimeInterval) {
+        guard seconds < 3600 else { return }
+        direct.again?.cancel()
+        direct.again = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0.05, seconds)))
+            guard !Task.isCancelled else { return }
+            self?.tryDirect()
+        }
+    }
+    /// The app came to the front, or the network changed: what failed before may work now.
+    private func tryDirectAgain() {
+        direct.failures = 0
+        direct.notBefore = .distantPast
+        tryDirect()
+    }
+
+    private func handleTrying(_ event: RelayTransport.Event) {
+        guard let trying = direct.trying else { return }
+        switch event {
+        case .opened:
+            guard let keys = (trying.transport as? any DirectLink)?.keys else { return }
+            guard calm else { stopTrying(); return tryDirect(in: 2) }
+            let (s, o) = directSeal(keys)
+            direct.trying?.sealer = s
+            direct.trying?.opener = o
+            guard let json = try? JSONEncoder().encode(hello),
+                  let sealed = try? direct.trying?.sealer?.seal(String(decoding: json, as: UTF8.self)) else { return }
+            trying.transport.send(sealed)
+        case .text(let text):
+            guard let plain = direct.trying?.opener?.open(text),
+                  let frame = try? JSONDecoder().decode(ServerFrame.self, from: Data(plain.utf8)),
+                  case .welcome = frame else { stopTrying(); return directFailed(-1) }
+            // A reply began meanwhile: later, on another try.
+            guard calm, state == .connected else { stopTrying(); return tryDirect(in: 2) }
+            move(welcome: frame)
+        case .closed(let code, _):
+            stopTrying()
+            directFailed(code)
+        }
+    }
+
+    /// The Mac welcomed the direct link: it is the link now.
+    private func move(welcome: ServerFrame) {
+        guard let new = direct.trying, let s = new.sealer, let o = new.opener, let old = transport else { return }
+        flushEvents()
+        new.limit.cancel()
+        direct.trying = nil
+        // The relay's socket stays only for answers still owed on it.
+        direct.leaving = .init(gen: generation, transport: old, reading: eventTask, opener: opener, owed: Set(pending.keys))
+        if pending.isEmpty { endLeaving() } else {
+            let gen = generation
+            direct.leaving?.limit = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled, let self, self.direct.leaving?.gen == gen else { return }
+                self.endLeaving()
+            }
+        }
+        generation = new.gen
+        transport = new.transport
+        eventTask = new.reading
+        (sealer, opener) = (s, o)
+        direct.ready = true
+        route = .sameWiFi
+        for k in transcripts.keys { transcripts[k]?.subscribed = false }
+        resubscribing.removeAll()
+        apply(welcome, moving: true)
+    }
+
+    private func handleLeaving(_ event: RelayTransport.Event) {
+        guard case .text(let text) = event else {
+            if case .closed = event { endLeaving() }
+            return
+        }
+        // Answers only: everything else is sent on the new link too, from where the chats stood.
+        guard !text.hasPrefix("{"), let plain = direct.leaving?.opener.open(text), plain.hasPrefix("{\"t\":\"res\""),
+              let frame = try? JSONDecoder().decode(ServerFrame.self, from: Data(plain.utf8)), case .res(let id, _) = frame else { return }
+        direct.leaving?.owed.remove(id)
+        apply(frame)
+        if direct.leaving?.owed.isEmpty == true { endLeaving() }
+    }
+
+    private func endLeaving() {
+        guard let l = direct.leaving else { return }
+        direct.leaving = nil
+        l.limit?.cancel()
+        l.reading?.cancel()
+        l.transport.close()
+        for id in l.owed { pending.removeValue(forKey: id)?.resume(throwing: RpcError(code: RpcError.dropped, message: "the link dropped")) }
+    }
+    private func stopTrying() {
+        guard let t = direct.trying else { return }
+        direct.trying = nil
+        t.limit.cancel()
+        t.reading.cancel()
+        t.transport.close()
+    }
+
+    private func directWorks() {
+        direct.since = Date()
+        direct.worked = true
+        if let offer = direct.offer { OfflineCache.save(machine.id, Self.cacheName, offer) }
+    }
+    /// Tried and it did not work, or it worked and stopped: longer and longer until the next try,
+    /// so a network that keeps its devices apart is asked a few times and then left alone.
+    private func directFailed(_ code: Int) {
+        direct.worked = false
+        OfflineCache.save(machine.id, Self.cacheName, nil as DirectOffer?)
+        if let since = direct.since, Date().timeIntervalSince(since) > 60 { direct.failures = 0 }
+        direct.since = nil
+        direct.failures += 1
+        // Not allowed onto the local network: iOS does not ask twice, so neither is it tried again
+        // until the app comes back to the front (from Settings, perhaps).
+        direct.notBefore = code == DirectTransport.deniedCode ? .distantFuture
+            : Date().addingTimeInterval(min(600, _directBackoff * pow(2, Double(min(direct.failures, 10) - 1))))
+        tryDirect(in: direct.notBefore.timeIntervalSinceNow)
+    }
+    /// The direct link in use is no good: the relay, now.
+    private func leaveDirect(_ code: Int, _ reason: String) {
+        closeTransport()
+        direct.ready = false
+        route = .relay
+        lastError = reason
+        directFailed(code)
+        guard wantConnected else { state = .idle; return }
+        state = .connecting
+        attempt = 0
+        reconnectTask?.cancel()
+        open(viaRelay: true)
+    }
+
+    private func watchNetwork() {
+        guard Self.directEnabled, direct.watch == nil, _makeDirect == nil else { return }
+        let m = NWPathMonitor()
+        direct.watch = m
+        let first = OSAllocatedUnfairLock(initialState: true)
+        m.pathUpdateHandler = { [weak self] _ in
+            if first.withLock({ let was = $0; $0 = false; return was }) { return }
+            Task { @MainActor [weak self] in self?.tryDirectAgain() }
+        }
+        m.start(queue: DispatchQueue(label: "direct-watch"))
+    }
+    private func stopDirect() {
+        direct.again?.cancel()
+        direct.watch?.cancel()
+        direct.watch = nil
+        direct.ready = false
+        route = .relay
     }
 }
 

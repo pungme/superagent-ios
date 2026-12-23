@@ -140,8 +140,9 @@ it cannot open.
   <img src="docs/architecture-light.svg" width="100%" alt="Architecture: the iPhone keeps its pairing secret in the Keychain and a cache of recent chats; it reaches the Mac through a relay that forwards end-to-end encrypted frames. The Mac runs the agent and talks to Anthropic with your own login. Notifications go through the relay to Apple Push sealed the same way; only a neutral alert is readable.">
 </picture>
 
-The phone always goes through the relay, even on the same Wi-Fi as the Mac. There is
-no direct local-network link.
+On the same Wi-Fi as the Mac the phone connects straight to it instead, by itself, and
+goes back to the relay when it leaves. iOS asks once whether the app may use the local
+network; say no and everything keeps going through the relay.
 
 ### Why it's private
 
@@ -150,14 +151,18 @@ no direct local-network link.
   the phone never talks to Anthropic.
 - **No account, no sign-in, no telemetry.** You pair by scanning a QR code on the Mac.
   The app has no analytics or crash-reporting SDK, and the only server it connects to is
-  the relay ([`RelayTransport.swift`](SuperAgent/Sources/Connection/RelayTransport.swift)).
+  the relay ([`RelayTransport.swift`](SuperAgent/Sources/Connection/RelayTransport.swift)),
+  or on the same Wi-Fi your own Mac
+  ([`DirectTransport.swift`](SuperAgent/Sources/Connection/DirectTransport.swift)).
   A picture in a reply that is a web address is loaded from that address, as a browser would.
 - **End-to-end encrypted.** The QR code carries a 32-byte secret for this phone, so the
   relay never sees it. It is kept in the Keychain, on this device only, never in iCloud
   ([`MachineStore.swift`](SuperAgent/Sources/Store/MachineStore.swift)). Frames are
   AES-256-GCM, with a key for each direction derived by HKDF-SHA256, and a counter that
   stops the relay from replaying or reordering them
-  ([`Crypto.swift`](SuperAgent/Sources/Connection/Crypto.swift)).
+  ([`Crypto.swift`](SuperAgent/Sources/Connection/Crypto.swift)). The direct link makes new
+  keys for every connection and checks that it is your Mac before it says anything
+  ([`DirectCrypto.swift`](SuperAgent/Sources/Connection/DirectCrypto.swift)).
 - **What stays on the phone.** The sidebar, your conversations and recent transcripts are
   cached in the app's own storage so it opens with the Mac asleep
   ([`OfflineCache.swift`](SuperAgent/Sources/Store/OfflineCache.swift)). Dictation is

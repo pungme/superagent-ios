@@ -16,6 +16,9 @@ struct SuperAgentApp: App {
     @State private var crashNote: String?
 
     init() {
+        // Straight to the Mac on the same Wi-Fi. Set here and not in the share sheet.
+        Connection.directEnabled = true
+        Connection.inFront = { UIApplication.shared.applicationState == .active }
         #if DEBUG
         // Before any screen asks: `-hangChat <id>` says that conversation froze the app.
         let args = ProcessInfo.processInfo.arguments

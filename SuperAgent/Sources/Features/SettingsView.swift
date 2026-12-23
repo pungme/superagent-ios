@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// The line under a paired Mac: whether it is connected, and which way, for whoever wonders.
+enum MacLinkLine {
+    static func text(state: Connection.State?, route: Connection.Route?, relay: String) -> String {
+        guard state == .connected else { return "Not connected · \(relay)" }
+        return route == .sameWiFi ? "Connected · same Wi-Fi" : "Connected · through the relay"
+    }
+}
+
 struct SettingsView: View {
     @State private var diagnosticsCopied = false
     @State private var showPlus = RelayUsage.debugOpensPlus
@@ -63,7 +71,7 @@ struct SettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(m.name)
-                                Text(c?.state == .connected ? "Connected" : "Not connected · \(m.relay)")
+                                Text(MacLinkLine.text(state: c?.state, route: c?.route, relay: m.relay))
                                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()

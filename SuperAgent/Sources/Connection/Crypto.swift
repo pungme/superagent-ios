@@ -13,6 +13,12 @@ struct DeviceKeys: Sendable {
     let m2p: SymmetricKey
     let p2m: SymmetricKey
 
+    /// One direct connection's own keys (DirectCrypto.swift).
+    init(m2p: SymmetricKey, p2m: SymmetricKey) {
+        self.m2p = m2p
+        self.p2m = p2m
+    }
+
     init(secret: Data, machineId: String) {
         let ikm = SymmetricKey(data: secret)
         let salt = Data(machineId.utf8)
@@ -57,10 +63,13 @@ struct Opener {
     private let aad: Data
     private var salt: Data?
     private var last: UInt64 = 0
+    /// Every frame must be the very next one: the relay may drop some, one TCP stream never does.
+    private let gapless: Bool
 
-    init(key: SymmetricKey, aad: Data) {
+    init(key: SymmetricKey, aad: Data, gapless: Bool = false) {
         self.key = key
         self.aad = aad
+        self.gapless = gapless
     }
 
     mutating func open(_ frame: String) -> String? {
@@ -70,6 +79,7 @@ struct Opener {
         let counter = nonce.dropFirst(4).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
         if let salt, salt != frameSalt { return nil }
         if counter <= last { return nil }
+        if gapless, counter != last + 1 { return nil }
         guard let box = try? AES.GCM.SealedBox(combined: data),
               let plain = try? AES.GCM.open(box, using: key, authenticating: aad),
               let text = String(data: plain, encoding: .utf8) else { return nil }

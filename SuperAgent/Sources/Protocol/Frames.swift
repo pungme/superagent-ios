@@ -578,6 +578,8 @@ enum ServerFrame: Sendable {
     case welcome(machine: WireMachine, tree: [WireGroup], chats: [WireChat])
     case paired(token: String, machine: WireMachine)
     case bye(reason: String)
+    /// Where this Mac listens for a phone on its own Wi-Fi; no hosts: nowhere now.
+    case direct(DirectOffer)
     case event(WireEvent)
     case delta(chatId: String, text: String)
     /// The conversation was emptied on the Mac; its events start again at 1.
@@ -610,7 +612,7 @@ enum ServerFrame: Sendable {
 }
 
 extension ServerFrame: Decodable {
-    private enum K: String, CodingKey { case t, machine, tree, chats, token, reason, event, chatId, text, workspaceId, status, id, ok, result, error, browser, simulator, path, remote, frame, battery, prompts }
+    private enum K: String, CodingKey { case t, machine, tree, chats, token, reason, event, chatId, text, workspaceId, status, id, ok, result, error, browser, simulator, path, remote, frame, battery, prompts, v, port, hosts }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -625,6 +627,9 @@ extension ServerFrame: Decodable {
             self = .paired(token: try c.decode(String.self, forKey: .token), machine: try c.decode(WireMachine.self, forKey: .machine))
         case "bye":
             self = .bye(reason: try c.decodeIfPresent(String.self, forKey: .reason) ?? "")
+        case "direct":
+            self = .direct(DirectOffer(v: try c.decode(Int.self, forKey: .v), port: try c.decode(Int.self, forKey: .port),
+                                       hosts: try c.decode([String].self, forKey: .hosts)))
         case "event":
             self = .event(try c.decode(WireEvent.self, forKey: .event))
         case "delta":
