@@ -13,6 +13,8 @@ struct ChatsListView: View {
     @State private var newTitle = ""
     @State private var deleting: WireChat?
     @State private var error: String?
+    /// The system keeps a column at the right for itself (an iPhone Duo's status column).
+    @State private var besideColumn = false
 
     private var chats: [WireChat] {
         connection.chats.filter { $0.workspaceId == workspace.id }.sorted {
@@ -74,9 +76,8 @@ struct ChatsListView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.hoverPlain)
-        // Said, not left to the list: beside a folded Duo's side column its own right margin is 0, and the time
-        // touched the edge.
-        .listRowInsets(.trailing, 16)
+        // Beside a Duo's side column the list's own right margin is 0, and the time touched the edge.
+        .listRowInsets(.trailing, besideColumn ? 16 : nil)
         .listRowBackground(Theme.card)
         .contextMenu {
             Button { duplicate(chat) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
@@ -131,6 +132,7 @@ struct ChatsListView: View {
             }
         }
         .listStyle(.plain)
+        .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.trailing > 24 } action: { besideColumn = $0 }
         .scrollContentBackground(.hidden)
         .background(Theme.panel)
         .navigationTitle("Chats")
