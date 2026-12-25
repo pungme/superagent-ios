@@ -1021,7 +1021,13 @@ struct Composer: View {
                                 .padding(.trailing, hasText && !saveStacked ? -well : 0)
                                 .hidden()
                                 .accessibilityHidden(true)
-                                .onGeometryChange(for: Bool.self) { $0.size.height + 14 >= 2 * well } action: { saveStacked = $0 }
+                                // The size, not a yes or no made from it: a draft restored as the chat opens measures
+                                // tall, short, tall within one frame, and the last yes never arrived.
+                                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                                    guard size.width > 0 else { return }
+                                    let stacked = size.height + 14 >= 2 * well
+                                    if saveStacked != stacked { saveStacked = stacked }
+                                }
                         }
                         .overlay(alignment: .topLeading) {
                         TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, selection: $selection, axis: .vertical)

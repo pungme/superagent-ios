@@ -70,17 +70,19 @@ final class DraftSyncUITests: XCTestCase {
         XCTAssertTrue(bookmark.waitForNonExistence(timeout: 5), "nothing to save, no bookmark")
 
         // It comes with the first letter, and the row keeps its height and its buttons their places.
+        // On a narrow screen (a folded iPhone Duo) Stop has Send's place until there are words to send.
         let field = composer()
-        let empty = (field.frame, app.buttons["dictation-mic"].frame, app.buttons["Send"].frame)
+        func round() -> CGRect { (app.buttons["Send"].exists ? app.buttons["Send"] : app.buttons["Stop"]).frame }
+        let empty = (field.frame, app.buttons["dictation-mic"].frame, round())
         field.tap()
         sleep(1)
-        let before = (field.frame.height, app.buttons["dictation-mic"].frame, app.buttons["Send"].frame)
+        let before = (field.frame.height, app.buttons["dictation-mic"].frame, round())
         XCTAssertEqual(empty.0.height, before.0, accuracy: 0.5)
         composer().typeText("Q")
         XCTAssertTrue(bookmark.waitForExistence(timeout: 5))
         XCTAssertEqual(composer().frame.height, before.0, accuracy: 0.5, "the box does not jump")
         XCTAssertEqual(app.buttons["dictation-mic"].frame, before.1)
-        XCTAssertEqual(app.buttons["Send"].frame, before.2)
+        XCTAssertEqual(round(), before.2)
         // A longer message: the bookmark stands on the mic, clear of it, and the words get its room back.
         let beside = composer().frame.width
         composer().typeText("uarterly numbers" + String(repeating: " and the yearly ones", count: 12))
