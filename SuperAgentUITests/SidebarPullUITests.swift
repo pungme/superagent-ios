@@ -8,11 +8,11 @@ final class SidebarPullUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
     override func tearDown() { XCUIDevice.shared.orientation = .portrait; XCUIDevice.shared.appearance = .light }
 
-    private func launch(dark: Bool, _ extra: [String] = []) -> XCUIApplication {
+    private func launch(dark: Bool, phoneSearch: Bool = true, _ extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.appearance = dark ? .dark : .light
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withSpaces", "-realShape", "-tab", "projects", "-sidebar.mode", "projects",
-                               "-restore.chatId", "", "-splitTileIds", "", "-pullProbe", "-slowRefresh", "4", "-phoneSearch", "YES"]
+                               "-restore.chatId", "", "-splitTileIds", "", "-pullProbe", "-slowRefresh", "4", "-phoneSearch", phoneSearch ? "YES" : "NO"]
             + extra
         if let t = ProcessInfo.processInfo.environment["PULL_TRACE"] { app.launchEnvironment["PULL_TRACE"] = t + (dark ? "-dark" : "") }
         app.launch()
@@ -39,7 +39,8 @@ final class SidebarPullUITests: XCTestCase {
     /// `pulled`: how far the list must have been pulled by now. Without it a drag that never reached the list passes.
     private func apart(_ app: XCUIApplication, _ when: String, pulled least: Int = 0, line: UInt = #line) {
         XCTAssertEqual(app.state, .runningForeground, "\(when): another app is in front", line: line)
-        let sw = app.buttons["space-switcher"].frame, box = app.searchFields.firstMatch
+        let row = app.buttons["space-switcher"], box = app.searchFields.firstMatch
+        let sw = row.exists ? row.frame : .null // an iPhone puts it aside while searching
         if box.exists, !box.frame.isEmpty { XCTAssertFalse(box.frame.intersects(sw), "\(when): search \(box.frame) over the workspace row \(sw)", line: line) }
         guard let v = app.descendants(matching: .any)["pull-probe"].firstMatch.value as? String else { return XCTFail("no probe", line: line) }
         print("PROBE \(when): \(v)")
@@ -68,21 +69,36 @@ final class SidebarPullUITests: XCTestCase {
     func testPullDark() { run(dark: true, "dark") }
     func testPullLargeText() { run(dark: false, "large-light", Self.large) }
 
+    /// The phone's own Projects tab as it ships (a folded Duo, any iPhone): no search box, the row and the spinner only.
+    func testPullPhoneTab() {
+        let app = run(dark: false, phoneSearch: false, "tab-light")
+        scroll(app)
+        apart(app, "scrolled down")
+        shot("tab-scrolled-light")
+        app.buttons["space-switcher"].tap()
+        XCTAssertTrue(app.buttons["WePush"].firstMatch.waitForExistence(timeout: 3), "the switcher opens")
+        shot("tab-switcher-light")
+    }
+
+    /// Down the sidebar's own list: a swipe in the middle of an iPad scrolls Today. `back`: up again, to a pull.
+    private func scroll(_ app: XCUIApplication, back: Bool = false) {
+        let window = app.windows.firstMatch, x = app.buttons["space-switcher"].frame.minX + 100
+        let low = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: window.frame.height * 0.7))
+        let high = low.withOffset(CGVector(dx: 0, dy: -window.frame.height * 0.4))
+        (back ? high : low).press(forDuration: 0.05, thenDragTo: back ? low : high, withVelocity: 600, thenHoldForDuration: 0.2)
+    }
+
     /// Scrolled away and back, then the search box in use and given up again.
     func testScrollAndSearch() {
         let app = launch(dark: false)
         let row = app.buttons["space-switcher"], before = row.frame
-        // In the sidebar itself: a swipe in the middle of an iPad scrolls Today.
-        let low = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: before.minX + 100, dy: app.windows.firstMatch.frame.height * 0.7))
-        let high = low.withOffset(CGVector(dx: 0, dy: -app.windows.firstMatch.frame.height * 0.4))
-        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: 600, thenHoldForDuration: 0.2)
+        scroll(app)
         apart(app, "scrolled down")
         let v = app.descendants(matching: .any)["pull-probe"].firstMatch.value as? String ?? ""
         XCTAssertGreaterThan(Self.number("scrolled", in: v) ?? 0, 40, "the sidebar's list scrolled")
         shot("scrolled-light")
         XCTAssertTrue(row.isHittable, "the switcher stays in reach")
-        for _ in 0..<2 { high.press(forDuration: 0.05, thenDragTo: low, withVelocity: 600, thenHoldForDuration: 0.2) }
+        scroll(app, back: true); scroll(app, back: true)
         sleep(6)
         apart(app, "scrolled back up")
         XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "back where it was")
@@ -91,7 +107,9 @@ final class SidebarPullUITests: XCTestCase {
         box.tap()
         sleep(2)
         apart(app, "search in use")
-        still(app, "search in use")
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        XCTAssertEqual(row.exists, pad, "the row stays on an iPad and steps aside on an iPhone")
+        if pad { still(app, "search in use") }
         shot("search-light")
         // One letter on the screen's keyboard (none with a hardware one): the list turns into what was found.
         let key = app.keys["d"].firstMatch.exists ? app.keys["d"].firstMatch : app.keys["D"].firstMatch
@@ -105,15 +123,17 @@ final class SidebarPullUITests: XCTestCase {
         for name in ["Cancel", "Close", "close"] where app.buttons[name].firstMatch.exists { app.buttons[name].firstMatch.tap(); break }
         sleep(1)
         apart(app, "search given up")
-        still(app, "search given up")
+        XCTAssertTrue(row.waitForExistence(timeout: 3), "the row is back after the search")
+        if pad { still(app, "search given up") }
         XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "back after the search")
         row.tap()
         sleep(1)
         shot("switcher-light")
     }
 
-    private func run(dark: Bool, _ tag: String, _ extra: [String] = []) {
-        let app = launch(dark: dark, extra)
+    @discardableResult
+    private func run(dark: Bool, phoneSearch: Bool = true, _ tag: String, _ extra: [String] = []) -> XCUIApplication {
+        let app = launch(dark: dark, phoneSearch: phoneSearch, extra)
         let before = app.buttons["space-switcher"].frame
         apart(app, "at rest")
         shot("rest-\(tag)")
@@ -128,5 +148,6 @@ final class SidebarPullUITests: XCTestCase {
         still(app, "after the refresh")
         XCTAssertEqual(app.buttons["space-switcher"].frame.minY, before.minY, accuracy: 3, "back where it was")
         shot("after-\(tag)")
+        return app
     }
 }

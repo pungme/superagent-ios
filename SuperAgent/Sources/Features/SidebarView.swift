@@ -80,6 +80,8 @@ struct SidebarView: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
+    /// The search box is in use.
+    @State private var searching = false
     @State private var hits: [WireSearchHit] = []
 
     private static let tabsGroup = "__tabs"
@@ -402,7 +404,7 @@ struct SidebarView: View {
         // The workspace on screen, top left like a profile, as on the Mac: always in reach, never
         // scrolled away with the list.
         .safeAreaInset(edge: .top, spacing: 0) {
-            if connection.currentSpace != nil {
+            if connection.currentSpace != nil, !rowStepsAside {
                 SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
                     .background { if PullProbe.on { PullProbe.Mark() } }
                     .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
@@ -537,15 +539,17 @@ struct SidebarView: View {
         .accessibilityLabel("Switch Mac, currently \(connection.machine.name)")
     }
 
+    /// An iPhone (the open Duo) hides the toolbar while searching: the search box moves up, and the workspace row jumped there
+    /// before it, under the box. The search covers every workspace, so the row leaves meanwhile. On an iPad nothing moves.
+    private var rowStepsAside: Bool { searching && UIDevice.current.userInterfaceIdiom == .phone }
+
     @ViewBuilder
     private func searchableIfWanted(_ view: some View) -> some View {
         if showsSearch {
             // Always shown, not `.automatic`: on an iPhone (the open Duo) that one lets the pull-to-refresh spinner into the
             // navigation bar, which pushes this box down. Letting go, the workspace row was back at once and the box slid
             // over it (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
-            view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
-                // The toolbar stays while searching, for the same reason: hiding it moved the row up at once, under the box.
-                .searchPresentationToolbarBehavior(.avoidHidingContent)
+            view.searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
         } else {
             view
         }
