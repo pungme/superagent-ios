@@ -32,6 +32,8 @@ struct SidebarView: View {
     var openSplit: (([WireChat]) -> Void)? = nil
     @Environment(AppState.self) private var app
 
+    /// The column's width: what its bar has room for.
+    @State private var barWidth: CGFloat = 0
     @State private var routines: [WireRoutine] = []
     /// Each project's Conductor: how many agents, who needs you. Looked at again every few seconds.
     @State private var conductors: [WireConductorOverview] = []
@@ -417,6 +419,7 @@ struct SidebarView: View {
         // foot rode up with an iPad's keyboard and sat over the middle of the
         // list while the rows carried on under it.
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { barWidth = $0 }
         .navigationTitle(connection.machine.name)
         // A large title needs a phone's width to breathe; in an iPad's sidebar
         // column it truncates the Mac's name to make room for itself. Keep the
@@ -471,7 +474,9 @@ struct SidebarView: View {
                 Button {
                     if let c = computer { newChat(in: c) }
                 } label: {
-                    Image(systemName: "square.and.pencil")
+                    // A Label, not a bare picture: when the bar is short of room iOS folds its buttons into a ⋯ of
+                    // its own, and one with nothing to call them opens no menu at all (2026-12-25, an open Duo).
+                    Label("New chat", systemImage: "square.and.pencil")
                 }
                 .accessibilityLabel("New chat")
                 .disabled(computer == nil || connection.state != .connected || busy)
@@ -482,10 +487,27 @@ struct SidebarView: View {
     /// Whether it is live, and the Mac's battery beside it (a Mac with none shows only the first).
     private var statusAndBattery: some View {
         HStack(spacing: 8) {
-            ConnectionPill(state: connection.state, everConnected: connection.everConnected)
-            if connection.state == .connected { MacBatteryBadge(battery: connection.battery) }
+            if roomyBar {
+                ConnectionPill(state: connection.state, everConnected: connection.everConnected)
+            } else {
+                Circle().fill(ConnectionPill.color(for: connection.state)).frame(width: 8, height: 8)
+                    .accessibilityElement()
+                    .accessibilityLabel(ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
+            }
+            if connection.state == .connected, roomyBar || barWidth >= 310 { MacBatteryBadge(battery: connection.battery) }
         }
         .fixedSize()
+    }
+
+    /// Room in the bar for the words beside the gear and New chat. In an unfolded iPhone Duo's sidebar "Live" and the
+    /// battery took it, and iOS folded both buttons into a ⋯ that opened nothing (2026-12-25: "3 dot menu still not
+    /// working"). There the state is its dot, and the list's foot says anything but connected in words
+    /// (`ConnectionFloat`). An iPad's bar has room for all of it.
+    private var roomyBar: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-crowdedBar") { return true }
+        #endif
+        return !asSidebar || UIDevice.current.userInterfaceIdiom != .phone || barWidth >= 380
     }
 
     private var machineMenu: some View {

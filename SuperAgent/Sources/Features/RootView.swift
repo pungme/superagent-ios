@@ -800,7 +800,8 @@ extension RootView {
 
     private var settingsButton: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            Button { showSettings = true } label: { Image(systemName: "gearshape") }
+            // A Label, so it has a name when iOS folds it into its own ⋯ (SidebarView's New chat says why).
+            Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 .accessibilityLabel("Settings")
         }
     }

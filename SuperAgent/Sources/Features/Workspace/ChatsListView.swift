@@ -140,7 +140,7 @@ struct ChatsListView: View {
         .toolbar {
             ToolbarItem(placement: .principal) { PanelTitle(title: "Chats", subtitle: connection.machine.name) }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { newChat() } label: { Image(systemName: "square.and.pencil") }
+                Button { newChat() } label: { Label("New chat", systemImage: "square.and.pencil") }
                     .disabled(creating || connection.state != .connected)
                     .accessibilityLabel("New chat")
             }

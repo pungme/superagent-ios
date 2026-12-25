@@ -221,7 +221,7 @@ struct FileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { UIPasteboard.general.string = ref.path; Haptics.tap() } label: { Image(systemName: "doc.on.doc") }
+                Button { UIPasteboard.general.string = ref.path; Haptics.tap() } label: { Label("Copy path", systemImage: "doc.on.doc") }
                     .accessibilityLabel("Copy path")
                 if case let .fetching(done, of) = saving {
                     ProgressView(value: Double(done), total: Double(max(of, 1)))

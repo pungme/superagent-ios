@@ -424,6 +424,7 @@ struct ConductorAgentsView: View {
                 Circle().fill(Theme.textTertiary).frame(width: 10, height: 10).position(x: Spine.x, y: 22)
             }
         }
+        .modifier(ClearOfClock())
         .accessibilityAddTraits(.isHeader)
     }
 
