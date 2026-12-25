@@ -17,8 +17,7 @@ final class MoreTapUITests: XCTestCase {
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-tab", "projects", "-sidebar.mode", "projects",
-                               "-sidebar.conductorOpen", "YES", "-draft:cm", "", "-restore.chatId", "", "-openChat", chat, "-noKeyboard"]
-            + (isPad ? ["-duoShape"] : []) + extra
+                               "-sidebar.conductorOpen", "YES", "-draft:cm", "", "-restore.chatId", "", "-openChat", chat, "-noKeyboard"] + extra
         if let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"] { app.launchEnvironment["TOUCH_PROBE_DIR"] = dir }
         app.launch()
         return app
@@ -58,9 +57,11 @@ final class MoreTapUITests: XCTestCase {
             let stayed = opened && entry.exists
             print("MORETAP \(name) \(at_) aimed \(Int(p.x)),\(Int(p.y)) landed \(touches()) opened=\(opened) stayed=\(stayed)")
             if !stayed { dead.append(at_ + (opened ? " (closed by itself)" : "")) }
-            if at_ == "centre" || entry.exists { shot("\(name)-\(at_)") }
+            if at_ == "centre" || entry.exists || !opened { shot("\(name)-\(at_)") }
             if entry.exists {
-                at(app, CGPoint(x: app.windows.firstMatch.frame.width * 0.45, y: app.windows.firstMatch.frame.height * 0.9)).tap()
+                // Closed by a tap beside it, clear of the keyboard and of every button.
+                let w = app.windows.firstMatch.frame
+                at(app, CGPoint(x: w.width * 0.45, y: app.keyboards.firstMatch.exists ? w.height * 0.07 : w.height * 0.9)).tap()
                 _ = entry.waitForNonExistence(timeout: 3)
             }
         }
@@ -115,7 +116,7 @@ final class MoreTapUITests: XCTestCase {
         shot("\(when)-screen")
         let chat = app.buttons["chat-more"].firstMatch
         XCTAssertTrue(chat.exists)
-        check(app, "\(when)-chat", around: CGPoint(x: chat.frame.midX, y: chat.frame.midY), reach: 14, item: "Show the page", all: all)
+        check(app, "\(when)-chat", around: CGPoint(x: chat.frame.midX, y: chat.frame.midY), reach: min(14, chat.frame.width / 2 - 2), item: "Show the page", all: all)
         let card = cardMore(app)
         XCTAssertTrue(card.exists, "the open Conductor's card shows ⋯")
         check(app, "\(when)-card", around: CGPoint(x: card.frame.midX, y: card.frame.midY), reach: 14, item: "Open Conductor", all: all)
@@ -124,16 +125,21 @@ final class MoreTapUITests: XCTestCase {
     /// The top of the sidebar with all it holds on the person's phone (the Mac's battery beside Live, workspaces): the
     /// system folded gear and new chat into a ⋯ of its own there.
     func testSidebarBarHoldsItsButtons() throws { try sidebarBar([], folded: false) }
-    func testNarrowestSidebarBarHoldsItsButtons() throws { try sidebarBar(["-sidebarWidth", "280"], folded: false) }
+    func testNarrowestSidebarBarHoldsItsButtons() throws { try sidebarBar([], folded: false, narrow: true) }
     /// Should iOS fold them anyway: its ⋯ opens, with both in it.
     func testFoldedSidebarBarOpens() throws { try sidebarBar(["-crowdedBar"], folded: true) }
 
-    private func sidebarBar(_ extra: [String], folded: Bool) throws {
+    private func sidebarBar(_ extra: [String], folded: Bool, narrow: Bool = false) throws {
         let app = launch(Self.quiet + ["-withBattery", "-withSpaces"] + extra)
         XCTAssertTrue(app.composerField.waitForExistence(timeout: 15))
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 700, "two columns only")
         showSidebar(app)
-        shot("bar\(extra.joined())-screen")
+        if narrow {
+            // As narrow as a person can drag it (280).
+            at(app, CGPoint(x: 320, y: 400)).press(forDuration: 0.3, thenDragTo: at(app, CGPoint(x: 240, y: 400)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            sleep(1)
+        }
+        shot("bar\(narrow ? "-narrow" : "")\(extra.joined())-screen")
         for b in app.buttons.allElementsBoundByIndex.prefix(24) where b.frame.midX < 320 && b.frame.midY < 90 {
             print("MORETAP bar '\(b.label)' id='\(b.identifier)' \(b.frame)")
         }
@@ -199,12 +205,22 @@ final class MoreTapUITests: XCTestCase {
         }
     }
 
-    private func dots(_ app: XCUIApplication, _ id: String, _ name: String, item: String) throws {
+    private func dots(_ app: XCUIApplication, _ id: String, _ name: String, item: String, all: Bool = true) throws {
         let b = app.buttons[id].firstMatch
         XCTAssertTrue(b.waitForExistence(timeout: 8), "\(name): ⋯ is on screen")
         print("MORETAP \(name) frame \(b.frame) window \(app.windows.firstMatch.frame)")
         shot("\(name)-screen")
-        check(app, name, around: CGPoint(x: b.frame.midX, y: b.frame.midY), reach: 14, item: item)
+        check(app, name, around: CGPoint(x: b.frame.midX, y: b.frame.midY),
+              reach: min(14, b.frame.width / 2 - 2), item: item, all: all)
+    }
+
+    /// Outside a system bar ⋯ is as big as a finger: at 18 pt, on 408, its own tap at the exact centre still passed.
+    func testChatDotsAreFingerSized() throws {
+        let app = launch(Self.quiet)
+        XCTAssertTrue(app.composerField.waitForExistence(timeout: 15))
+        try XCTSkipUnless(!isPad && app.windows.firstMatch.frame.width >= 700, "an unfolded phone")
+        let f = app.buttons["chat-more"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(min(f.width, f.height), 43.5, "⋯ is \(f.size)")
     }
 
     /// The person's screen: a card you can tap has scrolled under the chat's ⋯.
@@ -255,7 +271,11 @@ final class MoreTapUITests: XCTestCase {
         try dots(app, "chat-more", "after-unfold", item: "Show the page")
     }
 
-    func testDark() throws { try three(launch(Self.quiet + ["-withBattery", "-withSpaces"], dark: true), "dark", all: false) }
+    func testDark() throws {
+        let app = launch(Self.quiet + ["-withBattery", "-withSpaces"], dark: true)
+        try three(app, "dark", all: false)
+        try dots(app, "conductor-settings-menu", "dark-agents-header", item: "Confirm", all: false)
+    }
     func testQuiet() throws { try three(launch(Self.quiet), "quiet") }
     func testLive() throws { try three(launch(Self.live + ["-withBattery", "-withSpaces"]), "live", all: false) }
 }

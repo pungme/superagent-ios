@@ -914,16 +914,8 @@ struct ChatView: View {
 
     /// A phone at a regular width (an unfolded iPhone Duo): ⋯ in the chat's own corner, not in the bar.
     private var paneMore: Bool {
-        regular && Self.duoShape && paneBack == nil && !inSplitTile
+        regular && UIDevice.current.userInterfaceIdiom == .phone && paneBack == nil && !inSplitTile
     }
-
-    /// `-duoShape`: an iPad laid out like the unfolded Duo, for the UI tests when no Duo is free.
-    private static let duoShape: Bool = {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-duoShape") { return true }
-        #endif
-        return UIDevice.current.userInterfaceIdiom == .phone
-    }()
 
     /// Tasks is an entry of ⋯ instead of a button of its own in the bar.
     private var tasksInMore: Bool { stripIsHeader || paneMore || MiniAgentsStrip.phoneHasSideColumn() }

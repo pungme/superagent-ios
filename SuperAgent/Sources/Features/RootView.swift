@@ -45,14 +45,6 @@ struct RootView: View {
     /// Conductor; narrower (portrait, Split View) it steps aside as before.
     @State private var splitWidth: CGFloat = 0
     static let sidebarBesideConductorMinWidth: CGFloat = 1100
-    /// `-sidebarWidth 280`: the column as narrow as a person can drag it, for the UI tests.
-    private static let sidebarWidths: (min: CGFloat, ideal: CGFloat, max: CGFloat) = {
-        #if DEBUG
-        let w = UserDefaults.standard.double(forKey: "sidebarWidth")
-        if w > 0 { return (w, w, w) }
-        #endif
-        return (280, 320, 420)
-    }()
     /// Bumped each time a Conductor is picked in the sidebar, even the one already open: the sidebar steps aside
     /// again (a re-pick from the sidebar the button brought back left the list on top of the chat).
     @State private var conductorPicks = 0
@@ -307,7 +299,7 @@ extension RootView {
                     focusedTile = 0
                 }
             )
-            .navigationSplitViewColumnWidth(min: Self.sidebarWidths.min, ideal: Self.sidebarWidths.ideal, max: Self.sidebarWidths.max)
+            .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
             .toolbar { settingsButton }
             // Stepped aside, the column sits off the window's left edge (or leaves the hierarchy).
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxX > 40 } action: { sidebarShown = $0 }

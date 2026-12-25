@@ -496,15 +496,15 @@ struct SidebarView: View {
         .fixedSize()
     }
 
-    /// Room in the bar for the words beside the gear and New chat. In a sidebar column (280 to 420 pt) "Live" and the
-    /// battery took it, and iOS folded both buttons into a ⋯ that opened nothing (2026-12-25, an unfolded iPhone Duo:
-    /// "3 dot menu still not working"). There the state is its dot; anything but connected is said in words at the
-    /// list's foot (`ConnectionFloat`).
+    /// Room in the bar for the words beside the gear and New chat. In an unfolded iPhone Duo's sidebar "Live" and the
+    /// battery took it, and iOS folded both buttons into a ⋯ that opened nothing (2026-12-25: "3 dot menu still not
+    /// working"). There the state is its dot, and the list's foot says anything but connected in words
+    /// (`ConnectionFloat`). An iPad's bar has room for all of it.
     private var roomyBar: Bool {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-crowdedBar") { return true }
         #endif
-        return !asSidebar || barWidth >= 380
+        return !asSidebar || UIDevice.current.userInterfaceIdiom != .phone || barWidth >= 380
     }
 
     private var machineMenu: some View {
