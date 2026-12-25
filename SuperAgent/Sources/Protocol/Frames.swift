@@ -122,8 +122,11 @@ enum WireText {
         guard text.utf8.count > limit + 4_000 else { return text }
         let kept = text.prefix(limit)
         let left = text.count - kept.count
-        return String(kept) + "\n\n… [\(left.formatted()) more characters, not shown on the phone]"
+        return String(kept) + "\n\n… [\(left.formatted())" + clippedEnd
     }
+
+    /// How a text ends that is not all here.
+    static let clippedEnd = " more characters, not shown on the phone]"
 }
 
 /// Messages the app writes into a conversation itself, shown as quiet notices rather than the person's bubble.
@@ -560,7 +563,9 @@ struct WireMachine: Codable, Hashable, Sendable {
     /// Which Conductor methods the Mac answers (2 adds `conductor.overview` and `conductor.image`
     /// and a receipt's target). nil from a Mac from before: the phone asks nothing of the newer ones.
     var conductor: Int?
-    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor }
+    /// The prompt library this Mac answers for (`prompts.*`). nil from a Mac from before: nothing of it shows.
+    var promptLibrary: Int?
+    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor, promptLibrary }
 }
 
 // MARK: - Frames
@@ -600,6 +605,8 @@ enum ServerFrame: Sendable {
     case battery(WireBattery?)
     /// Save for later: a chat's list, whenever it changes on the Mac or a phone.
     case saved(chatId: String, prompts: [WireSavedPrompt])
+    /// The prompt library changed on the Mac (sent only to a phone whose hello caps say `prompts`).
+    case prompts(rev: String)
     /// Remote control: a piece of the Mac's screen. Normally taken off the
     /// socket before it gets here (Connection.handle), so the main thread never
     /// parses one; decoded here for the fixtures.
@@ -612,7 +619,7 @@ enum ServerFrame: Sendable {
 }
 
 extension ServerFrame: Decodable {
-    private enum K: String, CodingKey { case t, machine, tree, chats, token, reason, event, chatId, text, workspaceId, status, id, ok, result, error, browser, simulator, path, remote, frame, battery, prompts, v, port, hosts }
+    private enum K: String, CodingKey { case t, machine, tree, chats, token, reason, event, chatId, text, workspaceId, status, id, ok, result, error, browser, simulator, path, remote, frame, battery, prompts, rev, v, port, hosts }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -649,6 +656,8 @@ extension ServerFrame: Decodable {
         case "saved":
             self = .saved(chatId: try c.decode(String.self, forKey: .chatId),
                           prompts: try c.decodeIfPresent([WireSavedPrompt].self, forKey: .prompts) ?? [])
+        case "prompts":
+            self = .prompts(rev: try c.decode(String.self, forKey: .rev))
         case "battery":
             self = .battery(try c.decodeIfPresent(WireBattery.self, forKey: .battery))
         case "screen":

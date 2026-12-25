@@ -1,0 +1,226 @@
+import XCTest
+
+/// The Mac's prompt library in the message box, tapped as a person does, against the harness Mac
+/// (PromptHarnessMac). `PLIB_SHOTS=<folder>` keeps a picture of each screen (`TEST_RUNNER_PLIB_SHOTS`).
+@MainActor
+final class PromptLibraryUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() async throws { continueAfterFailure = false }
+
+    private func launch(_ extra: [String]) {
+        app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects"] + extra
+        if ProcessInfo.processInfo.environment["PLIB_DARK"] != nil { XCUIDevice.shared.appearance = .dark }
+        app.launch()
+        XCTAssertTrue(app.composerField.waitForExistence(timeout: 20))
+        // The draft of the run before is kept.
+        clear()
+    }
+
+    private func clear() {
+        let f = app.composerField
+        guard let v = f.value as? String, !v.isEmpty, !v.hasPrefix("Message") else { return }
+        f.press(forDuration: 1.1)
+        let all = app.menuItems["Select All"]
+        if all.waitForExistence(timeout: 3) { all.tap(); f.typeText(XCUIKeyboardKey.delete.rawValue) }
+    }
+
+    private func shot(_ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["PLIB_SHOTS"] else { return }
+        usleep(700_000)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+
+    private var box: String { app.composerField.value as? String ?? "" }
+
+    /// The button in the box, or, in a narrow box, the + menu.
+    private func openLibrary(menu: Bool = false) {
+        let books = app.buttons["composer-prompt-library"]
+        if !menu, books.exists { books.tap() } else {
+            app.buttons["Attach"].firstMatch.tap()
+            let item = app.buttons["Prompt Library"]
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            shot("02-plus-menu")
+            item.tap()
+        }
+        XCTAssertTrue(app.buttons["prompts-close"].waitForExistence(timeout: 5))
+    }
+
+    func testBooksGiveWayToTheBookmarkInTheSamePlace() throws {
+        launch(["-withPrompts"])
+        let books = app.buttons["composer-prompt-library"], mark = app.buttons["composer-save-for-later"]
+        try XCTSkipUnless(books.waitForExistence(timeout: 3), "a narrow box: the + menu only")
+        XCTAssertEqual(books.label, "Prompt library")
+        XCTAssertGreaterThanOrEqual(books.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(books.frame.height, 43.5)
+        XCTAssertFalse(mark.exists)
+        let at = books.frame, height = app.composerField.frame.height
+        shot("01-box-empty")
+        app.composerField.tap()
+        app.composerField.typeText("Check it")
+        XCTAssertTrue(mark.waitForExistence(timeout: 5))
+        XCTAssertFalse(books.exists)
+        XCTAssertEqual(mark.frame.midX, books.exists ? 0 : at.midX, accuracy: 1)
+        XCTAssertEqual(app.composerField.frame.height, height, accuracy: 1)
+        shot("03-box-typed")
+        clear()
+        XCTAssertTrue(books.waitForExistence(timeout: 5))
+    }
+
+    func testFindReadInsertAndFillTheBlanks() {
+        launch(["-withPrompts"])
+        app.composerField.tap()
+        app.composerField.typeText("For the shop")
+        openLibrary(menu: true)
+        shot("04-library")
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("careful passes")
+        let row = app.buttons["prompt-row"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "prompt-row").count, 1)
+        shot("05-search")
+        row.tap()
+        XCTAssertTrue(app.buttons["prompt-insert"].waitForExistence(timeout: 5))
+        shot("06-one-prompt")
+        app.buttons["prompt-insert"].tap()
+        let next = app.buttons["next-blank"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(box.hasPrefix("For the shop\n\nDo this job in passes"), box)
+        XCTAssertEqual(next.label, "Next blank, 3 left")
+        sleep(2)
+        shot("07-inserted")
+        // The first blank is selected: typing takes its place.
+        app.composerField.typeText("a price page")
+        XCTAssertTrue(box.contains("The job: a price page\n"), box)
+        XCTAssertEqual(next.label, "Next blank, 2 left")
+        next.tap()
+        sleep(1)
+        app.composerField.typeText("Ann")
+        XCTAssertTrue(box.contains("Send it to Ann by [date]."), box)
+        shot("08-next-blank")
+        clear()
+        XCTAssertTrue(next.waitForNonExistence(timeout: 5))
+    }
+
+    func testOneTapInsertAndALongPromptWhole() {
+        launch(["-withPrompts"])
+        openLibrary()
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("House rules")
+        app.buttons["Insert House rules for every project"].tap()
+        XCTAssertTrue(app.buttons["next-blank"].waitForExistence(timeout: 10))
+        XCTAssertTrue(box.hasSuffix("check it afterwards in [environment]."), "all of it, not the first 4,000 characters")
+        XCTAssertEqual(app.buttons["next-blank"].label, "Next blank, 140 left")
+        shot("09-long-inserted")
+        clear()
+    }
+
+    func testNewEditDeleteUndo() {
+        launch(["-withPrompts", "one"])
+        openLibrary()
+        app.buttons["prompts-new"].tap()
+        let text = app.textViews["prompt-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["prompt-save"].isEnabled)
+        text.tap()
+        text.typeText("Answer [customer] kindly")
+        shot("10-new")
+        app.buttons["prompt-cancel"].tap()
+        let keep = app.buttons["Discard"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 5), "words are never dropped without asking")
+        // Beside the question: back to the form, the words still in it.
+        if app.buttons["Keep Editing"].exists { app.buttons["Keep Editing"].tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap() }
+        XCTAssertEqual(text.value as? String, "Answer [customer] kindly")
+        app.buttons["prompt-save"].tap()
+        let row = app.buttons.matching(identifier: "prompt-row").firstMatch
+        let made = NSPredicate { _, _ in row.exists && row.label.hasPrefix("Answer [customer] kindly") }
+        wait(for: [XCTNSPredicateExpectation(predicate: made, object: nil)], timeout: 8)
+        row.swipeLeft()
+        shot("11-swipe")
+        app.buttons["Delete"].firstMatch.tap()
+        let undo = app.buttons["prompts-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "prompt-row").count, 1)
+        shot("12-deleted")
+        undo.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: made, object: nil)], timeout: 5)
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+    }
+
+    func testEmptyLibraryOffersAWayOn() {
+        launch(["-withPrompts", "empty"])
+        openLibrary()
+        let add = app.buttons["Add the Examples"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        shot("13-empty")
+        add.tap()
+        XCTAssertTrue(app.buttons["prompt-row"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testMacAwayTheCopyStillInsertsAndAFormKeepsItsWords() {
+        launch(["-withPrompts", "-macAsleep"])
+        openLibrary()
+        XCTAssertTrue(app.buttons["prompt-row"].firstMatch.waitForExistence(timeout: 5))
+        shot("14-offline")
+        app.buttons["prompts-new"].tap()
+        let text = app.textViews["prompt-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        text.tap()
+        text.typeText("Kept words")
+        app.buttons["prompt-save"].tap()
+        XCTAssertTrue(app.staticTexts["prompt-problem"].waitForExistence(timeout: 5))
+        XCTAssertEqual(text.value as? String, "Kept words")
+        shot("15-offline-not-saved")
+        app.buttons["prompt-cancel"].tap()
+        app.buttons["Discard"].tap()
+        app.buttons["Insert Plan it before you build it"].tap()
+        XCTAssertTrue(app.buttons["prompts-close"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(box.hasPrefix("Do not change anything yet."), box)
+        clear()
+    }
+
+    func testMacAwayAndNothingKept() {
+        launch(["-withPrompts", "-macAsleep", "-promptsNeverRead"])
+        openLibrary()
+        XCTAssertTrue(app.staticTexts["Your Mac is not connected. Its prompts show here once it is."].waitForExistence(timeout: 5))
+        shot("16-offline-nothing-kept")
+    }
+
+    func testASentMessageBecomesAPrompt() {
+        launch(["-withPrompts", "one"])
+        let sent = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'header'")).allElementsBoundByIndex.last { $0.isHittable }
+        guard let sent else { return XCTFail("no sent message on screen") }
+        sent.press(forDuration: 1)
+        let save = app.buttons["Save as Prompt"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        shot("17-message-menu")
+        save.tap()
+        XCTAssertTrue(app.buttons["prompt-save"].waitForExistence(timeout: 5))
+        shot("18-save-as-prompt")
+        app.buttons["prompt-save"].tap()
+        XCTAssertTrue(app.buttons["prompt-save"].waitForNonExistence(timeout: 5))
+    }
+
+    /// A Mac from before the library: the box is what it was, the + menu too, and no question goes out.
+    func testAnOlderMacShowsNothingOfIt() {
+        launch([])
+        XCTAssertFalse(app.buttons["composer-prompt-library"].exists)
+        app.buttons["Attach"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Draw"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Prompt Library"].exists)
+    }
+
+    func testLargestTextKeepsTheWordsRoomAndTheMenuHasIt() {
+        launch(["-withPrompts", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertFalse(app.buttons["composer-prompt-library"].exists)
+        shot("19-largest-text-box")
+        openLibrary(menu: true)
+        XCTAssertTrue(app.buttons["prompt-row"].firstMatch.waitForExistence(timeout: 5))
+        shot("20-largest-text-library")
+    }
+}

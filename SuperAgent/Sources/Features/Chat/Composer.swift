@@ -92,6 +92,9 @@ struct Composer: View {
     var onSaveForLater: (String) -> Void = { _ in }
     var onRemoveSaved: (String) -> Void = { _ in }
 
+    /// The Mac's prompt library; nil from a Mac without one, and then nothing of it shows.
+    var library: PromptLibrary? = nil
+
     /// Owned by ChatView. The chat needs to know when the keyboard is up: it
     /// gives the docked page's room back to the transcript, pauses the mirror,
     /// and lets a tap on the transcript put the keyboard away. A private
@@ -697,6 +700,109 @@ struct Composer: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
+    // MARK: The prompt library
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var showLibrary = false
+    /// Where the cursor was when the library opened, and in which words.
+    @State private var libraryCaret: (offset: Int, in: String)?
+    /// The blanks of the prompts put in the box and not all filled in yet.
+    @State private var blanks: [String] = []
+
+    /// In the bookmark's place while the box is empty: one slot, never both. Not in a narrow box, nor with the
+    /// largest text sizes, where the words would get no room; the + menu always has it.
+    private var showsBooks: Bool { library != nil && !hasText && !mini && !typeSize.isAccessibilitySize }
+
+    private var booksButton: some View {
+        let tap = max(44, well)
+        return Button(action: openLibrary) {
+            Image(systemName: "books.vertical").superFont(14, weight: .medium)
+                .foregroundStyle(Theme.textTertiary)
+                .frame(width: well, height: well)
+                .frame(width: tap, height: tap, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, well - tap)
+        .padding(.vertical, (well - tap) / 2)
+        .hoverEffect(.highlight)
+        .help("Prompt library")
+        .accessibilityLabel("Prompt library")
+        .accessibilityIdentifier("composer-prompt-library")
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    private func openLibrary() {
+        guard library != nil, !showLibrary else { return }
+        // What is being said is finished first: its last words must not come over the prompt.
+        if dictation.listening { dictation.stop() }
+        libraryCaret = ReturnKey.offsets(of: selection, in: draft).map { ($0.upperBound, draft) }
+        showLibrary = true
+    }
+
+    /// Into the box at the cursor, as its own paragraph; nothing is sent and nothing typed is replaced.
+    private func insertPrompt(_ p: WireLibraryPrompt) {
+        if dictation.polishing { dictation.skipPolish() }
+        dictationSpent = true
+        let caret = libraryCaret.flatMap { $0.in == draft ? $0.offset : nil }
+        let put = PromptRules.place(p.text, in: draft, at: caret)
+        draft = put.text
+        blanks = PromptRules.standing(blanks, in: draft).isEmpty ? p.blanks ?? [] : blanks + (p.blanks ?? [])
+        let first = PromptRules.next(p.blanks ?? [], in: draft, from: put.start..<put.start)
+        select(first ?? draft.range(at: put.end))
+    }
+
+    /// The keyboard comes up with this selected. The library's sheet takes the focus with it as it goes, a
+    /// moment after this, so ask until it holds; not again once the person has typed.
+    private func select(_ range: Range<String.Index>) {
+        let words = draft
+        Task { @MainActor in
+            for wait in [0, 350, 300, 400] {
+                if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
+                guard draft == words else { return }
+                if focused.wrappedValue, wait > 0, selection?.indices == .selection(range) { return }
+                focused.wrappedValue = true
+                selection = TextSelection(range: range)
+            }
+        }
+    }
+
+    private func nextBlank(back: Bool = false) {
+        guard let r = PromptRules.next(blanks, in: draft, from: ReturnKey.offsets(of: selection, in: draft), back: back)
+        else { blanks = []; return }
+        select(r)
+    }
+
+    /// "Next blank · 2 left" above the box, for a keyboard without a Tab key.
+    private func blankBar(_ left: Int) -> some View {
+        HStack(spacing: 0) {
+            Button { nextBlank() } label: {
+                HStack(spacing: 5) {
+                    Text("Next blank").superFont(12.5, weight: .medium)
+                    Text("\(left) left").superFont(12.5).foregroundStyle(Theme.textTertiary)
+                    Image(systemName: "arrow.right.to.line").superFont(11, weight: .semibold)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Theme.panel, in: Capsule())
+                .overlay(Capsule().stroke(Theme.border))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Next blank, \(left) left")
+            .accessibilityIdentifier("next-blank")
+            Button { blanks = [] } label: {
+                Image(systemName: "xmark").superFont(11, weight: .semibold).foregroundStyle(Theme.textTertiary)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Stop going through the blanks")
+            Spacer()
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .padding(.horizontal, 12).padding(.vertical, -8)
+    }
+
     /// Back in the box; whatever was there is set aside in its place.
     private func useSaved(_ p: WireSavedPrompt) {
         let current = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -840,6 +946,7 @@ struct Composer: View {
                 .padding(.horizontal, 12)
             }
             if !saved.isEmpty { savedChip }
+            if !blanks.isEmpty, case let left = PromptRules.standing(blanks, in: draft).count, left > 0 { blankBar(left) }
             if !matchingCommands.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -944,6 +1051,10 @@ struct Composer: View {
                     Button { showPhotoPicker = true } label: { Label("Photos & Videos", systemImage: "photo.on.rectangle") }
                     Button { showFilePicker = true } label: { Label("Choose a File", systemImage: "doc") }
                     Button { showSketch = true } label: { Label("Draw", systemImage: "pencil.and.scribble") }
+                    if library != nil {
+                        Divider()
+                        Button(action: openLibrary) { Label("Prompt Library", systemImage: "books.vertical") }
+                    }
                 } label: {
                     Image(systemName: "plus").superFont(15, weight: .semibold)
                         .frame(width: well, height: well)
@@ -1071,6 +1182,18 @@ struct Composer: View {
                                 setAside()
                                 return .handled
                             }
+                            // ⌘P opens the prompt library, as on the Mac.
+                            .onKeyPress(characters: ["p"], phases: .down) { press in
+                                guard press.modifiers == .command, library != nil else { return .ignored }
+                                openLibrary()
+                                return .handled
+                            }
+                            // Tab and Shift+Tab go through an inserted prompt's blanks.
+                            .onKeyPress(keys: [.tab], phases: [.down, .repeat]) { press in
+                                guard !PromptRules.standing(blanks, in: draft).isEmpty else { return .ignored }
+                                nextBlank(back: press.modifiers.contains(.shift))
+                                return .handled
+                            }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
                         // One line is exactly as tall as the logo and mic wells (it was 4 pt
@@ -1079,6 +1202,7 @@ struct Composer: View {
                         .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 7)
                         .frame(minHeight: well, alignment: .center)
                     if hasText && !saveStacked { saveForLaterButton }
+                    if showsBooks { booksButton }
                     Button {
                         // Tapping while the Mac tidies the words takes them as heard, now.
                         if dictation.polishing { dictation.skipPolish(); return }
@@ -1190,6 +1314,11 @@ struct Composer: View {
         } action: { if tight != $0 { tight = $0 } }
         .onAppear { loadDraft(); pasteboardHasImages = UIPasteboard.general.hasImages }
         .onDisappear { saveDraft() }
+        .sheet(isPresented: $showLibrary) {
+            if let library {
+                PromptLibrarySheet(library: library, connected: connected, boxText: draft, insert: insertPrompt)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             let has = UIPasteboard.general.hasImages
             if pasteboardHasImages != has { pasteboardHasImages = has }
@@ -1203,6 +1332,7 @@ struct Composer: View {
         .onChange(of: remoteDraft) { _, r in applyRemoteDraft(r) }
         .onChange(of: chatID) { old, _ in
             draftPush?.cancel()
+            blanks = []
             let key = Self.draftKey(old)
             if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 UserDefaults.standard.removeObject(forKey: key)
@@ -1214,6 +1344,8 @@ struct Composer: View {
         .onChange(of: draft) { _, _ in
             saveDraft()
             scheduleDraftPush()
+            // Sent, set aside or cleared: its blanks went with it.
+            if !blanks.isEmpty, draft.isEmpty { blanks = [] }
         }
         .onChange(of: dictation.transcript) { _, t in
             guard !dictationSpent else { return }

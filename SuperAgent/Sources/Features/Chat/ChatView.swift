@@ -1126,6 +1126,7 @@ struct ChatView: View {
             saved: connection.savedPrompts[chat.id] ?? [],
             onSaveForLater: { text in Task { try? await connection.addSaved(chatId: chat.id, text: text) } },
             onRemoveSaved: { id in Task { try? await connection.removeSaved(chatId: chat.id, id: id) } },
+            library: connection.promptLibraryOn ? connection.library : nil,
             focused: $composerFocused)
         // The Answers pill's first value; after that every Conductor state the page polls (its summary,
         // or the agents column beside it) keeps it current, a flip on the Mac included.

@@ -349,6 +349,16 @@ struct EventRow: View {
     private var timestamp: Date { Date(timeIntervalSince1970: event.ts / 1000) }
     /// The message opened in "Select Text", if any.
     @State private var selecting: SelectedText?
+    /// A sent message on its way into the prompt library.
+    @State private var keeping: PromptForm.Start?
+
+    /// Not for a message this phone holds only the start of, nor with a Mac that has no library.
+    @ViewBuilder
+    private func saveAsPrompt(_ text: String) -> some View {
+        if connection.promptLibraryOn, let kept = PromptRules.fromMessage(text) {
+            Button { keeping = .init(text: kept) } label: { Label("Save as Prompt", systemImage: "books.vertical") }
+        }
+    }
 
     /// Pictures in a reply live on the Mac: ask it for them, through the same
     /// files.read the Files screen uses.
@@ -374,6 +384,7 @@ struct EventRow: View {
 
     var body: some View {
         content.sheet(item: $selecting) { SelectTextSheet(text: $0.text) }
+            .sheet(item: $keeping) { PromptForm(library: connection.library, start: $0) }
     }
 
     @ViewBuilder
@@ -463,6 +474,7 @@ struct EventRow: View {
                                     Button { reply(ReplyQuote(role: .user, text: text)) } label: {
                                         Label("Reply", systemImage: "arrowshape.turn.up.left")
                                     }
+                                    saveAsPrompt(mainText)
                                 }
                                 .swipeToReply { reply(ReplyQuote(role: .user, text: text)) }
                         }

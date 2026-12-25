@@ -275,6 +275,21 @@ final class Connection {
     private(set) var battery: WireBattery?
     /// Save for later, per chat: the same list as the Mac's composer.
     private(set) var savedPrompts: [String: [WireSavedPrompt]] = [:]
+    /// The Mac's prompt library. Shown and asked for only while `promptLibraryOn`.
+    @ObservationIgnored private(set) lazy var library = PromptLibrary(
+        ask: { [weak self] method, params in
+            guard let self, self.state == .connected else { throw RpcError(code: "unavailable", message: "not connected") }
+            if self.machine.id == "harness" {
+                guard let mac = self.harnessPrompts else { throw RpcError(code: "bad-params", message: "unknown method \(method)") }
+                return try mac.ask(method, params)
+            }
+            return try await self.rpcData(method, params)
+        },
+        load: { [weak self, id = machine.id] in id == "harness" ? self?.harnessPrompts?.keptBefore : OfflineCache.load(id, "prompts", as: PromptLibrary.Kept.self) },
+        store: { [id = machine.id] in if id != "harness" { OfflineCache.save(id, "prompts", $0) } })
+    @ObservationIgnored var harnessPrompts: PromptHarnessMac?
+    /// A Mac from before the library leaves it out: no button, no menu entry, and nothing asked.
+    var promptLibraryOn: Bool { (info?.promptLibrary ?? 0) >= 1 }
     /// The Mac's screen while a remote session runs. Frames are taken off the
     /// socket into this and never go through the observed properties above.
     let remoteScreen = RemoteScreenPipeline()
@@ -1118,6 +1133,13 @@ final class Connection {
             flushAsks()
             // Shares queued while this Mac was away go now (SuperAgentApp sets it; the share sheet does not).
             Self.onConnected?(self)
+            // The copy for reading without the Mac, once the chats have had the line; "the same" costs nothing.
+            if promptLibraryOn, Self.onConnected != nil {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(3))
+                    await self?.library.refresh()
+                }
+            }
         case .paired:
             break // pairing is handled by PairFlow, not here
         case .bye(let reason):
@@ -1179,6 +1201,8 @@ final class Connection {
             battery = b
         case let .saved(chatId, prompts):
             savedPrompts[chatId] = prompts
+        case let .prompts(rev):
+            library.heard(rev: rev)
         case .remote(let r):
             remote = r
             if r.state != .active || r.paused != nil { remoteScreen.forgetPicture() }
@@ -1336,9 +1360,16 @@ final class Connection {
 
     /// Call a method on the Mac and decode its result.
     func rpc<T: Decodable>(_ method: String, _ params: JSONValue? = nil, as type: T.Type = JSONValue.self) async throws -> T {
+        let data = try await rpcData(method, params)
+        if T.self == JSONValue.self, data.isEmpty { return JSONValue.null as! T }
+        return try JSONDecoder().decode(T.self, from: data.isEmpty ? Data("null".utf8) : data)
+    }
+
+    /// The answer as it came, for a caller that decodes it itself.
+    private func rpcData(_ method: String, _ params: JSONValue?) async throws -> Data {
         guard state == .connected else { throw RpcError(code: "unavailable", message: "not connected") }
         let id = UUID().uuidString
-        let data: Data = try await withCheckedThrowingContinuation { c in
+        return try await withCheckedThrowingContinuation { c in
             pending[id] = c
             send(.req(id: id, method: method, params: params))
             Task { [weak self] in
@@ -1346,8 +1377,6 @@ final class Connection {
                 self?.timeOut(id)
             }
         }
-        if T.self == JSONValue.self, data.isEmpty { return JSONValue.null as! T }
-        return try JSONDecoder().decode(T.self, from: data.isEmpty ? Data("null".utf8) : data)
     }
 
     func waitUntilConnected(timeout: TimeInterval = 8) async -> Bool {
@@ -1771,7 +1800,7 @@ extension Connection {
     /// it speaks as the same phone, and a hello without it tells the Mac to stop listening for us.
     private var hello: ClientFrame {
         .hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)",
-               caps: ["chats-delta", "direct"])
+               caps: ["chats-delta", "direct", "prompts"])
     }
     private func directSeal(_ keys: DeviceKeys) -> (Sealer, Opener) {
         (Sealer(key: keys.p2m, aad: aad(machineId: machine.id, direction: .p2m)),
@@ -3169,6 +3198,13 @@ extension Connection {
         if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
         c.info = WireMachine(name: "MacBook Pro", appVersion: arg("-macVersion") ?? "2.1.3-beta.79", protocolVersion: 1,
                              conductor: arg("-macConductor").flatMap(Int.init) ?? (arg("-macVersion") == nil ? 3 : nil))
+        // `-withPrompts`: a Mac with a prompt library (PromptHarnessMac); without it, a Mac from before.
+        if args.contains("-withPrompts") {
+            c.info?.promptLibrary = 1
+            c.harnessPrompts = PromptHarnessMac(arg("-withPrompts") ?? "many")
+            // `-promptsNeverRead`: this phone has no copy yet (with `-macAsleep`: nothing to show).
+            if args.contains("-promptsNeverRead") { c.harnessPrompts?.keptBefore = nil }
+        }
         let ws: [(String, String, String)] = [
             // `-siteName <name>`: the first project under another name (a long one, to see the header give way).
             ("w-site", arg("-siteName") ?? "landing-page", "app"),
