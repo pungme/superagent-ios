@@ -325,6 +325,15 @@ final class Connection {
     private var handshakeTask: Task<Void, Never>?
     /// Tests: a made-up socket in place of the one to the relay.
     var _makeTransport: (@Sendable (@escaping @Sendable (RelayTransport.Event) -> Void) -> any Transport)?
+    /// The share sheet: it sends what was shared and leaves. It does not wait for the welcome to send,
+    /// and asks the Mac to leave the projects and chats out of it ('send-only'). An older Mac sends
+    /// them anyway, and through a slow upload they took longer than anyone waits: on 2026-12-25 the
+    /// sheet called a Mac that had answered at once "offline". Set before `connect()`.
+    @ObservationIgnored var sendOnly = false
+    /// The line to the Mac is up and our hello is on it, its welcome perhaps not back yet.
+    private(set) var lineOpen = false
+    /// Requests may go: after the welcome, or for the share sheet right behind the hello.
+    var canAsk: Bool { state == .connected || (sendOnly && lineOpen) }
     /// How long the Mac has to answer the hello, and a ping sent to check a
     /// link that may have died while the app was not in front.
     var _handshakeTimeout: Duration = .seconds(12)
@@ -861,6 +870,9 @@ final class Connection {
             try? await Task.sleep(for: limit)
             guard !Task.isCancelled, let self, self.generation == gen, self.transport != nil,
                   self.state != .connected else { return }
+            // The share sheet's photo may be on this very line: hanging up would throw it away, and
+            // dialling again asks a slow Mac for everything once more.
+            if self.sendOnly && self.lineOpen { return }
             self.dropAndRetry("the Mac did not answer")
         }
         t.connect(relay: machine.relay, machineId: machine.id)
@@ -888,6 +900,7 @@ final class Connection {
 
     /// Let go of the socket in use, if any, and stop listening to it.
     private func closeTransport() {
+        lineOpen = false
         generation = newGeneration()
         stopTrying()
         endLeaving()
@@ -950,10 +963,12 @@ final class Connection {
                 direct.ready = true
             }
             send(hello)
+            lineOpen = true
         case .text(let text):
             if text.hasPrefix("{") {
                 // Relay's own frames arrive in the clear.
                 if let offline = RelayLimitPrompt.offlineState(text) {
+                    lineOpen = false
                     state = offline
                     if let usage = RelayLimitPrompt.offlineUsage(text) { relayUsage = usage }
                 }
@@ -1082,6 +1097,16 @@ final class Connection {
             // from .opened — see the note there. A storm of reconnects that
             // never reach welcome must keep backing off.)
             attempt = 0
+            if sendOnly {
+                // Nothing in it is for the sheet, and its empty lists must never replace the kept ones.
+                info = machineInfo
+                state = .connected
+                everConnected = true
+                lastError = nil
+                handshakeTask?.cancel()
+                startPing()
+                return
+            }
             if !moving {
                 remote = nil
                 battery = nil
@@ -1336,7 +1361,7 @@ final class Connection {
 
     /// Call a method on the Mac and decode its result.
     func rpc<T: Decodable>(_ method: String, _ params: JSONValue? = nil, as type: T.Type = JSONValue.self) async throws -> T {
-        guard state == .connected else { throw RpcError(code: "unavailable", message: "not connected") }
+        guard canAsk else { throw RpcError(code: "unavailable", message: "not connected") }
         let id = UUID().uuidString
         let data: Data = try await withCheckedThrowingContinuation { c in
             pending[id] = c
@@ -1353,7 +1378,7 @@ final class Connection {
     func waitUntilConnected(timeout: TimeInterval = 8) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if state == .connected { return true }
+            if canAsk { return true }
             if case .failed = state { return false }
             try? await Task.sleep(for: .milliseconds(150))
         }
@@ -1771,7 +1796,7 @@ extension Connection {
     /// it speaks as the same phone, and a hello without it tells the Mac to stop listening for us.
     private var hello: ClientFrame {
         .hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)",
-               caps: ["chats-delta", "direct"])
+               caps: ["chats-delta", "direct"] + (sendOnly ? ["send-only"] : []))
     }
     private func directSeal(_ keys: DeviceKeys) -> (Sealer, Opener) {
         (Sealer(key: keys.p2m, aad: aad(machineId: machine.id, direction: .p2m)),
