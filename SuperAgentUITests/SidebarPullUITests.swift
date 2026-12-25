@@ -43,7 +43,7 @@ final class SidebarPullUITests: XCTestCase {
         if box.exists, !box.frame.isEmpty { XCTAssertFalse(box.frame.intersects(sw), "\(when): search \(box.frame) over the workspace row \(sw)", line: line) }
         guard let v = app.descendants(matching: .any)["pull-probe"].firstMatch.value as? String else { return XCTFail("no probe", line: line) }
         print("PROBE \(when): \(v)")
-        let pulled = v.split(separator: " ").first { $0.hasPrefix("pulled=") }.flatMap { Int($0.dropFirst(7)) } ?? -1
+        let pulled = Self.number("pulled", in: v) ?? -1
         XCTAssertGreaterThanOrEqual(pulled, least, "\(when): the list was not pulled", line: line)
         for part in v.split(separator: " ") where part.contains("/") {
             let n = part.split(separator: "=")
@@ -51,10 +51,14 @@ final class SidebarPullUITests: XCTestCase {
         }
     }
 
+    private static func number(_ name: String, in v: String) -> Int? {
+        v.split(separator: " ").first { $0.hasPrefix(name + "=") }.flatMap { Int($0.dropFirst(name.count + 1)) }
+    }
+
     /// The search box and the row stay where they are while the list is pulled, refreshes and goes back.
     private func still(_ app: XCUIApplication, _ when: String, line: UInt = #line) {
         let v = app.descendants(matching: .any)["pull-probe"].firstMatch.value as? String ?? ""
-        let moved = v.split(separator: " ").first { $0.hasPrefix("moved=") }.flatMap { Int($0.dropFirst(6)) } ?? 99
+        let moved = Self.number("moved", in: v) ?? 99
         XCTAssertLessThanOrEqual(moved, 3, "\(when): the search box or the row moved by \(moved) pt", line: line)
     }
 
@@ -68,11 +72,17 @@ final class SidebarPullUITests: XCTestCase {
     func testScrollAndSearch() {
         let app = launch(dark: false)
         let row = app.buttons["space-switcher"], before = row.frame
-        app.swipeUp(); app.swipeUp()
+        // In the sidebar itself: a swipe in the middle of an iPad scrolls Today.
+        let low = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: before.minX + 100, dy: app.windows.firstMatch.frame.height * 0.7))
+        let high = low.withOffset(CGVector(dx: 0, dy: -app.windows.firstMatch.frame.height * 0.4))
+        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: 600, thenHoldForDuration: 0.2)
         apart(app, "scrolled down")
+        let v = app.descendants(matching: .any)["pull-probe"].firstMatch.value as? String ?? ""
+        XCTAssertGreaterThan(Self.number("scrolled", in: v) ?? 0, 40, "the sidebar's list scrolled")
         shot("scrolled-light")
         XCTAssertTrue(row.isHittable, "the switcher stays in reach")
-        for _ in 0..<4 { app.swipeDown() }
+        for _ in 0..<2 { high.press(forDuration: 0.05, thenDragTo: low, withVelocity: 600, thenHoldForDuration: 0.2) }
         sleep(6)
         apart(app, "scrolled back up")
         XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "back where it was")

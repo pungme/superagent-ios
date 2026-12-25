@@ -6,7 +6,7 @@ import UIKit
 /// cannot look during its own drag, so this looks at every frame, as drawn (presentation layers), and keeps the
 /// worst it saw: the search box, the workspace row and the refresh spinner lying over each other.
 /// `accessibilityValue` of "pull-probe": `frames=… pulled=… search/row=… spinner/row=… spinner/search=… moved=…` in points,
-/// `moved`: how far the search box or the row left its place since the first pull.
+/// `scrolled`: how far down the list went; `moved`: how far the search box or the row left its place since the first pull.
 /// `PULL_TRACE=<file>` in the environment also writes every frame there.
 enum PullProbe {
     static let on = ProcessInfo.processInfo.arguments.contains("-pullProbe")
@@ -33,7 +33,7 @@ enum PullProbe {
         private var link: CADisplayLink?
         private var frames = 0, pulled: CGFloat = 0
         private var worst: [String: CGFloat] = [:]
-        private var home: (row: CGFloat, search: CGFloat?)?, moved: CGFloat = 0
+        private var home: (row: CGFloat, search: CGFloat?)?, moved: CGFloat = 0, scrolled: CGFloat = 0
         private var trace: FileHandle?
         private weak var list: UIScrollView?
         private weak var search: UIView?
@@ -92,6 +92,7 @@ enum PullProbe {
             frames += 1
             let pull = max(0, -(list.contentOffset.y + list.adjustedContentInset.top))
             pulled = max(pulled, pull)
+            scrolled = max(scrolled, list.contentOffset.y + list.adjustedContentInset.top)
             if pulled < 1 || home == nil { home = (row.minY, box?.minY) }
             if let home {
                 moved = max(moved, abs(row.minY - home.row))
@@ -109,7 +110,7 @@ enum PullProbe {
             trace?.write(Data(String(format: "%.3f offset %.1f inset %.1f %@ search %@ spinner %@ row %@ first %@\n", CACurrentMediaTime(),
                                      list.contentOffset.y, list.adjustedContentInset.top, list.refreshControl?.isRefreshing == true ? "refreshing" : "-",
                                      s(box), s(spinner), s(row), s(first)).utf8))
-            accessibilityValue = "frames=\(frames) pulled=\(Int(pulled)) moved=\(Int(moved.rounded(.up)))" + worst.keys.sorted().map { " \($0)=\(Int((worst[$0] ?? 0).rounded(.up)))" }.joined()
+            accessibilityValue = "frames=\(frames) pulled=\(Int(pulled)) scrolled=\(Int(scrolled)) moved=\(Int(moved.rounded(.up)))" + worst.keys.sorted().map { " \($0)=\(Int((worst[$0] ?? 0).rounded(.up)))" }.joined()
         }
     }
 }
