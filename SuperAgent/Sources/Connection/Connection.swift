@@ -136,8 +136,11 @@ struct Transcript: Sendable {
 
 /// A message queued on the Mac to send once the chat's current turn ends.
 struct HeldSend: Identifiable, Hashable, Sendable {
+    /// `unsure`: it went unanswered, so the Mac may hold it all the same.
+    enum Phase: Hashable, Sendable { case held, sending, failed(String, unsure: Bool) }
     let id: String
     let text: String
+    var phase: Phase = .held
 }
 
 /// The reply being typed right now, for one chat — never persisted, only shown.
@@ -252,7 +255,7 @@ final class Connection {
     /// Which conversations have moved since you last had them open, on this
     /// phone. Local by nature — see Unread.
     let unread: Unread
-    private(set) var transcripts: [String: Transcript] = [:]
+    var transcripts: [String: Transcript] = [:]
     private(set) var lastError: String?
     /// Answers to agents' questions tapped here, by chat and question (AskSends.swift).
     var askSends: [String: AskSend] = [:]
@@ -274,7 +277,14 @@ final class Connection {
     /// The Mac's battery, as it last said (nil until it says, or for a Mac with none).
     private(set) var battery: WireBattery?
     /// Save for later, per chat: the same list as the Mac's composer.
-    private(set) var savedPrompts: [String: [WireSavedPrompt]] = [:]
+    var savedPrompts: [String: [WireSavedPrompt]] = [:]
+    /// Prompts set aside here that the Mac has not confirmed (KeptSends.swift).
+    var unsavedPrompts: [String: [UnsavedPrompt]] = [:]
+    /// "Ask for a report" that failed, by agent, and the ones on their way.
+    var failedReports: [String: ReportAsk] = [:]
+    @ObservationIgnored var askingReports: Set<String> = []
+    /// Outbox messages written on an agent's sheet, whose chat nobody may be watching.
+    @ObservationIgnored private var agentSends: Set<String> = []
     /// The Mac's screen while a remote session runs. Frames are taken off the
     /// socket into this and never go through the observed properties above.
     let remoteScreen = RemoteScreenPipeline()
@@ -1072,6 +1082,7 @@ final class Connection {
         state = .connected
         flushOutbox()
         flushAsks()
+        flushSaved()
     }
     func _dropForTests() {
         closeTransport()
@@ -1141,6 +1152,7 @@ final class Connection {
             if route == .sameWiFi { directWorks() }
             flushOutbox()
             flushAsks()
+            flushSaved()
             // Shares queued while this Mac was away go now (SuperAgentApp sets it; the share sheet does not).
             Self.onConnected?(self)
         case .paired:
@@ -1203,7 +1215,7 @@ final class Connection {
         case .battery(let b):
             battery = b
         case let .saved(chatId, prompts):
-            savedPrompts[chatId] = prompts
+            takeSaved(chatId, prompts)
         case .remote(let r):
             remote = r
             if r.state != .active || r.paused != nil { remoteScreen.forgetPicture() }
@@ -1412,6 +1424,13 @@ final class Connection {
         return msg.id
     }
 
+    /// Words (and pictures) for an agent from its sheet: a message in its chat's outbox, as if typed in
+    /// that chat, so it waits for the Mac, says why it failed and goes again under the same id.
+    func sendToAgent(chatId: String, text: String, images: [(mediaType: String, data: Data)] = []) {
+        if transcripts[chatId] == nil { transcripts[chatId] = cachedTranscript(chatId) }
+        agentSends.insert(sendMessage(chatId: chatId, text: text, images: images))
+    }
+
     /// Send and wait until the Mac accepts the message. Share extensions can
     /// be terminated as soon as they complete, so an unobserved delivery Task
     /// is not sufficient there.
@@ -1437,6 +1456,7 @@ final class Connection {
 
     func discard(chatId: String, id: String) {
         transcripts[chatId]?.outbox.removeAll { $0.id == id }
+        agentSends.remove(id)
         noteAskMessage(chatId: chatId, id: id, discarded: true)
     }
 
@@ -1469,9 +1489,14 @@ final class Connection {
             params["images"] = .array(msg.images.map { .object(["mediaType": .string($0.mediaType), "data": .string($0.data.base64EncodedString())]) })
         }
         do {
-            _ = try await rpc("chat.send", .object(params))
+            if machine.id == "harness", agentSends.contains(id) { try await conductorSend(chatId: chatId, text: msg.text) }
+            else { _ = try await rpc("chat.send", .object(params)) }
             flushEvents()
             setOutgoing(chatId: chatId, id: id, status: .sent)
+            // No echo comes from a chat nobody watches: the Mac's yes retires it.
+            if agentSends.remove(id) != nil, !watching.contains(chatId) {
+                transcripts[chatId]?.outbox.removeAll { $0.id == id }
+            }
             if transcripts[chatId]?.outbox.contains(where: { $0.id == id }) == true,
                watching.contains(chatId) {
                 resubscribe(chatId)
@@ -1507,52 +1532,14 @@ final class Connection {
         _ = try await rpc("chat.interrupt", .object(["chatId": .string(chatId)]))
     }
 
-    /// Hold a message on the Mac to send once this chat's current turn ends.
-    /// The Mac is what actually sends it — this phone can close, background,
-    /// or lose the network entirely and the message still goes out.
-    @discardableResult
-    func queueSend(chatId: String, text: String) async throws -> HeldSend? {
-        let result = try await rpc("chat.queueSend", .object(["chatId": .string(chatId), "text": .string(text)]))
-        guard case .object(let o) = result, case .string(let id)? = o["id"] else { return nil }
-        let held = HeldSend(id: id, text: text)
-        var t = transcripts[chatId] ?? Transcript()
-        t.heldSends.append(held)
-        transcripts[chatId] = t
-        return held
-    }
-
-    func cancelQueuedSend(chatId: String, id: String) async throws {
-        transcripts[chatId]?.heldSends.removeAll { $0.id == id }
-        _ = try await rpc("chat.cancelQueuedSend", .object(["chatId": .string(chatId), "id": .string(id)]))
-    }
-
     // MARK: Save for later
 
     /// A chat's saved prompts, asked for when it opens (later changes are pushed).
     func loadSaved(chatId: String) async {
         if machine.id == "harness" { return }
         if let list = try? await rpc("saved.list", .object(["chatId": .string(chatId)]), as: [WireSavedPrompt].self) {
-            savedPrompts[chatId] = list
+            takeSaved(chatId, list)
         }
-    }
-
-    func addSaved(chatId: String, text: String) async throws {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        // Shown at once; the Mac's answer (and its push) is the word that stands.
-        let now = Date().timeIntervalSince1970 * 1000
-        savedPrompts[chatId] = [WireSavedPrompt(id: "local-\(UUID().uuidString)", text: t, at: now)]
-            + (savedPrompts[chatId] ?? []).filter { $0.text != t }
-        if machine.id == "harness" { return }
-        let list = try await rpc("saved.add", .object(["chatId": .string(chatId), "text": .string(t)]), as: [WireSavedPrompt].self)
-        savedPrompts[chatId] = list
-    }
-
-    func removeSaved(chatId: String, id: String) async throws {
-        savedPrompts[chatId]?.removeAll { $0.id == id }
-        if machine.id == "harness" { return }
-        let list = try await rpc("saved.remove", .object(["chatId": .string(chatId), "id": .string(id)]), as: [WireSavedPrompt].self)
-        savedPrompts[chatId] = list
     }
 
     /// The skills and slash commands an agent on the Mac can run.
@@ -2586,11 +2573,12 @@ extension Connection {
     }
 
     private static var harnessRefused = false
-    /// `-askMac slow | fail`: the harness's Mac never answers an answer to a question, or refuses
+    /// `-askMac slow | timeout | fail`: the harness's Mac never answers, the 30 s are up, or it refuses
     /// the first one and is slow about the next.
-    private static func harnessAskMac() async throws {
+    static func harnessAskMac() async throws {
         switch UserDefaults.standard.string(forKey: "askMac") {
         case "slow": try await Task.sleep(for: .seconds(600))
+        case "timeout": throw RpcError(code: "timeout", message: "the Mac did not answer")
         case "fail":
             if harnessRefused { try await Task.sleep(for: .seconds(600)) }
             harnessRefused = true
@@ -2724,19 +2712,13 @@ extension Connection {
         return try await rpc("conductor.messages", .object(["chatId": .string(chatId)]), as: ConductorMessages.self).messages
     }
 
-    func conductorSend(chatId: String, text: String, images: [(mediaType: String, data: Data)] = []) async throws {
+    func conductorSend(chatId: String, text: String) async throws {
         if machine.id == "harness" {
             try await Self.harnessAskMac()
-            harnessConductorSent[chatId] = images.isEmpty ? text : text + " [\(images.count) picture\(images.count == 1 ? "" : "s")]"
+            harnessConductorSent[chatId] = text
             return
         }
-        var params: [String: JSONValue] = ["chatId": .string(chatId), "text": .string(text)]
-        if !images.isEmpty {
-            params["images"] = .array(images.map {
-                .object(["mediaType": .string($0.mediaType), "data": .string($0.data.base64EncodedString())])
-            })
-        }
-        _ = try await rpc("conductor.send", .object(params))
+        _ = try await rpc("conductor.send", .object(["chatId": .string(chatId), "text": .string(text)]))
     }
 
     /// The Mac takes pictures in `conductor.send` (Conductor level 12): the card's photo button shows only then.

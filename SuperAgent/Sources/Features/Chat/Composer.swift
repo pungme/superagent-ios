@@ -85,10 +85,14 @@ struct Composer: View {
     /// ChatView owns the RPC call and the resulting list; this view only shows it.
     let heldSends: [HeldSend]
     let onQueue: (String) -> Void
+    let onRetryQueue: (String) -> Void
     let onCancelQueue: (String) -> Void
     /// Save for later: this chat's prompts set aside, the same list as the
     /// Mac's composer. ChatView owns the RPCs; this view shows and asks.
     var saved: [WireSavedPrompt] = []
+    /// Why a prompt set aside is not on the Mac yet; it stays in the list here meanwhile.
+    var savedTrouble: String? = nil
+    var onRetrySaved: () -> Void = {}
     var onSaveForLater: (String) -> Void = { _ in }
     var onRemoveSaved: (String) -> Void = { _ in }
 
@@ -746,6 +750,66 @@ struct Composer: View {
         .padding(.horizontal, 12)
     }
 
+    private func savedTroubleLine(_ why: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("Saved on this phone only: \(why).").superFont(12).foregroundStyle(Theme.danger)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Button("Try again", action: onRetrySaved).superFont(12, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                .buttonStyle(.hoverPlain).accessibilityIdentifier("saved-retry")
+        }
+        .padding(.horizontal, 14)
+    }
+
+    /// A message for the end of the turn. Until the Mac holds it this row is the only copy: a failed one
+    /// says why and stays, to try again, to put back in the box or to drop.
+    private func heldRow(_ m: HeldSend) -> some View {
+        var why: String?, unsure = false
+        if case let .failed(w, u) = m.phase { why = w; unsure = u }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: why == nil ? "clock" : "exclamationmark.circle").superFont(12)
+                    .foregroundStyle(why == nil ? Theme.accent : Theme.danger)
+                Text(m.text).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(why == nil ? 1 : 3)
+                Spacer(minLength: 6)
+                if why == nil {
+                    Text(m.phase == .sending ? "queuing…" : "sends when done").superFont(11).foregroundStyle(Theme.textTertiary)
+                }
+                if m.phase != .sending {
+                    Button { onCancelQueue(m.id) } label: {
+                        Image(systemName: "xmark.circle.fill").superFont(13).foregroundStyle(Theme.textTertiary)
+                    }
+                    .buttonStyle(.hoverPlain)
+                    .accessibilityLabel(why == nil ? "Cancel" : "Discard")
+                }
+            }
+            if let why {
+                Text(unsure ? "Not confirmed: \(why). It may still go out, so look at the chat before you send it again."
+                            : "Not queued: \(why).")
+                    .superFont(12).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 16) {
+                    // Never offered when the Mac may have it: it could not tell the second one from the first.
+                    if !unsure { Button("Try again") { onRetryQueue(m.id) }.accessibilityIdentifier("queue-retry") }
+                    Button("Put back in the box") { putBack(m) }.accessibilityIdentifier("queue-put-back")
+                }
+                .superFont(12, weight: .semibold).foregroundStyle(Theme.textPrimary).buttonStyle(.hoverPlain)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border))
+    }
+
+    /// The words back where they were typed, before anything written since.
+    private func putBack(_ m: HeldSend) {
+        let now = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        dictationSpent = true
+        draft = now.isEmpty ? m.text : m.text + "\n\n" + draft
+        saveDraft()
+        onCancelQueue(m.id)
+        Haptics.tap()
+    }
+
     private func holdForLater() {
         guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !agents.wrappedValue.isEmpty else { return }
         // Nothing running to wait for → just send it now. (The Mac applies the
@@ -822,24 +886,13 @@ struct Composer: View {
             if !heldSends.isEmpty {
                 VStack(spacing: 4) {
                     ForEach(heldSends) { m in
-                        HStack(spacing: 8) {
-                            Image(systemName: "clock").superFont(12).foregroundStyle(Theme.accent)
-                            Text(m.text).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                            Spacer(minLength: 6)
-                            Text("sends when done").superFont(11).foregroundStyle(Theme.textTertiary)
-                            Button { onCancelQueue(m.id) } label: {
-                                Image(systemName: "xmark.circle.fill").superFont(13).foregroundStyle(Theme.textTertiary)
-                            }
-                            .buttonStyle(.hoverPlain)
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border))
+                        heldRow(m)
                     }
                 }
                 .padding(.horizontal, 12)
             }
             if !saved.isEmpty { savedChip }
+            if let savedTrouble { savedTroubleLine(savedTrouble) }
             if !matchingCommands.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
