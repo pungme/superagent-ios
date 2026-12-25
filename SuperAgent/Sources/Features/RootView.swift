@@ -245,7 +245,7 @@ extension RootView {
                     destinations(
                         SidebarView(connection: c, path: $projectsPath,
                                     open: { projectsPath.append($0) }, openId: nil,
-                                    showsSearch: false),
+                                    showsSearch: UserDefaults.standard.bool(forKey: "phoneSearch")),
                         c, $projectsPath
                     )
                 }

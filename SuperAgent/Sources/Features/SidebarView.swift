@@ -316,6 +316,7 @@ struct SidebarView: View {
                 if needs > 0 { ConductorNeedsBadge(needs: needs) }
             }
             .frame(minHeight: 36).contentShape(Rectangle())
+            .background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
         }
         .buttonStyle(.plain).textCase(nil)
         .padding(.top, SectionHeaderTuck.top)
@@ -346,12 +347,21 @@ struct SidebarView: View {
     /// expression this body took 704ms to type-check — the worst in the app by
     /// five times — and that limit is a time limit: a slower machine gives up
     /// where this one does not, which is exactly what Xcode Cloud kept doing.
+    static let trial = UserDefaults.standard.string(forKey: "sidebarTrial") ?? "old"
     private var listView: some View {
         List {
             Group {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchSection
             } else {
+                #if DEBUG
+                if Self.trial == "row", connection.currentSpace != nil {
+                    SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
+                        .background { if PullProbe.on { PullProbe.Mark() } }
+                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 6, trailing: 16))
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
+                #endif
                 conductorSection
                 splitsSection
                 pinnedShortcutsSection
@@ -399,12 +409,23 @@ struct SidebarView: View {
         // The workspace on screen, top left like a profile, as on the Mac: always in reach, never
         // scrolled away with the list.
         .safeAreaInset(edge: .top, spacing: 0) {
-            if connection.currentSpace != nil {
+            if connection.currentSpace != nil, Self.trial != "row" {
+                VStack(alignment: .leading, spacing: 6) {
+                    if showsSearch, Self.trial == "field" {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                            TextField(Self.searchPrompt(for: typeSize), text: $query)
+                        }
+                        .padding(.horizontal, 14).frame(minHeight: 44).background(Theme.hover, in: Capsule())
+                    }
                 SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
+                    .background { if PullProbe.on { PullProbe.Mark() } }
+                }
                     .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
                     .background(Theme.panel)
             }
         }
+        .overlay(alignment: .topLeading) { if PullProbe.on { PullProbe.Watch().frame(width: 2, height: 2) } }
         // How much allowance is left, at the foot as on the Mac's sidebar.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SidebarFootPanel(connection: connection, chatId: openId)
@@ -514,8 +535,8 @@ struct SidebarView: View {
 
     @ViewBuilder
     private func searchableIfWanted(_ view: some View) -> some View {
-        if showsSearch {
-            view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Self.searchPrompt(for: typeSize))
+        if showsSearch, Self.trial != "field" {
+            view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: Self.trial == "always" ? .always : .automatic), prompt: Self.searchPrompt(for: typeSize))
         } else {
             view
         }
@@ -552,6 +573,11 @@ struct SidebarView: View {
             await connection.loadSplits()
             await loadRoutines()
             await loadWorktrees()
+            #if DEBUG
+            // `-slowRefresh 4`: a Mac that takes its time, to look at the sidebar while it refreshes.
+            let slow = UserDefaults.standard.double(forKey: "slowRefresh")
+            if slow > 0 { try? await Task.sleep(for: .seconds(slow)) }
+            #endif
         }
         .sheet(item: $addingTo) { group in
             FolderPickerView(connection: connection) { dir in
