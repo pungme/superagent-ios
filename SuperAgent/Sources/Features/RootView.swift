@@ -233,6 +233,16 @@ struct RootView: View {
 }
 
 extension RootView {
+    /// `-phoneSearch YES` (debug builds, SidebarPullUITests): the search box of the sidebar beside a chat on the phone's
+    /// Projects tab too, so an ordinary iPhone shows what an open iPhone Duo does. The phone itself has a Search tab.
+    private static var phoneSearch: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "phoneSearch")
+        #else
+        false
+        #endif
+    }
+
     /// The phone: a bottom bar. Projects and Activity are the two ways of
     /// reading the Mac that used to share a segmented picker; Chat is the
     /// Computer's conversation; Search gets the trailing slot the system
@@ -245,7 +255,7 @@ extension RootView {
                     destinations(
                         SidebarView(connection: c, path: $projectsPath,
                                     open: { projectsPath.append($0) }, openId: nil,
-                                    showsSearch: false),
+                                    showsSearch: Self.phoneSearch),
                         c, $projectsPath
                     )
                 }
@@ -790,7 +800,8 @@ extension RootView {
 
     private var settingsButton: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            Button { showSettings = true } label: { Image(systemName: "gearshape") }
+            // A Label, so it has a name when iOS folds it into its own ⋯ (SidebarView's New chat says why).
+            Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 .accessibilityLabel("Settings")
         }
     }
