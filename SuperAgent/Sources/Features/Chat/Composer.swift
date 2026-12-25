@@ -670,21 +670,26 @@ struct Composer: View {
         Haptics.tap()
     }
 
-    /// The Mac's bookmark in the message box: there once something is typed. It takes a mic's width in
-    /// the row and no height, so the box stays the size it was; the tap area is a full 44 pt, reaching
-    /// over the words' empty trailing margin and the row's own margins above and below.
+    /// The box is tall enough for the bookmark to stand on the mic: a longer message then keeps its full
+    /// width (beside the mic it left the words 137 pt on an iPhone with Stop and Send showing).
+    @State private var saveStacked = false
+
+    /// The Mac's bookmark in the message box: there once something is typed. It takes no height, so the
+    /// box stays the size it was; the tap area is a full 44 pt, reaching over the words' empty trailing
+    /// margin and up, never over the mic.
     private var saveForLaterButton: some View {
         let tap = max(44, well)
         return Button(action: setAside) {
             Image(systemName: "bookmark").superFont(14, weight: .medium)
                 .foregroundStyle(Theme.textTertiary)
                 .frame(width: well, height: well)
-                .frame(width: tap, height: tap, alignment: .trailing)
+                .frame(width: tap, height: tap, alignment: saveStacked ? .bottomTrailing : .trailing)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.leading, well - tap)
-        .padding(.vertical, (well - tap) / 2)
+        .padding(.top, saveStacked ? well - tap : (well - tap) / 2)
+        .padding(.bottom, saveStacked ? 0 : (well - tap) / 2)
         .hoverEffect(.highlight)
         .help("Save for later")
         .accessibilityLabel("Save for later")
@@ -1007,6 +1012,17 @@ struct Composer: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .hidden()
                         .accessibilityHidden(true)
+                        // The words' height at the width they have without the bookmark beside them, whichever
+                        // way it is now: so the answer cannot flip itself back and forth.
+                        .background(alignment: .topLeading) {
+                            Text(measuredDraft).superFont(15.5).lineLimit(1...4)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.trailing, hasText && !saveStacked ? -well : 0)
+                                .hidden()
+                                .accessibilityHidden(true)
+                                .onGeometryChange(for: Bool.self) { $0.size.height + 14 >= 2 * well } action: { saveStacked = $0 }
+                        }
                         .overlay(alignment: .topLeading) {
                         TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, selection: $selection, axis: .vertical)
                             .lineLimit(1...6)
@@ -1056,7 +1072,7 @@ struct Composer: View {
                         // more lines grow from there.
                         .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 7)
                         .frame(minHeight: well, alignment: .center)
-                    if hasText { saveForLaterButton }
+                    if hasText && !saveStacked { saveForLaterButton }
                     Button {
                         // Tapping while the Mac tidies the words takes them as heard, now.
                         if dictation.polishing { dictation.skipPolish(); return }
@@ -1082,6 +1098,8 @@ struct Composer: View {
                     .accessibilityValue(dictation.preparing ? "preparing" : dictation.polishing ? "polishing" : dictation.listening ? "listening" : "idle")
                     .accessibilityIdentifier("dictation-mic")
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    // After the mic's own label and name, or they would be the bookmark's too.
+                    .overlay { if hasText && saveStacked { saveForLaterButton.offset(y: -well) } }
                 }
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.border))

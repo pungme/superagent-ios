@@ -81,7 +81,14 @@ final class DraftSyncUITests: XCTestCase {
         XCTAssertEqual(composer().frame.height, before.0, accuracy: 0.5, "the box does not jump")
         XCTAssertEqual(app.buttons["dictation-mic"].frame, before.1)
         XCTAssertEqual(app.buttons["Send"].frame, before.2)
-        composer().typeText("uarterly numbers")
+        // A longer message: the bookmark stands on the mic, clear of it, and the words get its room back.
+        let beside = composer().frame.width
+        composer().typeText("uarterly numbers" + String(repeating: " and the yearly ones", count: 12))
+        let mic = app.buttons["dictation-mic"].frame
+        XCTAssertLessThanOrEqual(bookmark.frame.maxY, mic.minY + 0.5, "above the mic, not over it")
+        XCTAssertEqual(bookmark.frame.maxX, mic.maxX, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(bookmark.frame.height, 43.5)
+        XCTAssertGreaterThan(composer().frame.width, beside + 30, "a long message has the full width")
 
         // Hold Send: "Save for later" still does the same.
         app.buttons["Send"].press(forDuration: 0.8)
@@ -90,7 +97,7 @@ final class DraftSyncUITests: XCTestCase {
         save.tap()
         let gone = NSPredicate { _, _ in app.buttons["saved-chip"].label == "3 saved for later" }
         wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5)
-        XCTAssertNotEqual(composer().value as? String, "Quarterly numbers")
+        XCTAssertFalse(((composer().value as? String) ?? "").hasPrefix("Quarterly"))
         XCUIScreen.main.screenshot().pngRepresentation.write(toFileSafely: "saved-chip")
     }
 
