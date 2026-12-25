@@ -10,7 +10,7 @@ final class PromptLibraryUITests: XCTestCase {
 
     private func launch(_ extra: [String]) {
         app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects"] + extra
+        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects", "-splitTileIds", ""] + extra
         XCUIDevice.shared.appearance = ProcessInfo.processInfo.environment["PLIB_DARK"] == "1" ? .dark : .light
         app.launch()
         XCTAssertTrue(app.composerField.waitForExistence(timeout: 20))
