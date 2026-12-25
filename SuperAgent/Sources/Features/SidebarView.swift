@@ -522,6 +522,8 @@ struct SidebarView: View {
             // navigation bar, which pushes this box down. Letting go, the workspace row was back at once and the box slid
             // over it (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
             view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
+                // The toolbar stays while searching, for the same reason: hiding it moved the row up at once, under the box.
+                .searchPresentationToolbarBehavior(.avoidHidingContent)
         } else {
             view
         }

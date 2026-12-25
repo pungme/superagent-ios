@@ -91,10 +91,21 @@ final class SidebarPullUITests: XCTestCase {
         box.tap()
         sleep(2)
         apart(app, "search in use")
+        still(app, "search in use")
         shot("search-light")
+        // One letter on the screen's keyboard (none with a hardware one): the list turns into what was found.
+        let key = app.keys["d"].firstMatch.exists ? app.keys["d"].firstMatch : app.keys["D"].firstMatch
+        if key.waitForExistence(timeout: 3), key.isHittable {
+            key.tap()
+            sleep(2)
+            apart(app, "searching")
+            XCTAssertEqual((box.value as? String)?.lowercased(), "d")
+            shot("searching-light")
+        }
         for name in ["Cancel", "Close", "close"] where app.buttons[name].firstMatch.exists { app.buttons[name].firstMatch.tap(); break }
         sleep(1)
         apart(app, "search given up")
+        still(app, "search given up")
         XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "back after the search")
         row.tap()
         sleep(1)
