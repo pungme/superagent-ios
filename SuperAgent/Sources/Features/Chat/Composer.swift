@@ -670,6 +670,28 @@ struct Composer: View {
         Haptics.tap()
     }
 
+    /// The Mac's bookmark in the message box: there once something is typed. It takes a mic's width in
+    /// the row and no height, so the box stays the size it was; the tap area is a full 44 pt, reaching
+    /// over the words' empty trailing margin and the row's own margins above and below.
+    private var saveForLaterButton: some View {
+        let tap = max(44, well)
+        return Button(action: setAside) {
+            Image(systemName: "bookmark").superFont(14, weight: .medium)
+                .foregroundStyle(Theme.textTertiary)
+                .frame(width: well, height: well)
+                .frame(width: tap, height: tap, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, well - tap)
+        .padding(.vertical, (well - tap) / 2)
+        .hoverEffect(.highlight)
+        .help("Save for later")
+        .accessibilityLabel("Save for later")
+        .accessibilityIdentifier("composer-save-for-later")
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
     /// Back in the box; whatever was there is set aside in its place.
     private func useSaved(_ p: WireSavedPrompt) {
         let current = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1034,6 +1056,7 @@ struct Composer: View {
                         // more lines grow from there.
                         .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 7)
                         .frame(minHeight: well, alignment: .center)
+                    if hasText { saveForLaterButton }
                     Button {
                         // Tapping while the Mac tidies the words takes them as heard, now.
                         if dictation.polishing { dictation.skipPolish(); return }
