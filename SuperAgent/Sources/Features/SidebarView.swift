@@ -347,21 +347,12 @@ struct SidebarView: View {
     /// expression this body took 704ms to type-check — the worst in the app by
     /// five times — and that limit is a time limit: a slower machine gives up
     /// where this one does not, which is exactly what Xcode Cloud kept doing.
-    static let trial = UserDefaults.standard.string(forKey: "sidebarTrial") ?? "old"
     private var listView: some View {
         List {
             Group {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchSection
             } else {
-                #if DEBUG
-                if Self.trial == "row", connection.currentSpace != nil {
-                    SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
-                        .background { if PullProbe.on { PullProbe.Mark() } }
-                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 6, trailing: 16))
-                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                }
-                #endif
                 conductorSection
                 splitsSection
                 pinnedShortcutsSection
@@ -409,18 +400,9 @@ struct SidebarView: View {
         // The workspace on screen, top left like a profile, as on the Mac: always in reach, never
         // scrolled away with the list.
         .safeAreaInset(edge: .top, spacing: 0) {
-            if connection.currentSpace != nil, Self.trial != "row" {
-                VStack(alignment: .leading, spacing: 6) {
-                    if showsSearch, Self.trial == "field" {
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass")
-                            TextField(Self.searchPrompt(for: typeSize), text: $query)
-                        }
-                        .padding(.horizontal, 14).frame(minHeight: 44).background(Theme.hover, in: Capsule())
-                    }
+            if connection.currentSpace != nil {
                 SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
                     .background { if PullProbe.on { PullProbe.Mark() } }
-                }
                     .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
                     .background(Theme.panel)
             }
@@ -535,8 +517,11 @@ struct SidebarView: View {
 
     @ViewBuilder
     private func searchableIfWanted(_ view: some View) -> some View {
-        if showsSearch, Self.trial != "field" {
-            view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: Self.trial == "always" ? .always : .automatic), prompt: Self.searchPrompt(for: typeSize))
+        if showsSearch {
+            // Always shown, not `.automatic`: on an iPhone (the open Duo) that one lets the pull-to-refresh spinner into the
+            // navigation bar, which pushes this box down. Letting go, the workspace row was back at once and the box slid
+            // over it (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
+            view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
         } else {
             view
         }

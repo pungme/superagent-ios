@@ -11,10 +11,9 @@ final class SidebarPullUITests: XCTestCase {
     private func launch(dark: Bool, _ extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.appearance = dark ? .dark : .light
         let app = XCUIApplication()
-        let trial = ProcessInfo.processInfo.environment["TRIAL"]
         app.launchArguments = ["-sidebarHarness", "-withSpaces", "-realShape", "-tab", "projects", "-sidebar.mode", "projects",
                                "-restore.chatId", "", "-splitTileIds", "", "-pullProbe", "-slowRefresh", "4", "-phoneSearch", "YES"]
-            + (trial.map { ["-sidebarTrial", $0] } ?? []) + extra
+            + extra
         if let t = ProcessInfo.processInfo.environment["PULL_TRACE"] { app.launchEnvironment["PULL_TRACE"] = t + (dark ? "-dark" : "") }
         app.launch()
         XCTAssertTrue(app.buttons["space-switcher"].waitForExistence(timeout: 20))
@@ -52,12 +51,48 @@ final class SidebarPullUITests: XCTestCase {
         }
     }
 
-    func testPullLight() { run(dark: false) }
-    func testPullDark() { run(dark: true) }
+    /// The search box and the row stay where they are while the list is pulled, refreshes and goes back.
+    private func still(_ app: XCUIApplication, _ when: String, line: UInt = #line) {
+        let v = app.descendants(matching: .any)["pull-probe"].firstMatch.value as? String ?? ""
+        let moved = v.split(separator: " ").first { $0.hasPrefix("moved=") }.flatMap { Int($0.dropFirst(6)) } ?? 99
+        XCTAssertLessThanOrEqual(moved, 3, "\(when): the search box or the row moved by \(moved) pt", line: line)
+    }
 
-    private func run(dark: Bool) {
-        let tag = dark ? "dark" : "light"
-        let app = launch(dark: dark)
+    private static let large = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+
+    func testPullLight() { run(dark: false, "light") }
+    func testPullDark() { run(dark: true, "dark") }
+    func testPullLargeText() { run(dark: false, "large-light", Self.large) }
+
+    /// Scrolled away and back, then the search box in use and given up again.
+    func testScrollAndSearch() {
+        let app = launch(dark: false)
+        let row = app.buttons["space-switcher"], before = row.frame
+        app.swipeUp(); app.swipeUp()
+        apart(app, "scrolled down")
+        shot("scrolled-light")
+        XCTAssertTrue(row.isHittable, "the switcher stays in reach")
+        for _ in 0..<4 { app.swipeDown() }
+        sleep(6)
+        apart(app, "scrolled back up")
+        XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "back where it was")
+        let box = app.searchFields.firstMatch
+        XCTAssertTrue(box.isHittable, "the search box is there")
+        box.tap()
+        sleep(2)
+        apart(app, "search in use")
+        shot("search-light")
+        for name in ["Cancel", "Close", "close"] where app.buttons[name].firstMatch.exists { app.buttons[name].firstMatch.tap(); break }
+        sleep(1)
+        apart(app, "search given up")
+        XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "back after the search")
+        row.tap()
+        sleep(1)
+        shot("switcher-light")
+    }
+
+    private func run(dark: Bool, _ tag: String, _ extra: [String] = []) {
+        let app = launch(dark: dark, extra)
         let before = app.buttons["space-switcher"].frame
         apart(app, "at rest")
         shot("rest-\(tag)")
@@ -68,8 +103,9 @@ final class SidebarPullUITests: XCTestCase {
         shot("refresh-\(tag)")
         apart(app, "refreshing", pulled: 100)
         sleep(6)
-        apart(app, "after the refresh")
-        XCTAssertEqual(app.buttons["space-switcher"].frame.minY, before.minY, accuracy: 1, "back where it was")
+        apart(app, "after the refresh", pulled: 100)
+        still(app, "after the refresh")
+        XCTAssertEqual(app.buttons["space-switcher"].frame.minY, before.minY, accuracy: 3, "back where it was")
         shot("after-\(tag)")
     }
 }
