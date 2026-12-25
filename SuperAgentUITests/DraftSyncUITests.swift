@@ -31,7 +31,8 @@ final class DraftSyncUITests: XCTestCase {
     }
 
     /// Save for later, as on the Mac: the chip lists what was set aside, one
-    /// goes back in the box, and the send button's menu sets the box aside.
+    /// goes back in the box, and the box's bookmark or the send button's menu
+    /// sets it aside.
     func testSavedPromptsComeBackAndTheBoxCanBeSetAside() {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects", "-withSaved"]
@@ -54,14 +55,51 @@ final class DraftSyncUITests: XCTestCase {
         XCTAssertEqual(composer().value as? String, "Make the pricing cards yearly by default")
         XCTAssertEqual(app.buttons["saved-chip"].label, "1 saved for later")
 
-        // Hold Send: "Save for later" sets it aside again and empties the box.
+        // The bookmark in the box, there while it holds words: one tap sets them
+        // aside and empties the box, and the bookmark goes with them.
+        let bookmark = app.buttons["composer-save-for-later"]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 5))
+        XCTAssertEqual(bookmark.label, "Save for later")
+        XCTAssertGreaterThanOrEqual(bookmark.frame.width, 43.5, "a full-size tap area")
+        XCTAssertGreaterThanOrEqual(bookmark.frame.height, 43.5, "a full-size tap area")
+        // Its bottom-left corner, over the words' margin, is the button too.
+        bookmark.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap()
+        let aside = NSPredicate { _, _ in app.buttons["saved-chip"].label == "2 saved for later" }
+        wait(for: [XCTNSPredicateExpectation(predicate: aside, object: nil)], timeout: 5)
+        XCTAssertNotEqual(composer().value as? String, "Make the pricing cards yearly by default")
+        XCTAssertTrue(bookmark.waitForNonExistence(timeout: 5), "nothing to save, no bookmark")
+
+        // It comes with the first letter, and the row keeps its height and its buttons their places.
+        // On a narrow screen (a folded iPhone Duo) Stop has Send's place until there are words to send.
+        let field = composer()
+        func round() -> CGRect { (app.buttons["Send"].exists ? app.buttons["Send"] : app.buttons["Stop"]).frame }
+        let empty = (field.frame, app.buttons["dictation-mic"].frame, round())
+        field.tap()
+        sleep(1)
+        let before = (field.frame.height, app.buttons["dictation-mic"].frame, round())
+        XCTAssertEqual(empty.0.height, before.0, accuracy: 0.5)
+        composer().typeText("Q")
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer().frame.height, before.0, accuracy: 0.5, "the box does not jump")
+        XCTAssertEqual(app.buttons["dictation-mic"].frame, before.1)
+        XCTAssertEqual(round(), before.2)
+        // A longer message: the bookmark stands on the mic, clear of it, and the words get its room back.
+        let beside = composer().frame.width
+        composer().typeText("uarterly numbers" + String(repeating: " and the yearly ones", count: 12))
+        let mic = app.buttons["dictation-mic"].frame
+        XCTAssertLessThanOrEqual(bookmark.frame.maxY, mic.minY + 0.5, "above the mic, not over it")
+        XCTAssertEqual(bookmark.frame.maxX, mic.maxX, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(bookmark.frame.height, 43.5)
+        XCTAssertGreaterThan(composer().frame.width, beside + 30, "a long message has the full width")
+
+        // Hold Send: "Save for later" still does the same.
         app.buttons["Send"].press(forDuration: 0.8)
         let save = app.buttons["save-for-later"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         save.tap()
-        let gone = NSPredicate { _, _ in app.buttons["saved-chip"].label == "2 saved for later" }
+        let gone = NSPredicate { _, _ in app.buttons["saved-chip"].label == "3 saved for later" }
         wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5)
-        XCTAssertNotEqual(composer().value as? String, "Make the pricing cards yearly by default")
+        XCTAssertFalse(((composer().value as? String) ?? "").hasPrefix("Quarterly"))
         XCUIScreen.main.screenshot().pngRepresentation.write(toFileSafely: "saved-chip")
     }
 
