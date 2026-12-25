@@ -2,7 +2,7 @@ import Foundation
 
 /// The harness Mac's prompt library, in memory, answering `prompts.*` as the real one does: for looking at
 /// the screens and for the taps in the UI tests. `-withPrompts` (60 of them, short and long),
-/// `-withPrompts empty`, `-withPrompts one`; without the flag it is an older Mac that has none.
+/// `-withPrompts empty`, `-withPrompts one`, `-withPrompts huge` (190,000 characters); without the flag it is an older Mac that has none.
 @MainActor
 final class PromptHarnessMac {
     var prompts: [WireLibraryPrompt]
@@ -13,7 +13,7 @@ final class PromptHarnessMac {
     private var clock = 1_766_600_000_000.0
 
     init(_ kind: String) {
-        prompts = kind == "empty" ? [] : kind == "one" ? [Self.made[0]] : Self.many
+        prompts = kind == "empty" ? [] : kind == "one" ? [Self.made[0]] : kind == "huge" ? [Self.huge] : Self.many
         if let data = try? ask("prompts.list", .object([:])) { keptBefore = try? JSONDecoder().decode(PromptLibrary.Kept.self, from: data) }
     }
 
@@ -98,6 +98,9 @@ final class PromptHarnessMac {
         prompt("p4", "Review the last change in this project as if someone else wrote it, and be strict about the small things", "Look for things that break, cases nobody handled, and anything that is more complicated than it needs to be. Run it where you can instead of only reading it.", 6),
         prompt("p5", "Weekly numbers for the newsletter", "Take this week's numbers from the dashboard and write four sentences for the newsletter to [name, team].", 5)
     ]
+
+    private static let huge = prompt("huge", "A whole handbook", "Read [part] first.\n"
+        + String(repeating: "Every page says what it is for, who reads it and what they do next. ", count: 2800), 1)
 
     private static let many: [WireLibraryPrompt] = {
         let topics = ["Release notes from the last commits", "Check the page at 320 points", "Answer a support mail", "Rename a setting everywhere",

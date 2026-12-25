@@ -21,8 +21,11 @@ struct PromptLibrarySheet: View {
     @State private var fetching: String?
     /// Deleted while this is open: "Undo" stands at the foot until used or closed.
     @State private var undoShown = false
-    @State private var wide = false
+    @State private var roomy = false
     @FocusState private var searching: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Two columns: with the room, words small enough for half of it, and something to show in both.
+    private var wide: Bool { roomy && !typeSize.isAccessibilitySize && !library.prompts.isEmpty }
 
     private static let wideFrom: CGFloat = 640
     private var shown: [WireLibraryPrompt] { PromptRules.search(library.prompts, query) }
@@ -34,10 +37,8 @@ struct PromptLibrarySheet: View {
                 if wide {
                     Divider()
                     Group {
-                        if let p = prompt(selected) { detail(p) } else {
-                            ContentUnavailableView("Choose a prompt", systemImage: "books.vertical",
-                                                   description: Text("It opens here, to read and insert."))
-                        }
+                        // Never an empty half: the one chosen, or the first in the list.
+                        if let p = reading { detail(p).id(p.id) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.content)
@@ -67,8 +68,8 @@ struct PromptLibrarySheet: View {
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width >= Self.wideFrom } action: { now in
-            guard wide != now else { return }
-            wide = now
+            guard roomy != now else { return }
+            roomy = now
             // Folded or unfolded over an open prompt: it stays the one being read.
             if now, let open = path.last { selected = open; path = [] } else if !now, let s = selected { path = [s]; selected = nil }
         }
@@ -90,6 +91,9 @@ struct PromptLibrarySheet: View {
             if connected { await library.refresh() }
         }
     }
+
+    /// Side by side: the prompt on the right.
+    private var reading: WireLibraryPrompt? { shown.first { $0.id == selected } ?? shown.first }
 
     private func prompt(_ id: String?) -> WireLibraryPrompt? { id.flatMap { id in library.prompts.first { $0.id == id } } }
 
@@ -188,7 +192,7 @@ struct PromptLibrarySheet: View {
             .accessibilityIdentifier("prompt-row-insert")
         }
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 6))
-        .listRowBackground(wide && selected == p.id ? Theme.accentSoft : nil)
+        .listRowBackground(wide && reading?.id == p.id ? Theme.accentSoft : nil)
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { delete(p) } label: { Label("Delete", systemImage: "trash") }
             Button { edit(p) } label: { Label("Edit", systemImage: "pencil") }

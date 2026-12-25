@@ -11,7 +11,7 @@ final class PromptLibraryUITests: XCTestCase {
     private func launch(_ extra: [String]) {
         app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects"] + extra
-        if ProcessInfo.processInfo.environment["PLIB_DARK"] != nil { XCUIDevice.shared.appearance = .dark }
+        if ProcessInfo.processInfo.environment["PLIB_DARK"] == "1" { XCUIDevice.shared.appearance = .dark }
         app.launch()
         XCTAssertTrue(app.composerField.waitForExistence(timeout: 20))
         // The draft of the run before is kept.
@@ -119,6 +119,25 @@ final class PromptLibraryUITests: XCTestCase {
         clear()
     }
 
+    /// 190,000 characters, near the most a prompt may have: it goes in, and the box still takes words.
+    func testAHugePromptDoesNotHoldTheApp() {
+        launch(["-withPrompts", "huge"])
+        openLibrary()
+        app.buttons["Insert A whole handbook"].tap()
+        let from = Date()
+        XCTAssertTrue(app.buttons["next-blank"].waitForExistence(timeout: 30))
+        let inserted = Date().timeIntervalSince(from)
+        sleep(2)
+        let typed = Date()
+        app.composerField.typeText("one")
+        let typing = Date().timeIntervalSince(typed)
+        XCTAssertTrue(box.hasPrefix("Read one first."), String(box.prefix(40)))
+        print("PLIB huge: inserted \(inserted) s, three letters \(typing) s")
+        XCTAssertLessThan(inserted, 6)
+        XCTAssertLessThan(typing, 6)
+        clear()
+    }
+
     func testNewEditDeleteUndo() {
         launch(["-withPrompts", "one"])
         openLibrary()
@@ -193,8 +212,8 @@ final class PromptLibraryUITests: XCTestCase {
 
     func testASentMessageBecomesAPrompt() {
         launch(["-withPrompts", "one"])
-        let sent = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'header'")).allElementsBoundByIndex.last { $0.isHittable }
-        guard let sent else { return XCTFail("no sent message on screen") }
+        let sent = app.staticTexts["Better. Now check it on a phone."]
+        XCTAssertTrue(sent.waitForExistence(timeout: 10))
         sent.press(forDuration: 1)
         let save = app.buttons["Save as Prompt"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))

@@ -1044,6 +1044,10 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: tight ? 6 : 8) {
                 Menu {
+                    // Nearest the finger where the box has no button for it and the menu is too tall to show whole.
+                    if library != nil, typeSize.isAccessibilitySize {
+                        Button(action: openLibrary) { Label("Prompt Library", systemImage: "books.vertical") }
+                    }
                     Button(action: pasteImage) {
                         Label("Paste Image", systemImage: "doc.on.clipboard")
                     }
@@ -1051,7 +1055,7 @@ struct Composer: View {
                     Button { showPhotoPicker = true } label: { Label("Photos & Videos", systemImage: "photo.on.rectangle") }
                     Button { showFilePicker = true } label: { Label("Choose a File", systemImage: "doc") }
                     Button { showSketch = true } label: { Label("Draw", systemImage: "pencil.and.scribble") }
-                    if library != nil {
+                    if library != nil, !typeSize.isAccessibilitySize {
                         Divider()
                         Button(action: openLibrary) { Label("Prompt Library", systemImage: "books.vertical") }
                     }
