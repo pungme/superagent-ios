@@ -169,6 +169,7 @@ final class MoreTapUITests: XCTestCase {
     func testAgentsPanelDotsWithoutSidebar() throws {
         let app = launch(Self.quiet)
         XCTAssertTrue(app.composerField.waitForExistence(timeout: 15))
+        try XCTSkipUnless(app.windows.firstMatch.frame.width >= 700, "beside the chat only")
         try dots(app, "conductor-settings-menu", "agents-header-wide", item: "Confirm")
     }
 
