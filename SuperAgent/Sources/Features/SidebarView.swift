@@ -547,8 +547,8 @@ struct SidebarView: View {
     private func searchableIfWanted(_ view: some View) -> some View {
         if showsSearch {
             // Always shown, not `.automatic`: on an iPhone (the open Duo) that one lets the pull-to-refresh spinner into the
-            // navigation bar, which pushes this box down. Letting go, the workspace row was back at once and the box slid
-            // over it (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
+            // navigation bar and moves this box down with the finger, across the workspace row, which stays pinned
+            // (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
             view.searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
         } else {
             view
