@@ -78,7 +78,7 @@ final class MoreMenuUITests: XCTestCase {
             let more = app.buttons["chat-more"].firstMatch
             XCTAssertTrue(more.waitForExistence(timeout: 8))
             more.tap()
-            XCTAssertTrue(app.buttons["New chat"].firstMatch.waitForExistence(timeout: 5), "⋯ opens the chat's menu")
+            XCTAssertTrue(app.buttons["Show the page"].firstMatch.waitForExistence(timeout: 5), "⋯ opens the chat's menu (not the sidebar's own New chat)")
             shot(app, "chat-\(dark ? "dark" : "light")")
             app.terminate()
         }
