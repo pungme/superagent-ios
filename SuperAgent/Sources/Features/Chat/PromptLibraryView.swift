@@ -48,6 +48,8 @@ struct PromptLibrarySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search prompts")
             .searchFocused($searching)
+            // With a keyboard attached it opens in the search field: Close and New Prompt stay in sight all the same.
+            .searchPresentationToolbarBehavior(KeyboardRoom.hardwareAttached ? .avoidHidingContent : .automatic)
             // Return on a keyboard takes the first one, as on the Mac; the on-screen Search key only searches.
             .onSubmit(of: .search) { if KeyboardRoom.hardwareAttached, let p = shown.first { use(p) } }
             .toolbar {

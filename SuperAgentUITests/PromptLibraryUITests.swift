@@ -21,9 +21,15 @@ final class PromptLibraryUITests: XCTestCase {
     private func clear() {
         let f = app.composerField
         guard let v = f.value as? String, !v.isEmpty, !v.hasPrefix("Message") else { return }
-        f.press(forDuration: 1.1)
-        let all = app.menuItems["Select All"]
-        if all.waitForExistence(timeout: 3) { all.tap(); f.typeText(XCUIKeyboardKey.delete.rawValue) }
+        // Where the press lands decides which menu comes: again if it was the wrong one.
+        for _ in 0..<3 {
+            f.press(forDuration: 1.1)
+            let all = app.menuItems["Select All"]
+            guard all.waitForExistence(timeout: 2) else { app.typeKey("a", modifierFlags: .command); continue }
+            all.tap()
+            f.typeText(XCUIKeyboardKey.delete.rawValue)
+            if let now = f.value as? String, now.isEmpty || now.hasPrefix("Message") { return }
+        }
     }
 
     private func shot(_ name: String) {
@@ -109,8 +115,42 @@ final class PromptLibraryUITests: XCTestCase {
         app.composerField.typeText("Ann")
         XCTAssertTrue(box.contains("Send it to Ann by [date]."), box)
         shot("08-next-blank")
+        next.tap()
+        sleep(1)
+        app.composerField.typeText("Friday")
+        XCTAssertTrue(box.contains("Send it to Ann by Friday."), box)
+        XCTAssertTrue(next.waitForNonExistence(timeout: 5), "no blank left, no bar")
         clear()
-        XCTAssertTrue(next.waitForNonExistence(timeout: 5))
+    }
+
+    /// ⌘P, words, Return: a prompt is in the box without a tap. Tab goes on, Shift+Tab goes back.
+    func testKeyboardAllTheWay() {
+        launch(["-withPrompts"])
+        app.composerField.tap()
+        sleep(1)
+        app.composerField.typeKey("p", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["prompts-close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["prompts-new"].isHittable, "searching does not hide New Prompt")
+        let search = app.searchFields.firstMatch
+        if app.keyboards.firstMatch.exists {
+            // No hardware keyboard on this simulator: the field waits for a tap, and Return only searches.
+            search.tap()
+            search.typeText("careful passes")
+            app.buttons["prompt-row-insert"].firstMatch.tap()
+        } else { search.typeText("careful passes\n") }
+        let next = app.buttons["next-blank"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        sleep(2)
+        app.composerField.typeText("one")
+        XCTAssertTrue(box.contains("The job: one\n"), box)
+        app.composerField.typeKey(.tab, modifierFlags: [])
+        sleep(1)
+        app.composerField.typeKey(.tab, modifierFlags: .shift)
+        sleep(1)
+        app.composerField.typeText("two")
+        XCTAssertTrue(box.contains("by two"), box)
+        XCTAssertEqual(next.label, "Next blank, 1 left")
+        clear()
     }
 
     func testOneTapInsertAndALongPromptWhole() {

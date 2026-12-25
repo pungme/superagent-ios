@@ -2702,6 +2702,13 @@ enum StreamPace {
         UIApplication.shared.sendAction(#selector(UIResponder.superagentCaptureFirstResponder), to: nil, from: nil, for: nil)
         return found is UITextInput
     }
+    /// Scrolls the text view with the keyboard to what is selected in it. It does so by itself, but not once its
+    /// own height has changed under it (a long prompt put in an empty box).
+    static func revealSelection() {
+        guard isTyping, let v = found as? UITextView else { return }
+        v.layoutIfNeeded()
+        v.scrollRangeToVisible(v.selectedRange)
+    }
     fileprivate static func capture(_ r: UIResponder) { found = r }
 }
 

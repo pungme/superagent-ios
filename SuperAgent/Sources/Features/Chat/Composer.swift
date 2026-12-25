@@ -760,7 +760,12 @@ struct Composer: View {
             for wait in [0, 350, 300, 400] {
                 if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
                 guard draft == words else { return }
-                if focused.wrappedValue, wait > 0, selection?.indices == .selection(range) { return }
+                if focused.wrappedValue, wait > 0, selection?.indices == .selection(range) {
+                    FirstResponder.revealSelection()
+                    try? await Task.sleep(for: .milliseconds(250))
+                    if draft == words { FirstResponder.revealSelection() }
+                    return
+                }
                 focused.wrappedValue = true
                 selection = TextSelection(range: range)
             }
