@@ -810,6 +810,7 @@ struct SidebarView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.hoverPlain)
+                    .listRowInsets(.leading, 16)
                     .listRowBackground(rowBackground(false))
                 }
                 if chats.isEmpty {
@@ -1055,11 +1056,14 @@ struct SidebarView: View {
     private func activityRow(_ chat: WireChat, project: String?, pinned: [WireChat] = [], compact: Bool = false) -> some View {
         Button { open(chat) } label: {
             HStack(alignment: .top, spacing: 8) {
-                UnreadDot(on: connection.unread.isUnread(chat)).padding(.top, 5)
                 // Its project's icon, as the Mac's sidebar shows it: which app
-                // or site a conversation belongs to, at a glance.
-                SearchHitGlyph(connection: connection, workspaceId: chat.workspaceId)
-                    .padding(.top, compact ? 0 : 1)
+                // or site a conversation belongs to, at a glance. Not in the Chats
+                // section (compact): those have no project, every icon would be the
+                // same, and the titles start under the section's own title instead.
+                if !compact {
+                    UnreadDot(on: connection.unread.isUnread(chat)).padding(.top, 5)
+                    SearchHitGlyph(connection: connection, workspaceId: chat.workspaceId).padding(.top, 1)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(chat.displayTitle)
@@ -1067,6 +1071,8 @@ struct SidebarView: View {
                             .foregroundStyle(Theme.textPrimary).lineLimit(1)
                         if chat.isPinned { Image(systemName: "pin.fill").superFont(9).foregroundStyle(Theme.textTertiary) }
                         if chat.live { ProgressView().controlSize(.mini) }
+                        // After the title, as in the Chats list.
+                        if compact { UnreadDot(on: connection.unread.isUnread(chat)) }
                         Spacer(minLength: 4)
                         Text(Date(timeIntervalSince1970: chat.updatedAt / 1000), format: .relative(presentation: .named))
                             .superFont(11).foregroundStyle(Theme.textTertiary).lineLimit(1)
@@ -1087,6 +1093,8 @@ struct SidebarView: View {
         .buttonStyle(.hoverPlain)
         // Drag it onto the conversation column to open it beside (iPad split).
         .draggable(chat.id)
+        // Under the Chats label, which has the same inset (chatsHeader).
+        .listRowInsets(.leading, compact ? 16 : nil)
         // The row for the conversation on screen says so — with the sidebar
         // beside it, "which one am I in" is otherwise unanswerable.
         .listRowBackground(rowBackground(chat.id == openId))
