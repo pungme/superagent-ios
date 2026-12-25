@@ -316,6 +316,7 @@ struct SidebarView: View {
                 if needs > 0 { ConductorNeedsBadge(needs: needs) }
             }
             .frame(minHeight: 36).contentShape(Rectangle())
+            .background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
         }
         .buttonStyle(.plain).textCase(nil)
         .padding(.top, SectionHeaderTuck.top)
@@ -401,10 +402,12 @@ struct SidebarView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if connection.currentSpace != nil {
                 SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
+                    .background { if PullProbe.on { PullProbe.Mark() } }
                     .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
                     .background(Theme.panel)
             }
         }
+        .overlay(alignment: .topLeading) { if PullProbe.on { PullProbe.Watch().frame(width: 2, height: 2) } }
         // How much allowance is left, at the foot as on the Mac's sidebar.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SidebarFootPanel(connection: connection, chatId: openId)
@@ -515,7 +518,12 @@ struct SidebarView: View {
     @ViewBuilder
     private func searchableIfWanted(_ view: some View) -> some View {
         if showsSearch {
-            view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Self.searchPrompt(for: typeSize))
+            // Always shown, not `.automatic`: on an iPhone (the open Duo) that one lets the pull-to-refresh spinner into the
+            // navigation bar, which pushes this box down. Letting go, the workspace row was back at once and the box slid
+            // over it (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
+            view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
+                // The toolbar stays while searching, for the same reason: hiding it moved the row up at once, under the box.
+                .searchPresentationToolbarBehavior(.avoidHidingContent)
         } else {
             view
         }
@@ -552,6 +560,11 @@ struct SidebarView: View {
             await connection.loadSplits()
             await loadRoutines()
             await loadWorktrees()
+            #if DEBUG
+            // `-slowRefresh 4`: a Mac that takes its time, to look at the sidebar while it refreshes.
+            let slow = UserDefaults.standard.double(forKey: "slowRefresh")
+            if slow > 0 { try? await Task.sleep(for: .seconds(slow)) }
+            #endif
         }
         .sheet(item: $addingTo) { group in
             FolderPickerView(connection: connection) { dir in
