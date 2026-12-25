@@ -1,7 +1,7 @@
-#if DEBUG
 import SwiftUI
 import UIKit
 
+#if DEBUG
 /// `-pullProbe` (debug builds, UI tests): what is where in the sidebar's top while the list is pulled. A UI test
 /// cannot look during its own drag, so this looks at every frame, as drawn (presentation layers), and keeps the
 /// worst it saw: the search box, the workspace row and the refresh spinner lying over each other.
@@ -105,5 +105,12 @@ enum PullProbe {
             accessibilityValue = "frames=\(frames) pulled=\(Int(pulled))" + worst.keys.sorted().map { " \($0)=\(Int((worst[$0] ?? 0).rounded(.up)))" }.joined()
         }
     }
+}
+#else
+/// Nothing to see in a release build.
+enum PullProbe {
+    static let on = false
+    struct Mark: View { var isRow = true; var body: some View { EmptyView() } }
+    struct Watch: View { var body: some View { EmptyView() } }
 }
 #endif

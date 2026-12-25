@@ -37,11 +37,15 @@ final class SidebarPullUITests: XCTestCase {
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: by)), withVelocity: 250, thenHoldForDuration: hold)
     }
 
-    private func apart(_ app: XCUIApplication, _ when: String, line: UInt = #line) {
+    /// `pulled`: how far the list must have been pulled by now. Without it a drag that never reached the list passes.
+    private func apart(_ app: XCUIApplication, _ when: String, pulled least: Int = 0, line: UInt = #line) {
+        XCTAssertEqual(app.state, .runningForeground, "\(when): another app is in front", line: line)
         let sw = app.buttons["space-switcher"].frame, box = app.searchFields.firstMatch
         if box.exists, !box.frame.isEmpty { XCTAssertFalse(box.frame.intersects(sw), "\(when): search \(box.frame) over the workspace row \(sw)", line: line) }
         guard let v = app.descendants(matching: .any)["pull-probe"].firstMatch.value as? String else { return XCTFail("no probe", line: line) }
         print("PROBE \(when): \(v)")
+        let pulled = v.split(separator: " ").first { $0.hasPrefix("pulled=") }.flatMap { Int($0.dropFirst(7)) } ?? -1
+        XCTAssertGreaterThanOrEqual(pulled, least, "\(when): the list was not pulled", line: line)
         for part in v.split(separator: " ") where part.contains("/") {
             let n = part.split(separator: "=")
             XCTAssertLessThanOrEqual(Int(n[1]) ?? 99, 1, "\(when): \(n[0]) overlap by \(n[1]) pt in some frame", line: line)
@@ -59,10 +63,10 @@ final class SidebarPullUITests: XCTestCase {
         shot("rest-\(tag)")
         pull(app, by: 60)
         sleep(1)
-        apart(app, "a short pull, let go")
+        apart(app, "a short pull, let go", pulled: 20)
         pull(app, by: app.windows.firstMatch.frame.height * 0.55)
         shot("refresh-\(tag)")
-        apart(app, "refreshing")
+        apart(app, "refreshing", pulled: 100)
         sleep(6)
         apart(app, "after the refresh")
         XCTAssertEqual(app.buttons["space-switcher"].frame.minY, before.minY, accuracy: 1, "back where it was")
