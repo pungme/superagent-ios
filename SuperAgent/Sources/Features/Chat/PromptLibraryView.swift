@@ -73,7 +73,6 @@ struct PromptLibrarySheet: View {
             // Folded or unfolded over an open prompt: it stays the one being read.
             if now, let open = path.last { selected = open; path = [] } else if !now, let s = selected { path = [s]; selected = nil }
         }
-        .safeAreaInset(edge: .bottom) { if undoShown, let p = library.deleted.last { undoBar(p) } }
         .sheet(item: $form) { start in
             PromptForm(library: library, start: start) { saved in
                 query = ""
@@ -131,10 +130,12 @@ struct PromptLibrarySheet: View {
             }
         }
         .listStyle(.insetGrouped)
+        .accessibilityIdentifier("prompts-list")
         .overlay { placeholder }
+        // Under the list, where the deleted one was: never over the open prompt's Insert.
+        .safeAreaInset(edge: .bottom) { if undoShown, let p = library.deleted.last { undoBar(p) } }
         .frame(maxWidth: wide ? 330 : .infinity)
         .refreshable { await library.refresh() }
-        .accessibilityIdentifier("prompts-list")
     }
 
     @ViewBuilder
@@ -381,7 +382,6 @@ struct PromptForm: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let problem { Section { said(problem) } }
                 Section("Name") {
                     TextField("Taken from the first line if empty", text: $name)
                         .accessibilityLabel("Name").accessibilityIdentifier("prompt-name")
@@ -392,6 +392,18 @@ struct PromptForm: View {
                         .accessibilityLabel("Prompt").accessibilityIdentifier("prompt-text")
                 } header: { Text("Prompt") } footer: {
                     Text("A word in square brackets, like [subject], is a blank to fill in after inserting.")
+                }
+            }
+            // Over the form, not in it: with the keyboard up the form scrolls, and this must be seen.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let problem {
+                    VStack(alignment: .leading, spacing: 10) { said(problem) }
+                        .superFont(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.border))
+                        .padding(.horizontal, 16).padding(.vertical, 8)
                 }
             }
             .navigationTitle(start.prompt == nil ? "New Prompt" : "Edit Prompt")
@@ -423,14 +435,14 @@ struct PromptForm: View {
             Text(w).foregroundStyle(Theme.danger).accessibilityIdentifier("prompt-problem")
         case .changed(let theirs):
             Text("This prompt was changed on your Mac since you opened it.").accessibilityIdentifier("prompt-problem")
-            Button("Save Mine as a New Prompt") { save(asNew: true) }
-            Button("Use the Mac's") { saved(theirs); dismiss() }
+            Button("Save Mine as a New Prompt") { save(asNew: true) }.fontWeight(.semibold).frame(minHeight: 32)
+            Button("Use the Mac's") { saved(theirs); dismiss() }.fontWeight(.semibold).frame(minHeight: 32)
         case .gone:
             Text("This prompt was deleted on your Mac.").accessibilityIdentifier("prompt-problem")
-            Button("Save as a New Prompt") { save(asNew: true) }
+            Button("Save as a New Prompt") { save(asNew: true) }.fontWeight(.semibold).frame(minHeight: 32)
         case .existed(let p):
             Text("This text is in your library already, as “\(p.name)”.").accessibilityIdentifier("prompt-problem")
-            Button("Done") { saved(p); dismiss() }
+            Button("Done") { saved(p); dismiss() }.fontWeight(.semibold).frame(minHeight: 32)
         }
     }
 

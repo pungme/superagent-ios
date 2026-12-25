@@ -30,7 +30,15 @@ final class PromptLibraryUITests: XCTestCase {
         guard let dir = ProcessInfo.processInfo.environment["PLIB_SHOTS"] else { return }
         usleep(700_000)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        // A folded or unfolded iPhone Duo: XCTest pictures the screen that is off, so the Mac takes it
+        // (`PLIB_HOST`: something there answers each `<name>.want`).
+        if ProcessInfo.processInfo.environment["PLIB_HOST"] == "1" {
+            let want = "\(dir)/\(name).want"
+            FileManager.default.createFile(atPath: want, contents: nil)
+            for _ in 0..<50 where FileManager.default.fileExists(atPath: want) { usleep(100_000) }
+            return
+        }
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
 
     private var box: String { app.composerField.value as? String ?? "" }
@@ -151,9 +159,11 @@ final class PromptLibraryUITests: XCTestCase {
         app.buttons["prompt-cancel"].tap()
         let keep = app.buttons["Discard"]
         XCTAssertTrue(keep.waitForExistence(timeout: 5), "words are never dropped without asking")
+        shot("10b-discard")
         // Beside the question: back to the form, the words still in it.
         if app.buttons["Keep Editing"].exists { app.buttons["Keep Editing"].tap() }
-        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap() }
+        else { app.navigationBars["New Prompt"].coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)).tap() }
+        XCTAssertTrue(keep.waitForNonExistence(timeout: 5))
         XCTAssertEqual(text.value as? String, "Answer [customer] kindly")
         app.buttons["prompt-save"].tap()
         let row = app.buttons.matching(identifier: "prompt-row").firstMatch
@@ -192,11 +202,15 @@ final class PromptLibraryUITests: XCTestCase {
         text.tap()
         text.typeText("Kept words")
         app.buttons["prompt-save"].tap()
+        shot("15-offline-not-saved")
         XCTAssertTrue(app.staticTexts["prompt-problem"].waitForExistence(timeout: 5))
         XCTAssertEqual(text.value as? String, "Kept words")
         shot("15-offline-not-saved")
         app.buttons["prompt-cancel"].tap()
         app.buttons["Discard"].tap()
+        // iOS drops a tap that lands while a sheet is still sliding away.
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        sleep(1)
         app.buttons["Insert Plan it before you build it"].tap()
         XCTAssertTrue(app.buttons["prompts-close"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(box.hasPrefix("Do not change anything yet."), box)
