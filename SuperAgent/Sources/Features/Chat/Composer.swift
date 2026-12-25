@@ -704,6 +704,8 @@ struct Composer: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showLibrary = false
+    /// The library on screen. The Mac may come back on a version without one: what is open stays open, and says so.
+    @State private var opened: PromptLibrary?
     /// Where the cursor was when the library opened, and in which words.
     @State private var libraryCaret: (offset: Int, in: String)?
     /// The blanks of the prompts put in the box and not all filled in yet.
@@ -733,10 +735,11 @@ struct Composer: View {
     }
 
     private func openLibrary() {
-        guard library != nil, !showLibrary else { return }
+        guard let library, !showLibrary else { return }
         // What is being said is finished first: its last words must not come over the prompt.
         if dictation.listening { dictation.stop() }
         libraryCaret = ReturnKey.offsets(of: selection, in: draft).map { ($0.upperBound, draft) }
+        opened = library
         showLibrary = true
     }
 
@@ -1324,8 +1327,8 @@ struct Composer: View {
         .onAppear { loadDraft(); pasteboardHasImages = UIPasteboard.general.hasImages }
         .onDisappear { saveDraft() }
         .sheet(isPresented: $showLibrary) {
-            if let library {
-                PromptLibrarySheet(library: library, connected: connected, boxText: draft, insert: insertPrompt)
+            if let shown = library ?? opened {
+                PromptLibrarySheet(library: shown, connected: connected, macHasIt: library != nil, boxText: draft, insert: insertPrompt)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in

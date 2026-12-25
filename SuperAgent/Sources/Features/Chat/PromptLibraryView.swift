@@ -6,6 +6,8 @@ import SwiftUI
 struct PromptLibrarySheet: View {
     let library: PromptLibrary
     let connected: Bool
+    /// No once the Mac came back on a version from before the library, with this open.
+    var macHasIt = true
     /// What is typed in the message box, to keep as a prompt.
     var boxText = ""
     let insert: (WireLibraryPrompt) -> Void
@@ -103,13 +105,14 @@ struct PromptLibrarySheet: View {
     @ViewBuilder
     private var list: some View {
         List {
-            if !connected {
+            if !connected || !macHasIt {
                 Section {
                     Label {
-                        Text(library.kept == nil ? "Your Mac is not connected. Its prompts show here once it is."
+                        Text(connected ? PromptLibrary.noLibrary + (library.kept == nil ? "" : " You can insert what is here.")
+                             : library.kept == nil ? "Your Mac is not connected. Its prompts show here once it is."
                              : "Your Mac is not connected. You can insert what is here; changes need the Mac.")
                             .superFont(13).foregroundStyle(Theme.textSecondary)
-                    } icon: { Image(systemName: "wifi.slash").foregroundStyle(Theme.textSecondary) }
+                    } icon: { Image(systemName: connected ? "exclamationmark.circle" : "wifi.slash").foregroundStyle(Theme.textSecondary) }
                     .accessibilityIdentifier("prompts-offline")
                 }
             }

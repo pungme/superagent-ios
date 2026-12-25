@@ -288,6 +288,35 @@ final class PromptLibraryUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Prompt Library"].exists)
     }
 
+    /// The Mac comes back on a version without the library while it is open: it stays readable, says why
+    /// nothing can be saved, and is gone once closed.
+    func testMacGoesBackToOneWithoutTheLibraryWhileItIsOpen() {
+        launch(["-withPrompts", "-macGoesOlder", "25"])
+        openLibrary()
+        app.buttons["prompts-new"].tap()
+        let text = app.textViews["prompt-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        text.tap()
+        text.typeText("Kept words")
+        sleep(22)
+        app.buttons["prompt-save"].tap()
+        let problem = app.staticTexts["prompt-problem"]
+        XCTAssertTrue(problem.waitForExistence(timeout: 5))
+        XCTAssertTrue(problem.label.contains("too old for the prompt library"), problem.label)
+        XCTAssertEqual(text.value as? String, "Kept words")
+        shot("21-older-mac-not-saved")
+        app.buttons["prompt-cancel"].tap()
+        XCTAssertTrue(app.buttons["Discard"].waitForExistence(timeout: 5))
+        app.buttons["Discard"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        sleep(1)
+        XCTAssertTrue(app.buttons["prompt-row"].firstMatch.exists, "the list is still there")
+        shot("22-older-mac-list")
+        app.buttons["prompts-close"].tap()
+        XCTAssertTrue(app.composerField.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["composer-prompt-library"].exists)
+    }
+
     func testLargestTextKeepsTheWordsRoomAndTheMenuHasIt() {
         launch(["-withPrompts", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         XCTAssertFalse(app.buttons["composer-prompt-library"].exists)

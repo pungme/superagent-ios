@@ -75,6 +75,17 @@ import Testing
         #expect(!lib.prompts.contains { $0.id == "p1" })
     }
 
+    /// 2.1.37-beta.22 answers a method it does not have with these words.
+    @Test func aMacFromBeforeTheLibrarySaysWhatToDo() async throws {
+        let library = PromptLibrary(ask: { method, _ in throw RpcError(code: "bad-params", message: "unknown method \(method)") })
+        await library.refresh()
+        #expect(library.kept == nil)
+        do {
+            _ = try await library.save(id: nil, base: nil, name: "", text: "Kept words")
+            Issue.record("saved")
+        } catch { #expect(PromptLibrary.why(error) == PromptLibrary.noLibrary) }
+    }
+
     @Test func anOlderMacSaysNothingOfItAndAnyMacIsUnderstood() throws {
         func info(_ s: String) throws -> WireMachine { try JSONDecoder().decode(WireMachine.self, from: Data(s.utf8)) }
         #expect(try info(#"{"name":"m","appVersion":"2.1.36","protocol":1,"conductor":14}"#).promptLibrary == nil)

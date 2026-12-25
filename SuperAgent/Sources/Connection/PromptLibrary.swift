@@ -144,8 +144,12 @@ final class PromptLibrary {
     }
 
     /// Why it did not work, for the person. "Not saved" and the like come first, from the caller.
+    /// A Mac from before the library, or gone back to one.
+    static let noLibrary = "Superagent on your Mac is too old for the prompt library. Update it there."
+
     static func why(_ error: Error) -> String {
         guard let e = error as? RpcError else { return "The Mac answered something this app does not know." }
+        if e.message.hasPrefix("unknown method") { return noLibrary }
         let away = ["dropped", "timeout"].contains(e.code) || e.message == "not connected"
         return away ? "Your Mac is not connected." : e.message
     }
