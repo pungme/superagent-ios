@@ -301,3 +301,19 @@ private struct MiniStripCard: View {
 }
 
 
+
+/// A header row at the top of a wide screen, clear of the phone's own clock and Wi-Fi: an unfolded Duo with the sidebar
+/// open runs its panes to the window's edge, and iOS keeps every touch in that corner (measured: 71 pt from the edge,
+/// 105 pt down), so a ⋯ at the row's end was dead (2026-12-25). Such a row starts lower.
+struct ClearOfClock: ViewModifier {
+    @State private var under = false
+    func body(content: Content) -> some View {
+        content
+            .padding(.top, under ? 24 : 0)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxX.rounded() } action: { maxX in
+                let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                guard UIDevice.current.userInterfaceIdiom == .phone, let w = windows.first?.bounds.width else { return }
+                under = w >= 700 && w - maxX < 72
+            }
+    }
+}

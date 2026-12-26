@@ -132,6 +132,11 @@ struct Composer: View {
     /// A yes/no, as `narrow`: it flips only when the column crosses the line.
     @State private var tight = false
     static let tightWidth: CGFloat = 390
+    /// A phone's column a little wider than that (an iPhone 17, an open Duo). While the agent works both Stop and
+    /// Send stand beside the box, and with the bookmark in it the words had 137 pt: the row closes up as a tight one.
+    @State private var snug = false
+    static let snugWidth: CGFloat = 430
+    private var closeRow: Bool { tight || (snug && showsStop && showsSend) }
     /// Narrower than this on an iPad (a Stage Manager window, a column beside
     /// a page) and the pills would wrap onto two lines. Below an 11-inch
     /// iPad's portrait chat column with the sidebar out (about 514 pt) and an
@@ -670,6 +675,33 @@ struct Composer: View {
         Haptics.tap()
     }
 
+    /// The box is tall enough for the bookmark to stand on the mic: a longer message then keeps its full
+    /// width (beside the mic it left the words 137 pt on an iPhone with Stop and Send showing).
+    @State private var saveStacked = false
+
+    /// The Mac's bookmark in the message box: there once something is typed. It takes no height, so the
+    /// box stays the size it was; the tap area is a full 44 pt, reaching over the words' empty trailing
+    /// margin and up, never over the mic.
+    private var saveForLaterButton: some View {
+        let tap = max(44, well)
+        return Button(action: setAside) {
+            Image(systemName: "bookmark").superFont(14, weight: .medium)
+                .foregroundStyle(Theme.textTertiary)
+                .frame(width: well, height: well)
+                .frame(width: tap, height: tap, alignment: saveStacked ? .bottomTrailing : .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, well - tap)
+        .padding(.top, saveStacked ? well - tap : (well - tap) / 2)
+        .padding(.bottom, saveStacked ? 0 : (well - tap) / 2)
+        .hoverEffect(.highlight)
+        .help("Save for later")
+        .accessibilityLabel("Save for later")
+        .accessibilityIdentifier("composer-save-for-later")
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
     /// Back in the box; whatever was there is set aside in its place.
     private func useSaved(_ p: WireSavedPrompt) {
         let current = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -908,7 +940,7 @@ struct Composer: View {
                     .padding(.top, 6)
                 }
             }
-            HStack(alignment: .bottom, spacing: tight ? 6 : 8) {
+            HStack(alignment: .bottom, spacing: closeRow ? 6 : 8) {
                 Menu {
                     Button(action: pasteImage) {
                         Label("Paste Image", systemImage: "doc.on.clipboard")
@@ -985,6 +1017,23 @@ struct Composer: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .hidden()
                         .accessibilityHidden(true)
+                        // The words' height at the width they have without the bookmark beside them, whichever
+                        // way it is now: so the answer cannot flip itself back and forth.
+                        .background(alignment: .topLeading) {
+                            Text(measuredDraft).superFont(15.5).lineLimit(1...4)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.trailing, hasText && !saveStacked ? -well : 0)
+                                .hidden()
+                                .accessibilityHidden(true)
+                                // The size, not a yes or no made from it: a draft restored as the chat opens measures
+                                // tall, short, tall within one frame, and the last yes never arrived.
+                                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                                    guard size.width > 0 else { return }
+                                    let stacked = size.height + 14 >= 2 * well
+                                    if saveStacked != stacked { saveStacked = stacked }
+                                }
+                        }
                         .overlay(alignment: .topLeading) {
                         TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, selection: $selection, axis: .vertical)
                             .lineLimit(1...6)
@@ -1032,8 +1081,11 @@ struct Composer: View {
                         // One line is exactly as tall as the logo and mic wells (it was 4 pt
                         // taller, so the bottom-aligned logo sat low against the text);
                         // more lines grow from there.
-                        .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 7)
+                        // The words end where the bookmark's tap area begins (it reaches 10 pt past its well): a tap
+                        // at the end of the text, to carry on typing, must never set it aside.
+                        .padding(.leading, 4).padding(.trailing, hasText ? max(6, 44 - well) : 6).padding(.vertical, 7)
                         .frame(minHeight: well, alignment: .center)
+                    if hasText && !saveStacked { saveForLaterButton }
                     Button {
                         // Tapping while the Mac tidies the words takes them as heard, now.
                         if dictation.polishing { dictation.skipPolish(); return }
@@ -1059,6 +1111,8 @@ struct Composer: View {
                     .accessibilityValue(dictation.preparing ? "preparing" : dictation.polishing ? "polishing" : dictation.listening ? "listening" : "idle")
                     .accessibilityIdentifier("dictation-mic")
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    // After the mic's own label and name, or they would be the bookmark's too.
+                    .overlay { if hasText && saveStacked { saveForLaterButton.offset(y: -well) } }
                 }
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.border))
@@ -1117,7 +1171,7 @@ struct Composer: View {
                 }
                 }
             }
-            .padding(.horizontal, tight ? 8 : 12)
+            .padding(.horizontal, closeRow ? 8 : 12)
 
             // Every pill belongs to the same strip. Memory used to sit outside
             // this ScrollView and stay pinned over Model/Mode on narrow phones.
@@ -1141,6 +1195,9 @@ struct Composer: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width > 0 && proxy.size.width < Self.tightWidth
         } action: { if tight != $0 { tight = $0 } }
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > 0 && proxy.size.width < Self.snugWidth
+        } action: { if snug != $0 { snug = $0 } }
         .onAppear { loadDraft(); pasteboardHasImages = UIPasteboard.general.hasImages }
         .onDisappear { saveDraft() }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in

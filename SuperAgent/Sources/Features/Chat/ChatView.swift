@@ -340,14 +340,7 @@ struct ChatView: View {
             }
             .animation(.easeOut(duration: 0.15), value: dropTargeted)
             .overlay(alignment: .topTrailing) {
-                if inSplitTile || paneMore {
-                    moreMenu
-                        .superFont(15, weight: .medium)
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .background(.regularMaterial, in: Circle())
-                        .padding(8)
-                }
+                if inSplitTile { cornerMore.padding(2) }
             }
     }
 
@@ -356,6 +349,7 @@ struct ChatView: View {
     private var chrome: some View {
         VStack(spacing: 0) {
             if let paneBack { paneHeader(back: paneBack) }
+            if paneMore { paneMoreRow }
             // With the room, the page goes BESIDE the conversation, which is
             // what the Mac does. On a phone there is no room, so it docks above
             // and the keyboard takes it back.
@@ -902,7 +896,7 @@ struct ChatView: View {
                     catch { self.error = error.localizedDescription }
                 }
             } label: {
-                Image(systemName: pinned ? "pin.fill" : "pin")
+                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.fill" : "pin")
             }
             .accessibilityLabel(pinned ? "Unpin" : "Pin")
             .accessibilityIdentifier("pin-chat")
@@ -962,9 +956,12 @@ struct ChatView: View {
                 .accessibilityLabel(pinned ? "Unpin" : "Pin")
                 .accessibilityIdentifier("pane-pin-chat")
                 .hoverEffect(.highlight)
-                moreMenu.font(.system(size: 17)).frame(width: 40, height: 44).hoverEffect(.highlight)
+                moreMenu(glyph: AnyView(Image(systemName: "ellipsis.circle").font(.system(size: 17))
+                    .frame(width: 40, height: 44).contentShape(Rectangle())))
+                    .buttonStyle(.plain).hoverEffect(.highlight)
             }
             .padding(.leading, 6).padding(.trailing, 10)
+            .modifier(ClearOfClock())
             Divider()
         }
         .background(Theme.panel)
@@ -973,7 +970,38 @@ struct ChatView: View {
     /// Files, Todo, the page, the branch and New chat, in one ⋯ instead of a
     /// row of chips over the conversation. In a split window (no navigation
     /// bar) it sits in the window's top corner instead.
-    private var moreMenu: some View {
+    private var moreMenu: some View { moreMenu(glyph: AnyView(Image(systemName: "ellipsis.circle"))) }
+
+    /// ⋯ outside a system bar: a finger-sized target. The size belongs in the menu's label; a frame, circle or padding
+    /// put around the menu is only drawn, and a finger there opens nothing (2026-12-25: "3 dot menu still not working").
+    private var cornerMore: some View {
+        moreMenu(glyph: AnyView(
+            Image(systemName: "ellipsis").superFont(14, weight: .semibold).foregroundStyle(Theme.textSecondary)
+                .frame(width: 30, height: 30)
+                .background(.regularMaterial, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())))
+            .menuStyle(.button).buttonStyle(.plain)
+            .hoverEffect(.highlight)
+    }
+
+    /// An unfolded iPhone Duo: ⋯ on a slim row of its own over the messages, level with the agents' own header row
+    /// beside it. Floating in the corner it covered the text under it.
+    private var paneMoreRow: some View {
+        HStack(spacing: 0) {
+            if agentsBeside {
+                Text("CHAT").superFont(11, weight: .semibold).tracking(0.8).foregroundStyle(Theme.textSecondary)
+                    .accessibilityHidden(true)
+            }
+            Spacer(minLength: 0)
+            cornerMore
+        }
+        .padding(.leading, 16).padding(.trailing, 6)
+        .frame(height: 44)
+        .modifier(ClearOfClock())
+        .background(Theme.content)
+    }
+
+    private func moreMenu(glyph: AnyView) -> some View {
         Menu {
             if !workspace.isBrowser, !workspace.isComputer {
                 if let openPanel {
@@ -1023,9 +1051,7 @@ struct ChatView: View {
             Divider()
             Button(action: newChat) { Label("New chat", systemImage: "square.and.pencil") }
                 .disabled(creating || connection.state != .connected)
-        } label: {
-            Image(systemName: "ellipsis.circle")
-        }
+        } label: { glyph }
         .accessibilityLabel("More")
         .accessibilityIdentifier("chat-more")
     }

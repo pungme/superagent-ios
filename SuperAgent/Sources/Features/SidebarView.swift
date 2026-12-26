@@ -32,6 +32,8 @@ struct SidebarView: View {
     var openSplit: (([WireChat]) -> Void)? = nil
     @Environment(AppState.self) private var app
 
+    /// The column's width: what its bar has room for.
+    @State private var barWidth: CGFloat = 0
     @State private var routines: [WireRoutine] = []
     /// Each project's Conductor: how many agents, who needs you. Looked at again every few seconds.
     @State private var conductors: [WireConductorOverview] = []
@@ -78,6 +80,8 @@ struct SidebarView: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
+    /// The search box is in use.
+    @State private var searching = false
     @State private var hits: [WireSearchHit] = []
 
     private static let tabsGroup = "__tabs"
@@ -219,7 +223,9 @@ struct SidebarView: View {
                     conductorEntryRow(entry, line: line)
                 }
             } header: {
-                if listing { conductorProjectsHeader(rows) } else { smallCapsHeader("Conductor") }
+                if listing { conductorProjectsHeader(rows) } else {
+                    smallCapsHeader("Conductor").background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
+                }
             }
         }
     }
@@ -316,6 +322,7 @@ struct SidebarView: View {
                 if needs > 0 { ConductorNeedsBadge(needs: needs) }
             }
             .frame(minHeight: 36).contentShape(Rectangle())
+            .background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
         }
         .buttonStyle(.plain).textCase(nil)
         .padding(.top, SectionHeaderTuck.top)
@@ -399,28 +406,36 @@ struct SidebarView: View {
         // The workspace on screen, top left like a profile, as on the Mac: always in reach, never
         // scrolled away with the list.
         .safeAreaInset(edge: .top, spacing: 0) {
-            if connection.currentSpace != nil {
+            if connection.currentSpace != nil, !rowStepsAside {
                 SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
+                    .background { if PullProbe.on { PullProbe.Mark() } }
                     .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
                     .background(Theme.panel)
             }
         }
+        .overlay(alignment: .topLeading) { if PullProbe.on { PullProbe.Watch().frame(width: 2, height: 2) } }
         // How much allowance is left, at the foot as on the Mac's sidebar.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SidebarFootPanel(connection: connection, chatId: openId)
                 .modifier(AboveKeyboard())
         }
+        // Held at the top. With a keyboard up in the chat iOS measures this column in what is left above it, less than the
+        // workspace row and the raised foot need on an open iPhone Duo, and shared the shortfall above and below: all of
+        // it slid up, the row or the first heading under the search box (2026-12-26).
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         // The keyboard belongs to the conversation beside it. Without this the
         // foot rode up with an iPad's keyboard and sat over the middle of the
         // list while the rows carried on under it.
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { barWidth = $0 }
         .navigationTitle(connection.machine.name)
         // A large title needs a phone's width to breathe; in an iPad's sidebar
         // column it truncates the Mac's name to make room for itself. Keep the
         // multi-Mac title inline on phones too: a large title's menu only becomes
         // reachable after scrolling, while this toolbar control is always there. And with workspaces the
-        // one on screen stands where the large title was.
-        .navigationBarTitleDisplayMode(connection.currentSpace != nil || app.machines.count > 1 || width == .regular ? .inline : .large)
+        // one on screen stands where the large title was. In any sidebar column: an open iPhone Duo's is no regular
+        // width, and its large title came and went with the chat's keyboard.
+        .navigationBarTitleDisplayMode(asSidebar || connection.currentSpace != nil || app.machines.count > 1 || width == .regular ? .inline : .large)
         .toolbar {
             if app.machines.count > 1 {
                 ToolbarItem(placement: .principal) {
@@ -468,7 +483,9 @@ struct SidebarView: View {
                 Button {
                     if let c = computer { newChat(in: c) }
                 } label: {
-                    Image(systemName: "square.and.pencil")
+                    // A Label, not a bare picture: when the bar is short of room iOS folds its buttons into a ⋯ of
+                    // its own, and one with nothing to call them opens no menu at all (2026-12-25, an open Duo).
+                    Label("New chat", systemImage: "square.and.pencil")
                 }
                 .accessibilityLabel("New chat")
                 .disabled(computer == nil || connection.state != .connected || busy)
@@ -479,10 +496,27 @@ struct SidebarView: View {
     /// Whether it is live, and the Mac's battery beside it (a Mac with none shows only the first).
     private var statusAndBattery: some View {
         HStack(spacing: 8) {
-            ConnectionPill(state: connection.state, everConnected: connection.everConnected)
-            if connection.state == .connected { MacBatteryBadge(battery: connection.battery) }
+            if roomyBar {
+                ConnectionPill(state: connection.state, everConnected: connection.everConnected)
+            } else {
+                Circle().fill(ConnectionPill.color(for: connection.state)).frame(width: 8, height: 8)
+                    .accessibilityElement()
+                    .accessibilityLabel(ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
+            }
+            if connection.state == .connected, roomyBar || barWidth >= 310 { MacBatteryBadge(battery: connection.battery) }
         }
         .fixedSize()
+    }
+
+    /// Room in the bar for the words beside the gear and New chat. In an unfolded iPhone Duo's sidebar "Live" and the
+    /// battery took it, and iOS folded both buttons into a ⋯ that opened nothing (2026-12-25: "3 dot menu still not
+    /// working"). There the state is its dot, and the list's foot says anything but connected in words
+    /// (`ConnectionFloat`). An iPad's bar has room for all of it.
+    private var roomyBar: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-crowdedBar") { return true }
+        #endif
+        return !asSidebar || UIDevice.current.userInterfaceIdiom != .phone || barWidth >= 380
     }
 
     private var machineMenu: some View {
@@ -512,10 +546,17 @@ struct SidebarView: View {
         .accessibilityLabel("Switch Mac, currently \(connection.machine.name)")
     }
 
+    /// An iPhone (the open Duo) hides the toolbar while searching: the search box moves up, and the workspace row jumped there
+    /// before it, under the box. The search covers every workspace, so the row leaves meanwhile. On an iPad nothing moves.
+    private var rowStepsAside: Bool { searching && UIDevice.current.userInterfaceIdiom == .phone }
+
     @ViewBuilder
     private func searchableIfWanted(_ view: some View) -> some View {
         if showsSearch {
-            view.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Self.searchPrompt(for: typeSize))
+            // Always shown, not `.automatic`: on an iPhone (the open Duo) that one lets the pull-to-refresh spinner into the
+            // navigation bar and moves this box down with the finger, across the workspace row, which stays pinned
+            // (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
+            view.searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
         } else {
             view
         }
@@ -552,6 +593,11 @@ struct SidebarView: View {
             await connection.loadSplits()
             await loadRoutines()
             await loadWorktrees()
+            #if DEBUG
+            // `-slowRefresh 4`: a Mac that takes its time, to look at the sidebar while it refreshes.
+            let slow = UserDefaults.standard.double(forKey: "slowRefresh")
+            if slow > 0 { try? await Task.sleep(for: .seconds(slow)) }
+            #endif
         }
         .sheet(item: $addingTo) { group in
             FolderPickerView(connection: connection) { dir in
@@ -797,6 +843,7 @@ struct SidebarView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.hoverPlain)
+                    .listRowInsets(.leading, 16)
                     .listRowBackground(rowBackground(false))
                 }
                 if chats.isEmpty {
@@ -1042,11 +1089,14 @@ struct SidebarView: View {
     private func activityRow(_ chat: WireChat, project: String?, pinned: [WireChat] = [], compact: Bool = false) -> some View {
         Button { open(chat) } label: {
             HStack(alignment: .top, spacing: 8) {
-                UnreadDot(on: connection.unread.isUnread(chat)).padding(.top, 5)
                 // Its project's icon, as the Mac's sidebar shows it: which app
-                // or site a conversation belongs to, at a glance.
-                SearchHitGlyph(connection: connection, workspaceId: chat.workspaceId)
-                    .padding(.top, compact ? 0 : 1)
+                // or site a conversation belongs to, at a glance. Not in the Chats
+                // section (compact): those have no project, every icon would be the
+                // same, and the titles start under the section's own title instead.
+                if !compact {
+                    UnreadDot(on: connection.unread.isUnread(chat)).padding(.top, 5)
+                    SearchHitGlyph(connection: connection, workspaceId: chat.workspaceId).padding(.top, 1)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(chat.displayTitle)
@@ -1054,6 +1104,8 @@ struct SidebarView: View {
                             .foregroundStyle(Theme.textPrimary).lineLimit(1)
                         if chat.isPinned { Image(systemName: "pin.fill").superFont(9).foregroundStyle(Theme.textTertiary) }
                         if chat.live { ProgressView().controlSize(.mini) }
+                        // After the title, as in the Chats list.
+                        if compact { UnreadDot(on: connection.unread.isUnread(chat)) }
                         Spacer(minLength: 4)
                         Text(Date(timeIntervalSince1970: chat.updatedAt / 1000), format: .relative(presentation: .named))
                             .superFont(11).foregroundStyle(Theme.textTertiary).lineLimit(1)
@@ -1074,6 +1126,8 @@ struct SidebarView: View {
         .buttonStyle(.hoverPlain)
         // Drag it onto the conversation column to open it beside (iPad split).
         .draggable(chat.id)
+        // Under the Chats label, which has the same inset (chatsHeader).
+        .listRowInsets(.leading, compact ? 16 : nil)
         // The row for the conversation on screen says so — with the sidebar
         // beside it, "which one am I in" is otherwise unanswerable.
         .listRowBackground(rowBackground(chat.id == openId))

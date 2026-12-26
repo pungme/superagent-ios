@@ -13,6 +13,8 @@ struct ChatsListView: View {
     @State private var newTitle = ""
     @State private var deleting: WireChat?
     @State private var error: String?
+    /// The system keeps a column at the right for itself (an iPhone Duo's status column).
+    @State private var besideColumn = false
 
     private var chats: [WireChat] {
         connection.chats.filter { $0.workspaceId == workspace.id }.sorted {
@@ -26,6 +28,21 @@ struct ChatsListView: View {
     private var pinnedChats: [WireChat] { chats.filter(\.isPinned) }
     private var unpinnedChats: [WireChat] { chats.filter { !$0.isPinned } }
 
+    /// "New chat" has an icon before its words; the titles below line up with the words.
+    private static let iconWidth: CGFloat = 22
+    private static let iconGap: CGFloat = 8
+    private static let titleIndent = iconWidth + iconGap
+
+    /// What was last said, in plain words: no Markdown marks. Nothing to say, no line.
+    static func previewText(_ preview: String?) -> String? {
+        guard let preview else { return nil }
+        let plain = PlainText.of(preview)
+        if !plain.isEmpty { return plain }
+        // All of it was one code block, which PlainText drops: its own words, then, without the fences.
+        let unfenced = PlainText.of(preview.replacingOccurrences(of: #"```[^\n`]*"#, with: " ", options: .regularExpression))
+        return unfenced.isEmpty ? nil : unfenced
+    }
+
     /// One conversation. Named rather than inline: this body was 296ms to
     /// type-check, and that limit is a time limit, so a slower machine gives up
     /// where this one does not — which is how it reached Xcode Cloud as errors
@@ -33,10 +50,7 @@ struct ChatsListView: View {
     @ViewBuilder
     private func chatRow(_ chat: WireChat) -> some View {
         Button { open(chat) } label: {
-            HStack(alignment: .top, spacing: 8) {
-            // Its project's icon, as the sidebar's rows show it.
-            SearchHitGlyph(connection: connection, workspaceId: chat.workspaceId)
-                .padding(.top, 1)
+            // No icon: every chat here is of the one project, so all rows would show the same.
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(chat.title ?? "New chat")
@@ -51,17 +65,19 @@ struct ChatsListView: View {
                         .superFont(11)
                         .foregroundStyle(Theme.textTertiary)
                 }
-                if let p = chat.preview, !p.isEmpty {
+                if let p = Self.previewText(chat.preview) {
                     Text(p)
                         .superFont(12.5)
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(2)
                 }
             }
-            }
+            .padding(.leading, Self.titleIndent)
             .contentShape(Rectangle())
         }
         .buttonStyle(.hoverPlain)
+        // Beside a Duo's side column the list's own right margin is 0, and the time touched the edge.
+        .listRowInsets(.trailing, besideColumn ? 16 : nil)
         .listRowBackground(Theme.card)
         .contextMenu {
             Button { duplicate(chat) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
@@ -80,11 +96,11 @@ struct ChatsListView: View {
     var body: some View {
         List {
             Button { newChat() } label: {
-                // A row like the ones under it: an icon where theirs is, and
-                // ink, not grey — grey read as switched off.
-                HStack(spacing: 8) {
+                // The titles under it start where its words do. Ink, not
+                // grey — grey read as switched off.
+                HStack(spacing: Self.iconGap) {
                     Image(systemName: "square.and.pencil").superFont(14).foregroundStyle(Theme.textSecondary)
-                        .frame(width: 22)
+                        .frame(width: Self.iconWidth)
                     Text("New chat").superFont(14.5, weight: .medium).foregroundStyle(Theme.textPrimary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -116,6 +132,7 @@ struct ChatsListView: View {
             }
         }
         .listStyle(.plain)
+        .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.trailing > 24 } action: { besideColumn = $0 }
         .scrollContentBackground(.hidden)
         .background(Theme.panel)
         .navigationTitle("Chats")
@@ -123,7 +140,7 @@ struct ChatsListView: View {
         .toolbar {
             ToolbarItem(placement: .principal) { PanelTitle(title: "Chats", subtitle: connection.machine.name) }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { newChat() } label: { Image(systemName: "square.and.pencil") }
+                Button { newChat() } label: { Label("New chat", systemImage: "square.and.pencil") }
                     .disabled(creating || connection.state != .connected)
                     .accessibilityLabel("New chat")
             }

@@ -8,9 +8,10 @@ import UniformTypeIdentifiers
 ///
 /// One compact sheet: a preview of what is going, which Conductor gets it
 /// (the last one used, with the app's own project and workspace pictures),
-/// an optional note, and Send. Send delivers over the phone link right away;
-/// a Mac that cannot be reached gets it the moment it is back — the sheet says
-/// so before you tap, and again after.
+/// an optional note, and Send. Send delivers over the phone link right away.
+/// What did not get through is kept, and the app sends it when it is next open
+/// with the Mac reachable. The sheet says which of the two it was, and why:
+/// "offline" only when the relay says the Mac is not there.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -73,7 +74,15 @@ struct SharedContent {
 @MainActor
 @Observable
 final class ShareModel {
-    enum Phase: Equatable { case composing, sending, sent, queued, failed(String) }
+    enum Phase: Equatable {
+        case composing, sending
+        /// Still going after a while: the person may close, it is kept.
+        case slow
+        case ended(ShareDelivery.Ending)
+        /// Nowhere to send it yet: the app asks.
+        case keptForLater
+        case failed(String)
+    }
 
     let items: [NSExtensionItem]
     let close: () -> Void
@@ -105,15 +114,17 @@ final class ShareModel {
         return machines.first { $0.id == id }
     }
 
-    enum Link: Equatable { case online, connecting, offline }
+    enum Link: Equatable { case online, connecting, slow, noLine, offline, limit }
     var linkState: Link {
         switch connection?.state {
         case .connected: .online
-        case .machineOffline, .quotaExhausted, .failed: .offline
-        default: waitedLong ? .offline : .connecting
+        case .machineOffline: .offline
+        case .quotaExhausted: .limit
+        // Only the relay knows whether the Mac is there. Until it says no, a long wait is just that.
+        default: !waitedLong ? .connecting : connection?.lineOpen == true ? .slow : .noLine
         }
     }
-    /// A link still "connecting" after a few seconds is, for the person, an offline Mac.
+    /// Still "connecting" after a few seconds: say what it waits for.
     private var waitedLong = false
 
     private func link() {
@@ -121,6 +132,7 @@ final class ShareModel {
         if connection?.machine.id == machine.id { return }
         connection?.disconnect()
         let c = Connection(machine: machine)
+        c.sendOnly = true
         connection = c
         waitedLong = false
         c.connect()
@@ -151,20 +163,24 @@ final class ShareModel {
             }
             return
         }
+        guard let connection else { return finish(.noLine) }
+        let slow = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled, self?.phase == .sending { self?.phase = .slow }
+        }
         Task {
-            var outcome = ShareDelivery.Outcome.notConnected
-            if let connection {
-                if connection.state != .connected { _ = await connection.waitUntilConnected(timeout: linkState == .offline ? 2 : 6) }
-                outcome = await ShareDelivery.deliver(item, via: connection)
-            }
-            switch outcome {
-            case .sent: phase = .sent
-            // Kept in the inbox: the app sends it once the Mac answers.
-            case .notConnected, .failed: phase = .queued
-            }
-            try? await Task.sleep(for: .seconds(phase == .sent ? 1.0 : 1.8))
-            connection?.disconnect()
-            close()
+            let ending = await ShareDelivery.sendNow(item, via: connection)
+            slow.cancel()
+            finish(ending)
+        }
+    }
+
+    private func finish(_ ending: ShareDelivery.Ending) {
+        phase = .ended(ending)
+        Task {
+            // Time to read it; Done is there for whoever is quicker.
+            try? await Task.sleep(for: .seconds(ending == .sent ? 1 : 6))
+            cancel()
         }
     }
 
@@ -177,7 +193,7 @@ final class ShareModel {
     func keepForLater() {
         ShareInbox.save(text: ShareInbox.message(note: note, shared: content.messageBody),
                         imageDatas: content.images, sharedFiles: content.files, destination: nil)
-        phase = .queued
+        phase = .keptForLater
         Task {
             try? await Task.sleep(for: .seconds(1.4))
             close()
@@ -386,7 +402,7 @@ struct DestinationRow: View {
     }
 }
 
-/// Online, connecting, or offline — and what offline means for this share.
+/// How the Mac can be reached, and what that means for this share.
 struct LinkStatus: View {
     let state: ShareModel.Link
     let macName: String
@@ -403,15 +419,18 @@ struct LinkStatus: View {
     private var color: Color {
         switch state {
         case .online: .green
-        case .connecting: .secondary.opacity(0.6)
-        case .offline: .orange
+        case .connecting, .slow: .secondary.opacity(0.6)
+        case .noLine, .offline, .limit: .orange
         }
     }
     private var words: String {
         switch state {
         case .online: "\(macName) is online"
         case .connecting: "Reaching \(macName)…"
-        case .offline: "\(macName) is offline. Send keeps it and delivers it as soon as your Mac is back."
+        case .slow: "\(macName) is slow to answer. You can send."
+        case .noLine: "No connection yet. Send keeps trying."
+        case .offline: "\(macName) is offline. Send keeps it, and it goes when you open Superagent with your Mac on."
+        case .limit: "Today's connection limit is used up. Send keeps it for when you open Superagent."
         }
     }
 }
@@ -729,41 +748,87 @@ struct EmptyShareState: View {
     }
 }
 
-/// Sent, or kept for when the Mac is back: said plainly, then the sheet closes by itself.
+/// Sent, still going, or kept and why: said plainly, then the sheet closes by itself.
 struct ResultOverlay: View {
     let model: ShareModel
+    /// A send that takes a blink shows no "Sending": the word would only flash.
+    @State private var showsSending = false
+
     var body: some View {
-        if let look {
-            ZStack {
+        ZStack {
+            if let look {
                 Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
                 VStack(spacing: 14) {
-                    Image(systemName: look.symbol)
-                        .font(.system(size: 46, weight: .semibold))
-                        .foregroundStyle(look.tint)
-                        .symbolEffect(.bounce, value: look.symbol)
-                    Text(look.title).font(.title3.weight(.semibold))
-                    Text(look.detail).font(.subheadline).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center).frame(maxWidth: 300)
+                    if let symbol = look.symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: 46, weight: .semibold))
+                            .foregroundStyle(look.tint)
+                            .symbolEffect(.bounce, value: symbol)
+                    } else {
+                        ProgressView().controlSize(.large).frame(height: 52)
+                    }
+                    VStack(spacing: 14) {
+                        Text(look.title).font(.title3.weight(.semibold))
+                        Text(look.detail).font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center).frame(maxWidth: 300)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("share-result")
+                    if let close = look.close {
+                        Button(close) { model.cancel() }
+                            .buttonStyle(.bordered).controlSize(.large).padding(.top, 6)
+                            .accessibilityIdentifier("share-close")
+                    }
                 }
                 .padding(28)
+                .transition(.opacity)
             }
-            .transition(.opacity)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("share-result")
+        }
+        .animation(.easeInOut(duration: 0.2), value: look?.title)
+        .task(id: model.phase) {
+            guard model.phase == .sending else { return }
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { showsSending = true }
         }
     }
 
-    private var look: (symbol: String, tint: Color, title: String, detail: String)? {
+    private struct Look { var symbol: String?; var tint = Color.orange; var title: String; var detail: String; var close: String? }
+
+    private var look: Look? {
         let name = model.target?.name ?? "your project"
+        let mac = model.machine?.name ?? "Your Mac"
+        let later = "It's kept, and goes to \(name)'s Conductor when you open Superagent"
         switch model.phase {
-        case .sent: return ("checkmark.circle.fill", .green, "Sent", "In \(name)'s Conductor on \(model.machine?.name ?? "your Mac").")
-        case .queued:
-            if model.target == nil || model.machines.isEmpty {
-                return ("tray.and.arrow.down.fill", .accentColor, "Kept for later", "It's waiting in Superagent.")
-            }
-            return ("clock.fill", .orange, "Waiting for your Mac", "\(model.machine?.name ?? "Your Mac") is offline. Superagent sends it to \(name)'s Conductor as soon as it's back.")
-        case .failed(let why): return ("exclamationmark.triangle.fill", .red, "Not sent", why)
-        default: return nil
+        case .composing: return nil
+        case .sending:
+            return showsSending ? Look(title: "Sending…", detail: "To \(name)'s Conductor on \(mac).") : nil
+        case .slow:
+            return Look(title: "Still sending…", detail: "\(mac) is slow to answer. You can close this: it's kept, and Superagent finishes it when you open it.", close: "Close")
+        case .ended(.sent):
+            return Look(symbol: "checkmark.circle.fill", tint: .green, title: "Sent", detail: "In \(name)'s Conductor on \(mac).")
+        case .ended(.offline):
+            return Look(symbol: "clock.fill", title: "Your Mac is offline", detail: "\(mac) isn't connected. \(later) with your Mac on.", close: "Done")
+        case .ended(.unconfirmed):
+            return Look(symbol: "clock.fill", title: "Not confirmed yet", detail: "\(mac) is on, but didn't answer in time. \(later). It won't arrive twice.", close: "Done")
+        case .ended(.noLine):
+            return Look(symbol: "wifi.exclamationmark", title: "No connection", detail: "Superagent couldn't get through from here. \(later).", close: "Done")
+        case .ended(.limit):
+            return Look(symbol: "clock.fill", title: "Today's limit is used up", detail: "\(later) on your Mac's Wi-Fi, or tomorrow.", close: "Done")
+        case .ended(.refused(let why)):
+            return Look(symbol: "exclamationmark.triangle.fill", title: "Your Mac didn't take it", detail: "\(Self.plain(why)) \(later).", close: "Done")
+        case .keptForLater:
+            return Look(symbol: "tray.and.arrow.down.fill", tint: .accentColor, title: "Kept for later", detail: "It's waiting in Superagent.")
+        case .failed(let why):
+            return Look(symbol: "exclamationmark.triangle.fill", tint: .red, title: "Not sent", detail: why)
+        }
+    }
+
+    private static func plain(_ why: String) -> String {
+        switch why {
+        case "unauthorized", "revoked": "This phone is no longer paired with it."
+        case "version": "Superagent on your Mac and on this phone need the same version."
+        case "no such chat": "That Conductor is no longer there."
+        default: why.hasSuffix(".") ? why : why + "."
         }
     }
 }

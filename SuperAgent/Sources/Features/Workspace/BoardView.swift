@@ -67,7 +67,7 @@ struct BoardView: View {
         .toolbar {
             ToolbarItem(placement: .principal) { PanelTitle(title: "Todo", subtitle: workspace.name) }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { adding = true } label: { Image(systemName: "plus") }
+                Button { adding = true } label: { Label("Add", systemImage: "plus") }
                     .disabled(connection.state != .connected)
                     .accessibilityLabel("New card")
             }
