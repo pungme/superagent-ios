@@ -187,6 +187,14 @@ struct Outgoing: Identifiable, Hashable, Sendable {
     /// it back with the same quote on the event.
     let replyTo: ReplyQuote?
     var status: Status = .queued
+    /// When `chat.send` first left with it (ms). From then on only that, under this id, may carry it.
+    var triedAt: Double?
+    /// Times the link went under it since the person last sent it.
+    var drops = 0
+    /// Failed, but the Mac may have it: the row must not say it was not delivered.
+    var unconfirmed = false
+    /// Written on an agent's sheet: its open question is answered first (AgentSends.swift).
+    var route: AgentRoute?
 }
 
 /// The live link to one Mac. Foreground-only by design: assume it is dead every
@@ -281,10 +289,20 @@ final class Connection {
     /// Prompts set aside here that the Mac has not confirmed (KeptSends.swift).
     var unsavedPrompts: [String: [UnsavedPrompt]] = [:]
     /// "Ask for a report" that failed, by agent, and the ones on their way.
-    var failedReports: [String: ReportAsk] = [:]
-    @ObservationIgnored var askingReports: Set<String> = []
+    var failedReports: [ReportAsk] = []
+    @ObservationIgnored var askingReports: [String: ReportAsk] = [:]
+    /// Prompts whose `saved.add` is on its way, and removed ones the Mac may still list.
+    @ObservationIgnored var savingNow: Set<String> = []
+    @ObservationIgnored var removedPrompts: [String: [RemovedPrompt]] = [:]
+    /// Unsent words on disk (Unsent.swift). nil: nothing is kept (the harness, a retired connection).
+    @ObservationIgnored var unsentStore: UnsentStore?
+    /// What is on disk now, by chat and file name.
+    @ObservationIgnored var unsentOnDisk: [String: [String: Kept]] = [:]
+    @ObservationIgnored var unsentUnread = false
+    /// Questions answered from here through a sheet, so a second message is not told "answered already".
+    @ObservationIgnored var answeredHere: Set<String> = []
     /// Outbox messages written on an agent's sheet, whose chat nobody may be watching.
-    @ObservationIgnored private var agentSends: Set<String> = []
+    @ObservationIgnored var agentSends: Set<String> = []
     /// The Mac's screen while a remote session runs. Frames are taken off the
     /// socket into this and never go through the observed properties above.
     let remoteScreen = RemoteScreenPipeline()
@@ -381,6 +399,7 @@ final class Connection {
             macActiveSpace = kept.active
         }
         rescope()
+        if machine.id != "harness" { keepUnsentOnDisk() }
     }
 
     private static func spaceKey(_ machineId: String) -> String { "space.active.\(machineId)" }
@@ -698,6 +717,13 @@ final class Connection {
         // message clears `streaming`, and a delta flushed after that would
         // put the finished reply's tail back on screen as if still typing.
         flushDeltas(for: e.chatId)
+        // The Mac has it and the chat here shows it: also when the event is a repeat, or fills a hole.
+        // Not when it came ahead of a missing one: it is not in the chat yet, so its bubble stays.
+        defer {
+            if case let .user(id, _, _, _, _) = e.data, transcripts[e.chatId]?.index(ofSeq: e.seq) != nil {
+                macHas(chatId: e.chatId, id: id)
+            }
+        }
         // Mutated in place. Copying the transcript out, appending and
         // writing it back copied its whole events array on every event —
         // the dictionary still held the old buffer — which made catching
@@ -836,6 +862,14 @@ final class Connection {
         if state == .connected { checkAlive(); return }
         reconnectTask?.cancel()
         open()
+    }
+
+    /// For good: this Mac is being unpaired, or paired again and served by a new connection. Whatever
+    /// it still finishes no longer touches the disk.
+    func retire() {
+        unsentStore = nil
+        for t in transcriptSaves.values { t.cancel() }
+        disconnect()
     }
 
     func disconnect() {
@@ -1140,6 +1174,7 @@ final class Connection {
             everConnected = true
             lastError = nil
             handshakeTask?.cancel()
+            if unsentUnread { loadUnsent() }
             // Resubscribe to whatever we were watching, from where we left off.
             for chatId in watching {
                 guard let t = transcripts[chatId], !t.subscribed else { continue }
@@ -1354,6 +1389,10 @@ final class Connection {
         }
         viewers[chatId] = nil
         watching.remove(chatId)
+        // The Mac said yes to these; the echo that would retire them no longer comes here.
+        if transcripts[chatId]?.outbox.contains(where: { $0.status == .sent }) == true {
+            transcripts[chatId]?.outbox.removeAll { $0.status == .sent }
+        }
         pendingDeltas[chatId] = nil
         streams[chatId]?.clear()
         guard let t = transcripts[chatId], t.subscribed else { return }
@@ -1363,7 +1402,7 @@ final class Connection {
 
     /// A chat's recent events from the last time it was open; the Mac fills in
     /// everything after `lastSeq` on subscribe.
-    private func cachedTranscript(_ chatId: String) -> Transcript? {
+    func cachedTranscript(_ chatId: String) -> Transcript? {
         guard let events = OfflineCache.load(machine.id, "chat-" + chatId, as: [WireEvent].self), !events.isEmpty else { return nil }
         var t = Transcript()
         t.events = events
@@ -1373,7 +1412,7 @@ final class Connection {
 
     /// Call a method on the Mac and decode its result.
     func rpc<T: Decodable>(_ method: String, _ params: JSONValue? = nil, as type: T.Type = JSONValue.self) async throws -> T {
-        guard canAsk else { throw RpcError(code: "unavailable", message: "not connected") }
+        guard canAsk else { throw RpcError.notConnected }
         let id = UUID().uuidString
         let data: Data = try await withCheckedThrowingContinuation { c in
             pending[id] = c
@@ -1409,26 +1448,30 @@ final class Connection {
     /// transcript's outbox and is delivered now or as soon as the link is back.
     @discardableResult
     func sendMessage(chatId: String, text: String, images: [(mediaType: String, data: Data)] = [],
-                     model: String? = nil, mode: String? = nil, replyTo: ReplyQuote? = nil) -> String {
-        let msg = Outgoing(id: MessageOrigin.newId(), chatId: chatId, text: text,
+                     model: String? = nil, mode: String? = nil, replyTo: ReplyQuote? = nil,
+                     route: AgentRoute? = nil) -> String {
+        var msg = Outgoing(id: MessageOrigin.newId(), chatId: chatId, text: text,
                            images: images.map { Outgoing.Image(mediaType: $0.mediaType, data: $0.data) },
                            ts: Date().timeIntervalSince1970 * 1000, model: model, mode: mode,
                            replyTo: replyTo)
+        msg.route = route
         // The bytes go to the agent and not into the log. Keep a thumbnail here
         // so the message can show what you sent, now and after the round trip.
         SentImages.keep(messageId: msg.id, images: images.map(\.data))
-        var t = transcripts[chatId] ?? Transcript()
+        var t = transcripts[chatId] ?? cachedTranscript(chatId) ?? Transcript()
         t.outbox.append(msg)
         transcripts[chatId] = t
+        syncUnsent(chatId)
         Task { await deliver(chatId: chatId, id: msg.id) }
         return msg.id
     }
 
     /// Words (and pictures) for an agent from its sheet: a message in its chat's outbox, as if typed in
     /// that chat, so it waits for the Mac, says why it failed and goes again under the same id.
-    func sendToAgent(chatId: String, text: String, images: [(mediaType: String, data: Data)] = []) {
-        if transcripts[chatId] == nil { transcripts[chatId] = cachedTranscript(chatId) }
-        agentSends.insert(sendMessage(chatId: chatId, text: text, images: images))
+    /// `workspaceId`: the agent's project, to look up the question it waits on.
+    func sendToAgent(chatId: String, text: String, images: [(mediaType: String, data: Data)] = [], workspaceId: String? = nil) {
+        agentSends.insert(sendMessage(chatId: chatId, text: text, images: images,
+                                      route: workspaceId.map { AgentRoute(workspaceId: $0) }))
     }
 
     /// Send and wait until the Mac accepts the message. Share extensions can
@@ -1450,29 +1493,69 @@ final class Connection {
     }
 
     func retry(chatId: String, id: String) {
-        setOutgoing(chatId: chatId, id: id, status: .queued)
+        changeOutgoing(chatId: chatId, id: id) {
+            $0.status = .queued
+            $0.drops = 0
+            $0.unconfirmed = false
+            if $0.triedAt != nil { $0.triedAt = Date().timeIntervalSince1970 * 1000 }
+            $0.route?.again = true
+        }
         Task { await deliver(chatId: chatId, id: id) }
     }
 
     func discard(chatId: String, id: String) {
-        transcripts[chatId]?.outbox.removeAll { $0.id == id }
-        agentSends.remove(id)
+        dropOutgoing(chatId: chatId, id: id)
         noteAskMessage(chatId: chatId, id: id, discarded: true)
     }
 
+    func outgoing(chatId: String, id: String) -> Outgoing? { transcripts[chatId]?.outbox.first { $0.id == id } }
+
     private func setOutgoing(chatId: String, id: String, status: Outgoing.Status) {
-        guard var t = transcripts[chatId], let i = t.outbox.firstIndex(where: { $0.id == id }) else { return }
-        t.outbox[i].status = status
-        transcripts[chatId] = t
+        changeOutgoing(chatId: chatId, id: id) { $0.status = status }
     }
+
+    /// Every change of a waiting message goes through here, and so to the disk.
+    func changeOutgoing(chatId: String, id: String, _ change: (inout Outgoing) -> Void) {
+        guard let i = transcripts[chatId]?.outbox.firstIndex(where: { $0.id == id }) else { return }
+        change(&transcripts[chatId]!.outbox[i])
+        syncUnsent(chatId)
+    }
+
+    func dropOutgoing(chatId: String, id: String) {
+        transcripts[chatId]?.outbox.removeAll { $0.id == id }
+        agentSends.remove(id)
+        syncUnsent(chatId)
+    }
+
+    /// Times a message goes again by itself after the link went under it; then the person decides.
+    static let dropLimit = 5
+    /// How long a message that went unanswered may go again by itself. The Mac takes a repeated id once,
+    /// but after a restart it only looks at the chat's last messages for it.
+    static let repeatWindow: Double = 3_600_000
 
     private func deliver(chatId: String, id: String) async {
         // Not connected: it stays queued and goes out on the next welcome.
         // Queued only: the welcome's flush and the send's own task can both reach here.
         guard state == .connected, let msg = transcripts[chatId]?.outbox.first(where: { $0.id == id }),
               msg.status == .queued else { return }
+        if let t = msg.triedAt, Date().timeIntervalSince1970 * 1000 - t > Self.repeatWindow {
+            failUnconfirmed(chatId: chatId, id: id, "it may have arrived, so look at the chat first")
+            return
+        }
+        if msg.route?.pending == true {
+            // "Sign in" that went unanswered may have opened the window on the Mac: not again by itself.
+            if msg.route?.signInUnsure == true, msg.route?.again != true {
+                failUnconfirmed(chatId: chatId, id: id, "look at your Mac first, the sign-in may be open there")
+                return
+            }
+            // One at a time: the first answers the question, the next is an ordinary message.
+            if transcripts[chatId]?.outbox.contains(where: { $0.id != id && $0.status == .sending && $0.route != nil }) == true { return }
+        }
         setOutgoing(chatId: chatId, id: id, status: .sending)
-        defer { noteAskMessage(chatId: chatId, id: id) }
+        defer {
+            noteAskMessage(chatId: chatId, id: id)
+            if msg.route != nil { deliverNext(chatId: chatId, after: id) }
+        }
         var params: [String: JSONValue] = [
             "chatId": .string(chatId),
             "text": .string(msg.text),
@@ -1489,29 +1572,59 @@ final class Connection {
             params["images"] = .array(msg.images.map { .object(["mediaType": .string($0.mediaType), "data": .string($0.data.base64EncodedString())]) })
         }
         do {
-            if machine.id == "harness", agentSends.contains(id) { try await conductorSend(chatId: chatId, text: msg.text) }
-            else { _ = try await rpc("chat.send", .object(params)) }
+            let fromSheet = agentSends.contains(id)
+            if machine.id == "harness", fromSheet { try await conductorSend(chatId: chatId, text: msg.text) }
+            else {
+                guard try await answersFirst(chatId: chatId, id: id) else {
+                    // The Mac did all of it: the sign-in is open there, or it sent the answer on itself.
+                    dropOutgoing(chatId: chatId, id: id)
+                    return
+                }
+                // Discarded while its question was looked up.
+                guard outgoing(chatId: chatId, id: id)?.status == .sending else { return }
+                changeOutgoing(chatId: chatId, id: id) { if $0.triedAt == nil { $0.triedAt = Date().timeIntervalSince1970 * 1000 } }
+                _ = try await rpc("chat.send", .object(params))
+            }
             flushEvents()
             setOutgoing(chatId: chatId, id: id, status: .sent)
             // No echo comes from a chat nobody watches: the Mac's yes retires it.
-            if agentSends.remove(id) != nil, !watching.contains(chatId) {
-                transcripts[chatId]?.outbox.removeAll { $0.id == id }
+            if fromSheet {
+                agentSends.remove(id)
+                if !watching.contains(chatId) || machine.id == "harness" { dropOutgoing(chatId: chatId, id: id) }
             }
             if transcripts[chatId]?.outbox.contains(where: { $0.id == id }) == true,
                watching.contains(chatId) {
                 resubscribe(chatId)
             }
-        } catch let e as RpcError where e.code == RpcError.dropped || e.code == "unavailable" {
+        } catch let e as RpcError where e == .notConnected {
+            setOutgoing(chatId: chatId, id: id, status: .queued)
+        } catch let e as RpcError where e.code == RpcError.dropped || e.code == "closed" {
             // The link went mid-send. The Mac may have taken it or not; either way it goes again
             // once the link is back, under the same id, and the Mac takes it once (it answers a
             // repeat id with "already have it"). Before, it sat as "Not delivered" with a Retry,
             // or "Sending" for half a minute, while the link had long come back.
-            setOutgoing(chatId: chatId, id: id, status: .queued)
-            if state == .connected { await deliver(chatId: chatId, id: id) }
+            // Not for ever: a message that takes the link down each time would go round and round.
+            changeOutgoing(chatId: chatId, id: id) {
+                $0.drops += 1
+                $0.status = $0.drops < Self.dropLimit ? .queued : .failed("the link dropped each time")
+                $0.unconfirmed = $0.drops >= Self.dropLimit && $0.triedAt != nil
+            }
+            if state == .connected { Task { await deliver(chatId: chatId, id: id) } }
         } catch {
-            // The Mac answered no, or did not answer on a live link: the person decides.
+            // The Mac answered no ("unavailable" among them, which used to go again at once, without
+            // end), or did not answer on a live link: the person decides.
             setOutgoing(chatId: chatId, id: id, status: .failed(error.localizedDescription))
         }
+    }
+
+    private func failUnconfirmed(chatId: String, id: String, _ why: String) {
+        changeOutgoing(chatId: chatId, id: id) { $0.status = .failed(why); $0.unconfirmed = true }
+    }
+
+    private func deliverNext(chatId: String, after id: String) {
+        guard state == .connected,
+              let next = transcripts[chatId]?.outbox.first(where: { $0.id != id && $0.status == .queued }) else { return }
+        Task { await deliver(chatId: chatId, id: next.id) }
     }
 
     private func flushOutbox() {
@@ -1714,6 +1827,7 @@ final class Connection {
         chats.removeAll { $0.id == chatId }
         transcripts[chatId] = nil
         OfflineCache.removeTranscript(machine.id, chatId: chatId)
+        forgetUnsent(chatId)
     }
 
     /// A new conversation in this project. `root` is the one that lives in the
@@ -2549,7 +2663,7 @@ extension Connection {
     func askViews(chatId: String, asks: [AskLink.Ask]) async -> [AskLink.View]? {
         guard conductorLevel >= 6, !asks.isEmpty, machine.id != "harness" else { return nil }
         struct R: Decodable { var views: [AskLink.View] }
-        let list = JSONValue.array(asks.map { AskLink.request(chatId: chatId, at: $0.at, choices: $0.choices) })
+        let list = JSONValue.array(asks.map { AskLink.request(chatId: chatId, at: $0.at, choices: $0.choices, open: $0.open) })
         return try? await rpc("asks.views", .object(["asks": list]), as: R.self).views
     }
 
@@ -2561,12 +2675,12 @@ extension Connection {
     /// to send it in: the Mac sends it to the agent itself. Only a Mac that put the question in its
     /// push is asked this, so a Mac from before never sees it. The level is not checked then: the
     /// app may not have heard the Mac's hello yet when iOS wakes it for a button.
-    func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String, deliver: Bool = false) async throws -> String? {
+    func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String, deliver: Bool = false, open: Bool = false) async throws -> String? {
         if machine.id == "harness" { try await Self.harnessAskMac(); return nil }
         guard deliver || conductorLevel >= 6 else { return nil }
         // No route: the Mac did something else with it (it opened a sign-in window) and has it.
         struct R: Decodable { var route: String? }
-        guard case var .object(o) = AskLink.request(chatId: chatId, at: at, choices: choices) else { return nil }
+        guard case var .object(o) = AskLink.request(chatId: chatId, at: at, choices: choices, open: open) else { return nil }
         o["text"] = .string(text)
         if deliver { o["deliver"] = .bool(true) }
         return try await rpc("asks.answer", .object(o), as: R.self).route ?? "agent"

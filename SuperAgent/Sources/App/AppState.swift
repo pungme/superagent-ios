@@ -60,6 +60,8 @@ final class AppState {
         // real pairing is still there next launch.
         guard !machines.contains(where: { $0.id == "harness" }) else { return }
         let c = Connection.sidebarHarness()
+        // Nothing of the made-up Mac is kept, but for looking at what a second launch shows.
+        if ProcessInfo.processInfo.arguments.contains("-keepUnsent") { c.keepUnsentOnDisk() }
         machines = [c.machine]
         connections[c.machine.id] = c
         selectedMachineId = c.machine.id
@@ -129,7 +131,8 @@ final class AppState {
     func add(_ machine: PairedMachine) {
         // Re-pairing the same Mac changes its secret, token or relay: a cached
         // connection would keep using the old record.
-        connections[machine.id]?.disconnect()
+        // Its unsent words are on disk and the new one loads them.
+        connections[machine.id]?.retire()
         connections[machine.id] = nil
         MachineStore.upsert(machine)
         machines = MachineStore.load()
@@ -141,7 +144,8 @@ final class AppState {
     }
 
     func remove(_ machine: PairedMachine) {
-        connections[machine.id]?.disconnect()
+        // Retired first, so nothing it still finishes writes into the folder taken away below.
+        connections[machine.id]?.retire()
         connections[machine.id] = nil
         MachineStore.remove(id: machine.id)
         OfflineCache.remove(machine.id)

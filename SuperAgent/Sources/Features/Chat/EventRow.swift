@@ -993,7 +993,8 @@ struct OutgoingRow: View {
                         // The Mac has it; the bubble gives way to the conversation's own copy as it arrives.
                         Label("Delivered", systemImage: "checkmark")
                     case .failed(let why):
-                        Text("Not delivered · \(why)").lineLimit(1)
+                        Text((message.unconfirmed ? "Not confirmed · " : "Not delivered · ") + why)
+                            .lineLimit(3).multilineTextAlignment(.trailing)
                         Button("Retry", action: retry).foregroundStyle(Theme.textPrimary)
                         Button("Discard", action: discard).foregroundStyle(Theme.textPrimary)
                     }

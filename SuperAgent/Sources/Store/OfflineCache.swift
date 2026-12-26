@@ -2,7 +2,7 @@ import Foundation
 
 /// What the phone remembers about a Mac between launches: the sidebar, the
 /// conversation list and the recent transcript of chats you opened. With the
-/// Mac asleep the app still reads; nothing here is ever sent anywhere.
+/// Mac asleep the app still reads; nothing here is ever sent anywhere (but UnsentStore's own folder in it).
 enum OfflineCache {
     private static let root: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -13,8 +13,10 @@ enum OfflineCache {
     static let transcriptLimit = 400
 
     private static func url(_ machineId: String, _ name: String) -> URL {
-        root.appendingPathComponent(machineId, isDirectory: true).appendingPathComponent(name + ".json")
+        folder(machineId).appendingPathComponent(name + ".json")
     }
+
+    static func folder(_ machineId: String) -> URL { root.appendingPathComponent(machineId, isDirectory: true) }
 
     static func load<T: Decodable>(_ machineId: String, _ name: String, as type: T.Type) -> T? {
         guard let data = try? Data(contentsOf: url(machineId, name)) else { return nil }
@@ -39,6 +41,6 @@ enum OfflineCache {
 
     /// Everything about one Mac — for when it's unpaired.
     static func remove(_ machineId: String) {
-        try? FileManager.default.removeItem(at: root.appendingPathComponent(machineId, isDirectory: true))
+        try? FileManager.default.removeItem(at: folder(machineId))
     }
 }
