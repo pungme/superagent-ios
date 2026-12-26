@@ -1359,8 +1359,8 @@ struct StatusPill: View {
     var body: some View {
         let found = group == .done ? ReviewOutcome(why: why) : nil
         let problems = found == .problems
-        let tint = problems ? CD.problems : found == .replaced ? CD.idle : CD.color(group)
-        let quiet = found == .replaced || group == .idle || group == .later || group == .stopped || group == .closed
+        let tint = problems ? CD.problems : found?.isQuiet == true ? CD.idle : CD.color(group)
+        let quiet = found?.isQuiet == true || group == .idle || group == .later || group == .stopped || group == .closed
         let fg = quiet ? Theme.textSecondary : problems ? CD.problemsText : tint
         let label = Self.words(group, why)
         Group {

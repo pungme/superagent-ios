@@ -83,6 +83,14 @@ final class AgentStatesAgreeTests: XCTestCase {
         s.stateWhy = "review found problems"; s.reviewCheck = "1 of 2 still open · checked by #283"
         XCTAssertEqual(CD.color(s), CD.problems)
         XCTAssertEqual(s.sentBackLine, "1 of 2 still open · checked by #283")
+        // Minor points left: the label counts them, in grey, never a plain "resolved".
+        s.stateWhy = "review has 2 minor points open"
+        XCTAssertEqual(StatusPill.words(.done, s.stateWhy), "Reviewed · 2 minor points open")
+        XCTAssertEqual(CD.color(s), CD.idle)
+        s.stateWhy = "review has 1 minor point open"
+        XCTAssertEqual(StatusPill.words(.done, s.stateWhy), "Reviewed · 1 minor point open")
+        let left = #"{"state":"needs-fixes","verdict":"fail","resolved":true,"minorOpen":2}"#
+        XCTAssertEqual(try JSONDecoder().decode(WireReview.self, from: Data(left.utf8)).label, "2 minor open")
         s.stateWhy = "replaced by a newer review (#281)"; s.reviewCheck = nil
         XCTAssertEqual(StatusPill.words(.done, s.stateWhy), "Replaced by a newer review")
         XCTAssertEqual(CD.color(s), CD.idle)

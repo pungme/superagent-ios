@@ -31,7 +31,7 @@ enum CD {
     static func color(_ s: WireConductorSession) -> Color {
         switch s.reviewOutcome {
         case .problems: problems
-        case .replaced: idle
+        case .replaced, .minorOpen: idle
         default: color(s.group)
         }
     }
@@ -114,9 +114,10 @@ struct AgentTile: View {
 struct ReviewChip: View {
     let review: WireReview
     var body: some View {
-        let tint: Color = switch review.resolved == true ? "verified" : review.state {
+        let tint: Color = switch review.resolved == true ? (review.minorOpen == nil ? "verified" : "minor-open") : review.state {
         case "reviewing": Color(red: 0.486, green: 0.424, blue: 0.941)   // #7c6cf0
         case "verified": Color(red: 0.184, green: 0.620, blue: 0.357)    // #2f9e5b
+        case "minor-open": Theme.textSecondary
         case "needs-fixes": Color(red: 0.820, green: 0.271, blue: 0.231) // #d1453b
         default: Color(red: 0.780, green: 0.478, blue: 0.102)            // #c77a1a
         }

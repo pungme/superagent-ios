@@ -576,13 +576,15 @@ struct WireReview: Codable, Hashable, Sendable {
     var reviewerTicket: Int?
     /// A failed review whose findings somebody else checked and found gone. nil from older Macs.
     var resolved: Bool? = nil
+    /// With `resolved`: minor points of it that are still open.
+    var minorOpen: Int? = nil
 
     /// The chip's words, as the Mac says them; nil for a state it does not know.
     var label: String {
         switch state {
         case "reviewing": "reviewing"
         case "verified": verdict == "pass-with-notes" ? "verified · notes" : "verified"
-        case "needs-fixes": resolved == true ? "fixes checked" : "needs fixes"
+        case "needs-fixes": resolved == true ? minorOpen.map { "\($0) minor open" } ?? "fixes checked" : "needs fixes"
         default: "review unclear"
         }
     }
@@ -591,15 +593,18 @@ struct WireReview: Codable, Hashable, Sendable {
 /// What a finished reviewer found, read from the Mac's reason (2026-12-23, "What do u mean done but verdict fail": a
 /// green "Done · verdict: fail"). The agent stays Done; the pill says "Reviewed · problems found", in red. Reads
 /// both the older Mac's "verdict: fail" and the newer one's "review found problems" (shared/review-words.ts).
-enum ReviewOutcome: Sendable {
+enum ReviewOutcome: Sendable, Equatable {
     case passed, notes, problems, unclear
-    /// It found problems; every blocker and major was checked since and is gone.
+    /// It found problems; every one of them was checked since and is gone.
     case resolved
+    /// Its blockers and majors are gone, this many minor points are still open: never plainly "resolved".
+    case minorOpen(Int)
     /// It found problems; a later review of the same points took its place.
     case replaced
     init?(why: String?) {
         let why = why?.trimmingCharacters(in: .whitespaces).lowercased()
         if why?.hasPrefix("replaced by a newer review") == true { self = .replaced; return }
+        if let m = why?.wholeMatch(of: /review has (\d+) minor points? open/), let n = Int(m.1) { self = .minorOpen(n); return }
         switch why {
         case "review problems resolved": self = .resolved
         case "verdict: pass", "review passed": self = .passed
@@ -609,12 +614,20 @@ enum ReviewOutcome: Sendable {
         default: return nil
         }
     }
+    /// Finished, but neither red nor a pass's green: something took its place, or minor points are open.
+    var isQuiet: Bool {
+        switch self {
+        case .replaced, .minorOpen: true
+        default: false
+        }
+    }
     var label: String {
         switch self {
         case .passed: "Reviewed · passed"
         case .notes: "Reviewed · passed with notes"
         case .problems: "Reviewed · problems found"
         case .resolved: "Reviewed · problems resolved"
+        case .minorOpen(let n): "Reviewed · \(n) minor \(n == 1 ? "point" : "points") open"
         case .replaced: "Replaced by a newer review"
         case .unclear: "Reviewed"
         }
