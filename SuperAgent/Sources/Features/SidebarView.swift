@@ -223,7 +223,9 @@ struct SidebarView: View {
                     conductorEntryRow(entry, line: line)
                 }
             } header: {
-                if listing { conductorProjectsHeader(rows) } else { smallCapsHeader("Conductor") }
+                if listing { conductorProjectsHeader(rows) } else {
+                    smallCapsHeader("Conductor").background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
+                }
             }
         }
     }

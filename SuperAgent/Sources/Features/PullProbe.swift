@@ -75,14 +75,16 @@ enum PullProbe {
         }
 
         @objc private func look() {
-            guard let window, let markedRow = PullProbe.row else { return }
+            guard let window else { return }
+            let markedRow = PullProbe.row
             if list?.window == nil {
                 // The sidebar's own list: the one that holds or lies behind the row.
                 var up: UIView? = superview
                 while let u = up, list == nil { list = find(UICollectionView.self, in: u); up = u.superview }
             }
             if search?.window == nil { search = find(UISearchTextField.self, in: window) }
-            guard let list, let (row, _) = drawn(markedRow) else { return }
+            guard let list else { return }
+            let row = drawn(markedRow)?.0 // none without workspaces, or while an iPhone searches
             let box = drawn(search)?.0
             var spinner: CGRect?
             if let c = list.refreshControl, let (r, _) = drawn(c), c.isRefreshing || r.height > 30 {
@@ -93,8 +95,8 @@ enum PullProbe {
             let pull = max(0, -(list.contentOffset.y + list.adjustedContentInset.top))
             pulled = max(pulled, pull)
             scrolled = max(scrolled, list.contentOffset.y + list.adjustedContentInset.top)
-            if pulled < 1 || home == nil { home = (row.minY, box?.minY) }
-            if let home {
+            if let row, pulled < 1 || home == nil { home = (row.minY, box?.minY) }
+            if let home, let row {
                 moved = max(moved, abs(row.minY - home.row))
                 if let was = home.search, let now = box?.minY { moved = max(moved, abs(now - was)) }
             }
@@ -104,6 +106,9 @@ enum PullProbe {
                 worst[name] = max(worst[name] ?? 0, i.isNull ? 0 : i.height)
             }
             over("search/row", box, row)
+            // A heading scrolled up by hand passes under the box; one nobody scrolled must not. The test that asks knows which.
+            over("search-heading", box, first)
+            over("row-heading", row, first)
             over("spinner/row", spinner, row)
             over("spinner/search", spinner, box)
             func s(_ r: CGRect?) -> String { r.map { String(format: "%.1f-%.1f", $0.minY, $0.maxY) } ?? "none" }
