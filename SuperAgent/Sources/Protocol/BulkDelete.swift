@@ -206,7 +206,7 @@ struct BulkDecision: Equatable {
                                         kept: found("keep").count + rows("refuse").count)
     }
     var button: String { one != nil || checking ? "Delete" : "Delete \(count) \(count == 1 ? "agent" : "agents")" }
-    var tally: String { "\(count) to delete" + (stay > 0 ? " · \(stay) stay" : "") }
+    var tally: String { "\(count) to delete" + (stay > 0 ? " · \(stay) \(stay == 1 ? "stays" : "stay")" : "") }
 
     /// What happens to one agent, for the Details list.
     func said(_ i: WireBulkItem) -> String {

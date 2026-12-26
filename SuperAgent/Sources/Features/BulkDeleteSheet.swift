@@ -65,7 +65,8 @@ struct BulkDeleteSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        // Whole when it may ask something: at half height its answers were under the fold, with only Delete in reach.
+        .presentationDetents(d.needsCheck ? [.large] : [.medium, .large])
         // Asked again after the link came back; the Mac repeats what it has.
         .task(id: connection.state == .connected) {
             guard d.checking, connection.state == .connected else { return }
