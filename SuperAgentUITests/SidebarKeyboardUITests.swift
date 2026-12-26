@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class SidebarKeyboardUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
-    override func tearDown() { XCUIDevice.shared.appearance = .light }
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait; XCUIDevice.shared.appearance = .light }
 
     func testKeyboardLight() throws { try run("light") }
     func testKeyboardDark() throws { try run("dark", dark: true) }
@@ -14,6 +14,13 @@ final class SidebarKeyboardUITests: XCTestCase {
     func testKeyboardWorkspacesDark() throws { try run("spaces-dark", dark: true, ["-withSpaces"]) }
     func testKeyboardLargestText() throws {
         try run("largest", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+    }
+
+    /// An iPad on its side: its keyboard leaves the sidebar the least room there.
+    func testKeyboardLandscape() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("The iPad's") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try run("landscape", ["-withSpaces"])
     }
 
     private func shot(_ name: String) {
@@ -55,10 +62,16 @@ final class SidebarKeyboardUITests: XCTestCase {
             shot("\(tag)-2-up")
             guard up else { throw XCTSkip("A hardware keyboard is connected: no keyboard on screen") }
             let key = app.keys["d"].firstMatch.exists ? app.keys["d"].firstMatch : app.keys["D"].firstMatch
-            if key.exists, key.isHittable { key.tap(); sleep(1); clear(app, "typing \(round)") }
-            // Away again: pull the conversation down over the keyboard.
+            guard key.exists, key.isHittable else { throw XCTSkip("Only a hardware-keyboard accessory is showing; no letter keys") }
+            key.tap(); sleep(1); clear(app, "typing \(round)")
+            // Dismiss through the conversation on iPad.
+            // Keep the interactive dismissal on the phone to cover its moving keyboard.
             let chat = app.composerField.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -60))
-            chat.press(forDuration: 0.05, thenDragTo: chat.withOffset(CGVector(dx: 0, dy: 500)))
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                app.staticTexts["Better. Now check it on a phone."].tap()
+            } else {
+                chat.press(forDuration: 0.05, thenDragTo: chat.withOffset(CGVector(dx: 0, dy: 500)))
+            }
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard went")
             sleep(2)
             clear(app, "keyboard gone \(round)")
