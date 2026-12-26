@@ -341,5 +341,13 @@ final class PromptLibraryUITests: XCTestCase {
         openLibrary(menu: true)
         XCTAssertTrue(app.buttons["prompt-row"].firstMatch.waitForExistence(timeout: 5))
         shot("20-largest-text-library")
+        // A long prompt in the box: what sends it stays on the screen.
+        app.buttons["prompt-row-insert"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["next-blank"].waitForExistence(timeout: 5))
+        sleep(2)
+        shot("24-largest-text-inserted")
+        XCTAssertTrue(app.buttons["Send"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["next-blank"].isHittable)
+        clear()
     }
 }

@@ -146,6 +146,8 @@ struct Composer: View {
     private var mini: Bool {
         compact || (sizeClass == .regular && narrow) || tight
     }
+    /// Six of the largest lines pushed Send under the keyboard on a folded iPhone Duo.
+    private var mostLines: Int { typeSize.isAccessibilitySize ? 3 : 6 }
     /// What the box measures its height on: the draft, or the placeholder; a last empty line counts.
     private var measuredDraft: String {
         draft.isEmpty ? "Message" : (draft.hasSuffix("\n") ? draft + " " : draft)
@@ -1128,7 +1130,7 @@ struct Composer: View {
                     // height when its text changes fast (typing on a narrow screen, dictation, a
                     // restored draft), and its words then ran out over the box's edges (a folded
                     // iPhone Duo, 2026-12-02); asking it for its ideal height was not enough.
-                    Text(measuredDraft).superFont(15.5).lineLimit(1...6)
+                    Text(measuredDraft).superFont(15.5).lineLimit(1...mostLines)
                         // Its whole height, up to six lines: a Text gives way under a squeeze, and
                         // the box then stopped at three lines with the words scrolled inside.
                         .fixedSize(horizontal: false, vertical: true)
@@ -1154,7 +1156,7 @@ struct Composer: View {
                         }
                         .overlay(alignment: .topLeading) {
                         TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, selection: $selection, axis: .vertical)
-                            .lineLimit(1...6)
+                            .lineLimit(1...mostLines)
                             .superFont(15.5)
                             .textFieldStyle(.plain)
                             // A stable handle for UI tests: iOS 27 no longer exposes
