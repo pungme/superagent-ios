@@ -1016,11 +1016,8 @@ extension RootView {
         let space = c.currentSpaceId
         Task {
             do {
-                let id = try await c.createChat(workspaceId: ws.id)
+                let id = try await c.createChat(workspaceId: ws.id, space: space)
                 if !draft.isEmpty { UserDefaults.standard.set(draft, forKey: "draft:" + id) }
-                // The Mac may have a different workspace selected. A failed move must never
-                // open a conversation there and silently pretend it is in the phone's workspace.
-                if ws.isComputer, let space { try await c.moveChat(chatId: id, toSpace: space) }
                 guard revision == navigationRevision, c === currentConnection, c.currentSpaceId == space,
                       let chat = c.chats.first(where: { $0.id == id }) else { return }
                 go(to: chat)

@@ -1735,16 +1735,28 @@ final class Connection {
     /// be told which kind this is: both look identical to it otherwise, and it
     /// used to branch the folder's chat too, which moved the conversation out
     /// from under the project row and left an empty one in its place.
-    func createChat(workspaceId: String, root: Bool = false) async throws -> String {
-        struct R: Decodable { var chatId: String }
+    ///
+    /// A chat with no project belongs to the workspace on the phone's screen when it was asked for
+    /// (`space`, when the caller read it earlier), which the Mac is told: the Mac may show another
+    /// one, and used to file the chat there.
+    func createChat(workspaceId: String, root: Bool = false, space: String? = nil) async throws -> String {
+        struct R: Decodable { var chatId: String; var spaceId: String? }
+        let space = workspaceId == Self.computerRow ? (space ?? currentSpaceId) : nil
         var params: [String: JSONValue] = ["workspaceId": .string(workspaceId)]
         if root { params["root"] = .bool(true) }
-        let id: String
-        if machine.id == "harness" { id = "new-" + UUID().uuidString }
-        else { id = try await rpc("chat.create", .object(params), as: R.self).chatId }
+        if let space { params["spaceId"] = .string(space) }
+        let r: R
+        if machine.id == "harness" { r = R(chatId: "new-" + UUID().uuidString, spaceId: space) }
+        else { r = try await rpc("chat.create", .object(params), as: R.self) }
+        let id = r.chatId
+        // A Mac from before does not say where it put the chat: it is wherever that Mac is, so it is
+        // moved. A move that fails is an error, never a chat opened as if it were here.
+        if let space, r.spaceId == nil { try await moveChat(chatId: id, toSpace: space) }
         // Show it at once; the Mac's `chats` frame will confirm shortly.
         if !chats.contains(where: { $0.id == id }) {
-            chats.append(WireChat(id: id, workspaceId: workspaceId, title: nil, updatedAt: Date().timeIntervalSince1970 * 1000, live: false))
+            var chat = WireChat(id: id, workspaceId: workspaceId, title: nil, updatedAt: Date().timeIntervalSince1970 * 1000, live: false)
+            chat.spaceId = r.spaceId ?? space
+            chats.append(chat)
         }
         return id
     }
