@@ -506,6 +506,7 @@ struct EventRow: View {
                                 Label("Reply", systemImage: "arrowshape.turn.up.left")
                             }
                         }
+                        .swipeToReply { reply(ReplyQuote(role: .assistant, text: body)) }
                     if showTime {
                         Text(messageTimeLabel(timestamp))
                             .superFont(10).foregroundStyle(Theme.textTertiary)

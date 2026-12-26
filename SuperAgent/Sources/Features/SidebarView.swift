@@ -223,7 +223,9 @@ struct SidebarView: View {
                     conductorEntryRow(entry, line: line)
                 }
             } header: {
-                if listing { conductorProjectsHeader(rows) } else { smallCapsHeader("Conductor") }
+                if listing { conductorProjectsHeader(rows) } else {
+                    smallCapsHeader("Conductor").background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
+                }
             }
         }
     }
@@ -417,6 +419,10 @@ struct SidebarView: View {
             SidebarFootPanel(connection: connection, chatId: openId)
                 .modifier(AboveKeyboard())
         }
+        // Held at the top. With a keyboard up in the chat iOS measures this column in what is left above it, less than the
+        // workspace row and the raised foot need on an open iPhone Duo, and shared the shortfall above and below: all of
+        // it slid up, the row or the first heading under the search box (2026-12-26).
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         // The keyboard belongs to the conversation beside it. Without this the
         // foot rode up with an iPad's keyboard and sat over the middle of the
         // list while the rows carried on under it.
@@ -427,8 +433,9 @@ struct SidebarView: View {
         // column it truncates the Mac's name to make room for itself. Keep the
         // multi-Mac title inline on phones too: a large title's menu only becomes
         // reachable after scrolling, while this toolbar control is always there. And with workspaces the
-        // one on screen stands where the large title was.
-        .navigationBarTitleDisplayMode(connection.currentSpace != nil || app.machines.count > 1 || width == .regular ? .inline : .large)
+        // one on screen stands where the large title was. In any sidebar column: an open iPhone Duo's is no regular
+        // width, and its large title came and went with the chat's keyboard.
+        .navigationBarTitleDisplayMode(asSidebar || connection.currentSpace != nil || app.machines.count > 1 || width == .regular ? .inline : .large)
         .toolbar {
             if app.machines.count > 1 {
                 ToolbarItem(placement: .principal) {
@@ -547,8 +554,8 @@ struct SidebarView: View {
     private func searchableIfWanted(_ view: some View) -> some View {
         if showsSearch {
             // Always shown, not `.automatic`: on an iPhone (the open Duo) that one lets the pull-to-refresh spinner into the
-            // navigation bar, which pushes this box down. Letting go, the workspace row was back at once and the box slid
-            // over it (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
+            // navigation bar and moves this box down with the finger, across the workspace row, which stays pinned
+            // (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
             view.searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
         } else {
             view
