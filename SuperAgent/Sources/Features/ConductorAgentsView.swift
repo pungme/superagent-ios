@@ -1116,7 +1116,7 @@ struct AgentRow: View {
         let open = s.status != "closed"
         let lines: [(String, String, Color)] = [
             s.hand?.note.flatMap { n in n.isEmpty ? nil : (s.hand?.state == "later" ? "Later: \(n)" : s.hand?.state == "idle" ? "Not finished: \(n)" : n) }.map { ("hand.raised", $0, Theme.textSecondary) },
-            open ? s.sentBackLine.map { ("arrow.uturn.backward", $0, Theme.textSecondary) } : nil,
+            open ? s.sentBackLine.map { (s.reviewCheck == nil ? "arrow.uturn.backward" : "text.magnifyingglass", $0, Theme.textSecondary) } : nil,
             open ? s.check.map { ("exclamationmark.circle", $0, ConductorSidebarRow.amberEdge) } : nil,
             open && s.queued == true ? ("pause.circle", "Held: \(s.queuedShort ?? "the Mac is busy")", Theme.textSecondary) : nil,
             open && s.slot?.state == "waiting" ? ("hourglass", "Waiting for a \(s.slot?.kind ?? "build") slot", Theme.textSecondary) : nil
@@ -1132,7 +1132,7 @@ struct AgentRow: View {
                 ForEach(lines, id: \.1) { l in
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Image(systemName: l.0).font(.system(size: 11, weight: .medium))
-                        Text(l.1).lineLimit(2)
+                        Text(l.1).lineLimit(3)
                     }
                     .superFont(12).foregroundStyle(l.2)
                 }
@@ -1357,9 +1357,10 @@ struct StatusPill: View {
         return "\(group.label) · \(short)"
     }
     var body: some View {
-        let problems = group == .done && ReviewOutcome(why: why) == .problems
-        let tint = problems ? CD.problems : CD.color(group)
-        let quiet = group == .idle || group == .later || group == .stopped || group == .closed
+        let found = group == .done ? ReviewOutcome(why: why) : nil
+        let problems = found == .problems
+        let tint = problems ? CD.problems : found == .replaced ? CD.idle : CD.color(group)
+        let quiet = found == .replaced || group == .idle || group == .later || group == .stopped || group == .closed
         let fg = quiet ? Theme.textSecondary : problems ? CD.problemsText : tint
         let label = Self.words(group, why)
         Group {

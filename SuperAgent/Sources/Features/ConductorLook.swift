@@ -28,7 +28,13 @@ enum CD {
     static let problemsText = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.941, green: 0.541, blue: 0.510, alpha: 1) : UIColor(red: 0.733, green: 0.227, blue: 0.188, alpha: 1) })
 
     /// An agent's colour: its group's, except a finished review that found problems is never Done's green.
-    static func color(_ s: WireConductorSession) -> Color { s.reviewOutcome == .problems ? problems : color(s.group) }
+    static func color(_ s: WireConductorSession) -> Color {
+        switch s.reviewOutcome {
+        case .problems: problems
+        case .replaced: idle
+        default: color(s.group)
+        }
+    }
 
     /// The approve button of the Mac: its accent (near-black in light, near-white in dark) with the inverse text.
     static let accent = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.94, alpha: 1) : UIColor(red: 0.09, green: 0.094, blue: 0.114, alpha: 1) })
@@ -108,7 +114,7 @@ struct AgentTile: View {
 struct ReviewChip: View {
     let review: WireReview
     var body: some View {
-        let tint: Color = switch review.state {
+        let tint: Color = switch review.resolved == true ? "verified" : review.state {
         case "reviewing": Color(red: 0.486, green: 0.424, blue: 0.941)   // #7c6cf0
         case "verified": Color(red: 0.184, green: 0.620, blue: 0.357)    // #2f9e5b
         case "needs-fixes": Color(red: 0.820, green: 0.271, blue: 0.231) // #d1453b

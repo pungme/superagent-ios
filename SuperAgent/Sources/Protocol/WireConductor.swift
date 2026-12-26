@@ -42,6 +42,9 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     /// A finished reviewer that found problems: the author its findings were sent to ("#268"). nil when they were
     /// not, when it is not known, and from older Macs.
     var sentBackTo: String? = nil
+    /// What a later check of a failed review's findings showed, as the Mac says it ("2 of 2 fixed in 75f2779f ·
+    /// checked by #283"). nil when nobody checked, and from older Macs.
+    var reviewCheck: String? = nil
     var updatedAt: Double
     var approval: Approval?
     var branch: String?
@@ -571,13 +574,15 @@ struct WireReview: Codable, Hashable, Sendable {
     var summary: String?
     var reviewerChatId: String?
     var reviewerTicket: Int?
+    /// A failed review whose findings somebody else checked and found gone. nil from older Macs.
+    var resolved: Bool? = nil
 
     /// The chip's words, as the Mac says them; nil for a state it does not know.
     var label: String {
         switch state {
         case "reviewing": "reviewing"
         case "verified": verdict == "pass-with-notes" ? "verified · notes" : "verified"
-        case "needs-fixes": "needs fixes"
+        case "needs-fixes": resolved == true ? "fixes checked" : "needs fixes"
         default: "review unclear"
         }
     }
@@ -588,8 +593,15 @@ struct WireReview: Codable, Hashable, Sendable {
 /// both the older Mac's "verdict: fail" and the newer one's "review found problems" (shared/review-words.ts).
 enum ReviewOutcome: Sendable {
     case passed, notes, problems, unclear
+    /// It found problems; every blocker and major was checked since and is gone.
+    case resolved
+    /// It found problems; a later review of the same points took its place.
+    case replaced
     init?(why: String?) {
-        switch why?.trimmingCharacters(in: .whitespaces).lowercased() {
+        let why = why?.trimmingCharacters(in: .whitespaces).lowercased()
+        if why?.hasPrefix("replaced by a newer review") == true { self = .replaced; return }
+        switch why {
+        case "review problems resolved": self = .resolved
         case "verdict: pass", "review passed": self = .passed
         case "verdict: pass with notes", "verdict: pass-with-notes", "review passed with notes": self = .notes
         case "verdict: fail", "review found problems": self = .problems
@@ -602,6 +614,8 @@ enum ReviewOutcome: Sendable {
         case .passed: "Reviewed · passed"
         case .notes: "Reviewed · passed with notes"
         case .problems: "Reviewed · problems found"
+        case .resolved: "Reviewed · problems resolved"
+        case .replaced: "Replaced by a newer review"
         case .unclear: "Reviewed"
         }
     }
@@ -610,8 +624,9 @@ enum ReviewOutcome: Sendable {
 extension WireConductorSession {
     /// Set only on a finished review.
     var reviewOutcome: ReviewOutcome? { group == .done ? ReviewOutcome(why: stateWhy) : nil }
-    /// "Sent back to #268", on a review that found problems, when the Mac knows it.
+    /// What was checked since, else "Sent back to #268", on a review that found problems, when the Mac knows it.
     var sentBackLine: String? {
+        if group == .done, let check = reviewCheck, !check.isEmpty { return check }
         guard reviewOutcome == .problems, let to = sentBackTo, !to.isEmpty else { return nil }
         return "Sent back to \(to)"
     }

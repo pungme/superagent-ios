@@ -72,6 +72,25 @@ final class AgentStatesAgreeTests: XCTestCase {
         XCTAssertEqual(CD.color(s), CD.working)
     }
 
+    /// Its findings were checked since (2026-12-26, "then the agent should be able to change it no?"): no longer red, and the
+    /// line says what was found, where it was fixed and who looked. Some still open: red, with the count.
+    func testCheckedReviewSaysWhatBecameOfItsFindings() throws {
+        let json = ##"{"chatId":"r","title":"Review: x","summary":"","status":"idle","state":"done","stateWhy":"review problems resolved","sentBackTo":"#275","reviewCheck":"2 of 2 fixed in 75f2779f · checked by #283","updatedAt":1}"##
+        var s = try JSONDecoder().decode(WireConductorSession.self, from: Data(json.utf8))
+        XCTAssertEqual(StatusPill.words(.done, s.stateWhy), "Reviewed · problems resolved")
+        XCTAssertEqual(CD.color(s), CD.done)
+        XCTAssertEqual(s.sentBackLine, "2 of 2 fixed in 75f2779f · checked by #283")
+        s.stateWhy = "review found problems"; s.reviewCheck = "1 of 2 still open · checked by #283"
+        XCTAssertEqual(CD.color(s), CD.problems)
+        XCTAssertEqual(s.sentBackLine, "1 of 2 still open · checked by #283")
+        s.stateWhy = "replaced by a newer review (#281)"; s.reviewCheck = nil
+        XCTAssertEqual(StatusPill.words(.done, s.stateWhy), "Replaced by a newer review")
+        XCTAssertEqual(CD.color(s), CD.idle)
+        XCTAssertNil(s.sentBackLine)
+        let chip = #"{"state":"needs-fixes","verdict":"fail","resolved":true}"#
+        XCTAssertEqual(try JSONDecoder().decode(WireReview.self, from: Data(chip.utf8)).label, "fixes checked")
+    }
+
     func testSentBackDecodesAndOlderMacsLeaveItOut() throws {
         let old = #"{"chatId":"r","title":"Review: x","summary":"","status":"idle","state":"done","stateWhy":"verdict: fail","updatedAt":1}"#
         XCTAssertNil(try JSONDecoder().decode(WireConductorSession.self, from: Data(old.utf8)).sentBackTo)
