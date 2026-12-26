@@ -43,7 +43,7 @@ final class SidebarKeyboardUITests: XCTestCase {
         if let t = ProcessInfo.processInfo.environment["PULL_TRACE"] { app.launchEnvironment["PULL_TRACE"] = t + "-" + tag }
         app.launch()
         XCTAssertTrue(app.composerField.waitForExistence(timeout: 20))
-        guard app.searchFields.firstMatch.waitForExistence(timeout: 5) else { throw XCTSkip("No sidebar beside the chat here") }
+        guard app.windows.firstMatch.frame.width >= 600 else { throw XCTSkip("No sidebar beside the chat here") }
         sleep(2)
         clear(app, "at rest")
         shot("\(tag)-1-rest")
