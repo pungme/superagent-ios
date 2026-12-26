@@ -114,8 +114,10 @@ targets:
       # The extension sends with the app's own client — same relay, same
       # crypto, same outbox — so the share sheet never grows a second,
       # subtly different protocol implementation.
-      - SuperAgent/Sources/Connection
-      - SuperAgent/Sources/Protocol
+      - path: SuperAgent/Sources/Connection
+        excludes: [PromptLibrary.swift, PromptHarnessMac.swift]
+      - path: SuperAgent/Sources/Protocol
+        excludes: [PromptRules.swift]
       - SuperAgent/Sources/Store
       # Connection's dictation cleanup calls Apple's models (never run from the share sheet).
       - SuperAgent/Sources/Intelligence
@@ -138,6 +140,7 @@ targets:
               NSExtensionActivationSupportsFileWithMaxCount: 5
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SHARE_EXTENSION"
         PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.share
         PRODUCT_NAME: SuperAgentShare
         CODE_SIGN_ENTITLEMENTS: SuperAgentShare/SuperAgentShare.entitlements

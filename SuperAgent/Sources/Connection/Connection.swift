@@ -275,13 +275,14 @@ final class Connection {
     private(set) var battery: WireBattery?
     /// Save for later, per chat: the same list as the Mac's composer.
     private(set) var savedPrompts: [String: [WireSavedPrompt]] = [:]
+    #if !SHARE_EXTENSION
     /// The Mac's prompt library. Shown and asked for only while `promptLibraryOn`.
     @ObservationIgnored private(set) lazy var library = PromptLibrary(
         ask: { [weak self] method, params in
             guard let self, self.state == .connected else { throw RpcError(code: "unavailable", message: "not connected") }
             if self.machine.id == "harness" {
                 guard let mac = self.harnessPrompts else { throw RpcError(code: "bad-params", message: "unknown method \(method)") }
-                return try mac.ask(method, params)
+                return try await mac.reply(method, params)
             }
             return try await self.rpcData(method, params)
         },
@@ -290,6 +291,7 @@ final class Connection {
     @ObservationIgnored var harnessPrompts: PromptHarnessMac?
     /// A Mac from before the library leaves it out: no button, no menu entry, and nothing asked.
     var promptLibraryOn: Bool { (info?.promptLibrary ?? 0) >= 1 }
+    #endif
     /// The Mac's screen while a remote session runs. Frames are taken off the
     /// socket into this and never go through the observed properties above.
     let remoteScreen = RemoteScreenPipeline()
@@ -1158,6 +1160,7 @@ final class Connection {
             flushAsks()
             // Shares queued while this Mac was away go now (SuperAgentApp sets it; the share sheet does not).
             Self.onConnected?(self)
+            #if !SHARE_EXTENSION
             // The copy for reading without the Mac, once the chats have had the line; "the same" costs nothing.
             if promptLibraryOn, Self.onConnected != nil {
                 Task { [weak self] in
@@ -1165,6 +1168,7 @@ final class Connection {
                     await self?.library.refresh()
                 }
             }
+            #endif
         case .paired:
             break // pairing is handled by PairFlow, not here
         case .bye(let reason):
@@ -1227,7 +1231,11 @@ final class Connection {
         case let .saved(chatId, prompts):
             savedPrompts[chatId] = prompts
         case let .prompts(rev):
+            #if !SHARE_EXTENSION
             library.heard(rev: rev)
+            #else
+            _ = rev
+            #endif
         case .remote(let r):
             remote = r
             if r.state != .active || r.paused != nil { remoteScreen.forgetPicture() }
@@ -3224,6 +3232,7 @@ extension Connection {
         if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
         c.info = WireMachine(name: "MacBook Pro", appVersion: arg("-macVersion") ?? "2.1.3-beta.79", protocolVersion: 1,
                              conductor: arg("-macConductor").flatMap(Int.init) ?? (arg("-macVersion") == nil ? 3 : nil))
+        #if !SHARE_EXTENSION
         // `-withPrompts`: a Mac with a prompt library (PromptHarnessMac); without it, a Mac from before.
         if args.contains("-withPrompts") {
             c.info?.promptLibrary = 1
@@ -3239,6 +3248,7 @@ extension Connection {
                 }
             }
         }
+        #endif
         let ws: [(String, String, String)] = [
             // `-siteName <name>`: the first project under another name (a long one, to see the header give way).
             ("w-site", arg("-siteName") ?? "landing-page", "app"),

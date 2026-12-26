@@ -108,17 +108,26 @@ final class PromptLibrary {
         return .saved(p, existed: a.existed == true)
     }
 
-    /// Gone from the list at once, and back in its place when the Mac could not be told.
+    /// Keep all the words before deleting. A lost reply can mean the Mac already deleted it.
     func remove(_ p: WireLibraryPrompt) async throws {
-        guard let at = prompts.firstIndex(where: { $0.id == p.id }) else { return }
+        guard !removing.contains(p.id) else { return }
         removing.insert(p.id)
-        change { $0.remove(at: at) }
         defer { removing.remove(p.id) }
+        let recovery = try await whole(p)
+        guard !recovery.isCut else {
+            throw RpcError(code: "incomplete", message: "The full prompt could not be kept for Undo. Try again before deleting it.")
+        }
+        guard let at = prompts.firstIndex(where: { $0.id == p.id }) else { return }
+        change { $0.remove(at: at) }
         do { _ = try await ask("prompts.remove", id(p.id)) } catch {
-            change { list in if !list.contains(where: { $0.id == p.id }) { list.insert(p, at: min(at, list.count)) } }
+            // These errors do not establish whether the mutation ran. Keep Undo even after refresh.
+            if let e = error as? RpcError, ["dropped", "timeout"].contains(e.code) {
+                deleted.append(recovery)
+            }
+            change { list in if !list.contains(where: { $0.id == p.id }) { list.insert(recovery, at: min(at, list.count)) } }
             throw error
         }
-        deleted.append(p)
+        deleted.append(recovery)
     }
 
     /// Undo the last delete. A Mac restarted since has forgotten it: then it is saved again from the words here.
@@ -126,7 +135,8 @@ final class PromptLibrary {
         guard let p = deleted.last else { return }
         do {
             let a = try JSONDecoder().decode(Answered.self, from: await ask("prompts.restore", id(p.id)))
-            if let back = a.prompt { put(back) }
+            guard let back = a.prompt else { throw RpcError(code: "internal", message: "The Mac did not confirm Undo. Your recovery copy is still here.") }
+            put(back)
         } catch let e as RpcError where e.code == "gone" && !p.isCut {
             _ = try await save(id: nil, base: nil, name: p.name, text: p.text)
         }

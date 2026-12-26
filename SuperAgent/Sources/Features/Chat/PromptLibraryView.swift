@@ -256,7 +256,7 @@ struct PromptLibrarySheet: View {
 
     private func undoBar(_ p: WireLibraryPrompt) -> some View {
         HStack(spacing: 12) {
-            Text("Deleted “\(p.name)”").superFont(14).foregroundStyle(Theme.textPrimary).lineLimit(1)
+            Text("Kept for Undo: “\(p.name)”").superFont(14).foregroundStyle(Theme.textPrimary).lineLimit(1)
             Spacer(minLength: 8)
             Button("Undo") {
                 Task {
@@ -308,7 +308,12 @@ struct PromptLibrarySheet: View {
             do {
                 try await library.remove(p)
                 withAnimation(.easeOut(duration: 0.2)) { undoShown = true }
-            } catch { problem = "Not deleted. " + PromptLibrary.why(error) }
+            } catch {
+                if library.deleted.contains(where: { $0.id == p.id }) {
+                    undoShown = true
+                    problem = "Your Mac did not confirm deletion. Your words are kept for Undo. " + PromptLibrary.why(error)
+                } else { problem = "Not deleted. " + PromptLibrary.why(error) }
+            }
         }
     }
 }
@@ -389,10 +394,12 @@ struct PromptForm: View {
             Form {
                 Section("Name") {
                     TextField("Taken from the first line if empty", text: $name)
+                        .disabled(busy)
                         .accessibilityLabel("Name").accessibilityIdentifier("prompt-name")
                 }
                 Section {
                     TextEditor(text: $text)
+                        .disabled(busy)
                         .superFont(15.5).frame(minHeight: 220).focused($inText)
                         .accessibilityLabel("Prompt").accessibilityIdentifier("prompt-text")
                 } header: { Text("Prompt") } footer: {

@@ -17,6 +17,18 @@ final class PromptHarnessMac {
         if let data = try? ask("prompts.list", .object([:])) { keptBefore = try? JSONDecoder().decode(PromptLibrary.Kept.self, from: data) }
     }
 
+    /// Delay only the UI-test reply, after the mutation has happened on the fake Mac.
+    func reply(_ method: String, _ params: JSONValue) async throws -> Data {
+        let result = try ask(method, params)
+        if method == "prompts.save", ProcessInfo.processInfo.arguments.contains("-promptSaveDelayed") {
+            try await Task.sleep(for: .seconds(5))
+        }
+        if method == "prompts.remove", ProcessInfo.processInfo.arguments.contains("-promptDeleteLost") {
+            throw RpcError(code: "dropped", message: "lost delete reply")
+        }
+        return result
+    }
+
     func ask(_ method: String, _ params: JSONValue) throws -> Data {
         guard case .object(let o) = params else { throw RpcError(code: "bad-params", message: "object") }
         func string(_ k: String) -> String? { if case .string(let s)? = o[k] { s } else { nil } }
