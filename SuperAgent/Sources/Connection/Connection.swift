@@ -273,6 +273,8 @@ final class Connection {
     private(set) var remote: WireRemote?
     /// The Mac's battery, as it last said (nil until it says, or for a Mac with none).
     private(set) var battery: WireBattery?
+    /// Agents the Mac asks to delete, and the ones that can still be brought back.
+    var bulkDelete = BulkDeleteState()
     /// Save for later, per chat: the same list as the Mac's composer.
     private(set) var savedPrompts: [String: [WireSavedPrompt]] = [:]
     /// The Mac's screen while a remote session runs. Frames are taken off the
@@ -1209,6 +1211,8 @@ final class Connection {
             if r.state != .active || r.paused != nil { remoteScreen.forgetPicture() }
         case .screen(let f):
             remoteScreen.ingest(f)
+        case .bulkDelete(let e):
+            bulkDelete.apply(e)
         case let .openFile(workspaceId, path, chatId):
             openFileRequest = OpenFileRequest(workspaceId: workspaceId, path: path, chatId: chatId)
         case .tree(let t):
@@ -1796,7 +1800,7 @@ extension Connection {
     /// it speaks as the same phone, and a hello without it tells the Mac to stop listening for us.
     private var hello: ClientFrame {
         .hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)",
-               caps: ["chats-delta", "direct"] + (sendOnly ? ["send-only"] : []))
+               caps: ["chats-delta", "direct"] + (sendOnly ? ["send-only"] : ["bulk-delete"]))
     }
     private func directSeal(_ keys: DeviceKeys) -> (Sealer, Opener) {
         (Sealer(key: keys.p2m, aad: aad(machineId: machine.id, direction: .p2m)),
@@ -2306,7 +2310,7 @@ extension Connection {
             return st
         }
         var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
-        state.sessions = state.sessions.map { $0.normalized() }
+        state.sessions = state.sessions.map { $0.normalized() }.filter { !bulkDelete.hiddenIds.contains($0.chatId) }
         noteAnswers(workspaceId, state.selfAnswer)
         noteAskCards(state.sessions)
         return state
@@ -2803,6 +2807,49 @@ extension Connection {
             return
         }
         _ = try await rpc("conductor.enable", .object(["workspaceId": .string(workspaceId), "adopt": .array(adopt.map { .string($0) })]))
+    }
+
+    // MARK: Deleting agents: the Mac's confirmation (`conductor: 15`, BulkDelete.swift)
+
+    enum BulkAnswer: Equatable { case sent, gone, checking, failed(String) }
+
+    /// Has the Mac check the agents and save their work; what it finds arrives as frames. Asked again it only repeats.
+    func bulkDeleteCheck(_ requestId: String) async {
+        #if DEBUG
+        if machine.id == "harness" { return await harnessBulkCheck(requestId) }
+        #endif
+        _ = try? await rpc("conductor.bulkDelete", .object(["triage": .string(requestId)]))
+    }
+
+    /// The person's answer: the agents that needed a look and may go, or nil for Cancel.
+    func bulkDeleteAnswer(_ requestId: String, ids: [String]?) async -> BulkAnswer {
+        bulkDelete.answering(requestId)
+        #if DEBUG
+        if machine.id == "harness" { return harnessBulkAnswer(requestId, ids: ids) }
+        #endif
+        struct R: Decodable { var answer: String }
+        do {
+            let r = try await rpc("conductor.bulkDelete", .object(["answer": .string(requestId),
+                                                                   "ids": ids.map { .array($0.map { .string($0) }) } ?? .null]), as: R.self)
+            switch r.answer {
+            case "ok": return .sent
+            case "checking": bulkDelete.notAnswered(requestId); return .checking
+            default: bulkDelete.drop(requestId); return .gone
+            }
+        } catch {
+            bulkDelete.notAnswered(requestId)
+            return .failed("Your Mac did not answer. Nothing was sent: try again.")
+        }
+    }
+
+    /// Undo. False when it was too late.
+    @discardableResult
+    func bulkDeleteUndo(_ batchId: String) async -> Bool {
+        #if DEBUG
+        if machine.id == "harness" { return harnessBulkUndo(batchId) }
+        #endif
+        struct R: Decodable { var ok: Bool }
+        return (try? await rpc("conductor.bulkDelete", .object(["undo": .string(batchId)]), as: R.self).ok) ?? false
     }
 
     // MARK: Removing a Conductor (`conductor: 10`)

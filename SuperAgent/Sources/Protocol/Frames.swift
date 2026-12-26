@@ -604,6 +604,8 @@ enum ServerFrame: Sendable {
     /// socket before it gets here (Connection.handle), so the main thread never
     /// parses one; decoded here for the fixtures.
     case screen(WireScreenFrame)
+    /// "Delete 31 closed agents?": a delete that waits for the person, and what became of it (BulkDelete.swift).
+    case bulkDelete(BulkDeleteEvent)
     /// The agent called `open_file`: show this file, as the Mac just did.
     case openFile(workspaceId: String, path: String, chatId: String?)
     case res(id: String, result: Result<Data, RpcError>)
@@ -659,6 +661,8 @@ extension ServerFrame: Decodable {
             self = .chatsDelta(try c.decode([WireChat].self, forKey: .chats))
         case "tree":
             self = .tree(try c.decode([WireGroup].self, forKey: .tree))
+        case "bulkDelete":
+            self = .bulkDelete(try c.decode(BulkDeleteEvent.self, forKey: .event))
         case "openFile":
             self = .openFile(workspaceId: try c.decode(String.self, forKey: .workspaceId),
                              path: try c.decode(String.self, forKey: .path),
