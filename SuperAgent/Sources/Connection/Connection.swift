@@ -1726,12 +1726,47 @@ final class Connection {
         _ = try await rpc("chat.reorderPinned", .object(["chatIds": .array(chatIds.map { .string($0) })]))
     }
 
-    func deleteChat(chatId: String) async throws {
-        _ = try await rpc("chat.delete", .object(["chatId": .string(chatId)]))
+    /// Deletes a conversation, or says what stands in the way: changes that were not kept go only with an answer.
+    /// A Mac from before that question deletes whatever it is sent, so for it the phone stops here and asks itself.
+    func deleteChat(chatId: String, changes: ChangesAnswer) async throws -> ChatDeleteOutcome {
+        if changes != .throwAway, ChangesQuestion.mustWarn(chat: chats.first { $0.id == chatId }, level: conductorLevel) {
+            return .question(.macTooOld)
+        }
+        let outcome: ChatDeleteOutcome
+        #if DEBUG
+        if machine.id == "harness" { outcome = harnessDelete(changes) } else { outcome = try await askToDelete(chatId, changes) }
+        #else
+        outcome = try await askToDelete(chatId, changes)
+        #endif
+        guard outcome == .deleted else { return outcome }
         chats.removeAll { $0.id == chatId }
         transcripts[chatId] = nil
         OfflineCache.removeTranscript(machine.id, chatId: chatId)
+        return .deleted
     }
+
+    private func askToDelete(_ chatId: String, _ changes: ChangesAnswer) async throws -> ChatDeleteOutcome {
+        let params: JSONValue = .object(["chatId": .string(chatId), "changes": .string(changes.rawValue)])
+        guard conductorLevel >= ChangesQuestion.level else {
+            _ = try await rpc("chat.delete", params)
+            return .deleted
+        }
+        return ChatDeleteOutcome(try await rpc("chat.delete", params, as: WireChatDelete.self))
+    }
+
+    #if DEBUG
+    /// `-chatUnkept changes|repos|unreadable|clash` with `-sidebarHarness -macConductor 16`: what the stand-in Mac finds.
+    private func harnessDelete(_ changes: ChangesAnswer) -> ChatDeleteOutcome {
+        let args = ProcessInfo.processInfo.arguments
+        guard let found = args.firstIndex(of: "-chatUnkept").map({ args[$0 + 1] }), changes != .throwAway else { return .deleted }
+        if changes == .keep {
+            return found == "clash"
+                ? .notKept("These changes clash with something already in the project. Ask the agent in this chat to resolve it, then keep again. Nothing was changed.")
+                : .deleted
+        }
+        return .question(found == "unreadable" ? .unreadable : .changes(repos: found == "repos" ? ["api", "web"] : []))
+    }
+    #endif
 
     /// A new conversation in this project. `root` is the one that lives in the
     /// project folder — the chat the project row opens. Every other chat gets
@@ -3293,6 +3328,11 @@ extension Connection {
             WireChat(id: id, workspaceId: wsId, title: title, updatedAt: at,
                      pinned: pinOrder[id] != nil ? true : nil, pinnedAt: pinOrder[id],
                      live: live, preview: preview, provider: id == "c2" ? "codex" : nil)
+        }
+        // `-ownCopies`: every conversation works in its own copy of the project, as "+ New chat" makes them.
+        // None is working: a spinner on screen keeps a UI test waiting a minute at every step.
+        if args.contains("-ownCopies") {
+            for i in c.chats.indices { c.chats[i].cwd = "/Users/you/p/.worktrees/" + c.chats[i].id; c.chats[i].live = false }
         }
         // `-withSpaces`: three workspaces, the projects and loose chats spread over them, a few favorites.
         if ProcessInfo.processInfo.arguments.contains("-withSpaces") { c.seedHarnessSpaces(now: now) }

@@ -60,7 +60,8 @@ asked what exists rather than the app trusting what it recorded).
 |---|---|---|
 | Opens on the active conversation | ✅ | most recent, or a fresh one |
 | Header: Files, Todo, name, path, branch chip, New chat | ✅ | bar above the chat; path omitted |
-| First message cuts a branch, named from what you asked for | 🟡 | the Mac does it for a chat started with "+ New chat" wherever the message came from, and the phone sees the branch rows; the phone still cannot choose the name, or Keep/Throw away the work |
+| First message cuts a branch, named from what you asked for | 🟡 | the Mac does it for a chat started with "+ New chat" wherever the message came from, and the phone sees the branch rows; the phone still cannot choose the name, or Keep/Throw away the work without deleting the chat |
+| Deleting a chat with changes that were not kept: Keep / Throw away / Cancel | ✅ | `chat.delete` with `changes` (2026-12-26, Mac at `machine.conductor` ≥ 16). The Mac refuses without the answer, so an older phone gets the reason and loses nothing; an older Mac would delete silently, so the phone warns first and offers only Throw away or Cancel. When Keep clashes the phone says why; the Mac's "let the agent sort it out" is a message you type yourself |
 | Keep / discard a worktree chat's changes | ❌ | `keepWorktreeChat` |
 | Browser preview beside the chat (real, interactive) | 🟡 | docked **above** the chat when the Mac has a page open (drag to resize, compass hides it, collapses for the keyboard), URL bar, back/forward/reload, "Send to agent"; no tapping/typing into the page |
 | Layout toggle (chat beside / below the page) | ➖ | |

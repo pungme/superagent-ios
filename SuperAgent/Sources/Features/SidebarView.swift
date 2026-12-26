@@ -652,13 +652,7 @@ struct SidebarView: View {
                 renaming = nil
             }
         }
-        .alert("Delete \"\(deletingChat?.title ?? "New chat")\"?", isPresented: Binding(get: { deletingChat != nil }, set: { if !$0 { deletingChat = nil } })) {
-            Button("Delete", role: .destructive) {
-                if let chat = deletingChat { Task { await run { try await connection.deleteChat(chatId: chat.id) } } }
-                deletingChat = nil
-            }
-            Button("Cancel", role: .cancel) { deletingChat = nil }
-        } message: { Text("A conversation is work; this can't be undone.") }
+        .chatDeleteAlerts(connection, chat: $deletingChat, error: $error)
         .confirmationDialog("Remove \(removing?.name ?? "this project")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
                 if let ws = removing { Task { await run { try await connection.removeWorkspace(id: ws.id) } } }

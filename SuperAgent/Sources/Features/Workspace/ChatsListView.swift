@@ -159,13 +159,7 @@ struct ChatsListView: View {
         // floating card pinned to the row, which reads as something unfamiliar
         // asking an important question. Deleting work warrants the standard
         // centred alert everyone already knows, Cancel and all.
-        .alert("Delete \"\(deleting?.title ?? "New chat")\"?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("Delete", role: .destructive) {
-                if let chat = deleting { Task { do { try await connection.deleteChat(chatId: chat.id) } catch { self.error = error.localizedDescription } } }
-                deleting = nil
-            }
-            Button("Cancel", role: .cancel) { deleting = nil }
-        } message: { Text("A conversation is work; this can't be undone.") }
+        .chatDeleteAlerts(connection, chat: $deleting, error: $error)
         .alert("Something went wrong", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") {}
         } message: { Text(error ?? "") }
