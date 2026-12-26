@@ -1213,6 +1213,9 @@ struct Composer: View {
                         // more lines grow from there.
                         .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 7)
                         .frame(minHeight: well, alignment: .center)
+                        // A frame with only a least height gives way down to that, whatever is in it: short of room (an
+                        // open iPhone Duo with its keyboard up) the words ran out over the box. The messages give way.
+                        .fixedSize(horizontal: false, vertical: true)
                     if hasText && !saveStacked { saveForLaterButton }
                     if showsBooks { booksButton }
                     Button {

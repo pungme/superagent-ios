@@ -124,11 +124,16 @@ final class PromptLibraryUITests: XCTestCase {
     }
 
     /// ⌘P, words, Return: a prompt is in the box without a tap. Tab goes on, Shift+Tab goes back.
-    func testKeyboardAllTheWay() {
+    func testKeyboardAllTheWay() throws {
         launch(["-withPrompts"])
         app.composerField.tap()
         sleep(1)
-        app.composerField.typeKey("p", modifierFlags: .command)
+        // ⌘S, there from before, sets the words aside: when not even that arrives, this simulator has no keyboard.
+        app.composerField.typeText("Later")
+        app.typeKey("s", modifierFlags: .command)
+        sleep(1)
+        if box == "Later" { clear(); throw XCTSkip("No hardware keyboard on this simulator") }
+        app.typeKey("p", modifierFlags: .command)
         XCTAssertTrue(app.buttons["prompts-close"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["prompts-new"].isHittable, "searching does not hide New Prompt")
         let search = app.searchFields.firstMatch
@@ -143,9 +148,9 @@ final class PromptLibraryUITests: XCTestCase {
         sleep(2)
         app.composerField.typeText("one")
         XCTAssertTrue(box.contains("The job: one\n"), box)
-        app.composerField.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [])
         sleep(1)
-        app.composerField.typeKey(.tab, modifierFlags: .shift)
+        app.typeKey(.tab, modifierFlags: .shift)
         sleep(1)
         app.composerField.typeText("two")
         XCTAssertTrue(box.contains("by two"), box)
@@ -286,6 +291,18 @@ final class PromptLibraryUITests: XCTestCase {
         app.buttons["Attach"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Draw"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Prompt Library"].exists)
+    }
+
+    /// With a keyboard attached it opens searching; iOS hides the bar's buttons then, unless told not to.
+    func testAKeyboardAttachedHidesNeitherCloseNorNewPrompt() {
+        launch(["-withPrompts", "-hardwareKeyboard"])
+        openLibrary()
+        sleep(1)
+        XCTAssertTrue(app.buttons["prompts-close"].isHittable)
+        XCTAssertTrue(app.buttons["prompts-new"].isHittable)
+        shot("23-keyboard-attached")
+        app.buttons["prompts-close"].tap()
+        XCTAssertTrue(app.buttons["prompts-close"].waitForNonExistence(timeout: 5))
     }
 
     /// The Mac comes back on a version without the library while it is open: it stays readable, says why
