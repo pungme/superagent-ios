@@ -220,6 +220,8 @@ final class Connection {
     private(set) var spaces: [WireSpace] = [] { didSet { rescope() } }
     /// The one the Mac itself shows: where a phone with no choice yet starts.
     private(set) var macActiveSpace: String?
+    /// A new, still empty chat an older Mac made in its own workspace and could not move (createChat).
+    private var unmovedChat: String?
     /// The workspace this phone shows, kept on the phone: switching here never moves the Mac's window.
     private var pickedSpace: String? { didSet { rescope() } }
     /// The tree and chats of the selected workspace only — the Mac's rule: a project belongs to one,
@@ -1742,6 +1744,15 @@ final class Connection {
     func createChat(workspaceId: String, root: Bool = false, space: String? = nil) async throws -> String {
         struct R: Decodable { var chatId: String; var spaceId: String? }
         let space = workspaceId == Self.computerRow ? (space ?? currentSpaceId) : nil
+        // One made earlier whose move failed: it is moved now, rather than another made beside it.
+        if let space, let left = unmovedChat {
+            unmovedChat = nil
+            let row = chats.first { $0.id == left }
+            if row == nil || (row?.title == nil && (row?.preview ?? "").isEmpty && row?.live == false) {
+                do { try await moveNewChat(left, toSpace: space); return left }
+                catch let e as RpcError where e.code == "not-found" {} // deleted on the Mac meanwhile
+            }
+        }
         var params: [String: JSONValue] = ["workspaceId": .string(workspaceId)]
         if root { params["root"] = .bool(true) }
         if let space { params["spaceId"] = .string(space) }
@@ -1751,14 +1762,26 @@ final class Connection {
         let id = r.chatId
         // A Mac from before does not say where it put the chat: it is wherever that Mac is, so it is
         // moved. A move that fails is an error, never a chat opened as if it were here.
-        if let space, r.spaceId == nil { try await moveChat(chatId: id, toSpace: space) }
-        // Show it at once; the Mac's `chats` frame will confirm shortly.
-        if !chats.contains(where: { $0.id == id }) {
-            var chat = WireChat(id: id, workspaceId: workspaceId, title: nil, updatedAt: Date().timeIntervalSince1970 * 1000, live: false)
-            chat.spaceId = r.spaceId ?? space
-            chats.append(chat)
-        }
+        if let space, r.spaceId == nil { try await moveNewChat(id, toSpace: space); return id }
+        showNewChat(id, workspaceId: workspaceId, space: r.spaceId)
         return id
+    }
+
+    private func moveNewChat(_ id: String, toSpace space: String) async throws {
+        do { try await moveChat(chatId: id, toSpace: space) }
+        catch {
+            if (error as? RpcError)?.code != "not-found" { unmovedChat = id }
+            throw error
+        }
+        showNewChat(id, workspaceId: Self.computerRow, space: space)
+    }
+
+    /// Show it at once; the Mac's `chats` frame will confirm shortly.
+    private func showNewChat(_ id: String, workspaceId: String, space: String?) {
+        guard !chats.contains(where: { $0.id == id }) else { return }
+        var chat = WireChat(id: id, workspaceId: workspaceId, title: nil, updatedAt: Date().timeIntervalSince1970 * 1000, live: false)
+        chat.spaceId = space
+        chats.append(chat)
     }
 }
 

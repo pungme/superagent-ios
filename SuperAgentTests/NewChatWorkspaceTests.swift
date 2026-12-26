@@ -77,6 +77,41 @@ struct NewChatWorkspaceTests {
         #expect(shown(c, "default") == ["cf2"])
     }
 
+    /// The move fails: an error, and the next try moves that same empty chat instead of making another.
+    @Test func aFailedMoveLeavesOneChatHoweverOftenItIsTried() async throws {
+        let (c, mac) = try await connected()
+        defer { c.disconnect() }
+        func answerMove(_ ok: Bool) throws {
+            let move = try #require(asked(mac, "chat.moveSpace").first)
+            #expect(move.params["chatId"] as? String == "n1")
+            if ok { try mac.answer(move.id) }
+            else { try mac.say(["t": "res", "id": move.id, "ok": false, "error": ["code": "unavailable", "message": "no"]]) }
+        }
+        let first = Task { try await c.createChat(workspaceId: desk) }
+        await settle()
+        try mac.say(["t": "res", "id": try #require(asked(mac, "chat.create").first).id, "ok": true, "result": ["chatId": "n1"]])
+        await settle()
+        try answerMove(false)
+        await #expect(throws: RpcError.self) { try await first.value }
+        let second = Task { try await c.createChat(workspaceId: desk) }
+        await settle()
+        try answerMove(false)
+        await #expect(throws: RpcError.self) { try await second.value }
+        let third = Task { try await c.createChat(workspaceId: desk) }
+        await settle()
+        try answerMove(true)
+        #expect(try await third.value == "n1")
+        #expect(asked(mac, "chat.create").isEmpty)
+        #expect(shown(c, "hobby") == ["cf1", "n1"])
+        // That one is in use now: the next is a new chat.
+        c.selectSpace("hobby")
+        let next = Task { try await c.createChat(workspaceId: desk) }
+        await settle()
+        let ask = try #require(asked(mac, "chat.create").first)
+        try mac.say(["t": "res", "id": ask.id, "ok": true, "result": ["chatId": "n2", "spaceId": "hobby"]])
+        #expect(try await next.value == "n2")
+    }
+
     /// A project's chat follows its project: no workspace is named and nothing is moved.
     @Test func aProjectChatNamesNoWorkspace() async throws {
         let (c, mac) = try await connected()
