@@ -78,6 +78,42 @@ final class WorkspacesUITests: XCTestCase {
         shot(app, "hobby-final-\(tag)")
     }
 
+    /// "When new normal chat in a different workspace, it create a new chat in another workspace" (2026-12-26):
+    /// the phone is on Hobby, the Mac on Work. The new chat opens, is listed in Hobby and not in Work.
+    func testNewChatStaysInTheWorkspaceLight() { newChat(dark: false) }
+    func testNewChatStaysInTheWorkspaceDark() { newChat(dark: true) }
+
+    private func newChat(dark: Bool) {
+        let tag = dark ? "dark" : "light"
+        let app = launch(dark: dark)
+        let switcher = app.buttons["space-switcher"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 15))
+        // A chat's row, not the buttons that make one.
+        let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New chat' AND NOT label IN {'New chat', 'New chat in Chats'}"))
+        let work = rows.count
+        switcher.tap()
+        XCTAssertTrue(menuItem(app, "Hobby").waitForExistence(timeout: 5))
+        menuItem(app, "Hobby").tap()
+        XCTAssertTrue(wait(app, "staging deploy"))
+        let hobby = rows.count
+        shot(app, "new-chat-1-hobby-before-\(tag)")
+        app.buttons["New chat in Chats"].tap()
+        XCTAssertTrue(switcher.waitForNonExistence(timeout: 10), "the new chat opens")
+        sleep(1)
+        shot(app, "new-chat-2-open-\(tag)")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(switcher.waitForExistence(timeout: 10))
+        sleep(1)
+        shot(app, "new-chat-3-hobby-after-\(tag)")
+        XCTAssertEqual(rows.count, hobby + 1, "once, in the workspace it was started in")
+        switcher.tap()
+        XCTAssertTrue(menuItem(app, "Work").waitForExistence(timeout: 5))
+        menuItem(app, "Work").tap()
+        XCTAssertTrue(wait(app, "Tighten the hero copy"))
+        shot(app, "new-chat-4-work-\(tag)")
+        XCTAssertEqual(rows.count, work, "and not in the Mac's")
+    }
+
     /// Real-shaped names and Conductors, with the arguments given on top.
     private func shaped(_ extra: [String], dark: Bool) -> XCUIApplication {
         XCUIDevice.shared.appearance = dark ? .dark : .light

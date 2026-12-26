@@ -26,6 +26,7 @@ struct NewChatWorkspaceTests {
         made.relay[0].emit(.opened)
         try mac.welcome()
         await settle()
+        // Its own loose chats: cf1 in Hobby, cf2 in Work, cf3 and cf4 in WePush.
         c.seedHarnessSpaces(now: 1)
         c.selectSpace("hobby")
         _ = mac.heard()
@@ -53,9 +54,9 @@ struct NewChatWorkspaceTests {
         try mac.say(["t": "res", "id": ask[0].id, "ok": true, "result": ["chatId": "n1", "spaceId": "hobby"]])
         #expect(try await making.value == "n1")
         #expect(asked(mac, "chat.moveSpace").isEmpty)
-        #expect(shown(c, "hobby") == ["n1"])
-        #expect(shown(c, "wepush").isEmpty)
-        #expect(shown(c, "default").isEmpty)
+        #expect(shown(c, "hobby") == ["cf1", "n1"])
+        #expect(shown(c, "wepush") == ["cf3", "cf4"])
+        #expect(shown(c, "default") == ["cf2"])
     }
 
     /// It answers no workspace: it put the chat in its own, so the phone moves it, once.
@@ -72,8 +73,8 @@ struct NewChatWorkspaceTests {
         #expect(moves.first?.params["spaceId"] as? String == "hobby")
         try mac.answer(try #require(moves.first).id)
         _ = try await making.value
-        #expect(shown(c, "hobby") == ["n1"])
-        #expect(shown(c, "default").isEmpty)
+        #expect(shown(c, "hobby") == ["cf1", "n1"])
+        #expect(shown(c, "default") == ["cf2"])
     }
 
     /// A project's chat follows its project: no workspace is named and nothing is moved.
