@@ -62,6 +62,8 @@ final class DraftSyncUITests: XCTestCase {
         XCTAssertEqual(bookmark.label, "Save for later")
         XCTAssertGreaterThanOrEqual(bookmark.frame.width, 43.5, "a full-size tap area")
         XCTAssertGreaterThanOrEqual(bookmark.frame.height, 43.5, "a full-size tap area")
+        // Never over the words: a tap at their end, to carry on typing, set them aside (2026-12-26).
+        XCTAssertGreaterThanOrEqual(bookmark.frame.minX, composer().frame.maxX - 0.5, "the tap area is clear of the words")
         // Its bottom-left corner, over the words' margin, is the button too.
         bookmark.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap()
         let aside = NSPredicate { _, _ in app.buttons["saved-chip"].label == "2 saved for later" }
@@ -89,6 +91,7 @@ final class DraftSyncUITests: XCTestCase {
         let mic = app.buttons["dictation-mic"].frame
         XCTAssertLessThanOrEqual(bookmark.frame.maxY, mic.minY + 0.5, "above the mic, not over it")
         XCTAssertEqual(bookmark.frame.maxX, mic.maxX, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(bookmark.frame.minX, composer().frame.maxX - 0.5, "clear of the words here too")
         XCTAssertGreaterThanOrEqual(bookmark.frame.height, 43.5)
         XCTAssertGreaterThan(composer().frame.width, beside + 30, "a long message has the full width")
 

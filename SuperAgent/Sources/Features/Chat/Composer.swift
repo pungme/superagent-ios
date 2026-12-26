@@ -132,6 +132,11 @@ struct Composer: View {
     /// A yes/no, as `narrow`: it flips only when the column crosses the line.
     @State private var tight = false
     static let tightWidth: CGFloat = 390
+    /// A phone's column a little wider than that (an iPhone 17, an open Duo). While the agent works both Stop and
+    /// Send stand beside the box, and with the bookmark in it the words had 137 pt: the row closes up as a tight one.
+    @State private var snug = false
+    static let snugWidth: CGFloat = 430
+    private var closeRow: Bool { tight || (snug && showsStop && showsSend) }
     /// Narrower than this on an iPad (a Stage Manager window, a column beside
     /// a page) and the pills would wrap onto two lines. Below an 11-inch
     /// iPad's portrait chat column with the sidebar out (about 514 pt) and an
@@ -935,7 +940,7 @@ struct Composer: View {
                     .padding(.top, 6)
                 }
             }
-            HStack(alignment: .bottom, spacing: tight ? 6 : 8) {
+            HStack(alignment: .bottom, spacing: closeRow ? 6 : 8) {
                 Menu {
                     Button(action: pasteImage) {
                         Label("Paste Image", systemImage: "doc.on.clipboard")
@@ -1076,7 +1081,9 @@ struct Composer: View {
                         // One line is exactly as tall as the logo and mic wells (it was 4 pt
                         // taller, so the bottom-aligned logo sat low against the text);
                         // more lines grow from there.
-                        .padding(.leading, 4).padding(.trailing, 6).padding(.vertical, 7)
+                        // The words end where the bookmark's tap area begins (it reaches 10 pt past its well): a tap
+                        // at the end of the text, to carry on typing, must never set it aside.
+                        .padding(.leading, 4).padding(.trailing, hasText ? max(6, 44 - well) : 6).padding(.vertical, 7)
                         .frame(minHeight: well, alignment: .center)
                     if hasText && !saveStacked { saveForLaterButton }
                     Button {
@@ -1164,7 +1171,7 @@ struct Composer: View {
                 }
                 }
             }
-            .padding(.horizontal, tight ? 8 : 12)
+            .padding(.horizontal, closeRow ? 8 : 12)
 
             // Every pill belongs to the same strip. Memory used to sit outside
             // this ScrollView and stay pinned over Model/Mode on narrow phones.
@@ -1188,6 +1195,9 @@ struct Composer: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width > 0 && proxy.size.width < Self.tightWidth
         } action: { if tight != $0 { tight = $0 } }
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > 0 && proxy.size.width < Self.snugWidth
+        } action: { if snug != $0 { snug = $0 } }
         .onAppear { loadDraft(); pasteboardHasImages = UIPasteboard.general.hasImages }
         .onDisappear { saveDraft() }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
