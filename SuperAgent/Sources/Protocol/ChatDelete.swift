@@ -16,6 +16,8 @@ struct WireChatDelete: Codable, Hashable, Sendable {
         var readable: Bool
         /// The changed ones, in a project that is a folder of repos.
         var repos: [String]
+        /// Why it cannot tell or keep, in the Mac's words, when there is more to say than that.
+        var why: String?
     }
     var deleted: Bool
     var unkept: Unkept?
@@ -26,19 +28,19 @@ enum ChatDeleteOutcome: Equatable, Sendable {
     case deleted
     /// Not deleted: the person has to say what happens to the changes.
     case question(ChangesQuestion)
-    /// Keep did not go through; why, in the Mac's words. The chat is still there.
+    /// Keep did not go through, or the agent would not stop; why, in the Mac's words. The chat is still there.
     case notKept(String)
 
     init(_ w: WireChatDelete) {
         if w.deleted { self = .deleted }
-        else if let u = w.unkept { self = .question(u.readable ? .changes(repos: u.repos) : .unreadable) }
+        else if let u = w.unkept { self = .question(u.readable ? .changes(repos: u.repos) : .unreadable(why: u.why)) }
         else { self = .notKept(w.notKept ?? "The Mac couldn't keep the changes.") }
     }
 }
 
 enum ChangesQuestion: Equatable, Sendable {
     case changes(repos: [String])
-    case unreadable
+    case unreadable(why: String?)
     /// The Mac is from before the question and would delete without a word. Nothing was sent to it.
     case macTooOld
 
@@ -46,11 +48,11 @@ enum ChangesQuestion: Equatable, Sendable {
     static let level = 16
 
     /// Whether a chat's delete must stop at the phone, because this Mac would not ask.
-    static func mustWarn(chat: WireChat?, level: Int) -> Bool {
+    static func mustWarn(chat: WireChat?, inBrowserProject: Bool, level: Int) -> Bool {
         guard level < Self.level else { return false }
-        // nil: a Mac too old to say where the chat works. Not known is not safe.
-        guard let cwd = chat?.cwd else { return true }
-        return cwd.replacingOccurrences(of: "\\", with: "/").contains("/.worktrees/")
+        // The phone's list can be behind: a chat it still has in the project folder may have got its copy a
+        // moment ago. Only a browser project's chats never get one.
+        return !(inBrowserProject && (chat?.cwd ?? "").isEmpty)
     }
 
     var canKeep: Bool { if case .changes = self { true } else { false } }
@@ -65,6 +67,8 @@ enum ChangesQuestion: Equatable, Sendable {
             "Keep adds them to \(repos.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))), as one change in each. Throw away deletes them."
         case .changes(let repos):
             "Keep adds them to \(repos.first ?? "the project") as one change. Throw away deletes them."
+        case .unreadable(let why?):
+            "\(why) Throw away deletes the chat and whatever is in its copy."
         case .unreadable:
             "The Mac can't read this chat's copy of the project, so it can't add them. Throw away deletes the chat and whatever is in its copy."
         case .macTooOld:

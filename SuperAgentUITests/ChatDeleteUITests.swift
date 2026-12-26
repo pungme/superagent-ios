@@ -70,10 +70,21 @@ final class ChatDeleteUITests: XCTestCase {
         let app = launch("clash")
         delete(app)
         question(app).buttons["Keep"].tap()
-        let a = app.alerts["The changes were not kept"]
+        let a = app.alerts["The chat was not deleted"]
         XCTAssertTrue(a.waitForExistence(timeout: 5))
         shot("3-clash")
         a.buttons["OK"].tap()
+        XCTAssertTrue(row(app).exists)
+    }
+
+    func testABranchThatIsGoneIsNamedAndKeepIsNotOffered() {
+        let app = launch("baseGone")
+        delete(app)
+        let a = question(app, "This chat may have changes you haven't kept")
+        XCTAssertFalse(a.buttons["Keep"].exists)
+        XCTAssertTrue(a.staticTexts.containing(NSPredicate(format: "label CONTAINS 'no longer exists'")).firstMatch.exists)
+        shot("5-base-gone")
+        a.buttons["Cancel"].tap()
         XCTAssertTrue(row(app).exists)
     }
 

@@ -1729,7 +1729,10 @@ final class Connection {
     /// Deletes a conversation, or says what stands in the way: changes that were not kept go only with an answer.
     /// A Mac from before that question deletes whatever it is sent, so for it the phone stops here and asks itself.
     func deleteChat(chatId: String, changes: ChangesAnswer) async throws -> ChatDeleteOutcome {
-        if changes != .throwAway, ChangesQuestion.mustWarn(chat: chats.first { $0.id == chatId }, level: conductorLevel) {
+        let chat = chats.first { $0.id == chatId }
+        let project = tree.flatMap(\.workspaces).first { $0.id == chat?.workspaceId }
+        if changes != .throwAway,
+           ChangesQuestion.mustWarn(chat: chat, inBrowserProject: project?.kind == "browser", level: conductorLevel) {
             return .question(.macTooOld)
         }
         let outcome: ChatDeleteOutcome
@@ -1755,7 +1758,7 @@ final class Connection {
     }
 
     #if DEBUG
-    /// `-chatUnkept changes|repos|unreadable|clash` with `-sidebarHarness -macConductor 16`: what the stand-in Mac finds.
+    /// `-chatUnkept changes|repos|unreadable|baseGone|clash` with `-sidebarHarness -macConductor 16`: what the stand-in Mac finds.
     private func harnessDelete(_ changes: ChangesAnswer) -> ChatDeleteOutcome {
         let args = ProcessInfo.processInfo.arguments
         guard let found = args.firstIndex(of: "-chatUnkept").map({ args[$0 + 1] }), changes != .throwAway else { return .deleted }
@@ -1764,7 +1767,7 @@ final class Connection {
                 ? .notKept("These changes clash with something already in the project. Ask the agent in this chat to resolve it, then keep again. Nothing was changed.")
                 : .deleted
         }
-        return .question(found == "unreadable" ? .unreadable : .changes(repos: found == "repos" ? ["api", "web"] : []))
+        return .question(found == "unreadable" ? .unreadable(why: nil) : found == "baseGone" ? .unreadable(why: "The branch this chat was started from, \"footer\", no longer exists, so the Mac can't tell what is new in the chat or add it to the project.") : .changes(repos: found == "repos" ? ["api", "web"] : []))
     }
     #endif
 

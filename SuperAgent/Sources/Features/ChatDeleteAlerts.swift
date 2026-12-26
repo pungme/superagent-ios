@@ -23,9 +23,9 @@ private struct ChatDeleteAlerts: ViewModifier {
                 Button("Throw away", role: .destructive) { delete(a.chat, .throwAway) }
                 Button("Cancel", role: .cancel) {}
             } message: { a in Text(a.question.message) }
-            .alert("The changes were not kept", isPresented: Binding(get: { notKept != nil }, set: { if !$0 { notKept = nil } })) {
+            .alert("The chat was not deleted", isPresented: Binding(get: { notKept != nil }, set: { if !$0 { notKept = nil } })) {
                 Button("OK") {}
-            } message: { Text("\(notKept ?? "")\n\nThe chat is still here.") }
+            } message: { Text(notKept ?? "") }
     }
 
     private func delete(_ chat: WireChat, _ answer: ChangesAnswer) {

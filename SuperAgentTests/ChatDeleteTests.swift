@@ -16,7 +16,8 @@ struct ChatDeleteTests {
     @Test func whatTheMacAnswers() throws {
         #expect(try outcome(#"{"deleted":true}"#) == .deleted)
         #expect(try outcome(#"{"deleted":false,"unkept":{"readable":true,"repos":["web"]}}"#) == .question(.changes(repos: ["web"])))
-        #expect(try outcome(#"{"deleted":false,"unkept":{"readable":false,"repos":[]}}"#) == .question(.unreadable))
+        #expect(try outcome(#"{"deleted":false,"unkept":{"readable":false,"repos":[]}}"#) == .question(.unreadable(why: nil)))
+        #expect(try outcome(#"{"deleted":false,"unkept":{"readable":false,"repos":[],"why":"Its branch is gone."}}"#) == .question(.unreadable(why: "Its branch is gone.")))
         #expect(try outcome(#"{"deleted":false,"notKept":"It clashes."}"#) == .notKept("It clashes."))
         // Whatever a newer Mac adds, "not deleted" is never read as deleted.
         #expect(try outcome(#"{"deleted":false,"later":1}"#) != .deleted)
@@ -28,20 +29,23 @@ struct ChatDeleteTests {
 
     @Test func keepIsOfferedOnlyWhenTheMacCanKeep() {
         #expect(ChangesQuestion.changes(repos: []).canKeep)
-        #expect(!ChangesQuestion.unreadable.canKeep && !ChangesQuestion.macTooOld.canKeep)
+        #expect(!ChangesQuestion.unreadable(why: nil).canKeep && !ChangesQuestion.macTooOld.canKeep)
+        #expect(ChangesQuestion.unreadable(why: "Its branch is gone.").message == "Its branch is gone. Throw away deletes the chat and whatever is in its copy.")
         #expect(ChangesQuestion.changes(repos: []).message == "Keep adds them to the project as one change. Throw away deletes them.")
         #expect(ChangesQuestion.changes(repos: ["api", "web"]).message == "Keep adds them to api and web, as one change in each. Throw away deletes them.")
     }
 
     @Test func anOlderMacIsNotSentADeleteItWouldNotAskAbout() {
         let own = "/Users/you/p/.worktrees/footer"
-        #expect(ChangesQuestion.mustWarn(chat: chat(cwd: own), level: 15))
-        #expect(ChangesQuestion.mustWarn(chat: chat(cwd: #"C:\p\.worktrees\footer"#), level: 0))
-        #expect(ChangesQuestion.mustWarn(chat: chat(cwd: nil), level: 15))
-        #expect(ChangesQuestion.mustWarn(chat: nil, level: 15))
-        // In the project folder there is no copy to lose.
-        #expect(!ChangesQuestion.mustWarn(chat: chat(cwd: ""), level: 15))
-        #expect(!ChangesQuestion.mustWarn(chat: chat(cwd: own), level: 16))
+        #expect(ChangesQuestion.mustWarn(chat: chat(cwd: own), inBrowserProject: false, level: 15))
+        #expect(ChangesQuestion.mustWarn(chat: chat(cwd: #"C:\p\.worktrees\footer"#), inBrowserProject: true, level: 0))
+        #expect(ChangesQuestion.mustWarn(chat: chat(cwd: nil), inBrowserProject: false, level: 15))
+        #expect(ChangesQuestion.mustWarn(chat: nil, inBrowserProject: false, level: 15))
+        // The list says it is in the project folder; it may be behind (the copy was just cut).
+        #expect(ChangesQuestion.mustWarn(chat: chat(cwd: ""), inBrowserProject: false, level: 15))
+        // A browser project's chats have no copy to lose.
+        #expect(!ChangesQuestion.mustWarn(chat: chat(cwd: ""), inBrowserProject: true, level: 15))
+        #expect(!ChangesQuestion.mustWarn(chat: chat(cwd: own), inBrowserProject: false, level: 16))
     }
 
     /// On an older Mac nothing leaves the phone, and the chat stays in the list, until Throw away.
