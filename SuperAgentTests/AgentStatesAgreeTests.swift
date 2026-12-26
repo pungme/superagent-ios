@@ -95,6 +95,9 @@ final class AgentStatesAgreeTests: XCTestCase {
         XCTAssertEqual(StatusPill.words(.done, s.stateWhy), "Replaced by a newer review")
         XCTAssertEqual(CD.color(s), CD.idle)
         XCTAssertNil(s.sentBackLine)
+        // With nothing left open the Mac sends "verified", so that a phone from before `resolved` clears it too.
+        let settled = #"{"state":"verified","verdict":"fail","resolved":true}"#
+        XCTAssertEqual(try JSONDecoder().decode(WireReview.self, from: Data(settled.utf8)).label, "fixes checked")
         let chip = #"{"state":"needs-fixes","verdict":"fail","resolved":true}"#
         XCTAssertEqual(try JSONDecoder().decode(WireReview.self, from: Data(chip.utf8)).label, "fixes checked")
     }

@@ -37,13 +37,23 @@ final class ReviewedCardsUITests: XCTestCase {
             for dark in [false, true] {
                 for portrait in pad ? [false, true] : [true] {
                     let app = open(dark: dark, unchecked: false, states: "\(dir)/states-\(step).json", portrait: portrait)
-                    for w in words { XCTAssertTrue(has(app, w), "\(step): \(w)") }
+                    for w in words { XCTAssertTrue(hasInList(app, w), "\(step): \(w)") }
                     sleep(1)
                     shot("real-\(step)-\(pad ? (portrait ? "portrait-" : "landscape-") : "")\(dark ? "dark" : "light")")
                     app.terminate()
                 }
             }
         }
+    }
+
+    /// The list is lazy: a card below the edge (an open question above it is tall) is there once it is scrolled to.
+    private func hasInList(_ app: XCUIApplication, _ words: String) -> Bool {
+        for _ in 0..<4 {
+            if app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch.waitForExistence(timeout: 4) { return true }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.45)))
+        }
+        return false
     }
 
     private func has(_ app: XCUIApplication, _ words: String) -> Bool {

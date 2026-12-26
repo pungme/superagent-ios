@@ -581,10 +581,11 @@ struct WireReview: Codable, Hashable, Sendable {
 
     /// The chip's words, as the Mac says them; nil for a state it does not know.
     var label: String {
-        switch state {
+        if resolved == true { return minorOpen.map { "\($0) minor open" } ?? "fixes checked" }
+        return switch state {
         case "reviewing": "reviewing"
         case "verified": verdict == "pass-with-notes" ? "verified · notes" : "verified"
-        case "needs-fixes": resolved == true ? minorOpen.map { "\($0) minor open" } ?? "fixes checked" : "needs fixes"
+        case "needs-fixes": "needs fixes"
         default: "review unclear"
         }
     }
