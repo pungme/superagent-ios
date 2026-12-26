@@ -1764,7 +1764,7 @@ final class Connection {
         guard let found = args.firstIndex(of: "-chatUnkept").map({ args[$0 + 1] }), changes != .throwAway else { return .deleted }
         if changes == .keep {
             return found == "clash"
-                ? .notKept("These changes clash with something already in the project. Ask the agent in this chat to resolve it, then keep again. Nothing was changed.")
+                ? .notKept("These changes clash with the project as it is now: the same lines were changed there, by other work or by an earlier Keep from this chat. Ask the agent in this chat to resolve it, then keep again. Nothing was changed.")
                 : .deleted
         }
         return .question(found == "unreadable" ? .unreadable(why: nil) : found == "baseGone" ? .unreadable(why: "The branch this chat was started from, \"footer\", no longer exists, so the Mac can't tell what is new in the chat or add it to the project.") : .changes(repos: found == "repos" ? ["api", "web"] : []))
