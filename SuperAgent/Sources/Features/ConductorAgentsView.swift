@@ -294,14 +294,14 @@ struct ConductorAgentsView: View {
             }
             #endif
         }
-        .alert("Report not asked for", isPresented: Binding(get: { connection.failedReport != nil }, set: { shown in
+        .alert("Couldn’t ask for a report", isPresented: Binding(get: { connection.failedReport != nil }, set: { shown in
             if !shown, let r = connection.failedReport { connection.failedReports[r.chatId] = nil }
         }), presenting: connection.failedReport) { r in
             Button("Cancel", role: .cancel) {}
             // The same id, so the Mac takes it once even if the first one arrived.
             Button("Try again") { askForReport(chatId: r.chatId, title: r.title, text: r.text, id: r.id) }
         } message: { r in
-            Text("“\(r.title)” may not have it: \(r.why).")
+            Text("Asking “\(r.title)” failed: \(r.why).")
         }
         .alert(marking?.1 == "later" ? "Later" : "Not finished",
                isPresented: Binding(get: { marking != nil }, set: { if !$0 { marking = nil } })) {
