@@ -3,6 +3,13 @@ import UIKit
 /// A made-up Conductor for the `-withConductor` harness: agents in every group, so the Agents
 /// list can be seen and screenshotted without pairing a Mac.
 extension Connection {
+    /// A finished author of `-conductorReviewed`, waiting on its landing.
+    private static func s0(_ id: String, _ title: String, _ n: Int, _ now: Double) -> WireConductorSession {
+        var s = WireConductorSession(chatId: id, title: title, ticket: n, summary: "The review findings are fixed in 75f2779f.", status: "idle", updatedAt: now, icon: "bug", messages: 20)
+        s.state = "waiting"; s.stateWhy = "not on main yet"
+        return s
+    }
+
     static var harnessAgents: [WireConductorSession] {
         #if DEBUG
         if stormOn { return stormAgents }
@@ -30,6 +37,34 @@ extension Connection {
                 var s = WireConductorSession(chatId: "l\(i)", title: r.0, ticket: r.1, summary: "", status: r.2,
                                              updatedAt: now - Double(i) * 7 * 60_000, icon: r.4, messages: 12)
                 s.state = r.3
+                return s
+            }
+        }
+        // `-conductorReviewed`: the user's 2026-12-26 supercut list, failed reviews after somebody checked their findings;
+        // with `-conductorUnchecked` as it was before anybody did.
+        if ProcessInfo.processInfo.arguments.contains("-conductorReviewed") {
+            let now = Date().timeIntervalSince1970 * 1000
+            let old = ProcessInfo.processInfo.arguments.contains("-conductorUnchecked")
+            let rows: [(String, Int, String, String?, String?, String, [String], Int)] = [
+                ("Review: Last small review leftovers", 284, "review found problems", "#283", "1 of 3 still open · 1 fixed in 75f2779f, not on main yet · 1 minor still open · checked by #285",
+                 "I reviewed this by reading only: I ran no builds, tests or app, and git status --short --ignored showed nothing new in my worktree.", Array(repeating: "a.swift", count: 12), 1),
+                ("Review: Playhead freeze and backstep", 281, "review problems resolved", "#275", "2 of 2 fixed in 75f2779f · checked by #285",
+                 "I read the code and logs only; I didn't build or run anything, so the finding below comes from reading and has not been reproduced or timed.", Array(repeating: "a.swift", count: 7), 5),
+                ("Review: Playhead freeze and backstep", 279, "replaced by a newer review (#281)", nil, nil,
+                 "Done. This was a read-only review and the verdict is fail: one regression that playback-time edits hit, plus two smaller points.", Array(repeating: "a.swift", count: 6), 3),
+                ("Review: Media list uses the proxy", 278, "review passed", nil, nil, "The proxy is used everywhere the list shows a clip.", [], 0),
+            ]
+            var author = s0("c283", "Last small review leftovers", 283, now)
+            author.review = WireReview(state: "needs-fixes", verdict: "fail", reviewerTicket: 284)
+            var playhead = s0("c275", "Playhead freeze and backstep", 275, now)
+            playhead.review = WireReview(state: "needs-fixes", verdict: "fail", reviewerTicket: 281, resolved: old ? nil : true)
+            return [author, playhead] + rows.enumerated().map { i, r in
+                var s = WireConductorSession(chatId: "rv\(i)", title: r.0, ticket: r.1, summary: r.5, status: "idle", updatedAt: now - Double(i + 1) * 60_000,
+                                             branch: "review-my\(r.1)", unmerged: r.7, files: r.6, icon: i < 1 ? "review" : "research", messages: 4 - i)
+                s.state = "done"
+                s.stateWhy = old && i < 3 ? "review found problems" : r.2
+                s.sentBackTo = r.3 ?? (i == 2 && old ? "#275" : nil)
+                s.reviewCheck = old ? nil : r.4
                 return s
             }
         }

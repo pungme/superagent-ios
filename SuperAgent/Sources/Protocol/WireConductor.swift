@@ -42,6 +42,9 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     /// A finished reviewer that found problems: the author its findings were sent to ("#268"). nil when they were
     /// not, when it is not known, and from older Macs.
     var sentBackTo: String? = nil
+    /// What a later check of a failed review's findings showed, as the Mac says it ("2 of 2 fixed in 75f2779f ·
+    /// checked by #283"). nil when nobody checked, and from older Macs.
+    var reviewCheck: String? = nil
     var updatedAt: Double
     var approval: Approval?
     var branch: String?
@@ -571,10 +574,15 @@ struct WireReview: Codable, Hashable, Sendable {
     var summary: String?
     var reviewerChatId: String?
     var reviewerTicket: Int?
+    /// A failed review whose findings somebody else checked and found gone. nil from older Macs.
+    var resolved: Bool? = nil
+    /// With `resolved`: minor points of it that are still open.
+    var minorOpen: Int? = nil
 
     /// The chip's words, as the Mac says them; nil for a state it does not know.
     var label: String {
-        switch state {
+        if resolved == true { return minorOpen.map { "\($0) minor open" } ?? "fixes checked" }
+        return switch state {
         case "reviewing": "reviewing"
         case "verified": verdict == "pass-with-notes" ? "verified · notes" : "verified"
         case "needs-fixes": "needs fixes"
@@ -586,10 +594,20 @@ struct WireReview: Codable, Hashable, Sendable {
 /// What a finished reviewer found, read from the Mac's reason (2026-12-23, "What do u mean done but verdict fail": a
 /// green "Done · verdict: fail"). The agent stays Done; the pill says "Reviewed · problems found", in red. Reads
 /// both the older Mac's "verdict: fail" and the newer one's "review found problems" (shared/review-words.ts).
-enum ReviewOutcome: Sendable {
+enum ReviewOutcome: Sendable, Equatable {
     case passed, notes, problems, unclear
+    /// It found problems; every one of them was checked since and is gone.
+    case resolved
+    /// Its blockers and majors are gone, this many minor points are still open: never plainly "resolved".
+    case minorOpen(Int)
+    /// It found problems; a later review of the same points took its place.
+    case replaced
     init?(why: String?) {
-        switch why?.trimmingCharacters(in: .whitespaces).lowercased() {
+        let why = why?.trimmingCharacters(in: .whitespaces).lowercased()
+        if why?.hasPrefix("replaced by a newer review") == true { self = .replaced; return }
+        if let m = why?.wholeMatch(of: /review has (\d+) minor points? open/), let n = Int(m.1) { self = .minorOpen(n); return }
+        switch why {
+        case "review problems resolved": self = .resolved
         case "verdict: pass", "review passed": self = .passed
         case "verdict: pass with notes", "verdict: pass-with-notes", "review passed with notes": self = .notes
         case "verdict: fail", "review found problems": self = .problems
@@ -597,11 +615,21 @@ enum ReviewOutcome: Sendable {
         default: return nil
         }
     }
+    /// Finished, but neither red nor a pass's green: something took its place, or minor points are open.
+    var isQuiet: Bool {
+        switch self {
+        case .replaced, .minorOpen: true
+        default: false
+        }
+    }
     var label: String {
         switch self {
         case .passed: "Reviewed · passed"
         case .notes: "Reviewed · passed with notes"
         case .problems: "Reviewed · problems found"
+        case .resolved: "Reviewed · problems resolved"
+        case .minorOpen(let n): "Reviewed · \(n) minor \(n == 1 ? "point" : "points") open"
+        case .replaced: "Replaced by a newer review"
         case .unclear: "Reviewed"
         }
     }
@@ -610,8 +638,9 @@ enum ReviewOutcome: Sendable {
 extension WireConductorSession {
     /// Set only on a finished review.
     var reviewOutcome: ReviewOutcome? { group == .done ? ReviewOutcome(why: stateWhy) : nil }
-    /// "Sent back to #268", on a review that found problems, when the Mac knows it.
+    /// What was checked since, else "Sent back to #268", on a review that found problems, when the Mac knows it.
     var sentBackLine: String? {
+        if group == .done, let check = reviewCheck, !check.isEmpty { return check }
         guard reviewOutcome == .problems, let to = sentBackTo, !to.isEmpty else { return nil }
         return "Sent back to \(to)"
     }
