@@ -62,7 +62,7 @@ final class ListsUITests: XCTestCase {
         }
         for (name, level) in [("list", "1"), ("older-mac", "0")] {
             launch(["-macLists", level])
-            XCTAssertTrue(app.staticTexts["superagent"].firstMatch.waitForExistence(timeout: 20))
+            XCTAssertTrue(app.staticTexts["supercut"].firstMatch.waitForExistence(timeout: 20))
             // The branch rows are found by the one with no chat; the project's name is in Pinned as well.
             let branch = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'old-pricing-table'")).firstMatch
             for _ in 0..<14 where !(branch.exists && branch.frame.maxY < app.frame.height * 0.8) { scrollList() }
@@ -77,7 +77,7 @@ final class ListsUITests: XCTestCase {
             try shot("\(name)-project-menu")
             app.terminate()
             launch(["-macLists", level])
-            XCTAssertTrue(app.staticTexts["superagent"].firstMatch.waitForExistence(timeout: 20))
+            XCTAssertTrue(app.staticTexts["supercut"].firstMatch.waitForExistence(timeout: 20))
             let foot = app.buttons["New group"].firstMatch
             for _ in 0..<14 where !(foot.exists && foot.isHittable) { scrollList() }
             scrollList()
