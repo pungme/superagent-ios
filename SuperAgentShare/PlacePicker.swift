@@ -310,7 +310,7 @@ struct PlacePicker: View {
     }
 
     private func chatRow(_ connection: Connection, _ chat: WireChat, project: String?, compact: Bool = false) -> some View {
-        Button { choose(connection.place(of: chat)) } label: { ChatRowLabel(connection: connection, chat: chat, project: project, compact: compact) }
+        Button { choose(connection.place(of: chat)) } label: { SidebarChatLabel(connection: connection, chat: chat, project: project, compact: compact) }
             .buttonStyle(.hoverPlain)
             .listRowInsets(.leading, compact ? 16 : nil)
             .listRowBackground(ground(isChosen(chat.id)))
@@ -470,7 +470,7 @@ private struct ProjectChats: View {
             .listRowBackground(Theme.card)
             ForEach(chats) { chat in
                 let place = connection.place(of: chat)
-                Button { choose(place) } label: { ChatRowLabel(connection: connection, chat: chat, project: nil, compact: true) }
+                Button { choose(place) } label: { SidebarChatLabel(connection: connection, chat: chat, project: nil, compact: true) }
                     .buttonStyle(.hoverPlain)
                     .listRowBackground(place.id == chosen ? Theme.hover : Theme.card)
             }

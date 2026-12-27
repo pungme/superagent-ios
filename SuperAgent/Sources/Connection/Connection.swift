@@ -2680,7 +2680,7 @@ extension Connection {
         if let real = Self.harnessRealAgents?[workspaceId] {
             // `CONDUCTOR_CLEANUP_DAYS` / `CONDUCTOR_CLEANUP_ASKS`: the Mac's "delete closed agents after" setting.
             let env = ProcessInfo.processInfo.environment
-            return WireConductorState(chatId: workspaceId == "w-api" ? "cm-api" : "cm", routing: "confirm",
+            return WireConductorState(chatId: Self.harnessMainChat(workspaceId), routing: "confirm",
                                       sessions: real.map { harnessMoved($0).normalized() },
                                       cleanupDays: env["CONDUCTOR_CLEANUP_DAYS"].flatMap { Int($0) },
                                       cleanupAsks: env["CONDUCTOR_CLEANUP_ASKS"] == "1" ? true : nil)
@@ -2803,6 +2803,9 @@ extension Connection {
             var rows = [WireConductorOverview(workspaceId: "w-site", name: "landing-page", mainChatId: "cm", total: many ? 18 : 8, needsYou: 2, working: many ? 3 : 2, waiting: many ? 4 : 2, idle: 0, done: many ? 9 : 2),
                         WireConductorOverview(workspaceId: "w-api", name: "api", mainChatId: "cm-api", total: 2, needsYou: 0, working: 1)]
                 .filter { harnessRemoved[$0.workspaceId] == nil }
+            rows += Self.harnessMoreProjects.filter { harnessRemoved[$0] == nil }.map {
+                WireConductorOverview(workspaceId: $0, name: Self.harnessProjectName($0), mainChatId: Self.harnessMainChat($0), total: 0, needsYou: 0, working: 0)
+            }
             // The row's stack of agent cards, as the Mac sends it; with real agents (CONDUCTOR_STATES) the counts too.
             for i in rows.indices {
                 let open = ((try? await harnessConductorState(workspaceId: rows[i].workspaceId))?.sessions ?? [])
@@ -3211,6 +3214,7 @@ extension Connection {
 
     /// Today's ask box: a new chat under Chats with this as its first message.
     func askToday(_ text: String) async throws -> String {
+        if machine.id == "harness" { return noteStarted(StartedChat(chatId: "ask-today", workspaceId: Self.computerRow), title: String(text.prefix(60))) }
         let r = try await rpc("today.ask", .object(["text": .string(text)]), as: StartedChat.self)
         return noteStarted(r, title: String(text.prefix(60)))
     }
@@ -3226,6 +3230,8 @@ extension Connection {
             let m = max(0, min(minutes, 23 * 60 + 30))
             return String(format: "%@T%02d:%02d", date, m / 60, m % 60)
         }
+        // `-emptyDay`: nothing on the calendar and no open to-dos.
+        if ProcessInfo.processInfo.arguments.contains("-emptyDay") { return WireToday(date: date, events: [], cards: []) }
         let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
         let now = (c.hour ?? 9) * 60 + (c.minute ?? 0)
         let first = min(((now + 45) / 30 + 1) * 30, 20 * 60)
@@ -3574,6 +3580,10 @@ extension Connection {
                               browserUrl: kind == "browser" ? "https://superagent.computer" : nil, subrepos: [])
             })
         ]
+        c.tree[2].workspaces += harnessMoreProjects.map {
+            WireWorkspace(id: $0, name: harnessProjectName($0), path: "/Users/you/" + harnessProjectName($0), kind: "app",
+                          status: .idle, branch: "main", browserUrl: nil, subrepos: [])
+        }
         let now = Date().timeIntervalSince1970 * 1000
         let rows: [(String, String, String, String, Double, Bool)] = [
             ("c1", "w-site", "Tighten the hero copy", "Two lines instead of three — the middle one was doing nothing.", now - 60_000, true),
@@ -3621,6 +3631,10 @@ extension Connection {
                                         live: false, preview: "Started #102 for the footer.", conductor: "main"))
                 c.chats.append(WireChat(id: "cm-api", workspaceId: "w-api", title: "Conductor", updatedAt: now - 9_000,
                                         live: false, preview: "Started #201 for the rate limiter.", conductor: "main"))
+                for id in harnessMoreProjects {
+                    c.chats.append(WireChat(id: harnessMainChat(id), workspaceId: id, title: "Conductor", updatedAt: now - 12_000,
+                                            live: false, preview: nil, conductor: "main"))
+                }
             }
             // `CONDUCTOR_STATES`: the real agents are conversations too (the Mac lists them), so a card opens its
             // session, not the quick look; `CONDUCTOR_AGENT_EVENTS=<dir>` holds their transcripts (<chatId>.json).

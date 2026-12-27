@@ -12,7 +12,7 @@ extension EnvironmentValues {
 
 /// One conversation, the way a message thread reads: who it is with (the
 /// project), what was last said, when, and whether you have read it.
-struct ChatRowLabel: View {
+struct SidebarChatLabel: View {
     let connection: Connection
     let chat: WireChat
     var project: String?
@@ -337,9 +337,17 @@ enum SectionHeaderTuck { static let top: CGFloat = -14 }
 
 struct SmallCapsHeader: View {
     let title: String
+    /// How many are under it, quiet after the title; none for a list that does not count.
+    var count = 0
+    var tint: Color? = nil
     var body: some View {
-        Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-            .foregroundStyle(Theme.textSecondary)
+        HStack(spacing: 6) {
+            Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
+                .foregroundStyle(tint ?? Theme.textSecondary)
+            if count > 0 {
+                Text("\(count)").font(.footnote).monospacedDigit().foregroundStyle(tint?.opacity(0.8) ?? Theme.textTertiary)
+            }
+        }
             .frame(minHeight: 36, alignment: .leading)
             .padding(.top, SectionHeaderTuck.top)
             .textCase(nil)

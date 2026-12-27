@@ -99,22 +99,7 @@ struct ConductorSidebarRow: View {
             }
         }
         .padding(.leading, 11).padding(.trailing, 6).padding(.vertical, 9)
-        .background(card)
-        .overlay(alignment: .leading) {
-            if row.needsYou > 0 {
-                UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3)
-                    .fill(Self.amberEdge.opacity(scheme == .dark ? 0.7 : 0.75))
-                    .frame(width: 3).padding(.vertical, 14)
-            }
-        }
-        // A pointer lights the card from inside the row. The system's hover platter (`.hoverEffect(.highlight)`)
-        // is a floating copy of the row; in a List that is swiped, scrolled and refreshed it could be left
-        // behind, drawn offset over its neighbour with a gap where the row was. This one cannot leave the row.
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(hovering && !selected ? (scheme == .dark ? 0.07 : 0.04) : 0))
-                .allowsHitTesting(false)
-        }
+        .modifier(ConductorCardFace(needs: row.needsYou > 0, selected: selected, hovering: hovering))
         .onHover { hovering = $0 }
         .contentShape(Rectangle())
         .onTapGesture { Haptics.tap(); open() }
@@ -160,20 +145,7 @@ struct ConductorSidebarRow: View {
         static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
     }
 
-    // MARK: Card face (`.sidebar-conductor-row`, `.active`, `[data-needs]`)
-
     static let amberEdge = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.961, green: 0.722, blue: 0.239, alpha: 1) : UIColor(red: 0.910, green: 0.639, blue: 0.090, alpha: 1) })
-
-    private var card: some View {
-        let dark = scheme == .dark
-        let face: Color = selected ? (dark ? .white.opacity(0.095) : .white) : (dark ? .white.opacity(0.045) : .white.opacity(0.55))
-        let line: Color = selected ? Theme.accent.opacity(dark ? 0.34 : 0.38) : (dark ? .white.opacity(0.07) : .black.opacity(0.07))
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return shape.fill(face)
-            .overlay { if row.needsYou > 0 { shape.fill(Self.amberEdge.opacity(dark ? 0.05 : 0.045)) } }
-            .overlay(shape.strokeBorder(line, lineWidth: selected ? 1 : 0.5))
-            .shadow(color: .black.opacity(dark ? 0.3 : (selected ? 0.08 : 0.05)), radius: selected ? 4 : 1, y: selected ? 2 : 1)
-    }
 
     // MARK: The state line (`.sidebar-conductor-count`)
 
@@ -189,9 +161,11 @@ struct ConductorSidebarRow: View {
         .accessibilityIdentifier("sidebar-conductor-count")
     }
 
+    /// "Needs you" in words on a card.
+    static let askTint = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.961, green: 0.753, blue: 0.290, alpha: 1) : UIColor(red: 0.718, green: 0.475, blue: 0, alpha: 1) })
+
     private func leadText(_ line: (ask: Bool, parts: [String]), count: Int) -> some View {
-        let askTint = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.961, green: 0.753, blue: 0.290, alpha: 1) : UIColor(red: 0.718, green: 0.475, blue: 0, alpha: 1) })
-        var t = Text(line.parts[0]).foregroundColor(line.ask ? askTint : Theme.textTertiary)
+        var t = Text(line.parts[0]).foregroundColor(line.ask ? Self.askTint : Theme.textTertiary)
         if line.ask { t = t.fontWeight(.semibold) }
         for p in line.parts.dropFirst().prefix(count - 1) { t = t + Text(" · \(p)").foregroundColor(Theme.textTertiary) }
         return t.superFont(12.5).monospacedDigit().lineLimit(1)
@@ -215,6 +189,67 @@ struct ConductorSidebarRow: View {
         .menuStyle(.button).buttonStyle(.plain)
         .accessibilityLabel("More for \(row.name)'s Conductor")
         .accessibilityIdentifier("sidebar-conductor-more")
+    }
+}
+
+/// The face of a card on the panel (`.sidebar-conductor-row`, `.active`, `[data-needs]`): the Projects list's Conductor
+/// cards, and Today's agents and projects.
+struct ConductorCardFace: ViewModifier {
+    var needs = false
+    var selected = false
+    var hovering = false
+    /// The amber mark on the left of a card that needs you; a small card in a strip has only the tint.
+    var edge = true
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        let face: Color = selected ? (dark ? .white.opacity(0.095) : .white) : (dark ? .white.opacity(0.045) : .white.opacity(0.55))
+        let line: Color = selected ? Theme.accent.opacity(dark ? 0.34 : 0.38) : (dark ? .white.opacity(0.07) : .black.opacity(0.07))
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        content
+            .background {
+                shape.fill(face)
+                    .overlay { if needs { shape.fill(ConductorSidebarRow.amberEdge.opacity(dark ? 0.05 : 0.045)) } }
+                    .overlay(shape.strokeBorder(line, lineWidth: selected ? 1 : 0.5))
+                    .shadow(color: .black.opacity(dark ? 0.3 : (selected ? 0.08 : 0.05)), radius: selected ? 4 : 1, y: selected ? 2 : 1)
+            }
+            .overlay(alignment: .leading) {
+                if needs && edge {
+                    UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3)
+                        .fill(ConductorSidebarRow.amberEdge.opacity(dark ? 0.7 : 0.75))
+                        .frame(width: 3).padding(.vertical, 14)
+                }
+            }
+            // A pointer lights the card from inside the row. The system's hover platter (`.hoverEffect(.highlight)`)
+            // is a floating copy of the row; in a List that is swiped, scrolled and refreshed it could be left
+            // behind, drawn offset over its neighbour with a gap where the row was. This one cannot leave the row.
+            .overlay {
+                shape.fill(Color.primary.opacity(hovering && !selected ? (dark ? 0.07 : 0.04) : 0))
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+/// A button that is one of those cards.
+struct ConductorCardButtonStyle: ButtonStyle {
+    var needs = false
+    var edge = true
+
+    func makeBody(configuration: Configuration) -> some View { Card(configuration: configuration, needs: needs, edge: edge) }
+
+    private struct Card: View {
+        let configuration: ButtonStyleConfiguration
+        let needs: Bool
+        let edge: Bool
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .modifier(ConductorCardFace(needs: needs, hovering: hovering, edge: edge))
+                .opacity(configuration.isPressed ? 0.55 : 1)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
     }
 }
 

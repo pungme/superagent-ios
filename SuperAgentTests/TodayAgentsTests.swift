@@ -40,6 +40,8 @@ final class TodayAgentsTests: XCTestCase {
         let t = TodayAgents.build(one([s(1, "needs-you"), s(2, "needs-you"), s(3, "working")]), now: now)
         XCTAssertEqual(t.headline, "2 need you · 1 working")
         XCTAssertEqual(TodayAgents.build(one([]), now: now).headline, "")
+        // The page drops whole counts from the end where the line is short of room: loudest first, never cut inside one.
+        XCTAssertEqual(t.headlineParts, ["2 need you", "1 working"])
     }
 
     func testTheQuestionLeadsANeedsYouLine() {

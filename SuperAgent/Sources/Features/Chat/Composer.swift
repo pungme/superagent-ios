@@ -1308,8 +1308,7 @@ struct Composer: View {
                     // After the mic's own label and name, or they would be the bookmark's too.
                     .overlay { if hasText && saveStacked { saveForLaterButton.offset(y: -well) } }
                 }
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.border))
+                .modifier(ComposerBox())
                 .animation(.easeOut(duration: 0.15), value: showsLogo)
 
                 if showsStop {
@@ -1328,10 +1327,7 @@ struct Composer: View {
                     if didLongPress { didLongPress = false; return }
                     submit()
                 } label: {
-                    Image(systemName: "arrow.up").superFont(15, weight: .bold)
-                        .frame(width: well, height: well)
-                        .background(canSend ? Theme.accent : Theme.accentSoft, in: Circle())
-                        .foregroundStyle(canSend ? Theme.accentFg : Theme.textTertiary)
+                    ComposerSendMark(ready: canSend, well: well)
                 }
                 .buttonStyle(.hoverPlain)
                 .disabled(!canSend)
@@ -1434,6 +1430,64 @@ struct Composer: View {
         .onChange(of: dictation.listening) { _, on in
             if on { dictationSpent = false; dictationBase = draft }
         }
+    }
+}
+
+/// The composer's box: what you write and the mic in one rounded field. On the chat's page it has the panel's colour;
+/// on the panel itself, a card's.
+struct ComposerBox: ViewModifier {
+    var fill: Color = Theme.panel
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        content.background(fill, in: shape).overlay(shape.stroke(Theme.border))
+    }
+}
+
+/// The composer's round send button.
+struct ComposerSendMark: View {
+    let ready: Bool
+    let well: CGFloat
+    var body: some View {
+        Image(systemName: "arrow.up").superFont(15, weight: .bold)
+            .frame(width: well, height: well)
+            .background(ready ? Theme.accent : Theme.accentSoft, in: Circle())
+            .foregroundStyle(ready ? Theme.accentFg : Theme.textTertiary)
+    }
+}
+
+/// The composer for a place that asks one thing and has no chat yet (Today): the same box, mic and send button, without
+/// the chat's attachments and agent settings. Return sends.
+struct AskComposer: View {
+    let connection: Connection
+    let prompt: String
+    @Binding var text: String
+    let canSend: Bool
+    let identifier: String
+    let send: () -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var wellMetric: CGFloat = 34
+    private var well: CGFloat { min(wellMetric, 46) }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            HStack(spacing: 0) {
+                TextField(prompt, text: $text)
+                    .superFont(15.5).textFieldStyle(.plain).submitLabel(.send).onSubmit(send)
+                    .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 7)
+                    .frame(minHeight: well)
+                    .accessibilityIdentifier(identifier)
+                FieldMic(connection: connection, text: $text, size: well, inComposer: true)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            }
+            .modifier(ComposerBox(fill: Theme.card))
+            Button(action: send) { ComposerSendMark(ready: canSend, well: well) }
+                .buttonStyle(.hoverPlain)
+                .disabled(!canSend)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .accessibilityLabel("Send")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Theme.panel)
+        .modifier(FootFade())
     }
 }
 

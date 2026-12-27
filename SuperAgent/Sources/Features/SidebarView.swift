@@ -987,7 +987,7 @@ struct SidebarView: View {
     @ViewBuilder
     private func activityRow(_ chat: WireChat, project: String?, pinned: [WireChat] = [], compact: Bool = false) -> some View {
         Button { open(chat) } label: {
-            ChatRowLabel(connection: connection, chat: chat, project: project, compact: compact)
+            SidebarChatLabel(connection: connection, chat: chat, project: project, compact: compact)
         }
         .buttonStyle(.hoverPlain)
         // Drag it onto the conversation column to open it beside (iPad split).
@@ -1583,13 +1583,20 @@ struct SidebarFootPanel: View {
             }
             .padding(.horizontal, 12).padding(.top, usage ? 6 : 0).padding(.bottom, usage ? 8 : 0)
             .background(Theme.panel)
-            // The list fades out above the panel instead of stopping at a rule.
-            .overlay(alignment: .top) {
-                if usage {
-                    LinearGradient(colors: [Theme.panel.opacity(0), Theme.panel], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 18).offset(y: -18).allowsHitTesting(false)
-                }
+            .modifier(FootFade(on: usage))
+    }
+}
+
+/// The list fades out above a foot on the panel instead of stopping at a rule.
+struct FootFade: ViewModifier {
+    var on = true
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            if on {
+                LinearGradient(colors: [Theme.panel.opacity(0), Theme.panel], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 18).offset(y: -18).allowsHitTesting(false)
             }
+        }
     }
 }
 

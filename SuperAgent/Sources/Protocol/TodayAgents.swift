@@ -64,14 +64,16 @@ struct TodayAgents: Sendable, Equatable {
     }
 
     /// "2 need you · 3 to check · 5 working · 4 landed today": only the parts that are not zero.
-    var headline: String {
+    var headline: String { headlineParts.joined(separator: " · ") }
+
+    var headlineParts: [String] {
         var parts: [String] = []
         if !needsYou.isEmpty { parts.append("\(needsYou.count) \(needsYou.count == 1 ? "needs" : "need") you") }
         if !ready.isEmpty { parts.append("\(ready.count) to check") }
         if working > 0 { parts.append("\(working) working") }
         if waiting > 0 { parts.append("\(waiting) waiting") }
         if !landed.isEmpty { parts.append("\(landed.count) landed today") }
-        return parts.joined(separator: " · ")
+        return parts
     }
 
     /// How many of `list` each project has, for the Conductors strip.
