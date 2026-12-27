@@ -1148,8 +1148,11 @@ struct ChatView: View {
             onStop: { Task { try? await connection.interrupt(chatId: chat.id) } },
             heldSends: connection.transcripts[chat.id]?.heldSends ?? [],
             onQueue: { text in Task { try? await connection.queueSend(chatId: chat.id, text: text) } },
+            onRetryQueue: { id in connection.retryQueued(chatId: chat.id, id: id) },
             onCancelQueue: { id in Task { try? await connection.cancelQueuedSend(chatId: chat.id, id: id) } },
             saved: connection.savedPrompts[chat.id] ?? [],
+            savedTrouble: connection.savedTrouble(chat.id),
+            onRetrySaved: { connection.flushSaved(chatId: chat.id) },
             onSaveForLater: { text in Task { try? await connection.addSaved(chatId: chat.id, text: text) } },
             onRemoveSaved: { id in Task { try? await connection.removeSaved(chatId: chat.id, id: id) } },
             focused: $composerFocused)

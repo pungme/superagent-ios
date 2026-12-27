@@ -148,6 +148,8 @@ struct ConductorAgentsView: View {
     #endif
     @State private var marking: (WireConductorSession, String)?
     @State private var markNote = ""
+    /// The failed "Ask for a report" on screen.
+    @State private var shownReport: ReportAsk?
 
     private var needing: Int { sessions.filter { $0.status == "needs-you" }.count }
     private var working: Int { sessions.filter { $0.status == "working" }.count }
@@ -293,6 +295,21 @@ struct ConductorAgentsView: View {
                 glides.append(Int(Date().timeIntervalSince(from) * 1000)); glideFrom = nil
             }
             #endif
+        }
+        .alert("Couldn’t ask for a report", isPresented: Binding(get: { shownReport != nil }, set: { if !$0 { shownReport = nil } }),
+               presenting: shownReport) { r in
+            Button("Cancel", role: .cancel) { connection.dismissReport(r) }
+            // The same id, so the Mac takes it once even if the first one arrived.
+            Button("Try again") { askForReport(chatId: r.chatId, title: r.title, text: r.text, id: r.id) }
+        } message: { r in
+            Text("Asking “\(r.title)” failed: \(r.why).")
+        }
+        // One at a time, the oldest first. The next waits until this one is off the screen: an alert
+        // put up while another is leaving does not show.
+        .task(id: [connection.failedReport?.id, shownReport?.id]) {
+            guard shownReport == nil, connection.failedReport != nil else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { shownReport = connection.failedReport }
         }
         .alert(marking?.1 == "later" ? "Later" : "Not finished",
                isPresented: Binding(get: { marking != nil }, set: { if !$0 { marking = nil } })) {
@@ -714,10 +731,14 @@ struct ConductorAgentsView: View {
         let text = review
             ? "[Conductor] Your review ended without a verdict. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed. Do not start new work."
             : "[Conductor] Your last turn ended without a status. Reply with one short report ending with exactly one line: DONE, READY TO CHECK: <what to look at>, WAITING ON <what>, or NEEDS YOU: <what> (with an ask block). Do not start new work."
+        askForReport(chatId: s.chatId, title: s.titleWithoutKey, text: text)
+    }
+
+    private func askForReport(chatId: String, title: String, text: String, id: String? = nil) {
         Haptics.tap()
         Task {
-            try? await connection.conductorSend(chatId: s.chatId, text: text)
-            Haptics.success()
+            // Not sent: the alert says why (connection.failedReport).
+            if await connection.askForReport(chatId: chatId, title: title, text: text, id: id) { Haptics.success() }
             await load()
         }
     }
@@ -1682,6 +1703,7 @@ struct SessionInspectorSheet: View {
     @State private var merging = false
     @State private var confirmMerge = false
     @State private var showCommand = false
+    @State private var watchingChat = false
     /// Pictures picked for the next message (the Mac's card composer takes pasted pictures).
     @State private var pictures: [Attachment] = []
     @State private var pickerItems: [PhotosPickerItem] = []
@@ -1770,10 +1792,18 @@ struct SessionInspectorSheet: View {
                             .padding(m.role == "user" ? .leading : .trailing, m.role == "tool" ? 0 : 40)
                             .frame(maxWidth: .infinity, alignment: m.role == "user" ? .trailing : .leading)
                     }
-                    if messages.isEmpty { Text("Nothing yet.").superFont(13).foregroundStyle(Theme.textTertiary) }
+                    ForEach(unsent) { m in
+                        OutgoingRow(message: m,
+                                    retry: { connection.retry(chatId: session.chatId, id: m.id) },
+                                    discard: { connection.discard(chatId: session.chatId, id: m.id) })
+                    }
+                    if messages.isEmpty, unsent.isEmpty { Text("Nothing yet.").superFont(13).foregroundStyle(Theme.textTertiary) }
                 }
                 .padding(14)
             }
+            // A message that waits or failed stands at the end, where the eye is after sending.
+            .defaultScrollAnchor(unsent.isEmpty ? nil : .bottom, for: .sizeChanges)
+            .onChange(of: unsent.count) { _, _ in Task { await load() } }
             Divider()
             if !pictures.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1838,6 +1868,12 @@ struct SessionInspectorSheet: View {
         .task {
             while !Task.isCancelled { await load(); try? await Task.sleep(for: .seconds(3)) }
         }
+        // A message that failed may have arrived all the same, and only the chat itself says so: watched
+        // while one is here, so the row goes when the Mac's own copy shows.
+        .onChange(of: unsent.contains { if case .failed = $0.status { true } else { false } }, initial: true) { _, failed in
+            watch(failed)
+        }
+        .onDisappear { watch(false) }
         // Looking at an agent for a few seconds is reading its report (the Mac closes a finished agent
         // only after that).
         .task {
@@ -1846,14 +1882,25 @@ struct SessionInspectorSheet: View {
         }
     }
 
+    /// Written here and not with the Mac yet.
+    private var unsent: [Outgoing] { (connection.transcripts[session.chatId]?.outbox ?? []).filter { $0.status != .sent } }
+
+    private func watch(_ on: Bool) {
+        guard on != watchingChat else { return }
+        watchingChat = on
+        if on { connection.subscribe(chatId: session.chatId) } else { connection.unsubscribe(chatId: session.chatId) }
+    }
+
     private func sendText() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty || !pictures.isEmpty else { return }
         // One relay frame carries the whole message: the pictures share the chat's own budget.
         let each = Attachment.messageBudget / max(1, pictures.count)
         let imgs = pictures.map { (mediaType: "image/jpeg", data: $0.jpeg(maxBytes: each)) }
+        // In the outbox before the box is emptied: it shows above the box until the Mac has it.
+        connection.sendToAgent(chatId: session.chatId, text: t, images: imgs,
+                               workspaceId: workspaceId.isEmpty ? nil : workspaceId)
         text = ""; pictures = []; Haptics.tap()
-        Task { try? await connection.conductorSend(chatId: session.chatId, text: t, images: imgs); await load() }
     }
 
     private func answer(_ approve: Bool) {

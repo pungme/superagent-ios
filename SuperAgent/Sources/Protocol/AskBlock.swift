@@ -4,8 +4,8 @@ import Foundation
 /// with options to tap. The Mac's rules (shared/ask-block.ts, assistantSegments.ts), so a block reads
 /// the same on both: every block in a message, not only the last; a payload a model closed one or two
 /// brackets early is repaired; one still being written is a placeholder until its fence closes.
-struct AskChoices: Equatable, Hashable, Sendable {
-    struct Option: Equatable, Hashable, Sendable {
+struct AskChoices: Codable, Equatable, Hashable, Sendable {
+    struct Option: Codable, Equatable, Hashable, Sendable {
         var label: String
         var hint: String?
     }

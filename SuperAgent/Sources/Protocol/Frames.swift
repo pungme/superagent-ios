@@ -571,6 +571,9 @@ struct RpcError: Codable, Hashable, Sendable, LocalizedError {
     var errorDescription: String? { message }
     /// The phone's own: the socket closed before the answer came.
     static let dropped = "dropped"
+    /// The phone's own: there was no link to send it on. The Mac's refusals say "unavailable" too, so
+    /// the words tell them apart: this one never left the phone.
+    static let notConnected = RpcError(code: "unavailable", message: "not connected")
 }
 
 /// Mac → phone. `res` carries its result as raw JSON so each call site decodes what it expects.

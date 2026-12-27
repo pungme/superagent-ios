@@ -55,6 +55,8 @@ enum AskLink {
         var index: Int
         var at: Double?
         var choices: AskChoices
+        /// The question the agent waits on right now (its card, its sheet).
+        var open = false
     }
 
     /// The ask blocks in these events (newest `limit`), with the message and block they are in.
@@ -71,7 +73,8 @@ enum AskLink {
     }
 
     /// The request body for one question: `{chatId, at, spec: {question, multiple, options}}`.
-    static func request(chatId: String, at: Double?, choices: AskChoices) -> JSONValue {
+    /// `open`: the question the agent waits on right now, whenever it was asked (its card, its sheet).
+    static func request(chatId: String, at: Double?, choices: AskChoices, open: Bool = false) -> JSONValue {
         var o: [String: JSONValue] = [
             "chatId": .string(chatId),
             "spec": .object([
@@ -85,6 +88,7 @@ enum AskLink {
             ])
         ]
         if let at { o["at"] = .number(at) }
+        if open { o["open"] = .bool(true) }
         return .object(o)
     }
 
