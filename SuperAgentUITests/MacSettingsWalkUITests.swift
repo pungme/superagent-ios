@@ -200,6 +200,31 @@ final class MacSettingsWalkUITests: XCTestCase {
         macSays(count, "\"\"", "removed on the Mac")
     }
 
+    /// A day with events, one in a colour an agent wrote as a word: drawn as on the Mac, and savable.
+    func test4bADayWithEvents() {
+        let d = mac("const n=new Date();return n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0')").trimmingCharacters(in: ["\""])
+        mac("""
+        for (const e of [['Stand-up','09:30','09:45','#22c55e'],['Lunch with Sam','12:30','13:30','tomato'],['Dentist','15:00','15:30','blue'],['Call the printer','17:00','17:20','#f0f']])
+          await cove.calendarAdd({ title: e[0], start: '\(d)T'+e[1], end: '\(d)T'+e[2], allDay: false, notes: '', color: e[3] });
+        await cove.calendarAdd({ title: 'Release week', start: '\(d)', end: '\(d)', allDay: true, notes: '', color: null })
+        """)
+        app.launch()
+        tab("Today")
+        see(any("today-calendar")).tap()
+        see(app.navigationBars["Calendar"])
+        let dentist = app.buttons.matching(NSPredicate(format: "identifier == 'calendar-event' AND label CONTAINS 'Dentist'")).firstMatch
+        see(dentist)
+        shot("calendar-events")
+        app.reveal(dentist).tap()
+        let t = see(any("event-title"))
+        t.tap()
+        t.typeText(" (moved)")
+        any("event-save").tap()
+        macSays("const e=(await cove.calendarList('2000-01-01','2100-01-01')).find(e=>e.title.startsWith('Dentist')); return e.title+'|'+e.color", "\"Dentist (moved)|blue\"", "saved, its colour kept")
+        XCTAssertTrue(any("event-title").waitForNonExistence(timeout: 8))
+        mac("for (const e of await cove.calendarList('2000-01-01','2100-01-01')) if (['Stand-up','Lunch with Sam','Dentist (moved)','Call the printer','Release week'].includes(e.title)) await cove.calendarRemove(e.id)")
+    }
+
     func test5RoutineAddChangeRemove() {
         let words = "Walk \(Int(Date().timeIntervalSince1970))"
         let q = "return (await cove.routinesList()).filter(r=>r.prompt.startsWith('\(words)')).map(r=>r.prompt+'|'+r.intervalMs/3600000).join()"

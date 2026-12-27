@@ -30,6 +30,29 @@ struct MacSettingsTests {
         #expect(two.contains("2 agents are working") && two.contains("2.2.0") && two.contains("Studio"))
     }
 
+    @Test func theUpdateWarningNamesARunningRoutineAndIncognitoChats() {
+        let w = WireUpdate(current: "1", ready: "2.2.0", working: 0, routines: 1, incognito: 2).warning(mac: "Studio", device: "this iPhone")
+        #expect(w.contains("1 routine is running") && w.contains("2 incognito chats are deleted"))
+        let quiet = WireUpdate(current: "1", ready: "2.2.0", working: 0, routines: 0, incognito: 0).warning(mac: "Studio", device: "this iPhone")
+        #expect(!quiet.contains("routine") && !quiet.contains("incognito"))
+    }
+
+    @Test func colourOfAnEventReadsAsCSSDoes() {
+        #expect(EventColour.rgb("#22c55e") == 0x22c55e && EventColour.rgb("#f00") == 0xff0000 && EventColour.rgb("#ff000080") == 0xff0000)
+        #expect(EventColour.rgb("red") == 0xff0000 && EventColour.rgb(" Tomato ") == 0xff6347 && EventColour.rgb("yellowgreen") == 0x9acd32)
+        #expect(EventColour.rgb("rgb(0, 128, 255)") == 0x0080ff)
+        #expect(EventColour.rgb("nonsense") == nil && EventColour.rgb("#12") == nil && EventColour.rgb(nil) == nil)
+    }
+
+    @Test func longWordsAreCutAsTheMacCountsWithoutBreakingAnEmoji() throws {
+        #expect(("a" + String(repeating: "🎉", count: 150)).cut(200) == "a" + String(repeating: "🎉", count: 99))
+        #expect("short".cut(200) == "short")
+        var d = EventDraft(try event("2026-12-29T09:00", nil))
+        d.title = String(repeating: "👨‍👩‍👧", count: 101)
+        guard case let .string(t)? = d.params["title"] else { Issue.record("no title"); return }
+        #expect(t.utf16.count <= 200 && t.allSatisfy { $0 == "👨‍👩‍👧" })
+    }
+
     @Test func aMonthIsSixWholeWeeksHoldingEveryDay() throws {
         let month = try #require(MacDay.date("2027-02-01"))
         let grid = MacDay.grid(month).map(MacDay.day)
@@ -65,9 +88,11 @@ struct MacSettingsTests {
         #expect(d.canSave)
         #expect(d.params["start"] == .string("2026-12-29T15:00") && d.params["end"] == .string("2026-12-29T16:00"))
         #expect(d.params["title"] == .string("Dentist") && d.params["key"] == .string(d.id) && d.params["id"] == nil)
-        for late in ["2026-12-29T22:51", "2026-12-29T23:20"] {
-            let t = try #require(MacDay.date(late))
-            #expect(EventDraft(on: t, now: t).start > t, "never in the past")
+        // Late in the evening it stays on the day it was asked for, and never starts in the past.
+        for (late, from, to) in [("22:51", "23:00", "23:59"), ("23:20", "23:25", "23:59"), ("23:57", "23:57", "23:59")] {
+            let t = try #require(MacDay.date("2026-12-29T\(late)"))
+            let p = EventDraft(on: t, now: t).params
+            #expect(p["start"] == .string("2026-12-29T\(from)") && p["end"] == .string("2026-12-29T\(to)"))
         }
         d.move(start: try #require(MacDay.date("2027-01-02T08:30")))
         #expect(d.params["end"] == .string("2027-01-02T09:30"))

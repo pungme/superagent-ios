@@ -583,7 +583,7 @@ struct TodayTab: View {
             Text(e.allDay ? "All day" : Self.hhmm(e.startMinutes))
                 .superFont(12.5, monospacedDigit: true).foregroundStyle(Theme.textSecondary)
                 .lineLimit(1).fixedSize().frame(minWidth: 46, alignment: .leading)
-            RoundedRectangle(cornerRadius: 2).fill(Color(hexString: e.color) ?? CD.working).frame(width: 4)
+            RoundedRectangle(cornerRadius: 2).fill(e.color == nil ? CD.working : Color(eventColour: e.color)).frame(width: 4)
             VStack(alignment: .leading, spacing: 2) {
                 Text(e.title).superFont(14.5, weight: .medium).foregroundStyle(Theme.textPrimary)
                 let mins = max(e.endMinutes - e.startMinutes, 0)
@@ -662,13 +662,5 @@ struct TodayTab: View {
                 if let chat = connection.visibleChats.first(where: { $0.id == chatId }) { path.append(chat) }
             } catch let e as RpcError { error = e.message } catch { self.error = error.localizedDescription }
         }
-    }
-}
-
-private extension Color {
-    /// "#22b573" → a colour; nil for anything else.
-    init?(hexString: String?) {
-        guard let h = hexString?.trimmingCharacters(in: CharacterSet(charactersIn: "#")), h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
-        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
     }
 }

@@ -86,6 +86,10 @@ struct WireUpdate: Codable, Hashable, Sendable {
     var ready: String?
     /// Chats at work now.
     var working: Int
+    /// Routines running now, cut off by a restart.
+    var routines: Int?
+    /// Incognito chats, deleted when Superagent quits.
+    var incognito: Int?
 
     /// What the person is told before the Mac restarts.
     func warning(mac: String, device: String) -> String {
@@ -94,7 +98,17 @@ struct WireUpdate: Codable, Hashable, Sendable {
         case 1: "1 agent is working. It is stopped, and carries on after the restart."
         default: "\(working) agents are working. They are stopped, and carry on after the restart."
         }
-        return "Superagent on \(mac) quits and opens again as \(ready ?? "the new version"). \(agents) The link to \(device) is gone for a minute."
+        let runs = switch routines ?? 0 {
+        case 0: ""
+        case 1: " 1 routine is running. This run is cut off and not continued."
+        default: " \(routines ?? 0) routines are running. These runs are cut off and not continued."
+        }
+        let secret = switch incognito ?? 0 {
+        case 0: ""
+        case 1: " 1 incognito chat is deleted."
+        default: " \(incognito ?? 0) incognito chats are deleted."
+        }
+        return "Superagent on \(mac) quits and opens again as \(ready ?? "the new version"). \(agents)\(runs)\(secret) The link to \(device) is gone for a minute."
     }
 }
 
@@ -279,14 +293,19 @@ struct EventDraft: Equatable, Identifiable {
     var notes = ""
     var colour: String? = EventDraft.colours[0]
 
-    /// A new one: the next full hour today, nine o'clock on another day.
+    /// A new one, always on the day it was asked for: the next full hour today (late in the evening the next five
+    /// minutes), nine o'clock on another day.
     init(on day: Date, now: Date = .now) {
         let c = MacDay.calendar
-        // After 23:00 the next full hour is tomorrow's first.
-        start = c.isDate(day, inSameDayAs: now)
-            ? c.dateInterval(of: .hour, for: now)?.end ?? now
-            : c.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
-        end = start.addingTimeInterval(3600)
+        if c.isDate(day, inSameDayAs: now) {
+            let minute = c.dateInterval(of: .minute, for: now)?.start ?? now
+            let soon = c.date(byAdding: .minute, value: 5 - c.component(.minute, from: minute) % 5, to: minute) ?? minute
+            start = [c.dateInterval(of: .hour, for: now)?.end, soon].compactMap(\.self).first { c.isDate($0, inSameDayAs: day) } ?? minute
+        } else {
+            start = c.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+        }
+        let hour = start.addingTimeInterval(3600)
+        end = c.isDate(hour, inSameDayAs: start) ? hour : c.date(bySettingHour: 23, minute: 59, second: 0, of: start) ?? start
     }
 
     init(_ e: WireCalendarEvent) {
@@ -322,11 +341,25 @@ struct EventDraft: Equatable, Identifiable {
     var params: [String: JSONValue] {
         var p: [String: JSONValue] = [
             isNew ? "key" : "id": .string(id),
-            "title": .string(String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))),
+            "title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines).cut(200)),
             "start": .string(texts.start), "end": .string(texts.end), "allDay": .bool(allDay),
-            "notes": .string(String(notes.prefix(4000))), "color": colour.map { .string($0) } ?? .null
+            "notes": .string(notes.cut(4000)), "color": colour.map { .string($0) } ?? .null
         ]
         if let base { p["base"] = .number(base) }
         return p
+    }
+}
+
+extension String {
+    /// To `n` as the Mac counts (UTF-16, an emoji is two or more), whole characters only.
+    func cut(_ n: Int) -> String {
+        guard utf16.count > n else { return self }
+        var out = "", used = 0
+        for c in self {
+            used += c.utf16.count
+            if used > n { break }
+            out.append(c)
+        }
+        return out
     }
 }

@@ -184,14 +184,6 @@ struct EventRowLabel: View {
     }
 }
 
-extension Color {
-    /// An event's "#3b82f6"; the Mac's own blue for one without.
-    init(eventColour hex: String?) {
-        let v = UInt32((hex ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0x3b82f6
-        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
-    }
-}
-
 /// Write a new event, or change or delete one.
 struct EventEditor: View {
     let connection: Connection
