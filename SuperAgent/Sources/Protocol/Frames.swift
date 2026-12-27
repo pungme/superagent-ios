@@ -848,6 +848,8 @@ struct WireBrowser: Codable, Hashable, Sendable {
     var canGoBack: Bool
     var canGoForward: Bool
     var loading: Bool
+    /// The page is in the person's own browser app on the Mac ("Brave"): to look at, not to use from here.
+    var app: String?
 }
 
 /// What today has cost on the relay, as the relay itself reports it.
@@ -1006,6 +1008,8 @@ struct WireBrowserShot: Codable, Sendable {
     /// its copy, relaunched, was never sent a still page again: a spinner for
     /// ever. A Mac from before this sends no digest.)
     var digest: String?
+    /// As on WireBrowser.
+    var app: String?
 }
 
 /// `chat.image`: the Mac's thumbnail for one picture on one message.

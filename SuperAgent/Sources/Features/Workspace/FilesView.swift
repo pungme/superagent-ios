@@ -2,16 +2,6 @@ import PDFKit
 import SwiftUI
 import UIKit
 
-/// A file inside a project, for navigation.
-struct FileRef: Hashable {
-    let workspaceId: String
-    let path: String
-    /// The conversation it came from, when it came from one. A chat on its own
-    /// worktree keeps its files there, so reading them needs the chat, not just
-    /// the project.
-    var chatId: String?
-}
-
 /// A folder inside a project. Opening one pushes its own screen — the phone
 /// idiom — rather than swapping the list under you.
 struct FolderRef: Hashable {
@@ -27,7 +17,7 @@ struct FolderRef: Hashable {
 }
 
 /// One folder of a project: its sub-folders, then its files, with a filter that
-/// searches everything below it. Read-only: you look, the agent edits.
+/// searches everything below it. A text file can be edited (FileEditor).
 struct FilesView: View {
     let connection: Connection
     let workspace: WireWorkspace
@@ -159,6 +149,7 @@ struct FileView: View {
     /// The whole file, fetched for the share sheet: Save to Files, Save Image,
     /// AirDrop, another app. Nil until Save is tapped.
     @State private var saving: SaveState = .idle
+    @State private var editing = false
 
     private enum SaveState: Equatable {
         case idle
@@ -221,6 +212,11 @@ struct FileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if connection.panelsLevel >= 1, case .text? = content {
+                    Button { editing = true } label: { Label("Edit", systemImage: "pencil") }
+                        .disabled(connection.state != .connected)
+                        .accessibilityLabel("Edit").accessibilityIdentifier("file-edit")
+                }
                 Button { UIPasteboard.general.string = ref.path; Haptics.tap() } label: { Label("Copy path", systemImage: "doc.on.doc") }
                     .accessibilityLabel("Copy path")
                 if case let .fetching(done, of) = saving {
@@ -248,14 +244,19 @@ struct FileView: View {
         } message: {
             if case let .failed(why) = saving { Text(why) }
         }
-        .task {
-            do { content = try await connection.readFile(workspaceId: ref.workspaceId, path: ref.path, chatId: ref.chatId) }
-            catch { self.error = error.localizedDescription }
+        .task { await load() }
+        .fullScreenCover(isPresented: $editing) {
+            FileEditor(connection: connection, ref: ref) { Task { await load() } }
         }
     }
 }
 
 extension FileView {
+    fileprivate func load() async {
+        do { content = try await connection.readFile(workspaceId: ref.workspaceId, path: ref.path, chatId: ref.chatId) }
+        catch { if content == nil { self.error = error.localizedDescription } }
+    }
+
     /// The file's own bytes, in the relay-sized slices the Mac already serves
     /// PDFs in (any file up to its 25 MB cap), written to a temporary file under
     /// the file's own name so the share sheet saves it as itself.

@@ -5,6 +5,7 @@ import SwiftUI
 struct BoardView: View {
     let connection: Connection
     let workspace: WireWorkspace
+    @Environment(AppState.self) private var app
     @State private var cards: [WireCard] = []
     @State private var loading = true
     @State private var column: CardStatus = .todo
@@ -75,7 +76,10 @@ struct BoardView: View {
         .task { await load() }
         .refreshable { await load() }
         .sheet(item: $selected) { card in
-            CardSheet(card: card, onMove: { move(card, to: $0) }, onSave: { title, body in save(card, title: title, body: body) })
+            CardSheet(connection: connection, card: card, onMove: { move(card, to: $0) }, onSave: { title, body in save(card, title: title, body: body) },
+                      onChange: { c in cards = cards.map { $0.id == c.id ? c : $0 } },
+                      onDelete: { id in withAnimation { cards.removeAll { $0.id == id } } },
+                      onOpenChat: { app.openChatId = $0 })
         }
         .sheet(isPresented: $adding) {
             NewCardSheet(column: column) { title, body in
@@ -146,17 +150,28 @@ private struct CardRow: View {
     }
 }
 
-/// Read a card, edit its words, or send it to another column.
+/// Read a card, edit its words, tags and pictures, send it to another column, hand it to an agent, or delete it.
 private struct CardSheet: View {
-    let card: WireCard
+    let connection: Connection
+    @State private var card: WireCard
     let onMove: (CardStatus) -> Void
     let onSave: (String, String) -> Void
+    let onChange: (WireCard) -> Void
+    let onDelete: (String) -> Void
+    let onOpenChat: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
     @State private var body_: String
 
-    init(card: WireCard, onMove: @escaping (CardStatus) -> Void, onSave: @escaping (String, String) -> Void) {
-        self.card = card; self.onMove = onMove; self.onSave = onSave
+    @State private var working = false
+    @State private var deleting = false
+    @State private var error: String?
+
+    init(connection: Connection, card: WireCard, onMove: @escaping (CardStatus) -> Void, onSave: @escaping (String, String) -> Void,
+         onChange: @escaping (WireCard) -> Void, onDelete: @escaping (String) -> Void, onOpenChat: @escaping (String) -> Void) {
+        self.connection = connection; self.onMove = onMove; self.onSave = onSave
+        self.onChange = onChange; self.onDelete = onDelete; self.onOpenChat = onOpenChat
+        _card = State(initialValue: card)
         _title = State(initialValue: card.title)
         _body_ = State(initialValue: card.body)
     }
@@ -176,12 +191,19 @@ private struct CardSheet: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                if !card.tags.isEmpty {
+                if connection.panelsLevel >= 1 {
+                    agent
+                    CardPictures(connection: connection, card: $card) { error = $0 }
+                    CardTags(tags: card.tags) { setTags($0) }
+                } else if !card.tags.isEmpty {
                     Section("Tags") { Text(card.tags.joined(separator: " · ")).foregroundStyle(.secondary) }
                 }
                 Section {
                     LabeledContent("Updated", value: Date(timeIntervalSince1970: card.updatedAt / 1000).formatted(date: .abbreviated, time: .shortened))
                     if let b = card.branch, !b.isEmpty { LabeledContent("Branch", value: b) }
+                }
+                if connection.panelsLevel >= 1 {
+                    Section { Button("Delete card…", role: .destructive) { deleting = true }.accessibilityIdentifier("card-delete") }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -195,7 +217,81 @@ private struct CardSheet: View {
                         .disabled(!dirty || title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .disabled(working)
         }
+        .onChange(of: card) { _, c in onChange(c) }
+        .alert("Delete “\(card.title)”?", isPresented: $deleting) {
+            Button("Delete", role: .destructive, action: remove)
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(CardLoss.words(pictures: card.images.count, hasChat: conversation != nil)) }
+        .alert("Card", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") {}
+        } message: { Text(error ?? "") }
+    }
+
+    private var conversation: WireChat? { card.chatId.flatMap { id in connection.chats.first { $0.id == id } } }
+
+    @ViewBuilder
+    private var agent: some View {
+        Section("Agent") {
+            if let conversation {
+                Button { dismiss(); onOpenChat(conversation.id) } label: { Label("Open “\(conversation.displayTitle)”", systemImage: "bubble.left") }
+                    .accessibilityIdentifier("card-open-chat")
+            } else {
+                Button(action: hand) {
+                    HStack {
+                        Label("Hand to an agent", systemImage: "sparkles")
+                        Spacer()
+                        if working { ProgressView() }
+                    }
+                }
+                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityIdentifier("card-hand")
+            }
+        }
+    }
+
+    /// What was typed goes with it: saved first, then a new conversation starts on the card.
+    private func hand() {
+        run {
+            if dirty { card = try await connection.updateCard(id: card.id, title: title.trimmingCharacters(in: .whitespaces), body: body_) }
+            let chat = try await connection.handToAgent(card: card)
+            card.chatId = chat
+            card.status = .doing
+            Haptics.success()
+            onChange(card)
+            dismiss()
+            onOpenChat(chat)
+        }
+    }
+
+    private func setTags(_ tags: [String]) {
+        run { card = try await connection.setTags(card: card.id, tags) }
+    }
+
+    private func remove() {
+        run {
+            try await connection.removeCard(id: card.id)
+            Haptics.tap()
+            onDelete(card.id)
+            dismiss()
+        }
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
+        working = true
+        Task {
+            defer { working = false }
+            do { try await work() } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// What deleting a card takes with it, said before.
+enum CardLoss {
+    static func words(pictures: Int, hasChat: Bool) -> String {
+        let what = pictures == 0 ? "The card is" : pictures == 1 ? "The card and its picture are" : "The card and its \(pictures) pictures are"
+        return what + " deleted on the Mac too, and can’t be brought back." + (hasChat ? " Its conversation stays." : "")
     }
 }
 

@@ -446,6 +446,13 @@ struct ChatView: View {
             .statusBarHidden(theater)
             // Nothing left to watch (closed on the Mac, put away here, or the
             // phone turned wide): back to the conversation.
+            // The simulator asked for from here is there: on screen, whatever was put away before.
+            .onChange(of: simAttached) { _, there in
+                guard there, connection.panelsState.simWanted == chat.id else { return }
+                connection.panelsState.simWanted = nil
+                setSimHidden(false)
+                if !regular { setPageHidden(true) }
+            }
             .onChange(of: pageShown || simShown) { _, watching in
                 if !watching, theater { theater = false }
             }
@@ -1035,6 +1042,7 @@ struct ChatView: View {
                 }
             }
             if let openPanel { PanelsProjectEntries(connection: connection, workspace: workspace, open: openPanel) }
+            PanelsChatEntries(connection: connection, chat: chat)
             ListsChatEntries(connection: connection, chat: chat)
             if inSplitTile || stripIsHeader || paneMore {
                 let pinned = connection.chats.first { $0.id == chat.id }?.isPinned ?? false

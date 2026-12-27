@@ -65,17 +65,18 @@ asked what exists rather than the app trusting what it recorded).
 | First message cuts a branch, named from what you asked for | 🟡 | the Mac does it for a chat started with "+ New chat" wherever the message came from, and the phone sees the branch rows; the phone still cannot choose the name |
 | Deleting a chat with changes that were not kept: Keep / Throw away / Cancel | ✅ | `chat.delete` with `changes` (2026-12-26, Mac at `machine.conductor` ≥ 16). The Mac refuses without the answer, so an older phone gets the reason and loses nothing; an older Mac would delete silently, so the phone warns first and offers only Throw away or Cancel (for every chat except a browser project's, since the phone's list can be behind). When Keep clashes the phone says why; the Mac's "let the agent sort it out" is a message you type yourself |
 | Keep / discard a worktree chat's changes | ✅ | "Changes…" in the chat's menus: the files and commits, Keep (one commit on the project; the chat stays and goes on from there) or Throw away (says what is lost, and takes only what was shown). A clash changes nothing and is explained, with "Ask the agent to sort it out" (`lists.changes`, `keepChanges`, `throwChanges`; Mac at `machine.packages.lists` ≥ 1) |
-| Browser preview beside the chat (real, interactive) | 🟡 | docked **above** the chat when the Mac has a page open (drag to resize, compass hides it, collapses for the keyboard), URL bar, back/forward/reload, "Send to agent"; no tapping/typing into the page |
+| Browser preview beside the chat (real, interactive) | 🟡 | docked **above** the chat when the Mac has a page open (drag to resize, compass hides it, collapses for the keyboard), URL bar, back/forward/reload, "Send to agent"; tapping, scrolling and typing into the page. A page the agent has open in Brave, Chrome or Edge shows too, view only and never one of your own tabs (Mac at `machine.packages.panels` ≥ 1) |
 | Layout toggle (chat beside / below the page) | ➖ | |
 | Files tree | ✅ | a folder per screen (push, swipe back), filter searches everything below |
 | File viewer (text, Markdown rendered, images, PDF) | ✅ | PDFs come over in `files.chunk` slices and render in PDFKit, so the text stays selectable |
-| File **editor** (Edit → Save) | ❌ | needs `files.write` |
+| File **editor** (Edit → Save) | ✅ | text files up to 400 KB; a file changed on the Mac meanwhile is never overwritten: the person's text stays, to copy into the newer version (`panels.fileOpen`, `fileWrite`; Mac at `machine.packages.panels` ≥ 1) |
 | Drop files into the project | ➖ | share-sheet import later |
-| Todo board: columns, add, edit, move, tags, images | 🟡 | columns/add/edit/move ✅; tags read-only; card images ❌ |
+| Todo board: columns, add, edit, move, tags, images | ✅ | columns/add/edit/move ✅; delete (asks first), pictures (see, add, remove), tags, "Hand to an agent" ✅ (Mac at `machine.packages.panels` ≥ 1) |
+| Contacts: list, search, add, change, follow-ups, own fields, delete | ✅ | in the project's hold menu and the chat's ⋯ menu; a contact changed on the Mac meanwhile is not overwritten (Mac at `machine.packages.panels` ≥ 1) |
 | Routines: list, enable, run now, last run | ✅ | |
 | Routine run view (live transcript of a run) | ❌ | `lastRunTranscript` is on the Mac; a viewer is needed |
 | Create a routine | 🟡 | ask the agent (`create_routine`), same as the desktop |
-| Simulator pane (iOS simulator mirroring) | 🟡 | mirrored like the browser, docked above the chat, and it takes taps; it backs off to 6s when nothing changes |
+| Simulator pane (iOS simulator mirroring) | 🟡 | mirrored like the browser, docked above the chat, and it takes taps, swipes and Home; "Start a simulator…" in the chat's ⋯ menu (Mac at `machine.packages.panels` ≥ 1); it backs off to 6s when nothing changes |
 | Background strip (long-running shells) | ❌ | `bg:tail` on the Mac; needs an RPC + a strip |
 | Ports strip (dev servers) | ❌ | |
 
@@ -192,7 +193,7 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 
 1. Choosing a new chat's branch name from the phone (`worktree.create`).
 2. Group collapse shared with the Mac. (Unread landed 31 Aug, phone-side.)
-3. `files.write` (editor), PDF in the viewer.
+3. PDF in the viewer.
 4. `@` file mentions.
 5. Routine run viewer; simulator mirror; background/ports strips.
 6. Dashboard, Calendar screens; adding skills from the phone.
