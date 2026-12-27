@@ -650,6 +650,8 @@ enum ServerFrame: Sendable {
     case screen(WireScreenFrame)
     /// "Delete 31 closed agents?": a delete that waits for the person, and what became of it (BulkDelete.swift).
     case bulkDelete(BulkDeleteEvent)
+    /// The Mac's clean-up questions, all that are open (MacAsk.swift).
+    case macAsks([WireMacAsk])
     /// The agent called `open_file`: show this file, as the Mac just did.
     case openFile(workspaceId: String, path: String, chatId: String?)
     case res(id: String, result: Result<Data, RpcError>)
@@ -658,7 +660,7 @@ enum ServerFrame: Sendable {
 }
 
 extension ServerFrame: Decodable {
-    private enum K: String, CodingKey { case t, machine, tree, chats, token, reason, event, chatId, text, workspaceId, status, id, ok, result, error, browser, simulator, path, remote, frame, battery, prompts, rev, v, port, hosts }
+    private enum K: String, CodingKey { case t, machine, tree, chats, token, reason, event, chatId, text, workspaceId, status, id, ok, result, error, browser, simulator, path, remote, frame, battery, prompts, rev, v, port, hosts, asks }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -709,6 +711,8 @@ extension ServerFrame: Decodable {
             self = .tree(try c.decode([WireGroup].self, forKey: .tree))
         case "bulkDelete":
             self = .bulkDelete(try c.decode(BulkDeleteEvent.self, forKey: .event))
+        case "macAsks":
+            self = .macAsks(try c.decode([WireMacAsk].self, forKey: .asks))
         case "openFile":
             self = .openFile(workspaceId: try c.decode(String.self, forKey: .workspaceId),
                              path: try c.decode(String.self, forKey: .path),

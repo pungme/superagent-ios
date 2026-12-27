@@ -300,6 +300,8 @@ final class Connection {
     private(set) var battery: WireBattery?
     /// Agents the Mac asks to delete, and the ones that can still be brought back.
     var bulkDelete = BulkDeleteState()
+    /// The Mac's clean-up questions as they are open now (Protocol/MacAsk.swift).
+    var macAsks: [WireMacAsk] = []
     /// Save for later, per chat: the same list as the Mac's composer.
     var savedPrompts: [String: [WireSavedPrompt]] = [:]
     /// Prompts set aside here that the Mac has not confirmed (KeptSends.swift).
@@ -1385,6 +1387,8 @@ final class Connection {
             remoteScreen.ingest(f)
         case .bulkDelete(let e):
             bulkDelete.apply(e)
+        case .macAsks(let a):
+            macAsks = a
         case let .openFile(workspaceId, path, chatId):
             openFileRequest = OpenFileRequest(workspaceId: workspaceId, path: path, chatId: chatId)
         case .tree(let t):
@@ -2139,7 +2143,7 @@ extension Connection {
     private var hello: ClientFrame {
         .hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)",
                // The share sheet only sends: it has no library to keep fresh.
-               caps: ["chats-delta", "direct", "agent-page"] + (sendOnly ? ["send-only"] : ["bulk-delete", "prompts"]))
+               caps: ["chats-delta", "direct", "agent-page"] + (sendOnly ? ["send-only"] : ["bulk-delete", "prompts", "mac-asks"]))
     }
     private func directSeal(_ keys: DeviceKeys) -> (Sealer, Opener) {
         (Sealer(key: keys.p2m, aad: aad(machineId: machine.id, direction: .p2m)),

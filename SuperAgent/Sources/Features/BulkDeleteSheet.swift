@@ -263,7 +263,7 @@ struct BulkDeleteLayer: ViewModifier {
             if let id, !aside.contains(id) { shown = id } else { shown = nil }
         }
         #if DEBUG
-        .task { if connection.machine.id == "harness" { connection.harnessBulkStart() } }
+        .task(id: connection.machine.id) { if connection.machine.id == "harness" { connection.harnessBulkStart() } }
         #endif
     }
 

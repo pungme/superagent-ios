@@ -147,6 +147,8 @@ struct ConductorAgentsView: View {
     @State private var glides: [Int] = []
     #endif
     @State private var marking: (WireConductorSession, String)?
+    /// The Mac's question about closing or deleting an agent, while it is up.
+    @State private var macAsk: WireMacAsk?
     @State private var markNote = ""
     /// The failed "Ask for a report" on screen.
     @State private var approvalProblem: String?
@@ -203,6 +205,7 @@ struct ConductorAgentsView: View {
             .listStyle(.plain)
             // It refreshes every few seconds; a pull asks now (after the Mac wakes, say).
             .refreshable { await load() }
+            .modifier(OwnMacAsk(connection: connection, ask: $macAsk) { Task { await load() } })
             // A row whose activity moves it glides to its new place instead of jumping.
             .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: cards.map(\.chatId))
             .listSectionSpacing(0)
@@ -499,6 +502,9 @@ struct ConductorAgentsView: View {
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if s.status == "closed" {
                     Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }.tint(CD.working)
+                    if connection.macAsksSupported {
+                        Button { ask(s, "delete") } label: { Label("Delete", systemImage: "trash") }.tint(Theme.danger)
+                    }
                 } else {
                     Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
                     if s.group == .stopped {
@@ -517,6 +523,9 @@ struct ConductorAgentsView: View {
                     if connection.conductorGroupsSupported { groupMenu(s) }
                     Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
                     Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
+                }
+                if connection.macAsksSupported {
+                    Button(role: .destructive) { ask(s, "delete") } label: { Label("Delete agent…", systemImage: "trash") }
                 }
             }
     }
@@ -745,7 +754,17 @@ struct ConductorAgentsView: View {
         }
     }
 
+    /// Close, or Delete agent…: the Mac says yes at once, or what it wants to know first.
+    private func ask(_ s: WireConductorSession, _ kind: String) {
+        Haptics.tap()
+        Task {
+            macAsk = await connection.openMacAsk(kind, workspaceId: workspace.id, chatId: s.chatId)
+            await load()
+        }
+    }
+
     private func act(_ s: WireConductorSession, _ action: String) {
+        if action == "close" { return ask(s, "close") }
         Haptics.tap()
         Task {
             try? await connection.conductorSession(workspaceId: workspace.id, chatId: s.chatId, action: action)
@@ -1740,6 +1759,7 @@ struct SessionInspectorSheet: View {
     var workspaceId: String = ""
     let open: (String) -> Void
     var changed: () -> Void = {}
+    @State private var macAsk: WireMacAsk?
     @State private var messages: [Connection.ConductorMessage] = []
     @State private var text = ""
     @State private var selection: TextSelection?
@@ -1830,8 +1850,13 @@ struct SessionInspectorSheet: View {
                     Button(role: .destructive) { act("close") } label: { Label("Close agent", systemImage: "xmark.circle").superFont(13, weight: .medium) }
                 }
                 Spacer()
+                if connection.macAsksSupported {
+                    Button(role: .destructive) { act("delete") } label: { Label("Delete agent…", systemImage: "trash").superFont(13, weight: .medium) }
+                        .accessibilityIdentifier("inspector-delete")
+                }
             }
             .padding(.horizontal, 14).padding(.bottom, 10)
+            .modifier(OwnMacAsk(connection: connection, ask: $macAsk, after: changed))
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
@@ -1965,6 +1990,10 @@ struct SessionInspectorSheet: View {
 
     private func act(_ action: String) {
         Haptics.tap()
+        if action == "close" || action == "delete" {
+            Task { macAsk = await connection.openMacAsk(action, workspaceId: workspaceId, chatId: session.chatId); changed() }
+            return
+        }
         Task { try? await connection.conductorSession(workspaceId: workspaceId, chatId: session.chatId, action: action); changed() }
     }
 

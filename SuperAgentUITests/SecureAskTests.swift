@@ -29,6 +29,25 @@ final class SecureAskTests: XCTestCase {
         XCTAssertFalse(app.buttons["secure-allow"].exists)
     }
 
+    /// Review, 2026-12-27: a long command sat in a box with nothing saying so, and could be allowed unread.
+    func testALongKeyCommandIsReadToItsEndFirst() {
+        let app = open("-keyLong")
+        let allow = app.buttons["secure-allow"]
+        XCTAssertTrue(find(allow, app))
+        let below = app.descendants(matching: .any).matching(identifier: "command-below").firstMatch
+        XCTAssertTrue(below.label.contains("more below"), below.label)
+        XCTAssertFalse(allow.isEnabled)
+        XCTAssertTrue(app.buttons["secure-deny"].isEnabled, "a no needs no reading")
+        let box = app.staticTexts["command-text"]
+        let from = below.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -1.5))
+        for _ in 0..<25 where !allow.isEnabled {
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -260)))
+        }
+        XCTAssertTrue(box.exists)
+        XCTAssertTrue(allow.isEnabled, below.label)
+        XCTAssertTrue(below.label.contains("this is the end"))
+    }
+
     func testASavedLoginIsRefusedFromThePhone() {
         let app = open("-loginAsk")
         XCTAssertTrue(find(app.buttons["secure-deny"], app))

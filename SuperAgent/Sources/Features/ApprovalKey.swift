@@ -40,8 +40,12 @@ enum ApprovalKey {
     /// The public key for this Mac (x9.63, base64), made the first time. Asks for nothing.
     static func publicKey(machineId: String) -> String? {
         guard possible, LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return nil }
-        if let blob = read(machineId), let k = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob) {
-            return k.publicKey.x963Representation.base64EncodedString()
+        switch read(machineId) {
+        case .found(let blob):
+            // One that will not open now is still the one the Mac knows: never made anew over it.
+            return (try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob))?.publicKey.x963Representation.base64EncodedString()
+        case .failed: return nil // locked, say: the next connection asks again
+        case .none: break
         }
         guard let access = access(), let k = try? SecureEnclave.P256.Signing.PrivateKey(accessControl: access),
               write(machineId, k.dataRepresentation) else { return nil }
@@ -56,7 +60,7 @@ enum ApprovalKey {
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
             throw Problem.unavailable("Set a passcode on this device to answer here. Until then, answer on your Mac.")
         }
-        guard possible, let access = access(), let blob = read(machineId) else {
+        guard possible, let access = access(), case .found(let blob) = read(machineId) else {
             throw Problem.unavailable("This device cannot sign an answer. Answer on your Mac.")
         }
         do {
@@ -84,15 +88,28 @@ enum ApprovalKey {
          kSecUseDataProtectionKeychain as String: true]
     }
 
-    private static func read(_ machineId: String) -> Data? {
+    enum Kept: Equatable { case found(Data), none, failed }
+
+    /// Only "there is no such item" means there is none. A locked device answers otherwise, and a key made then would
+    /// take the place of the one the Mac trusts (review, 2026-12-27).
+    static func kept(_ status: OSStatus, _ out: Data?) -> Kept {
+        switch status {
+        case errSecSuccess: out.map(Kept.found) ?? .failed
+        case errSecItemNotFound: .none
+        default: .failed
+        }
+    }
+
+    private static func read(_ machineId: String) -> Kept {
         var q = query(machineId)
         q[kSecReturnData as String] = true
         var out: CFTypeRef?
-        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        return kept(status, out as? Data)
     }
 
+    /// Adds, and never replaces: one that is there already makes this fail.
     private static func write(_ machineId: String, _ blob: Data) -> Bool {
-        SecItemDelete(query(machineId) as CFDictionary)
         var q = query(machineId)
         q[kSecValueData as String] = blob
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly

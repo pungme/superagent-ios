@@ -4,9 +4,13 @@ import SwiftUI
 struct CommandBox: View {
     let text: String
     @State var open = false
+    /// For a card whose yes waits for it: true once the last line was on screen (at once when all of it is).
+    var seen: Binding<Bool>? = nil
     /// A phone's card until it is measured: a first guess far off made the chat scroll past the card's title.
     @State private var width: CGFloat = 340
+    @State private var below = 0
     private static let lines = 6
+    private static let boxed = 24
 
     /// Lines it takes at this width, counted rather than laid out: a script can be 20,000 characters.
     nonisolated static func lineCount(_ text: String, perLine: Int) -> Int {
@@ -19,15 +23,28 @@ struct CommandBox: View {
         let more = count > Self.lines
         VStack(alignment: .leading, spacing: 0) {
             Group {
-                if open, count > 24 {
+                if open, count > Self.boxed {
                     ScrollView { words }.frame(height: 360).scrollIndicators(.visible)
                         .scrollIndicatorsFlash(onAppear: true)
+                        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.visibleRect.maxY } action: { _, left in
+                            guard left.isFinite else { return }
+                            below = left <= 2 ? 0 : max(1, Int((left / 15).rounded(.up)))
+                            if below == 0 { seen?.wrappedValue = true }
+                        }
                 } else {
                     words.lineLimit(open || !more ? nil : Self.lines)
                 }
             }
             .padding(8)
-            if more {
+            if open, count > Self.boxed {
+                Label(below > 0 ? "\(count) lines, about \(below) more below" : "\(count) lines, this is the end",
+                      systemImage: below > 0 ? "arrow.down" : "checkmark")
+                    .superFont(12.5, weight: .semibold).foregroundStyle(below > 0 ? Theme.needsYou : Theme.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+                    .accessibilityIdentifier("command-below")
+            }
+            if more, seen == nil || count <= Self.boxed {
                 Button { withAnimation(.snappy(duration: 0.2)) { open.toggle() } } label: {
                     Label(open ? "Show less" : "Show all \(count) lines", systemImage: open ? "chevron.up" : "chevron.down")
                         .superFont(12.5, weight: .semibold).foregroundStyle(Theme.textPrimary)
@@ -41,6 +58,8 @@ struct CommandBox: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width = $0 }
+        // Short enough to stand there whole: nothing to scroll to.
+        .onChange(of: count, initial: true) { if count <= Self.boxed { seen?.wrappedValue = true } }
     }
 
     private var words: some View {
@@ -106,6 +125,8 @@ struct SecureAskCard: View {
 
     @Environment(\.highlightRequest) private var highlight
     @State private var over = false
+    /// The command was on screen to its last line.
+    @State private var read = false
     @State private var busy = false
     @State private var problem: String?
 
@@ -128,7 +149,7 @@ struct SecureAskCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             // Open from the start: this is what the yes is for.
-            CommandBox(text: ask.command, open: true)
+            CommandBox(text: ask.command, open: true, seen: $read)
             if pending {
                 Text(ask.note).superFont(12).foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -138,12 +159,18 @@ struct SecureAskCard: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
+                    .disabled(!read)
                     .accessibilityIdentifier("secure-allow")
                     Button { send(false) } label: { Text("Don’t allow").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).tint(Theme.danger)
                         .accessibilityIdentifier("secure-deny")
                 }
                 .disabled(busy)
+                if !read {
+                    Text("Scroll the command to its end to allow it.")
+                        .superFont(12.5, weight: .medium).foregroundStyle(Theme.textPrimary)
+                        .accessibilityIdentifier("secure-read-first")
+                }
                 if let problem {
                     Text(problem).superFont(12.5, weight: .medium).foregroundStyle(Theme.danger)
                         .fixedSize(horizontal: false, vertical: true)

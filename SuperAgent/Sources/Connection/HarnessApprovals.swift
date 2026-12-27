@@ -53,6 +53,12 @@ enum HarnessApprovals {
             t.events.append(WireEvent(chatId: "c1", seq: t.lastSeq, ts: at, data: d))
         }
         if args.contains("-keyAsk") { put(.secureAsk(key(at: at, minutes: 14), text: "Use of a key: answer on your Mac")) }
+        if args.contains("-keyLong") {
+            var k = key(at: at, minutes: 14)
+            let sites = (1...40).map { "  /opt/homebrew/bin/kubectl --kubeconfig={key} --namespace=storefront-\($0) rollout status deploy/web" }
+            k.command = "Use the key “storefront-prod” in:\n\(sites.joined(separator: "\n"))\n\nRuns in an empty folder, without your settings files"
+            put(.secureAsk(k, text: "Use of a key: answer on your Mac"))
+        }
         if args.contains("-loginAsk") { put(.secureAsk(login(at: at), text: "Sign-in approval: answer on your Mac")) }
         if args.contains("-keyExpired") {
             put(.secureAsk(key(at: at, minutes: -1), text: "Use of a key: answer on your Mac"))

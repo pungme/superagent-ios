@@ -115,6 +115,7 @@ struct RootView: View {
                     .background { WindowSurface().frame(width: 0, height: 0) }
                     .modifier(PushIconsKept(connection: c))
                     // A delete that waits for the person, over whatever is open; its own per Mac.
+                    .modifier(MacAskLayer(connection: c))
                     .modifier(BulkDeleteLayer(connection: c))
                     .modifier(ListsLayer(connection: c) { go(to: $0) })
                     .modifier(PanelsLayer(connection: c))
