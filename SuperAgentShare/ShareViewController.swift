@@ -3,12 +3,11 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// "Superagent" in any app's share sheet: what you shared goes to a project's
-/// Conductor, as if typed there, with pictures as pictures.
+/// "Superagent" in any app's share sheet: what you shared goes to a Conductor,
+/// an agent or any other chat, as if typed there, with pictures as pictures.
 ///
-/// One compact sheet: a preview of what is going, which Conductor gets it
-/// (the last one used, with the app's own project and workspace pictures),
-/// an optional note, and Send. Send delivers over the phone link right away.
+/// One compact sheet: a preview of what is going, where it goes (the last
+/// place used; the picker is the app's own list), an optional note, and Send. Send delivers over the phone link right away.
 /// What did not get through is kept, and the app sends it when it is next open
 /// with the Mac reachable. The sheet says which of the two it was, and why:
 /// "offline" only when the relay says the Mac is not there.
@@ -93,25 +92,85 @@ final class ShareModel {
     var phase: Phase = .composing
 
     let machines: [PairedMachine]
-    let targets: [ConductorTarget]
-    var target: ConductorTarget? { didSet { if oldValue?.machineId != target?.machineId { link() } } }
+    /// The Mac whose list is shown, and the one it goes to.
     private(set) var connection: Connection?
+    private(set) var target: SharePlace?
+    /// The chosen place was deleted on the Mac: said in the sheet until another one is chosen.
+    private(set) var goneName: String?
+    /// The Mac answered with its list since the sheet was opened.
+    private(set) var listIsFresh = false
+    /// Kept already, when its first destination turned out to be deleted.
+    private var kept: ShareInbox.Item?
 
     init(items: [NSExtensionItem], close: @escaping () -> Void) {
         self.items = items
         self.close = close
-        let machines = MachineStore.load()
-        self.machines = machines
-        let paired = Set(machines.map(\.id))
-        targets = ConductorTargets.all(ShareSnapshot.load().filter { paired.contains($0.id) })
-        target = ConductorTargets.preferred(targets, lastUsed: ConductorTargets.lastUsed)
-        link()
+        machines = MachineStore.load()
+        // The list as the app last had it, one per paired Mac; only the chosen one's line is opened.
+        let lists = machines.map { m in
+            ListLook.borrow(m.id)
+            let c = Connection(machine: m)
+            c.sendOnly = true
+            c.loadKeptList()
+            return c
+        }
+        let last = SharePlace.lastUsed
+        if let hit = lists.lazy.compactMap({ c in last.flatMap(c.place(id:)).map { (c, $0) } }).first {
+            (connection, target) = hit
+        } else if let hit = lists.compactMap({ c in c.busiestPlace().map { (c, $0) } }).max(by: { $0.1.at < $1.1.at }) {
+            (connection, target) = (hit.0, hit.1.place)
+        } else {
+            connection = lists.first { !$0.tree.isEmpty } ?? lists.first
+        }
+        kept = nil
+        open()
         Task { await ingest() }
     }
 
-    var machine: PairedMachine? {
-        guard let id = target?.machineId else { return machines.first }
-        return machines.first { $0.id == id }
+    var machine: PairedMachine? { connection?.machine }
+    /// Nothing to list: the app was never opened with this Mac.
+    var hasList: Bool { connection.map { !$0.tree.isEmpty } ?? false }
+
+    func choose(_ place: SharePlace) {
+        target = place
+        goneName = nil
+    }
+
+    /// Another Mac's list, in the picker.
+    func show(_ machine: PairedMachine) {
+        guard machine.id != connection?.machine.id else { return }
+        connection?.disconnect()
+        ListLook.borrow(machine.id)
+        let c = Connection(machine: machine)
+        c.sendOnly = true
+        c.loadKeptList()
+        connection = c
+        listIsFresh = false
+        open()
+    }
+
+    /// Back from the picker without choosing: the line is the chosen place's Mac again.
+    func settle() {
+        guard let id = target?.machineId, let m = machines.first(where: { $0.id == id }) else { return }
+        show(m)
+    }
+
+    /// The picker is open: ask the Mac for its list once it can be asked. Until then it shows the kept one.
+    func refreshList() async {
+        guard !listIsFresh, let c = connection else { return }
+        while !Task.isCancelled {
+            if await c.refreshList() {
+                guard c === connection else { return }
+                listIsFresh = true
+                // The chosen one may be gone; a renamed one has its new name.
+                if let t = target, t.machineId == c.machine.id {
+                    target = c.place(id: t.id)
+                    if target == nil { goneName = t.words }
+                }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
     }
 
     enum Link: Equatable { case online, connecting, slow, noLine, offline, limit }
@@ -127,18 +186,13 @@ final class ShareModel {
     /// Still "connecting" after a few seconds: say what it waits for.
     private var waitedLong = false
 
-    private func link() {
-        guard let machine else { return }
-        if connection?.machine.id == machine.id { return }
-        connection?.disconnect()
-        let c = Connection(machine: machine)
-        c.sendOnly = true
-        connection = c
+    private func open() {
+        guard let c = connection else { return }
         waitedLong = false
         c.connect()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(6))
-            self?.waitedLong = true
+            if self?.connection === c { self?.waitedLong = true }
         }
     }
 
@@ -147,15 +201,31 @@ final class ShareModel {
     func send() {
         guard canSend, let target else { return }
         phase = .sending
-        ConductorTargets.lastUsed = target.id
+        SharePlace.lastUsed = target.id
         // Into the inbox first, always: should the sheet be closed mid-send, the
         // app still has it, and its id makes a second delivery a no-op on the Mac.
-        guard let item = ShareInbox.save(
+        let words = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let item: ShareInbox.Item
+        if var again = kept {
+            // Its first destination was deleted, and it is kept without one: now it has this one.
+            again.machineId = target.machineId
+            again.workspaceId = target.workspaceId
+            again.chatId = target.chatId
+            again.spaceId = target.spaceId
+            again.conductor = target.kind == .conductor
+            again.place = target.words
+            again.gone = nil
+            again.note = words
+            ShareInbox.update(again)
+            item = again
+        } else if let saved = ShareInbox.save(
             text: content.messageBody, imageDatas: content.images, sharedFiles: content.files,
             destination: .init(id: "", text: "", imageFile: nil, ts: 0, machineId: target.machineId,
-                               workspaceId: target.workspace.id, chatId: target.chatId,
-                               note: note.trimmingCharacters(in: .whitespacesAndNewlines), conductor: true)
-        ) else {
+                               workspaceId: target.workspaceId, chatId: target.chatId, note: words,
+                               conductor: target.kind == .conductor, spaceId: target.spaceId, place: target.words)
+        ) {
+            item = saved
+        } else {
             phase = .failed("Superagent couldn't keep this to send. Try again.")
             Task {
                 try? await Task.sleep(for: .seconds(2))
@@ -171,12 +241,23 @@ final class ShareModel {
         Task {
             let ending = await ShareDelivery.sendNow(item, via: connection)
             slow.cancel()
+            if ending == .gone { kept = ShareInbox.current(item) }
             finish(ending)
         }
     }
 
+    /// The place was deleted: back to the sheet, with everything still in it, to choose another.
+    func chooseAgain() {
+        goneName = target?.words
+        target = nil
+        listIsFresh = false
+        phase = .composing
+    }
+
     private func finish(_ ending: ShareDelivery.Ending) {
         phase = .ended(ending)
+        // Something to decide: it stays until the person did.
+        if ending == .gone { return }
         Task {
             // Time to read it; Done is there for whoever is quicker.
             try? await Task.sleep(for: .seconds(ending == .sent ? 1 : 6))
@@ -189,7 +270,7 @@ final class ShareModel {
         close()
     }
 
-    /// No Mac paired or no Conductor known: keep it for the app, which asks where it goes.
+    /// No Mac paired or no list known yet: keep it for the app, which asks where it goes.
     func keepForLater() {
         ShareInbox.save(text: ShareInbox.message(note: note, shared: content.messageBody),
                         imageDatas: content.images, sharedFiles: content.files, destination: nil)
@@ -319,9 +400,9 @@ struct ShareSheet: View {
                     EmptyShareState(symbol: "macbook.and.iphone", title: "Pair your Mac first",
                                     message: "Open Superagent on this phone and scan the code on your Mac. We'll keep this for you until then.",
                                     action: "Keep for Later") { model.keepForLater() }
-                } else if model.targets.isEmpty {
-                    EmptyShareState(symbol: "point.3.connected.trianglepath.dotted", title: "No Conductor yet",
-                                    message: "Turn on the Conductor for a project on your Mac. We'll keep this in Superagent and ask where it goes.",
+                } else if !model.hasList {
+                    EmptyShareState(symbol: "list.bullet", title: "Open Superagent once",
+                                    message: "It has no list from your Mac yet. We'll keep this in Superagent and ask where it goes.",
                                     action: "Keep for Later") { model.keepForLater() }
                 } else {
                     form
@@ -333,7 +414,7 @@ struct ShareSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { model.cancel() }.disabled(model.phase != .composing)
                 }
-                if !model.targets.isEmpty {
+                if model.hasList {
                     ToolbarItem(placement: .confirmationAction) {
                         // No spinner: Send only writes to the queue (a blink), and the toolbar's
                         // cross-fade drew a spinner over the word. It dims until the result shows.
@@ -345,7 +426,12 @@ struct ShareSheet: View {
             }
             .overlay { ResultOverlay(model: model) }
             .navigationDestination(for: String.self) { _ in
-                ConductorPicker(model: model) { path = [] }
+                PlacePicker(model: model) { path = [] }
+            }
+            .onChange(of: path) { if path.isEmpty { model.settle() } }
+            .onChange(of: model.phase) { old, new in
+                // "Choose Another Place": straight to the list.
+                if old == .ended(.gone), new == .composing { path = ["picker"] }
             }
         }
     }
@@ -358,7 +444,17 @@ struct ShareSheet: View {
             }
             Section {
                 NavigationLink(value: "picker") {
-                    if let t = model.target { DestinationRow(target: t) }
+                    if let t = model.target, let c = model.connection {
+                        DestinationRow(connection: c, place: t)
+                    } else {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Choose where it goes").font(.body.weight(.semibold))
+                            if let gone = model.goneName {
+                                Text("\(gone) was deleted on your Mac.").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
                 }
                 .accessibilityIdentifier("share-destination")
             } header: {
@@ -367,7 +463,7 @@ struct ShareSheet: View {
                 LinkStatus(state: model.linkState, macName: model.machine?.name ?? "your Mac")
             }
             Section {
-                TextField("Add a note for the Conductor", text: $model.note, axis: .vertical)
+                TextField(model.target?.kind == .conductor ? "Add a note for the Conductor" : "Add a note", text: $model.note, axis: .vertical)
                     .lineLimit(2...6)
                     .focused($noteFocused)
                     .accessibilityIdentifier("share-note")
@@ -377,20 +473,29 @@ struct ShareSheet: View {
     }
 }
 
-/// The project's Conductor the share goes to: its picture, its name, its workspace.
+/// Where the share goes: its project's picture, its name, what it is and its workspace.
 struct DestinationRow: View {
-    let target: ConductorTarget
+    let connection: Connection
+    let place: SharePlace
+
+    private var project: WireWorkspace? { connection.tree.flatMap(\.workspaces).first { $0.id == place.workspaceId } }
+    private var space: WireSpace? {
+        let id = place.spaceId ?? place.chatId.flatMap { c in connection.chats.first { $0.id == c } }.flatMap(connection.spaceOf)
+            ?? project?.spaceId
+        return id.flatMap { id in connection.spaces.first { $0.id == id } }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            ProjectTile(workspace: target.workspace, size: 36)
+            picture
             VStack(alignment: .leading, spacing: 2) {
-                Text(target.name).font(.body.weight(.semibold)).lineLimit(1)
+                Text(place.title).font(.body.weight(.semibold)).lineLimit(place.kind == .conductor ? 1 : 2)
                 HStack(spacing: 5) {
-                    ConductorMarkShape().frame(width: 11, height: 11)
-                    Text("Conductor").lineLimit(1)
-                    if let space = target.space {
+                    if place.kind == .conductor { ConductorMark().frame(width: 11, height: 11) }
+                    Text(what).lineLimit(1)
+                    if let space {
                         Text("·")
-                        SpaceDot(space: space, size: 14)
+                        SpaceBadge(icon: space.icon, name: space.name, size: 14, isDefault: space.id == "default")
                         Text(space.name).lineLimit(1)
                     }
                 }
@@ -399,6 +504,27 @@ struct DestinationRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    @ViewBuilder private var picture: some View {
+        if place.project != nil {
+            ProjectTileView(connection: connection, workspace: project, size: 36)
+        } else {
+            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.hover).frame(width: 36, height: 36)
+                .overlay {
+                    Image(systemName: place.kind == .newChat ? "square.and.pencil" : "bubble.left")
+                        .superFont(16).foregroundStyle(Theme.textSecondary)
+                }
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var what: String {
+        switch place.kind {
+        case .conductor: "Conductor"
+        case .agent: "Agent in \(place.project ?? "a project")"
+        case .chat, .newChat: place.project ?? "Chats"
+        }
     }
 }
 
@@ -574,161 +700,6 @@ struct ImageStack: View {
     }
 }
 
-// MARK: - Picker
-
-struct ConductorPicker: View {
-    @Bindable var model: ShareModel
-    let done: () -> Void
-    @State private var query = ""
-    @State private var searching = false
-
-    var body: some View {
-        let sections = ConductorTargets.sections(model.targets, query: query)
-        List {
-            ForEach(sections) { section in
-                Section {
-                    ForEach(section.targets) { t in
-                        Button {
-                            model.target = t
-                            searching = false
-                            done()
-                        } label: {
-                            HStack(spacing: 12) {
-                                ProjectTile(workspace: t.workspace, size: 30)
-                                Text(t.name).foregroundStyle(.primary).lineLimit(1)
-                                Spacer()
-                                if t.id == model.target?.id {
-                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color(.systemBlue))
-                                }
-                            }
-                        }
-                        // A list row, not a link: names in the label colour, icons in their own.
-                        .tint(Color(.label))
-                        .accessibilityIdentifier("share-target-\(t.name)")
-                    }
-                } header: {
-                    if let title = section.title {
-                        HStack(spacing: 7) {
-                            if let space = section.space { SpaceDot(space: space, size: 18) }
-                            Text(title)
-                        }
-                    }
-                }
-            }
-        }
-        .overlay {
-            if sections.isEmpty { ContentUnavailableView.search(text: query) }
-        }
-        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Projects")
-        .navigationTitle("Send to Conductor")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - Pictures
-
-/// The project's picture as the app's Conductor rows draw it: its own icon on
-/// a rounded tile with a hairline edge; a kind's glyph or a folder otherwise.
-struct ProjectTile: View {
-    let workspace: ShareSnapshot.Workspace
-    let size: CGFloat
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-        shape.fill(Color(.tertiarySystemFill))
-            .frame(width: size, height: size)
-            .overlay {
-                if let img = picture {
-                    Image(uiImage: img).resizable().scaledToFit()
-                } else {
-                    Image(systemName: glyph).font(.system(size: size * 0.48)).foregroundStyle(.secondary)
-                }
-            }
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.12), lineWidth: 0.5))
-            .accessibilityHidden(true)
-    }
-
-    private var picture: UIImage? {
-        PushAvatarStore.png(workspaceId: workspace.id).flatMap(UIImage.init(data:))
-    }
-    private var glyph: String {
-        switch workspace.kind {
-        case "browser": "globe"
-        case "desktop": "desktopcomputer"
-        default: PushAvatarStore.kind(workspaceId: workspace.id).map(glyphSystemName(for:)) ?? "folder"
-        }
-    }
-}
-
-/// A workspace's round picture, as the app's switcher wears it.
-struct SpaceDot: View {
-    let space: ShareSnapshot.Space
-    let size: CGFloat
-    var body: some View {
-        Group {
-            if space.id == "default", AppIconColour.kept != .original {
-                // Default wears the app icon chosen on this phone (the app draws the same: AppIconFace).
-                Color(hex: AppIconColour.kept.hex).overlay {
-                    RoundedRectangle(cornerRadius: size * AppIconColour.markCorner).fill(Color(hex: AppIconColour.markHex))
-                        .frame(width: size * AppIconColour.markSide, height: size * AppIconColour.markSide)
-                }
-            } else if space.iconKind == "image", let uri = space.iconDataUri, let img = Self.decode(uri) {
-                Image(uiImage: img).resizable().scaledToFill()
-            } else {
-                ZStack {
-                    space.iconKind == "letters" ? Color(hex: space.iconColor ?? "#6f6e77") : Color(.systemGray3)
-                    Text(letters).font(.system(size: size * (letters.count > 1 ? 0.4 : 0.5), weight: .bold))
-                        .foregroundStyle(.white).minimumScaleFactor(0.6).lineLimit(1)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .accessibilityHidden(true)
-    }
-    private var letters: String {
-        if let t = space.iconText, !t.isEmpty { return t }
-        return space.name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?"
-    }
-    static func decode(_ uri: String) -> UIImage? {
-        guard let comma = uri.firstIndex(of: ","),
-              let data = Data(base64Encoded: String(uri[uri.index(after: comma)...])) else { return nil }
-        return UIImage(data: data)
-    }
-}
-
-/// The Conductor's mark: a root with three agents branching off it (as in the app).
-struct ConductorMarkShape: View {
-    var body: some View {
-        Canvas { ctx, size in
-            let k = size.width / 12
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
-            func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
-                ctx.fill(Path(ellipseIn: CGRect(x: (x - r) * k, y: (y - r) * k, width: 2 * r * k, height: 2 * r * k)), with: .foreground)
-            }
-            dot(2.4, 6, 1.7)
-            var p = Path()
-            p.move(to: pt(4.1, 6)); p.addLine(to: pt(8.7, 6))
-            p.move(to: pt(5.5, 6)); p.addCurve(to: pt(8.7, 2.6), control1: pt(5.5, 3.4), control2: pt(6.5, 2.6))
-            p.move(to: pt(5.5, 6)); p.addCurve(to: pt(8.7, 9.4), control1: pt(5.5, 8.6), control2: pt(6.5, 9.4))
-            ctx.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 1.1 * k, lineCap: .round))
-            dot(10.1, 2.6, 1.1); dot(10.1, 6, 1.1); dot(10.1, 9.4, 1.1)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-extension Color {
-    init(hex: String) {
-        var s = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
-        let v = UInt64(s, radix: 16) ?? 0x6f6e77
-        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
-    }
-}
-
 // MARK: - States
 
 struct EmptyShareState: View {
@@ -774,6 +745,11 @@ struct ResultOverlay: View {
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("share-result")
+                    if let again = look.again {
+                        Button(again) { model.chooseAgain() }
+                            .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 6)
+                            .accessibilityIdentifier("share-choose-again")
+                    }
                     if let close = look.close {
                         Button(close) { model.cancel() }
                             .buttonStyle(.bordered).controlSize(.large).padding(.top, 6)
@@ -792,20 +768,20 @@ struct ResultOverlay: View {
         }
     }
 
-    private struct Look { var symbol: String?; var tint = Color.orange; var title: String; var detail: String; var close: String? }
+    private struct Look { var symbol: String?; var tint = Color.orange; var title: String; var detail: String; var close: String?; var again: String? = nil }
 
     private var look: Look? {
-        let name = model.target?.name ?? "your project"
+        let name = model.target?.words ?? "your chat"
         let mac = model.machine?.name ?? "Your Mac"
-        let later = "It's kept, and goes to \(name)'s Conductor when you open Superagent"
+        let later = "It's kept, and goes to \(name) when you open Superagent"
         switch model.phase {
         case .composing: return nil
         case .sending:
-            return showsSending ? Look(title: "Sending…", detail: "To \(name)'s Conductor on \(mac).") : nil
+            return showsSending ? Look(title: "Sending…", detail: "To \(name) on \(mac).") : nil
         case .slow:
             return Look(title: "Still sending…", detail: "\(mac) is slow to answer. You can close this: it's kept, and Superagent finishes it when you open it.", close: "Close")
         case .ended(.sent):
-            return Look(symbol: "checkmark.circle.fill", tint: .green, title: "Sent", detail: "In \(name)'s Conductor on \(mac).")
+            return Look(symbol: "checkmark.circle.fill", tint: .green, title: "Sent", detail: "In \(name) on \(mac).")
         case .ended(.offline):
             return Look(symbol: "clock.fill", title: "Your Mac is offline", detail: "\(mac) isn't connected. \(later) with your Mac on.", close: "Done")
         case .ended(.unconfirmed):
@@ -814,6 +790,10 @@ struct ResultOverlay: View {
             return Look(symbol: "wifi.exclamationmark", title: "No connection", detail: "Superagent couldn't get through from here. \(later).", close: "Done")
         case .ended(.limit):
             return Look(symbol: "clock.fill", title: "Today's limit is used up", detail: "\(later) on your Mac's Wi-Fi, or tomorrow.", close: "Done")
+        case .ended(.gone):
+            return Look(symbol: "exclamationmark.triangle.fill", title: "Deleted on your Mac",
+                        detail: "\(Self.capital(name)) is no longer there, so nothing was sent. What you shared is kept.",
+                        close: "Not Now", again: "Choose Another Place")
         case .ended(.refused(let why)):
             return Look(symbol: "exclamationmark.triangle.fill", title: "Your Mac didn't take it", detail: "\(Self.plain(why)) \(later).", close: "Done")
         case .keptForLater:
@@ -823,11 +803,12 @@ struct ResultOverlay: View {
         }
     }
 
+    private static func capital(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+
     private static func plain(_ why: String) -> String {
         switch why {
         case "unauthorized", "revoked": "This phone is no longer paired with it."
         case "version": "Superagent on your Mac and on this phone need the same version."
-        case "no such chat": "That Conductor is no longer there."
         default: why.hasSuffix(".") ? why : why + "."
         }
     }

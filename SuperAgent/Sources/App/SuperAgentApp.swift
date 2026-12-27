@@ -32,14 +32,17 @@ struct SuperAgentApp: App {
     /// every reconnect (Connection.onConnected), so a Mac that wakes while
     /// the app is open gets them without the app being reopened.
     private func deliverQueuedShares() {
-        Connection.onConnected = { conn in Task { await ShareDelivery.deliverWaiting(via: conn) } }
+        Connection.onConnected = { conn in
+            // Its chat was deleted meanwhile: ask where it goes instead.
+            Task { if await ShareDelivery.deliverWaiting(via: conn), app.selected != nil { shareInboxShown = true } }
+        }
         let waiting = Set(ShareInbox.items().compactMap { $0.workspaceId == nil ? nil : $0.machineId })
         for machine in app.machines where waiting.contains(machine.id) {
             let conn = app.connection(for: machine)
             conn.connect()
             Task {
                 guard await conn.waitUntilConnected() else { return }
-                await ShareDelivery.deliverWaiting(via: conn)
+                if await ShareDelivery.deliverWaiting(via: conn), app.selected != nil { shareInboxShown = true }
             }
         }
     }

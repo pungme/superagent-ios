@@ -119,6 +119,12 @@ targets:
       - path: SuperAgent/Sources/Protocol
         excludes: [PromptRules.swift]
       - SuperAgent/Sources/Store
+      # The place picker is the app's own list: the same rules and rows (List), and what those draw with.
+      - SuperAgent/Sources/List
+      - SuperAgent/Sources/App/Theme.swift
+      - SuperAgent/Sources/Features/ConductorLook.swift
+      - SuperAgent/Sources/Features/ConductorSidebarRow.swift
+      - SuperAgent/Sources/Features/ProjectIconCache.swift
       # Connection's dictation cleanup calls Apple's models (never run from the share sheet).
       - SuperAgent/Sources/Intelligence
     info:

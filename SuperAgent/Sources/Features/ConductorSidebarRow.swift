@@ -14,6 +14,9 @@ struct ConductorSidebarRow: View {
     var open: () -> Void = {}
     /// The card's menu (the Mac's `conductorCardMenu`): Open Conductor · Remove Conductor…; nil leaves Remove out.
     var remove: (() -> Void)? = nil
+    /// The share sheet: its agents are places too, so the total leads to them. The app's card has no such button
+    /// (its agents are beside or behind the Conductor's chat).
+    var showAgents: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
     @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 34
@@ -76,12 +79,18 @@ struct ConductorSidebarRow: View {
                     // The total, quiet; ⋯ takes its place under the pointer or on the open card, as on the Mac.
                     // Touch has the same menu on a long press.
                     ZStack(alignment: .trailing) {
-                        Text("\(row.total)").superFont(12).monospacedDigit().foregroundStyle(Theme.textTertiary)
-                            .opacity(hovering || selected ? 0 : 1)
-                            .accessibilityIdentifier("sidebar-conductor-total")
-                        // Its place only: the menu itself is laid over the card (below), outside the card's tap.
-                        Color.clear.frame(width: 28, height: 22)
-                            .anchorPreference(key: MoreSlot.self, value: .bounds) { $0 }
+                        if showAgents != nil {
+                            // Its place only, as the menu's below, in a line as tall as the one with the menu.
+                            agentsLabel.hidden().anchorPreference(key: MoreSlot.self, value: .bounds) { $0 }
+                            Color.clear.frame(width: 28, height: 22)
+                        } else {
+                            Text("\(row.total)").superFont(12).monospacedDigit().foregroundStyle(Theme.textTertiary)
+                                .opacity(hovering || selected ? 0 : 1)
+                                .accessibilityIdentifier("sidebar-conductor-total")
+                            // Its place only: the menu itself is laid over the card (below), outside the card's tap.
+                            Color.clear.frame(width: 28, height: 22)
+                                .anchorPreference(key: MoreSlot.self, value: .bounds) { $0 }
+                        }
                     }
                 }
                 lead
@@ -118,12 +127,31 @@ struct ConductorSidebarRow: View {
         // The ⋯ over the card, not inside it: under the card's tap gesture the tap opened the Conductor instead
         // of the menu, which on an unfolded Duo also put the sidebar away, so ⋯ seemed to do nothing (2026-12-21).
         .overlayPreferenceValue(MoreSlot.self) { slot in
-            if let slot, hovering || selected {
+            if let slot, let showAgents {
+                GeometryReader { geo in
+                    let r = geo[slot]
+                    Button { showAgents() } label: { agentsLabel.padding(.horizontal, 10).padding(.vertical, 11).contentShape(Rectangle()) }
+                        .buttonStyle(.hoverPlain)
+                        .position(x: r.midX, y: r.midY)
+                        .accessibilityLabel("Agents of \(row.name)")
+                        .accessibilityIdentifier("sidebar-conductor-agents")
+                }
+            } else if let slot, hovering || selected {
                 GeometryReader { geo in
                     let r = geo[slot]
                     moreMenu.position(x: r.midX, y: r.midY)
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var agentsLabel: some View {
+        if row.total > 0 {
+            HStack(spacing: 4) {
+                Text("\(row.total) \(row.total == 1 ? "agent" : "agents")").superFont(12).monospacedDigit()
+                Image(systemName: "chevron.right").superFont(10, weight: .semibold)
+            }
+            .foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize()
         }
     }
 

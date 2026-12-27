@@ -51,29 +51,6 @@ final class AppIcon {
     }
 }
 
-/// The app icon in small: the shipped picture, or the chosen colour with the white square.
-struct AppIconFace: View {
-    let colour: AppIconColour
-    var size: CGFloat
-    /// The shipped picture is a round one; a square place gets it drawn, with the icon's own shading.
-    var square = false
-
-    var body: some View {
-        if colour == .original, !square {
-            Image("SuperagentMark").resizable().scaledToFill().frame(width: size, height: size)
-        } else {
-            LinearGradient(colors: colour == .original ? [Color(spaceHex: "#282a2d"), Color(spaceHex: "#121214")]
-                                                       : [Color(spaceHex: colour.hex)], startPoint: .top, endPoint: .bottom)
-                .overlay {
-                    RoundedRectangle(cornerRadius: size * AppIconColour.markCorner)
-                        .fill(Color(spaceHex: AppIconColour.markHex))
-                        .frame(width: size * AppIconColour.markSide, height: size * AppIconColour.markSide)
-                }
-                .frame(width: size, height: size)
-        }
-    }
-}
-
 /// Settings > Appearance > App icon: the seven icons, the one in use ringed.
 struct AppIconPicker: View {
     private let icon = AppIcon.shared

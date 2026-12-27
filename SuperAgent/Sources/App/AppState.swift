@@ -121,6 +121,7 @@ final class AppState {
 
     func wentToBackground() {
         for c in connections.values {
+            c.lendList()
             c.reportPresence(active: false)
             c.disconnect()
         }

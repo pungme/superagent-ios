@@ -26,7 +26,7 @@ struct ShareSendTests {
     private func photo(_ m: PairedMachine) throws -> ShareInbox.Item {
         try #require(ShareInbox.save(text: "", imageDatas: [Data(repeating: 5, count: 270_000)],
                                      destination: .init(id: "", text: "", imageFile: nil, ts: 0, machineId: m.id,
-                                                        workspaceId: "w", chatId: "main", note: "look", conductor: true)))
+                                                        workspaceId: "w", chatId: "main", note: "look", conductor: true, place: "“Fix the header”")))
     }
     private func kept(_ i: ShareInbox.Item) -> Bool { ShareInbox.items().contains { $0.id == i.id } }
     private func sends(_ frames: [[String: Any]]) -> [[String: Any]] { frames.filter { $0["method"] as? String == "chat.send" } }
@@ -163,8 +163,144 @@ struct ShareSendTests {
         await settle(300)
         let id = try #require(sends(mac.heard()).first)["id"] as! String
         mac.socket.emit(.text(try mac.sealer.seal("{\"t\":\"res\",\"id\":\"\(id)\",\"ok\":false,\"error\":{\"code\":\"not-found\",\"message\":\"no such chat\"}}")))
-        #expect(await sending.value == .refused("no such chat"))
+        #expect(await sending.value == .gone)
+        // Kept with everything in it, and no destination: the app asks for one, and nothing sends it by itself.
+        let left = ShareInbox.current(item)
+        #expect(kept(item) && left.chatId == nil && left.workspaceId == nil && left.gone == "“Fix the header”")
+        #expect(left.note == "look" && ShareInbox.imageDatas(left).first?.count == 270_000)
+        await ShareDelivery.deliverWaiting(via: c)
+        await settle()
+        #expect(sends(mac.heard()).isEmpty)
+        // Aimed at another chat, it goes there.
+        var again = left
+        again.workspaceId = "w"; again.chatId = "other"; again.gone = nil
+        ShareInbox.update(again)
+        let second = Task { await ShareDelivery.sendNow(again, via: c) }
+        await settle(300)
+        let sent = try #require(sends(mac.heard()).first)
+        #expect((sent["params"] as? [String: Any])?["chatId"] as? String == "other")
+        try mac.answer(sent["id"] as! String)
+        #expect(await second.value == .sent)
+        #expect(!kept(item))
+    }
+
+    /// Kept from an earlier time, its chat deleted since: the app is told to ask, once.
+    @Test func aKeptItemWhoseChatIsGoneIsAskedAbout() async throws {
+        // Not the test host's own app: it would send this Mac's items first.
+        let hook = Connection.onConnected
+        Connection.onConnected = nil
+        defer { Connection.onConnected = hook }
+        let (c, made, machine) = setUp()
+        c.sendOnly = false
+        c.connect()
+        let mac = Mac(made.relay[0], machine)
+        made.relay[0].emit(.opened)
+        let item = try photo(machine)
+        defer { ShareInbox.remove(item); c.disconnect(); OfflineCache.remove(machine.id) }
+        try mac.welcome()
+        await settle()
+        _ = mac.heard()
+        let asking = Task { await ShareDelivery.deliverWaiting(via: c) }
+        await settle(300)
+        let id = try #require(sends(mac.heard()).first)["id"] as! String
+        try no(mac, id, "not-found", "no such chat")
+        #expect(await asking.value)
+        #expect(ShareInbox.current(item).workspaceId == nil)
         #expect(kept(item))
+        #expect(await ShareDelivery.deliverWaiting(via: c) == false)
+    }
+
+    private func no(_ mac: Mac, _ id: String, _ code: String, _ why: String) throws {
+        mac.socket.emit(.text(try mac.sealer.seal("{\"t\":\"res\",\"id\":\"\(id)\",\"ok\":false,\"error\":{\"code\":\"\(code)\",\"message\":\"\(why)\"}}")))
+    }
+
+    /// A link, words and a note for an ordinary chat or an agent: the same message a Conductor would get.
+    @Test func aChatGetsWhatAConductorGets() async throws {
+        let (c, made, machine) = setUp()
+        c.connect()
+        let mac = Mac(made.relay[0], machine)
+        made.relay[0].emit(.opened)
+        defer { c.disconnect() }
+        for chat in ["plain-chat", "agent-chat"] {
+            let item = try #require(ShareInbox.save(text: "https://example.com", imageDatas: [Data([1, 2])],
+                                                    destination: .init(id: "", text: "", imageFile: nil, ts: 0, machineId: machine.id,
+                                                                       workspaceId: "w", chatId: chat, note: "read this")))
+            defer { ShareInbox.remove(item) }
+            let sending = Task { await ShareDelivery.sendNow(item, via: c) }
+            await settle(300)
+            let asked = try #require(sends(mac.heard()).first)
+            let p = try #require(asked["params"] as? [String: Any])
+            #expect(p["chatId"] as? String == chat)
+            #expect(p["text"] as? String == "read this\n\nhttps://example.com")
+            #expect((p["images"] as? [Any])?.count == 1)
+            try mac.answer(asked["id"] as! String)
+            #expect(await sending.value == .sent)
+            #expect(!kept(item))
+        }
+    }
+
+    /// The new chat is made, and the line drops before the message is confirmed: it goes again into that chat.
+    @Test func aNewChatIsMadeOnceHoweverOftenItIsTried() async throws {
+        let (c, made, machine) = setUp()
+        c.connect()
+        let mac = Mac(made.relay[0], machine)
+        made.relay[0].emit(.opened)
+        let item = try #require(ShareInbox.save(text: "words", imageDatas: [],
+                                                destination: .init(id: "", text: "", imageFile: nil, ts: 0, machineId: machine.id,
+                                                                   workspaceId: "__desktop_chat__", chatId: nil, spaceId: "hobby")))
+        defer { ShareInbox.remove(item); c.disconnect() }
+        let sending = Task { await ShareDelivery.sendNow(item, via: c) }
+        await settle(300)
+        let create = try #require(mac.heard().first { $0["method"] as? String == "chat.create" })
+        let p = try #require(create["params"] as? [String: Any])
+        #expect(p["spaceId"] as? String == "hobby")
+        #expect(p["requestId"] as? String == ShareDelivery.localId(item))
+        mac.socket.emit(.text(try mac.sealer.seal("{\"t\":\"res\",\"id\":\"\(create["id"] as! String)\",\"ok\":true,\"result\":{\"chatId\":\"new1\",\"spaceId\":\"hobby\"}}")))
+        await settle(200)
+        #expect(ShareInbox.current(item).chatId == "new1")
+        made.relay[0].emit(.closed(code: 1006, reason: "gone"))
+        await settle(1500)
+        let back = Mac(try #require(made.relay.last), machine)
+        back.socket.emit(.opened)
+        await settle(500)
+        let said = back.heard()
+        #expect(!said.contains { $0["method"] as? String == "chat.create" })
+        let again = try #require(sends(said).first)
+        #expect((again["params"] as? [String: Any])?["chatId"] as? String == "new1")
+        try back.answer(again["id"] as! String)
+        #expect(await sending.value == .sent)
+        #expect(!kept(item))
+    }
+
+    /// The Mac's list replaces the kept one, a deleted chat with it, and the sheet's own line asks for it only then.
+    @Test func theListIsAskedForWhenThePickerOpens() async throws {
+        let (c, made, machine) = setUp()
+        c.connect()
+        let mac = Mac(made.relay[0], machine)
+        #expect(await c.refreshList() == false)
+        made.relay[0].emit(.opened)
+        await settle()
+        #expect(!mac.heard().contains { $0["t"] as? String == "req" })
+        defer { c.disconnect(); OfflineCache.remove(machine.id); ShareSnapshot.remove(machineId: machine.id) }
+        let asking = Task { await c.refreshList() }
+        let results: [String: String] = [
+            "tree.list": "[{\"id\":\"f\",\"name\":\"__flat\",\"color\":\"\",\"workspaces\":[{\"id\":\"w\",\"name\":\"api\",\"path\":\"/api\",\"kind\":\"code\",\"status\":\"idle\"}]}]",
+            "chat.list": "[{\"id\":\"c\",\"workspaceId\":\"w\",\"title\":\"Hi\",\"updatedAt\":1,\"live\":false}]",
+            "spaces.list": "{\"spaces\":[],\"active\":\"\"}", "worktrees.list": "[]"]
+        var asked: [String] = []
+        for _ in 0..<40 {
+            await settle(30)
+            for f in mac.heard() {
+                guard let method = f["method"] as? String, let id = f["id"] as? String else { continue }
+                asked.append(method)
+                mac.socket.emit(.text(try mac.sealer.seal("{\"t\":\"res\",\"id\":\"\(id)\",\"ok\":true,\"result\":\(results[method] ?? "{}")}")))
+            }
+            if asked.contains("worktrees.list") { break }
+        }
+        #expect(await asking.value)
+        #expect(asked == ["tree.list", "chat.list", "spaces.list", "worktrees.list"])
+        #expect(c.chats.map(\.id) == ["c"] && c.flatProjects.map(\.name) == ["api"])
+        #expect(c.listAsked == 0)
     }
 
     /// The sheet's empty welcome must not empty what the app and the picker keep.

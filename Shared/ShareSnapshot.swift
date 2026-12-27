@@ -1,12 +1,11 @@
 import Foundation
 
-/// The share sheet's picture of the world: every paired Mac's projects and
-/// chats, written by the app whenever the Mac speaks, read by the extension
-/// to draw its picker instantly — even offline, even before any connection.
-///
-/// A snapshot, deliberately: the extension must never need a round-trip to
-/// show the picker. Slightly stale beats a spinner in someone else's app.
-/// Compiled into BOTH targets; Foundation only.
+/// The older, shorter list the app leaves in the app group: every paired Mac's
+/// projects and chats, written whenever the Mac speaks. The notification
+/// extension reads a project's name here, and the share sheet starts from it
+/// after an update until the app has run once (Connection.loadKeptList); from
+/// then on the sheet's list is the app's own (OfflineCache).
+/// Compiled into every target; Foundation only.
 enum ShareSnapshot {
     struct Chat: Codable, Identifiable, Hashable {
         var id: String
@@ -81,97 +80,5 @@ enum ShareSnapshot {
         if let data = try? JSONEncoder().encode(rest) {
             try? data.write(to: url, options: .atomic)
         }
-    }
-}
-
-/// Where a share can go: a project's Conductor, on one Mac.
-///
-/// Pure rules over the snapshot, so the picker's order and its default are
-/// tested without a share sheet. Foundation only.
-struct ConductorTarget: Identifiable, Hashable {
-    var machineId: String
-    var machineName: String
-    var workspace: ShareSnapshot.Workspace
-    var chatId: String
-    var updatedAt: Double
-    var space: ShareSnapshot.Space?
-
-    var id: String { machineId + "|" + chatId }
-    var name: String { workspace.name }
-}
-
-enum ConductorTargets {
-    /// Every project that has a Conductor, on every paired Mac. Grouped as the
-    /// app's workspace switcher orders them, most recently busy first inside a
-    /// workspace, so the one you were just talking to is near the top.
-    static func all(_ machines: [ShareSnapshot.Machine]) -> [ConductorTarget] {
-        machines.flatMap { m -> [ConductorTarget] in
-            let spaces = Dictionary((m.spaces ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let projects = Dictionary(m.workspaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            // A project's newest activity, any chat of it: a Conductor whose agents work is a busy one.
-            var latest: [String: Double] = [:]
-            for c in m.chats { latest[c.workspaceId] = max(latest[c.workspaceId] ?? 0, c.updatedAt) }
-            var seen: Set<String> = []
-            return m.chats.compactMap { c -> ConductorTarget? in
-                guard c.conductor == "main", let ws = projects[c.workspaceId],
-                      ws.kind != "desktop", seen.insert(ws.id).inserted else { return nil }
-                return ConductorTarget(machineId: m.id, machineName: m.name, workspace: ws, chatId: c.id,
-                                       updatedAt: latest[ws.id] ?? c.updatedAt,
-                                       space: ws.spaceId.flatMap { spaces[$0] })
-            }
-            .sorted {
-                let a = $0.space?.position ?? Int.max, b = $1.space?.position ?? Int.max
-                if a != b { return a < b }
-                if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
-                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
-        }
-    }
-
-    /// The picker's sections: one per workspace (as named on the Mac), or a
-    /// single unnamed one when the Mac has no workspaces; one per Mac on top
-    /// of that when several are paired.
-    struct Section: Identifiable, Hashable {
-        var id: String
-        var title: String?
-        var space: ShareSnapshot.Space?
-        var targets: [ConductorTarget]
-    }
-
-    static func sections(_ targets: [ConductorTarget], query: String = "") -> [Section] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        let shown = q.isEmpty ? targets : targets.filter {
-            $0.name.localizedCaseInsensitiveContains(q) || ($0.space?.name.localizedCaseInsensitiveContains(q) ?? false)
-        }
-        let manyMacs = Set(targets.map(\.machineId)).count > 1
-        var out: [Section] = []
-        for t in shown {
-            let key = t.machineId + "|" + (t.space?.id ?? "")
-            if let i = out.firstIndex(where: { $0.id == key }) {
-                out[i].targets.append(t)
-                continue
-            }
-            var title = t.space?.name
-            if manyMacs { title = [t.machineName, title].compactMap { $0 }.joined(separator: " · ") }
-            out.append(Section(id: key, title: title, space: t.space, targets: [t]))
-        }
-        return out
-    }
-
-    /// The one preselected: the Conductor last shared to, while it still
-    /// exists; else the most recently busy one.
-    static func preferred(_ targets: [ConductorTarget], lastUsed: String?) -> ConductorTarget? {
-        if let lastUsed, let hit = targets.first(where: { $0.id == lastUsed }) { return hit }
-        return targets.max { $0.updatedAt < $1.updatedAt }
-    }
-
-    // MARK: Last used
-
-    private static let lastKey = "share.lastConductor"
-    private static var defaults: UserDefaults? { UserDefaults(suiteName: ShareInbox.groupId) }
-
-    static var lastUsed: String? {
-        get { defaults?.string(forKey: lastKey) }
-        set { defaults?.set(newValue, forKey: lastKey) }
     }
 }

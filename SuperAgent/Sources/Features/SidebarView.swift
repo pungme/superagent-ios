@@ -36,7 +36,11 @@ struct SidebarView: View {
     @State private var barWidth: CGFloat = 0
     @State private var routines: [WireRoutine] = []
     /// Each project's Conductor: how many agents, who needs you. Looked at again every few seconds.
-    @State private var conductors: [WireConductorOverview] = []
+    /// Kept by the connection, of every workspace: the share sheet lists the same ones.
+    private var conductors: [WireConductorOverview] {
+        get { connection.conductorList }
+        nonmutating set { connection.conductorList = newValue }
+    }
     @AppStorage("sidebar.conductorOpen") private var conductorOpen = true
     @State private var startingConductor = false
     /// Remove Conductor: the sheet's preview while it asks, then the Undo line for a few seconds.
@@ -47,7 +51,7 @@ struct SidebarView: View {
     /// Every copy of each git project — the folder itself and the branches cut
     /// from it — keyed by project. The Mac's sidebar is a row per one of these,
     /// asked of git rather than of anything the app recorded.
-    @State private var worktrees: [String: [WireWorktree]] = [:]
+    private var worktrees: [String: [WireWorktree]] { connection.worktreeLists }
     /// Projects whose repos are unfolded — remembered, as on the Mac.
     @AppStorage("sidebar.reposOpen") private var reposOpenRaw = ""
     private var reposOpen: Set<String> { Set(reposOpenRaw.split(separator: "\u{1}").map(String.init)) }
@@ -60,7 +64,7 @@ struct SidebarView: View {
     @AppStorage("sidebar.collapsedGroups") private var collapsedRaw = ""
     /// The Chats section folded away, remembered like the Mac's.
     @AppStorage("sidebar.chatsCollapsed") private var chatsCollapsed = false
-    private static let chatsShown = 6
+    private static let chatsShown = ListRules.chatsShown
 
     @State private var selectedRepo: String?
     @State private var addingTo: WireGroup?
@@ -84,19 +88,10 @@ struct SidebarView: View {
     @State private var searching = false
     @State private var hits: [WireSearchHit] = []
 
-    private static let tabsGroup = "__tabs"
-    /// Projects under no group: the Mac draws them with no header, so does this.
-    private static let flatGroup = "__flat"
-    private var computer: WireWorkspace? { connection.visibleTree.first { $0.id == "computer" }?.workspaces.first }
-    private var tabs: [WireWorkspace] { connection.visibleTree.first { $0.name == Self.tabsGroup }?.workspaces ?? [] }
-    private var groups: [WireGroup] {
-        connection.visibleTree.filter {
-            $0.id != "computer" && $0.name != Self.tabsGroup && $0.name != Self.flatGroup
-        }
-    }
-    private var flatProjects: [WireWorkspace] {
-        connection.visibleTree.first { $0.name == Self.flatGroup }?.workspaces ?? []
-    }
+    private var computer: WireWorkspace? { connection.computerProject }
+    private var tabs: [WireWorkspace] { connection.tabProjects }
+    private var groups: [WireGroup] { connection.projectGroups }
+    private var flatProjects: [WireWorkspace] { connection.flatProjects }
 
     var body: some View {
         sheetsAndAlerts(listView)
@@ -135,7 +130,7 @@ struct SidebarView: View {
         Task {
             do {
                 try await connection.conductorEnable(workspaceId: ws.id)
-                conductors = await connection.conductorOverview()
+                conductors = await connection.conductorOverviewAll()
                 if let main = connection.visibleChats.first(where: { $0.workspaceId == ws.id && $0.isConductorMain }) { open(main) }
             } catch { self.error = error.localizedDescription }
         }
@@ -160,7 +155,7 @@ struct SidebarView: View {
             // away mid-update (swipe open, sheet dismissing, two quick changes) crashed UICollectionView.
             Task {
                 try? await Task.sleep(for: .milliseconds(450))
-                let next = await connection.conductorOverview()
+                let next = await connection.conductorOverviewAll()
                 withAnimation(.snappy(duration: 0.25)) {
                     conductors = next
                     removedToast = RemovedToast(workspaceId: p.workspaceId, text: text)
@@ -175,7 +170,7 @@ struct SidebarView: View {
         Task {
             do {
                 let ok = try await connection.conductorRestore(workspaceId: t.workspaceId)
-                let next = await connection.conductorOverview()
+                let next = await connection.conductorOverviewAll()
                 withAnimation(.snappy(duration: 0.25)) { conductors = next }
                 if !ok { self.error = "The Conductor can no longer be put back. Start a new one from the project." }
             } catch { self.error = error.localizedDescription }
@@ -185,18 +180,11 @@ struct SidebarView: View {
     private func pollConductors() async {
         while !Task.isCancelled {
             if connection.state == .connected {
-                let next = await connection.conductorOverview()
+                let next = await connection.conductorOverviewAll()
                 if next != conductors { conductors = next }
             }
             try? await Task.sleep(for: .seconds(5))
         }
-    }
-
-    /// The rows to show: what the Mac's overview said, else read from the chat list (which the phone already holds,
-    /// so the section is there at launch and while the Mac is away, not only after the first answer).
-    private var conductorRows: [WireConductorOverview] {
-        let scoped = connection.inCurrentSpace(conductors)
-        return scoped.isEmpty ? connection.conductorRowsFromChats() : scoped
     }
 
     /// Own section like Pinned and Projects. Never silently nothing: a Mac with a Conductor lists its projects, one
@@ -207,11 +195,7 @@ struct SidebarView: View {
     /// ("invalid number of items in section 0", 2026-12-01).
     @ViewBuilder
     private var conductorSection: some View {
-        // The Mac's order is the person's (dragged in its sidebar, ⌃⌥⌘↑/↓): keep it. Rows read from the chat
-        // list alone have no order, so those put who needs you first.
-        let rows = conductors.isEmpty
-            ? conductorRows.sorted { ($0.needsYou, $0.working, $0.total) > ($1.needsYou, $1.working, $1.total) }
-            : conductorRows
+        let rows = connection.conductorSectionRows
         let entry = ConductorGate.entry(machine: connection.info, rows: rows)
         let listing: Bool = { if case .projects = entry { return true } else { return false } }()
         let line = listing ? nil : ConductorGate.line(for: entry)
@@ -311,17 +295,7 @@ struct SidebarView: View {
         // quiet amber "N need you" badge on the right either way.
         let needs = rows.reduce(0) { $0 + $1.needsYou }
         Button { withAnimation(.snappy(duration: 0.2)) { conductorOpen.toggle() } } label: {
-            HStack(spacing: 6) {
-                ConductorMark().frame(width: 12, height: 12).foregroundStyle(Theme.textTertiary)
-                Text("Conductor").font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-                    .foregroundStyle(Theme.textSecondary)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
-                    .rotationEffect(.degrees(conductorOpen ? 0 : -90))
-                if !conductorOpen { Text("\(rows.count)").font(.footnote).monospacedDigit().foregroundStyle(Theme.textTertiary) }
-                Spacer(minLength: 4)
-                if needs > 0 { ConductorNeedsBadge(needs: needs) }
-            }
-            .frame(minHeight: 36).contentShape(Rectangle())
+            ConductorHeaderLabel(rows: rows, open: conductorOpen)
             .background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
         }
         .buttonStyle(.plain).textCase(nil)
@@ -585,14 +559,14 @@ struct SidebarView: View {
             guard connection.state == .connected else { return }
             await connection.loadSplits()
             await loadRoutines()
-            await loadWorktrees()
+            await connection.loadWorktrees()
         }
         .refreshable {
             connection.retryNow()
             await connection.refreshTree()
             await connection.loadSplits()
             await loadRoutines()
-            await loadWorktrees()
+            await connection.loadWorktrees()
             #if DEBUG
             // `-slowRefresh 4`: a Mac that takes its time, to look at the sidebar while it refreshes.
             let slow = UserDefaults.standard.double(forKey: "slowRefresh")
@@ -701,13 +675,11 @@ struct SidebarView: View {
         }
     }
 
-    private var flatGroupRecord: WireGroup? { connection.visibleTree.first { $0.name == Self.flatGroup } }
+    private var flatGroupRecord: WireGroup? { connection.flatGroup }
 
     private var projectsHeader: some View {
         HStack(spacing: 0) {
-            Text("Projects").font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-                .foregroundStyle(Theme.textSecondary)
-                .frame(minHeight: 36)
+            ProjectsHeaderLabel()
             Spacer(minLength: 0)
             Button { newTab() } label: {
                 Image(systemName: "globe").superFont(15, weight: .medium).foregroundStyle(Theme.textSecondary)
@@ -758,16 +730,6 @@ struct SidebarView: View {
         }
     }
 
-    /// The conversations that belong to no project, listed where the Mac lists
-    /// them: above Projects, newest first. It used to be one "Chats" row that
-    /// opened a list — a tap to find out whether the chat you wanted was there.
-    /// Pinned ones are already under Pinned.
-    private var looseChats: [WireChat] {
-        guard let c = computer else { return [] }
-        return connection.visibleChats
-            .filter { $0.workspaceId == c.id && !$0.isPinned }
-            .sorted { $0.updatedAt > $1.updatedAt }
-    }
 
     /// "landing-page · api": the projects of a split's chats, once each, as the
     /// Mac's row names a split that has no name of its own.
@@ -823,7 +785,7 @@ struct SidebarView: View {
 
     @ViewBuilder
     private var chatsSection: some View {
-        let chats = looseChats
+        let chats = connection.looseChats
         Section {
             if !chatsCollapsed {
                 ForEach(chats.prefix(Self.chatsShown)) { chat in activityRow(chat, project: nil, compact: true) }
@@ -855,18 +817,7 @@ struct SidebarView: View {
             // The header is the fold: tap it to put the list away, and it
             // says how many are in there while it is.
             Button { chatsCollapsed.toggle() } label: {
-                HStack(spacing: 6) {
-                    Text("Chats").font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-                        .foregroundStyle(Theme.textSecondary)
-                    if chatsCollapsed, count > 0 {
-                        Text("\(count)").font(.footnote).foregroundStyle(Theme.textTertiary)
-                    }
-                    Image(systemName: "chevron.right").superFont(10, weight: .semibold)
-                        .foregroundStyle(Theme.textTertiary)
-                        .rotationEffect(.degrees(chatsCollapsed ? 0 : 90))
-                }
-                .frame(minHeight: 36)
-                .contentShape(Rectangle())
+                ChatsHeaderLabel(collapsed: chatsCollapsed, count: count)
             }
             .buttonStyle(.hoverPlain)
             .accessibilityLabel(chatsCollapsed ? "Show chats" : "Hide chats")
@@ -933,18 +884,7 @@ struct SidebarView: View {
             Button {
                 if let key = collapsedKey { toggleGroup(key) }
             } label: {
-                HStack(spacing: 5) {
-                    if caret {
-                        Image(systemName: "chevron.right").superFont(10, weight: .bold)
-                            .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                            .foregroundStyle(Theme.textTertiary).frame(width: 12)
-                    }
-                    Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-                        .foregroundStyle(Theme.textSecondary)
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: 36)
-                .contentShape(Rectangle())
+                GroupHeaderLabel(title: title, caret: caret, collapsed: isCollapsed)
             }
             .buttonStyle(.hoverPlain)
             .disabled(collapsedKey == nil)
@@ -970,16 +910,6 @@ struct SidebarView: View {
         withAnimation(.easeOut(duration: 0.18)) { collapsedRaw = next.joined(separator: "\u{1}") }
     }
 
-    /// Conversations with no branch of their own yet, and none of the copies
-    /// git knows about. A chat waiting for its first message is one of these;
-    /// so is one whose copy has been merged away.
-    private func chatsWithoutBranch(_ ws: WireWorkspace, trees: [WireWorktree]) -> [WireChat] {
-        let claimed = Set(trees.compactMap(\.chatId))
-        return connection.visibleChats
-            .filter { $0.workspaceId == ws.id && !claimed.contains($0.id) && $0.conductor == nil }
-            .sorted { $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned }
-    }
-
     /// One branch of a project. The conversation is what you look for, so it
     /// reads first; the branch it runs in sits to the right. A row with no chat
     /// yet has nothing to put on the left, so the branch takes that place.
@@ -990,24 +920,7 @@ struct SidebarView: View {
             Button {
                 if let chat { open(chat) }
             } label: {
-                HStack(spacing: 7) {
-                    if chat?.live == true { ProgressView().controlSize(.mini) }
-                    if let chat {
-                        Text(chat.displayTitle).lineLimit(1)
-                    } else {
-                        Text("⎇ " + wt.label).lineLimit(1).foregroundStyle(Theme.textSecondary)
-                    }
-                    Spacer(minLength: 6)
-                    if chat != nil, let b = wt.branch, !b.isEmpty {
-                        Text(wt.main ? b : "⎇ " + b)
-                            .superFont(10.5)
-                            .foregroundStyle(Theme.textTertiary)
-                            .lineLimit(1)
-                    } else if chat == nil {
-                        Text("no chat yet").superFont(10.5).foregroundStyle(Theme.textTertiary)
-                    }
-                }
-                .contentShape(Rectangle())
+                BranchRowLabel(chat: chat, worktree: wt)
             }
             .buttonStyle(.hoverPlain)
             .disabled(chat == nil)
@@ -1037,11 +950,11 @@ struct SidebarView: View {
     private var favoritesSection: some View {
         let favs = connection.favoriteChats
         if !favs.isEmpty {
-            let shown = favoritesAll ? favs : Array(favs.prefix(8))
-            let names = projectNames
+            let shown = favoritesAll ? favs : Array(favs.prefix(ListRules.favoritesShown))
+            let names = connection.projectNames
             Section {
                 ForEach(shown) { chat in activityRow(chat, project: names[chat.workspaceId]) }
-                if favs.count > 8 {
+                if favs.count > ListRules.favoritesShown {
                     Button { favoritesAll.toggle() } label: {
                         Text(favoritesAll ? "Show fewer" : "Show all \(favs.count)").superFont(13).foregroundStyle(Theme.textSecondary)
                     }
@@ -1057,8 +970,8 @@ struct SidebarView: View {
     /// here, above every group, the same as Computer/Chats.
     @ViewBuilder
     private var pinnedShortcutsSection: some View {
-        let names = projectNames
-        let pinned = pinnedChats
+        let names = connection.projectNames
+        let pinned = connection.pinnedChats
         if !pinned.isEmpty {
             // Small caps, like PROJECTS under it and the Mac's own Pinned label.
             Section {
@@ -1069,53 +982,12 @@ struct SidebarView: View {
 
     private func smallCapsHeader(_ title: String) -> some View { SmallCapsHeader(title: title) }
 
-    private var projectNames: [String: String] {
-        var out: [String: String] = [:]
-        for ws in connection.visibleTree.flatMap(\.workspaces) {
-            out[ws.id] = ws.isBrowser ? (ws.host ?? ws.name) : ws.name
-        }
-        return out
-    }
-
     /// One conversation, the way a message thread reads: who it is with (the
     /// project), what was last said, when, and whether you have read it.
     @ViewBuilder
     private func activityRow(_ chat: WireChat, project: String?, pinned: [WireChat] = [], compact: Bool = false) -> some View {
         Button { open(chat) } label: {
-            HStack(alignment: .top, spacing: 8) {
-                // Its project's icon, as the Mac's sidebar shows it: which app
-                // or site a conversation belongs to, at a glance. Not in the Chats
-                // section (compact): those have no project, every icon would be the
-                // same, and the titles start under the section's own title instead.
-                if !compact {
-                    UnreadDot(on: connection.unread.isUnread(chat)).padding(.top, 5)
-                    SearchHitGlyph(connection: connection, workspaceId: chat.workspaceId).padding(.top, 1)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(chat.displayTitle)
-                            .superFont(14.5, weight: .medium)
-                            .foregroundStyle(Theme.textPrimary).lineLimit(1)
-                        if chat.isPinned { Image(systemName: "pin.fill").superFont(9).foregroundStyle(Theme.textTertiary) }
-                        if chat.live { ProgressView().controlSize(.mini) }
-                        // After the title, as in the Chats list.
-                        if compact { UnreadDot(on: connection.unread.isUnread(chat)) }
-                        Spacer(minLength: 4)
-                        Text(Date(timeIntervalSince1970: chat.updatedAt / 1000), format: .relative(presentation: .named))
-                            .superFont(11).foregroundStyle(Theme.textTertiary).lineLimit(1)
-                    }
-                    if let p = project, !p.isEmpty {
-                        Text(p).superFont(11.5).foregroundStyle(Theme.textTertiary).lineLimit(1)
-                    }
-                    // Compact: the title alone, for a list that sits above other
-                    // sections and must not push them off the screen.
-                    if !compact, let preview = chat.preview, !preview.isEmpty {
-                        Text(preview).superFont(12.5).foregroundStyle(Theme.textSecondary).lineLimit(2)
-                    }
-                }
-            }
-            .frame(minHeight: compact ? 30 : 40)
-            .contentShape(Rectangle())
+            ChatRowLabel(connection: connection, chat: chat, project: project, compact: compact)
         }
         .buttonStyle(.hoverPlain)
         // Drag it onto the conversation column to open it beside (iPad split).
@@ -1198,17 +1070,7 @@ struct SidebarView: View {
     private func chatTreeRow(_ chat: WireChat, last: Bool = false) -> some View {
         TreeRow(last: last) {
             Button { open(chat) } label: {
-                HStack(spacing: 7) {
-                    if chat.live { ProgressView().controlSize(.mini) }
-                    Text(chat.displayTitle)
-                        .fontWeight(chat.id == openId ? .semibold : .regular)
-                        .lineLimit(1)
-                    if chat.isPinned { Image(systemName: "pin.fill").superFont(9).foregroundStyle(Theme.textTertiary) }
-                    Spacer()
-                    // Under its project's dot (the project row keeps 32 pt for its caret, 12 pt inset).
-                    UnreadDot(on: connection.unread.isUnread(chat)).padding(.trailing, 28)
-                }
-                .contentShape(Rectangle())
+                ChatTreeLabel(connection: connection, chat: chat, open: chat.id == openId)
             }
             .buttonStyle(.hoverPlain)
             .draggable(chat.id)
@@ -1235,34 +1097,15 @@ struct SidebarView: View {
         }
     }
 
-    /// Ask the Mac which copies of each project exist. Cheap, and only for git
-    /// projects: a browser tab or a plain folder has no branches to list.
-    private func loadWorktrees() async {
-        for ws in connection.visibleTree.flatMap({ $0.workspaces }) where !ws.isBrowser && !ws.isComputer {
-            if let rows = try? await connection.worktrees(workspaceId: ws.id), rows.count > 1 {
-                worktrees[ws.id] = rows
-            } else {
-                worktrees[ws.id] = nil
-            }
-        }
-    }
-
     /// A project and, under it, the same tree the desktop shows.
     @ViewBuilder
     private func projectRows(_ ws: WireWorkspace) -> some View {
-        // Main and its agents have their own section, as on the Mac: not in the project's chat list.
-        let chats = connection.visibleChats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted {
-            $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
-        }
+        // The branches and conversations under it: the same rule the Mac follows (ListOutline).
+        let under = connection.projectTree(ws)
+        let chats = under.chats
         let mine = routines.filter { $0.workspaceId == ws.id }
         let repos = ws.subrepos ?? []
-        let showChats = chats.count > 1
-        // With no extras there is no list — the same rule the Mac follows.
-        let extras: Int = {
-            guard let trees = worktrees[ws.id] else { return showChats ? chats.count : 0 }
-            return trees.filter { !$0.main }.count + chatsWithoutBranch(ws, trees: trees).count
-        }()
-        let hasTree = !repos.isEmpty || extras > 0 || !mine.isEmpty
+        let hasTree = !repos.isEmpty || !under.isEmpty || !mine.isEmpty
 
         // .sidebar-item: status dot, kind icon, 13.5/500 name, branch chip; 7/8 padding, radius 8.
         // The caret folds everything listed under the project. Its repos are
@@ -1270,31 +1113,12 @@ struct SidebarView: View {
         // one caret for both put seventeen repos in among the conversations.
         HStack(spacing: 0) {
         Button { openProject(ws) } label: {
-            HStack(spacing: 8) {
-                StatusIndicator(status: ws.status).frame(width: 10)
-                ProjectGlyph(connection: connection, workspace: ws)
-                Text(ws.isBrowser ? (ws.host ?? ws.name) : ws.name)
-                    .superFont(14.5, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                Spacer(minLength: 6)
-                if let b = ws.branch, !b.isEmpty {
-                    Text("⎇ \(b)").superFont(10).foregroundStyle(Theme.textTertiary)
-                        .padding(.horizontal, 7).padding(.vertical, 1)
-                        .background(Theme.hover, in: Capsule()).lineLimit(1)
-                }
-                // Shown on the project too: a project you have not expanded is
-                // exactly where an unread reply would otherwise sit unseen.
-                UnreadDot(on: connection.unread.any(in: chats))
-            }
-            .frame(minHeight: 40)
-            .contentShape(Rectangle())
+            ProjectRowLabel(connection: connection, ws: ws, chats: chats)
         }
         .buttonStyle(.hoverPlain)
         if hasTree {
             Button { toggleFold(ws.id) } label: {
-                Image(systemName: "chevron.right").superFont(11, weight: .semibold)
-                    .foregroundStyle(Theme.textTertiary)
-                    .rotationEffect(.degrees(folded.contains(ws.id) ? 0 : 90))
-                    .frame(width: 32, height: 40).contentShape(Rectangle())
+                FoldCaret(folded: folded.contains(ws.id))
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(folded.contains(ws.id) ? "Expand \(ws.name)" : "Collapse \(ws.name)")
@@ -1312,7 +1136,7 @@ struct SidebarView: View {
             Button { openProject(ws) } label: { Label("Open", systemImage: "arrow.right") }
             // The row is the project's own conversation, so it pins like one —
             // the Mac pins it from the same row.
-            if let root = folderChat(of: ws) {
+            if let root = connection.folderChat(of: ws) {
                 Button { duplicate(root) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                 Button { togglePin(root) } label: {
                     Label(root.isPinned ? "Unpin" : "Pin", systemImage: root.isPinned ? "pin.slash" : "pin")
@@ -1345,11 +1169,7 @@ struct SidebarView: View {
         // Each row is a real List row — see TreeRow for why.
         if hasTree, !folded.contains(ws.id) {
             // Whose elbow the spine stops at.
-            let nonMain = (worktrees[ws.id] ?? []).filter { !$0.main }
-            let loose: [WireChat] = {
-                if let trees = worktrees[ws.id] { return chatsWithoutBranch(ws, trees: trees) }
-                return showChats ? chats : []
-            }()
+            let nonMain = under.branches, loose = under.loose
             let treeEndsInRepos = mine.isEmpty && loose.isEmpty && nonMain.isEmpty
             Group {
                 if !repos.isEmpty {
@@ -1397,21 +1217,15 @@ struct SidebarView: View {
                 // One row per branch, main first, the way the Mac lists them.
                 // A branch is a copy of the project with a conversation in it;
                 // a chat with no branch yet is just a conversation, and says so.
-                if worktrees[ws.id] != nil {
-                    // Only the extras. The folder's own conversation is the
-                    // project row above; listing it here too drew the root as
-                    // one more branch underneath itself.
-                    ForEach(nonMain) { wt in
-                        branchRow(wt, in: ws,
-                                  last: mine.isEmpty && loose.isEmpty && wt.path == nonMain.last?.path)
-                    }
-                    ForEach(loose) { chat in
-                        chatTreeRow(chat, last: mine.isEmpty && chat.id == loose.last?.id)
-                    }
-                } else if showChats {
-                    ForEach(loose) { chat in
-                        chatTreeRow(chat, last: mine.isEmpty && chat.id == loose.last?.id)
-                    }
+                // Only the extras. The folder's own conversation is the
+                // project row above; listing it here too drew the root as
+                // one more branch underneath itself.
+                ForEach(nonMain) { wt in
+                    branchRow(wt, in: ws,
+                              last: mine.isEmpty && loose.isEmpty && wt.path == nonMain.last?.path)
+                }
+                ForEach(loose) { chat in
+                    chatTreeRow(chat, last: mine.isEmpty && chat.id == loose.last?.id)
                 }
                 ForEach(mine) { r in
                     TreeRow(last: r.id == mine.last?.id) {
@@ -1485,39 +1299,8 @@ struct SidebarView: View {
     /// swallowed every other tap for the thirty seconds it took that request to
     /// time out. It looked exactly like the app had frozen, and on an iPad,
     /// where the sidebar never goes away, it looked like it had frozen for good.
-    /// The conversation a project's own row is — the one in the folder itself —
-    /// by the same rule openProject uses. Nil when there is none to name.
-    private func folderChat(of ws: WireWorkspace) -> WireChat? {
-        // Main and its agents have their own section, as on the Mac: not in the project's chat list.
-        let chats = connection.visibleChats.filter { $0.workspaceId == ws.id && $0.conductor == nil }
-        if chats.contains(where: { $0.cwd != nil }) { return chats.first(where: { $0.isFolderChat }) }
-        if let id = worktrees[ws.id]?.first(where: { $0.main })?.chatId { return chats.first { $0.id == id } }
-        return chats.count == 1 ? chats.first : nil
-    }
-
     private func openProject(_ ws: WireWorkspace) {
-        // Main and its agents have their own section, as on the Mac: not in the project's chat list.
-        let chats = connection.visibleChats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted {
-            $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
-        }
-        // The Mac says which copy of the project each chat is in, so this is
-        // the same test the desktop makes on the project row: the chat whose
-        // copy IS the folder. A chat on a branch has its own row underneath.
-        if chats.contains(where: { $0.cwd != nil }) {
-            if let root = chats.first(where: { $0.isFolderChat }) { open(root); return }
-            path.append(WorkspacePanel(kind: .chats, workspace: ws))
-            return
-        }
-        // A Mac too old to say. Use the worktree list the sidebar already loaded
-        // in the background — asking for a fresh one here is what froze it — and
-        // failing that open the most recent conversation. A guess, but never a
-        // new one, and never a wait.
-        if let id = worktrees[ws.id]?.first(where: { $0.main })?.chatId,
-           let root = chats.first(where: { $0.id == id }) {
-            open(root)
-            return
-        }
-        if let c = chats.first { open(c); return }
+        if let c = connection.chatOpened(by: ws) { open(c); return }
         // Nothing to open. Show the list, which is where "+ New chat" is.
         // Opening a project must never make a conversation by itself — a chat
         // appears when you ask for one, and nowhere else.
@@ -1576,15 +1359,6 @@ struct SidebarView: View {
         let title = (chat.title ?? "New chat").trimmingCharacters(in: .whitespacesAndNewlines)
         let shown = title.count > 32 ? title.prefix(32) + "\u{2026}" : Substring(title)
         return "Delete \u{201C}\(shown)\u{201D}"
-    }
-
-    /// Pinned chats in the Mac's order: when each was pinned (or put in place),
-    /// newest first. Sorting by last activity reshuffled them on every reply
-    /// and ignored the order set on the Mac.
-    private var pinnedChats: [WireChat] {
-        connection.visibleChats.filter(\.isPinned).sorted {
-            ($0.pinnedAt ?? $0.updatedAt) > ($1.pinnedAt ?? $1.updatedAt)
-        }
     }
 
     private func movePin(_ pinned: [WireChat], from: Int, to: Int) {
@@ -1658,19 +1432,6 @@ struct SidebarView: View {
 }
 
 /// Files / Todo / Routines behind a project, pushed from its bar.
-
-/// Something happened here that you have not read. The Mac draws the same dot,
-/// in the same place, for the same reason.
-struct UnreadDot: View {
-    let on: Bool
-    var body: some View {
-        Circle()
-            .fill(Theme.accent)
-            .frame(width: 7, height: 7)
-            .opacity(on ? 1 : 0)
-            .accessibilityLabel(on ? "Unread" : "")
-    }
-}
 
 struct WorkspacePanel: Hashable {
     enum Kind: Hashable { case files, board, routines, chats, conductor }
@@ -1748,140 +1509,7 @@ struct FolderPickerView: View {
     }
 }
 
-/// .routine-tree-row: 11.5 pt, secondary, 3/8/3/10 padding, radius 6; the
-/// elbow (8 px, at mid-height) meets the spine the parent draws.
-private struct TreeRow<Content: View>: View {
-    @Environment(\.inSidebar) private var inSidebar
-    var depth: Int = 1
-    /// The tree ends here: the spine drops to this row's elbow and stops.
-    var last: Bool = false
-    @ViewBuilder let content: () -> Content
-
-    /// Each of these is its own List row. The tree used to be one row holding
-    /// them all in a VStack, which read fine but meant the row's single
-    /// context-menu interaction was shared: holding any conversation lifted
-    /// the whole block, and the menu could belong to a different row than the
-    /// one under your finger. One row each gives every conversation its own
-    /// menu and its own lift; the spine is drawn per-row so it still connects.
-    var body: some View {
-        HStack(spacing: 0) {
-            Spacer().frame(width: CGFloat(depth - 1) * 14)
-            Rectangle().fill(Theme.border).frame(width: 8, height: 1).padding(.leading, 10)
-            content()
-                .superFont(13).foregroundStyle(Theme.textSecondary)
-                .padding(.leading, 6).padding(.trailing, 8).padding(.vertical, 4)
-        }
-        .frame(minHeight: 34)
-        .listRowInsets(EdgeInsets(top: 0, leading: 38, bottom: 0, trailing: 8))
-        .listRowSeparator(.hidden)
-        // The background receives the List cell's full height; the content
-        // view above does not. Drawing the rail there left a gap around every
-        // separator. One rail per nesting level also keeps repo children
-        // connected to both their parent and their own elbow.
-        .listRowBackground(
-            ZStack(alignment: .topLeading) {
-                // The panel itself in the iPad's sidebar; a phone's card elsewhere.
-                inSidebar ? Theme.panel : Theme.card
-                ForEach(0..<depth, id: \.self) { level in
-                    Rectangle().fill(Theme.border)
-                        .frame(width: 1)
-                        .frame(maxHeight: level == depth - 1 && last ? 17 : .infinity,
-                               alignment: .top)
-                        .padding(.leading, 48 + CGFloat(level) * 14)
-                }
-            }
-        )
-    }
-}
-
-/// The kind glyph on a project row: folder, globe/favicon, or the Mac.
-/// A data URI's own bytes, decoded — `nativeImage`/browser favicon fetches
-/// on the Mac all produce these; this is the one place iOS unwraps one.
-func decodeDataURI(_ uri: String) -> UIImage? {
-    guard let comma = uri.firstIndex(of: ",") else { return nil }
-    guard let data = Data(base64Encoded: String(uri[uri.index(after: comma)...])) else { return nil }
-    return UIImage(data: data)
-}
-
-/// A project's icon, as the sidebar shows it — also used by search results.
-struct ProjectGlyph: View {
-    @ScaledMetric(relativeTo: .footnote) private var scaledBox: CGFloat = 19
-
-    let connection: Connection
-    let workspace: WireWorkspace
-    /// A fixed side (the Conductor rows' 30 pt tile); nil is the sidebar's small, scaled glyph.
-    var size: CGFloat? = nil
-    private var box: CGFloat { size ?? scaledBox }
-    /// Kept across rows, screens and launches (ProjectIconCache): fetching it
-    /// afresh for every row that appeared is why icons went missing and came
-    /// back slowly, or not at all on a slow link.
-    private var cache: ProjectIconCache { .shared }
-    private var key: String { ProjectIconCache.key(machine: connection.machine.id, workspace: workspace) }
-
-    var body: some View {
-        Group {
-            if workspace.isBrowser, let host = workspace.host, let url = URL(string: "https://\(host)/favicon.ico") {
-                AsyncImage(url: url) { phase in
-                    if let img = phase.image { img.resizable().scaledToFit() } else { Image(systemName: "globe") }
-                }
-            } else if workspace.isBrowser {
-                Image(systemName: "globe")
-            } else if workspace.isComputer {
-                Image(systemName: "desktopcomputer")
-            } else {
-                switch cache.icon(for: key) {
-                case let .image(img): Image(uiImage: img).resizable().scaledToFit()
-                case let .kind(k): Image(systemName: glyphSystemName(for: k))
-                case nil: Image(systemName: "folder")
-                }
-            }
-        }
-        .superFont(size.map { $0 * 0.55 } ?? 15).foregroundStyle(Theme.textSecondary)
-        .frame(width: box, height: box)
-        .clipShape(RoundedRectangle(cornerRadius: size == nil ? 0 : 8, style: .continuous))
-        .task(id: key) {
-            guard !workspace.isBrowser, !workspace.isComputer else { return }
-            let c = connection, ws = workspace
-            cache.refresh(key: key) { try await c.projectIcon(workspaceId: ws.id, path: ws.path) }
-        }
-    }
-}
-
-/// The icon of the project a search result is in, as the Mac's ⌘K shows it.
-/// The one section label every list uses. Activity and the Chat tab said
-/// "Pinned" and "Chats" in the system's larger grey, beside Projects' small
-/// caps — three screens of the same rows with two kinds of heading.
-/// The system leaves a hand's width above every plain-list section header; the Mac's sidebar has a few points.
-enum SectionHeaderTuck { static let top: CGFloat = -14 }
-
-struct SmallCapsHeader: View {
-    let title: String
-    var body: some View {
-        Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-            .foregroundStyle(Theme.textSecondary)
-            .frame(minHeight: 36, alignment: .leading)
-            .padding(.top, SectionHeaderTuck.top)
-            .textCase(nil)
-    }
-}
-
-struct SearchHitGlyph: View {
-    let connection: Connection
-    let workspaceId: String
-    var body: some View {
-        if let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == workspaceId }) {
-            ProjectGlyph(connection: connection, workspace: ws)
-        } else {
-            Image(systemName: "bubble.left").superFont(13).foregroundStyle(Theme.textSecondary)
-        }
-    }
-}
-
-
 extension EnvironmentValues {
-    /// Rows are being drawn in the iPad's sidebar (see SidebarView.asSidebar),
-    /// for the row types that live outside SidebarView to follow suit.
-    @Entry var inSidebar: Bool = false
     /// The composer is in a split window (see RootView.tileView): the mini
     /// composer, its settings in the agent logo's menu.
     @Entry var compactComposer: Bool = false

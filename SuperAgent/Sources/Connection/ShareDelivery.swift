@@ -1,14 +1,14 @@
 import Foundation
 
 /// Sends one shared item from the app-group inbox into its chat — a project's
-/// Conductor, or any chat the older inbox flow picked — over a connected link.
+/// Conductor, an agent, any other chat, or a new one — over a connected link.
 ///
 /// One path for both callers: the share sheet (live, while it is on screen)
 /// and the app (an item that waited for the Mac). The item's id travels as
 /// the message's localId, so if both get to it, the Mac takes it once.
 @MainActor
 enum ShareDelivery {
-    enum Outcome: Equatable { case sent, notConnected, failed(String) }
+    enum Outcome: Equatable { case sent, notConnected, gone, failed(String) }
 
     /// Items this process is sending right now: the welcome and a foreground can both ask.
     private static var inFlight: Set<String> = []
@@ -24,6 +24,9 @@ enum ShareDelivery {
             try await hand(item, via: conn)
             ShareInbox.remove(item)
             return .sent
+        } catch is Gone {
+            letGo(item)
+            return .gone
         } catch let e as RpcError {
             return .failed(e.message)
         } catch {
@@ -31,8 +34,26 @@ enum ShareDelivery {
         }
     }
 
+    /// The chat (or a new chat's project) is no longer on the Mac.
+    private struct Gone: Error {}
+    private static func there<T>(_ ask: () async throws -> T) async throws -> T {
+        do { return try await ask() } catch let e as RpcError where e.code == "not-found" { throw Gone() }
+    }
+
+    /// Kept with no destination: the app's inbox sheet asks for another one.
+    private static func letGo(_ item: ShareInbox.Item) {
+        var item = ShareInbox.current(item)
+        item.gone = item.place ?? "The chat it was for"
+        item.chatId = nil
+        item.workspaceId = nil
+        item.spaceId = nil
+        item.conductor = nil
+        ShareInbox.update(item)
+    }
+
     /// Uploads what has to be uploaded and sends the message; returns once the Mac said it has it.
     private static func hand(_ item: ShareInbox.Item, via conn: Connection) async throws {
+        let item = ShareInbox.current(item)
         var lines: [String] = []
         for f in ShareInbox.fileDatas(item) {
             let r = try await conn.uploadFile(name: f.name, data: f.data)
@@ -45,19 +66,31 @@ enum ShareDelivery {
         if let chatId = item.chatId {
             target = chatId
         } else if let ws = item.workspaceId {
-            target = try await conn.createChat(workspaceId: ws)
+            target = try await there { try await conn.createChat(workspaceId: ws, space: item.spaceId, requestId: localId(item)) }
+            // From here on it is for this chat: sent again, it must not make another one.
+            var made = item
+            made.chatId = target
+            ShareInbox.update(made)
         } else {
             throw RpcError(code: "bad-params", message: "no destination")
         }
-        try await conn.sendMessageNow(chatId: target, text: text, images: images, localId: localId(item))
+        try await there { try await conn.sendMessageNow(chatId: target, text: text, images: images, localId: localId(item)) }
     }
 
     /// Everything waiting for this Mac, oldest first. Items without a
-    /// destination stay for the app's inbox sheet, which asks where.
-    static func deliverWaiting(via conn: Connection) async {
+    /// destination stay for the app's inbox sheet, which asks where. True when one lost its
+    /// destination now (deleted on the Mac meanwhile) and has to be asked about.
+    @discardableResult
+    static func deliverWaiting(via conn: Connection) async -> Bool {
+        var ask = false
         for item in ShareInbox.items() where item.machineId == conn.machine.id && (item.chatId != nil || item.workspaceId != nil) {
-            if await deliver(item, via: conn) == .notConnected { return }
+            switch await deliver(item, via: conn) {
+            case .notConnected: return ask
+            case .gone: ask = true
+            case .sent, .failed: break
+            }
         }
+        return ask
     }
 
     // MARK: From the share sheet
@@ -74,6 +107,8 @@ enum ShareDelivery {
         case noLine
         /// The Mac was there and no word came back in time: it may have it already.
         case unconfirmed
+        /// The chat was deleted on the Mac. Nothing went; it is kept with no destination.
+        case gone
         /// The Mac answered, and said no.
         case refused(String)
     }
@@ -88,6 +123,8 @@ enum ShareDelivery {
         // A picture is one message, asked once (a request's own limit is 30 s). A file goes up in
         // slices at about 1 MB a second (`uploadFile`): that long on top.
         let patience = patience ?? 28 + Double(ShareInbox.fileDatas(item).reduce(0) { $0 + $1.data.count }) / 300_000
+            // The person was just looking at the list and it is still coming: the answer waits behind it.
+            + (conn.listAsked > 0 ? 30 : 0)
         var asked = false
         var offlineSince: Date?
         while Date().timeIntervalSince(start) < patience {
@@ -112,13 +149,14 @@ enum ShareDelivery {
             case nil: return .unconfirmed
             case .sent?: return .sent
             case .again?: try? await Task.sleep(for: .milliseconds(300))
+            case .gone?: return .gone
             case .no(let why)?: return .refused(why)
             }
         }
         return offlineSince != nil ? .offline : asked ? .unconfirmed : .noLine
     }
 
-    private enum Attempt: Sendable { case sent, again, no(String) }
+    private enum Attempt: Sendable { case sent, again, gone, no(String) }
 
     private static func attempt(_ item: ShareInbox.Item, via conn: Connection) async -> Attempt {
         do {
@@ -127,6 +165,9 @@ enum ShareDelivery {
             return .sent
         } catch let e as RpcError where [RpcError.dropped, "timeout", "closed", "unavailable"].contains(e.code) {
             return .again
+        } catch is Gone {
+            letGo(item)
+            return .gone
         } catch {
             return .no(error.localizedDescription)
         }

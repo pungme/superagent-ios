@@ -61,12 +61,29 @@ struct ShareInboxSheet: View {
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
-            Text(item.text.isEmpty ? "Image" : item.text)
-                .superFont(14.5).foregroundStyle(Theme.textPrimary)
-                .lineLimit(3)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Self.words(item))
+                    .superFont(14.5).foregroundStyle(Theme.textPrimary)
+                    .lineLimit(3)
+                if let gone = item.gone {
+                    Text("\(gone) was deleted on your Mac. Choose another place.")
+                        .superFont(12.5).foregroundStyle(Theme.textSecondary)
+                        .accessibilityIdentifier("share-inbox-gone")
+                }
+            }
             Spacer()
             Image(systemName: "arrow.forward.circle").foregroundStyle(Theme.accent)
         }
+    }
+}
+
+extension ShareInboxSheet {
+    static func words(_ item: ShareInbox.Item) -> String {
+        if !item.text.isEmpty { return item.text }
+        if let n = item.note, !n.isEmpty { return n }
+        if let f = item.files, let first = f.first { return f.count == 1 ? first.name : "\(f.count) files" }
+        let n = item.imageFiles?.count ?? 1
+        return n > 1 ? "\(n) pictures" : "Image"
     }
 }
 
@@ -79,8 +96,16 @@ private struct ShareDestinationSheet: View {
     @State private var error: String?
     /// The user's own words, sent above the shared thing — "summarize this",
     /// "build one like it". Optional; the share alone is a fine message.
-    @State private var note = ""
+    @State private var note: String
     @Environment(\.dismiss) private var dismiss
+
+    init(connection: Connection, item: ShareInbox.Item, onDone: @escaping (Bool) -> Void) {
+        self.connection = connection
+        self.item = item
+        self.onDone = onDone
+        // Typed in the share sheet already, when its first destination was deleted.
+        _note = State(initialValue: item.note ?? "")
+    }
 
     private var workspaces: [WireWorkspace] {
         connection.tree.filter { $0.id != "computer" }.flatMap(\.workspaces)
@@ -178,23 +203,35 @@ private struct ShareDestinationSheet: View {
 
     private func send(to chatId: String?, in ws: WireWorkspace) {
         sending = true
+        // The way every other share goes: files too, once, and into one new chat however often it is tried.
+        var aimed = item
+        aimed.machineId = connection.machine.id
+        aimed.workspaceId = ws.id
+        aimed.chatId = chatId
+        aimed.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        aimed.gone = nil
+        aimed.place = chatId.flatMap { id in connection.chats.first { $0.id == id } }.map { connection.place(of: $0).words }
+            ?? connection.newChatPlace(in: ws).words
+        ShareInbox.update(aimed)
         Task {
-            do {
-                let target: String
-                if let chatId { target = chatId } else {
-                    target = try await connection.createChat(workspaceId: ws.id)
-                }
-                let images = ShareInbox.imageDatas(item).map { (mediaType: "image/jpeg", data: $0) }
-                let words = note.trimmingCharacters(in: .whitespacesAndNewlines)
-                let text = words.isEmpty ? item.text : (item.text.isEmpty ? words : words + "\n\n" + item.text)
-                try await connection.sendMessageNow(chatId: target, text: text, images: images)
+            let outcome = await ShareDelivery.deliver(aimed, via: connection)
+            if outcome == .sent {
                 Haptics.tap()
                 dismiss()
                 onDone(true)
-            } catch {
-                self.error = error.localizedDescription
-                sending = false
+                return
             }
+            // Still undecided: it stays in this list.
+            var back = ShareInbox.current(aimed)
+            back.workspaceId = nil
+            back.chatId = nil
+            ShareInbox.update(back)
+            error = switch outcome {
+            case .failed(let why): why
+            case .gone: "\(aimed.place ?? "That chat") was deleted on your Mac. Choose another place."
+            default: "Your Mac isn't connected. It's still here for when it is."
+            }
+            sending = false
         }
     }
 }

@@ -52,7 +52,9 @@ final class ProjectIconCache {
         checkedDisk.insert(key)
         guard let loaded = readDisk(key) else { return nil }
         // Icons cached before pushes showed them: hand them over once.
+        #if !SHARE_EXTENSION
         sharePushIcon(key, loaded, onlyIfMissing: true)
+        #endif
         // Not during a view update: the next run loop, so observation sees it cleanly.
         Task { @MainActor in self.icons[key] = loaded }
         return loaded
@@ -60,6 +62,10 @@ final class ProjectIconCache {
 
     /// Ask the Mac, unless it was asked recently or is being asked now.
     func refresh(key: String, fetch: @escaping () async throws -> ProjectIconResult?, got: (@MainActor () -> Void)? = nil) {
+        // The share sheet's line is for what is being sent: it draws what the app left for it.
+        #if SHARE_EXTENSION
+        return
+        #else
         if inflight.contains(key) { return }
         if let at = fetchedAt[key], Date().timeIntervalSince(at) < Self.freshFor { return }
         inflight.insert(key)
@@ -82,6 +88,7 @@ final class ProjectIconCache {
             icons[key] = icon
             writeDisk(key, icon)
         }
+        #endif
     }
 
     // MARK: Pushes
@@ -140,6 +147,11 @@ final class ProjectIconCache {
     }
 
     private func readDisk(_ key: String) -> Icon? {
+        #if SHARE_EXTENSION
+        guard let id = Self.workspaceId(inKey: key) else { return nil }
+        if let img = PushAvatarStore.png(workspaceId: id).flatMap(UIImage.init(data:)) { return .image(img) }
+        return PushAvatarStore.kind(workspaceId: id).map(Icon.kind)
+        #else
         if let url = file(key, "png"), let data = try? Data(contentsOf: url), let img = UIImage(data: data) {
             return .image(img)
         }
@@ -147,6 +159,7 @@ final class ProjectIconCache {
             return .kind(k)
         }
         return nil
+        #endif
     }
 
     private func writeDisk(_ key: String, _ icon: Icon) {

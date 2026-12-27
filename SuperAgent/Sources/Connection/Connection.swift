@@ -262,6 +262,14 @@ final class Connection {
     /// The Mac's splits, shown on the phone as a grid. Asked for whenever the
     /// chat list is (the Mac pushes the list when its splits change).
     var splits: [WireSplit] = []
+    /// Every workspace's Conductors, as the Mac's overview last gave them; the list shows those of the workspace on screen.
+    var conductorList: [WireConductorOverview] = [] {
+        didSet { if conductorList != oldValue, machine.id != "harness" { OfflineCache.save(machine.id, "conductors", conductorList) } }
+    }
+    /// Every copy of each git project — the folder itself and the branches cut
+    /// from it — keyed by project. The Mac's sidebar is a row per one of these,
+    /// asked of git rather than of anything the app recorded.
+    private(set) var worktreeLists: [String: [WireWorktree]] = [:]
     /// Which conversations have moved since you last had them open, on this
     /// phone. Local by nature — see Unread.
     let unread: Unread
@@ -423,6 +431,73 @@ final class Connection {
         if machine.id != "harness" { keepUnsentOnDisk() }
     }
 
+    /// The share sheet: the rest of the list as the app last had it, before the Mac is asked anything.
+    func loadKeptList() {
+        conductorList = OfflineCache.load(machine.id, "conductors", as: [WireConductorOverview].self) ?? []
+        worktreeLists = OfflineCache.load(machine.id, "worktrees", as: [String: [WireWorktree]].self) ?? [:]
+        // The app was updated and not opened since: it kept no such list yet, only the older, shorter one.
+        guard tree.isEmpty, let old = ShareSnapshot.load().first(where: { $0.id == machine.id }) else { return }
+        let groups = old.groups ?? [.init(id: "flat", name: Self.flatGroupName)]
+        spaces = (old.spaces ?? []).map {
+            WireSpace(id: $0.id, name: $0.name, position: $0.position,
+                      icon: .init(kind: $0.iconKind, text: $0.iconText, color: $0.iconColor, dataUri: $0.iconDataUri))
+        }
+        tree = [WireGroup(id: "computer", name: "Computer", color: "", workspaces: [
+            WireWorkspace(id: Self.computerRow, name: "Computer", path: "", kind: "desktop", status: .idle)])]
+            + groups.enumerated().map { i, g in
+                WireGroup(id: g.id, name: g.name, color: "", workspaces: old.workspaces.filter { ($0.groupId ?? groups[0].id) == g.id }.map {
+                    WireWorkspace(id: $0.id, name: $0.name, path: "", kind: $0.kind ?? "folder", status: .idle, spaceId: $0.spaceId)
+                })
+            }
+        chats = old.chats.map {
+            var c = WireChat(id: $0.id, workspaceId: $0.workspaceId, title: $0.title, updatedAt: $0.updatedAt, pinned: $0.pinned, live: false)
+            c.conductor = $0.conductor
+            return c
+        }
+    }
+
+    /// The share sheet's list, asked of the Mac again: only once the person opens it, for the line belongs to what
+    /// is being sent. False when the Mac did not answer; what was there stays.
+    func refreshList() async -> Bool {
+        guard canAsk else { return false }
+        listAsked += 1
+        defer { listAsked -= 1 }
+        guard let t = try? await rpc("tree.list", as: [WireGroup].self) else { return false }
+        if t != tree { tree = t }
+        OfflineCache.save(machine.id, "tree", t)
+        guard !Task.isCancelled, let c = try? await rpc("chat.list", as: [WireChat].self) else { return false }
+        wireChats = c
+        applyChatList(c)
+        guard !Task.isCancelled else { return true }
+        if let s = try? await rpc("spaces.list", as: WireSpaces.self) { applySpaces(s) }
+        guard !Task.isCancelled else { return true }
+        if let rows = await askOverview() { conductorList = rows }
+        await loadWorktrees()
+        return true
+    }
+    /// A list is on its way: an answer to anything else waits behind it.
+    @ObservationIgnored private(set) var listAsked = 0
+
+    /// Ask the Mac which copies of each project exist. Cheap, and only for git
+    /// projects: a browser tab or a plain folder has no branches to list.
+    func loadWorktrees() async {
+        for ws in visibleTree.flatMap({ $0.workspaces }) where !ws.isBrowser && !ws.isComputer {
+            if Task.isCancelled { return }
+            if let rows = try? await worktrees(workspaceId: ws.id) {
+                worktreeLists[ws.id] = rows.count > 1 ? rows : nil
+            } else if !sendOnly {
+                worktreeLists[ws.id] = nil
+            }
+        }
+        if machine.id != "harness" { OfflineCache.save(machine.id, "worktrees", worktreeLists) }
+    }
+
+    /// How this list was left (folds, the workspace on screen, what is read), for the share sheet's (ListLook).
+    func lendList() {
+        guard machine.id != "harness", !sendOnly else { return }
+        ListLook.lend(machine.id)
+    }
+
     private static func spaceKey(_ machineId: String) -> String { "space.active.\(machineId)" }
 
     /// The workspace on screen: the phone's pick if it still exists, else the Mac's, else the first.
@@ -475,6 +550,7 @@ final class Connection {
         guard spaces.contains(where: { $0.id == id }) else { return }
         pickedSpace = id
         UserDefaults.standard.set(id, forKey: Self.spaceKey(machine.id))
+        lendList()
     }
 
     /// Resolve ownership from IDs, never from whichever workspace happens to be visible.
@@ -1099,9 +1175,10 @@ final class Connection {
         }
     }
 
-    /// Keep the share extension's picker current: it reads this file, never
-    /// the network, so the picker appears instantly inside other apps.
+    /// The older, shorter list: a push reads its project's name here, and a share sheet newer than the app's last
+    /// run starts from it (loadKeptList). The sheet's own list is what OfflineCache keeps.
     private func writeShareSnapshot() {
+        lendList()
         let projectGroups = tree.filter { $0.id != "computer" }
         let workspaces = projectGroups.flatMap { group in
             group.workspaces.map {
@@ -1356,7 +1433,7 @@ final class Connection {
             self.chatSideEffects = nil
             OfflineCache.save(self.machine.id, "chats", self.wireChats)
             self.writeShareSnapshot()
-            await self.loadSplits()
+            if !self.sendOnly { await self.loadSplits() }
         }
     }
     @ObservationIgnored private var chatSideEffects: Task<Void, Never>?
@@ -1921,7 +1998,7 @@ final class Connection {
     /// A chat with no project belongs to the workspace on the phone's screen when it was asked for
     /// (`space`, when the caller read it earlier), which the Mac is told: the Mac may show another
     /// one, and used to file the chat there.
-    func createChat(workspaceId: String, root: Bool = false, space: String? = nil) async throws -> String {
+    func createChat(workspaceId: String, root: Bool = false, space: String? = nil, requestId: String? = nil) async throws -> String {
         struct R: Decodable { var chatId: String; var spaceId: String? }
         let space = workspaceId == Self.computerRow ? (space ?? currentSpaceId) : nil
         // One made earlier whose move failed: it is moved now, rather than another made beside it.
@@ -1936,6 +2013,8 @@ final class Connection {
         var params: [String: JSONValue] = ["workspaceId": .string(workspaceId)]
         if root { params["root"] = .bool(true) }
         if let space { params["spaceId"] = .string(space) }
+        // Asked again under the same id (its answer was lost), the Mac gives the chat it made. An older one ignores it.
+        if let requestId { params["requestId"] = .string(requestId) }
         let r: R
         if machine.id == "harness" { r = R(chatId: "new-" + UUID().uuidString, spaceId: space) }
         else { r = try await rpc("chat.create", .object(params), as: R.self) }
@@ -2747,11 +2826,14 @@ extension Connection {
             #endif
             return rows
         }
-        if conductorLevel >= 2 {
-            struct R: Decodable { var projects: [WireConductorOverview] }
-            if let r = try? await rpc("conductor.overview", as: R.self) { return r.projects }
-        }
-        return conductorRowsFromChats(allSpaces: true)
+        return await askOverview() ?? conductorRowsFromChats(allSpaces: true)
+    }
+
+    /// nil from an older Mac, and when it did not answer.
+    private func askOverview() async -> [WireConductorOverview]? {
+        guard conductorLevel >= 2 else { return nil }
+        struct R: Decodable { var projects: [WireConductorOverview] }
+        return (try? await rpc("conductor.overview", as: R.self))?.projects
     }
 
     /// The rows read from the chat list alone: what the phone knows without asking (and while the Mac is away).

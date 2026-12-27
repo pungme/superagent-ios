@@ -38,6 +38,13 @@ enum ShareInbox {
         /// Aimed at a project's Conductor from the share sheet: the app shows
         /// it waiting in that Conductor and sends it as soon as the Mac is back.
         var conductor: Bool? = nil
+        /// The workspace a new chat with no project goes in.
+        var spaceId: String? = nil
+        /// What the destination is called, for saying where it was going.
+        var place: String? = nil
+        /// The same, once it was deleted before this arrived: the item then has no destination,
+        /// and the app asks for another one.
+        var gone: String? = nil
 
         struct File: Codable, Hashable {
             /// The name the person sees, as the sharing app gave it.
@@ -71,6 +78,8 @@ enum ShareInbox {
             item.chatId = destination.chatId
             item.note = destination.note
             item.conductor = destination.conductor
+            item.spaceId = destination.spaceId
+            item.place = destination.place
         }
         var files: [String] = []
         for (index, imageData) in imageDatas.enumerated() {
@@ -94,10 +103,18 @@ enum ShareInbox {
         return item
     }
 
-    /** Re-write an item (e.g. a destination decided in the share sheet). */
+    /** Re-write an item (e.g. a destination decided in the share sheet). One that has gone out stays gone. */
     static func update(_ item: Item) {
         guard let dir, let data = try? JSONEncoder().encode(item) else { return }
-        try? data.write(to: dir.appendingPathComponent(item.id + ".json"))
+        let file = dir.appendingPathComponent(item.id + ".json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
+    /// The item as it is kept now: the app and the share sheet may both have it, and one wrote where it goes.
+    static func current(_ item: Item) -> Item {
+        guard let dir, let data = try? Data(contentsOf: dir.appendingPathComponent(item.id + ".json")) else { return item }
+        return (try? JSONDecoder().decode(Item.self, from: data)) ?? item
     }
 
     static func items() -> [Item] {
