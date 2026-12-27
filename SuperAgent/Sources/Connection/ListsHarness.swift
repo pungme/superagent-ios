@@ -38,15 +38,19 @@ extension Connection {
         }
     }
 
-    /// Real-shaped data names projects and chats only: its first small project gets branches and commits to push, and a few
+    /// Real-shaped data names projects and chats only: its first small project without a Conductor gets branches and commits to push, and a few
     /// projects a group of their own, so that every kind of row is there to look at.
     private func seedRealShapeBranches() {
         func plain(_ ws: WireWorkspace) -> [WireChat] { chats.filter { $0.workspaceId == ws.id && $0.conductor == nil }.sorted { $0.updatedAt > $1.updatedAt } }
         guard let g = tree.lastIndex(where: { $0.workspaces.count > 12 }) else { return }
+        // The loose chats came as a project, and hundreds of rows would only be scrolled past: each project keeps its latest.
+        tree[g].workspaces.removeAll { $0.id == "__desktop_chat__" }
+        let latest = Set(tree[g].workspaces.flatMap { plain($0).prefix(3).map(\.id) })
+        chats.removeAll { $0.conductor == nil && !$0.isPinned && !$0.isFavorite && !latest.contains($0.id) }
         let picked = Array(tree[g].workspaces[8..<12])
         tree[g].workspaces.removeAll { picked.contains($0) }
         tree.append(WireGroup(id: "real-clients", name: "Clients", color: "#fff", workspaces: picked))
-        guard let ws = tree[g].workspaces.first(where: { !$0.isComputer && (4...12).contains(plain($0).count) }) else { return }
+        guard let ws = tree[g].workspaces.first(where: { ws in !ws.isComputer && (2...12).contains(plain(ws).count) && !chats.contains { $0.workspaceId == ws.id && $0.conductor != nil } }) else { return }
         listsState.harness.ahead = [ws.id: WireAheadBehind(ahead: 2, behind: 1)]
         let own = Array(plain(ws).prefix(2))
         worktreeLists[ws.id] = [WireWorktree(path: ws.path, branch: "main", main: true)] + own.enumerated().map { i, c in

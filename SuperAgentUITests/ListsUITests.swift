@@ -17,6 +17,13 @@ final class ListsUITests: XCTestCase {
         sleep(1)
     }
 
+    /// In the list itself: on an iPad the middle of the screen is another column.
+    private func scrollList() {
+        let x = app.frame.width > 700 ? 0.15 : 0.5
+        app.coordinate(withNormalizedOffset: .init(dx: x, dy: 0.75)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: x, dy: 0.35)))
+        sleep(1)
+    }
+
     func testArchivedProjectLeavesTheListAndComesBack() {
         launch(["-macLists", "1"])
         let row = app.staticTexts["mobile-app"].firstMatch
@@ -55,9 +62,14 @@ final class ListsUITests: XCTestCase {
         }
         for (name, level) in [("list", "1"), ("older-mac", "0")] {
             launch(["-macLists", level])
-            let project = app.staticTexts["shotcaller"].firstMatch
             XCTAssertTrue(app.staticTexts["superagent"].firstMatch.waitForExistence(timeout: 20))
-            scrollTo(project)
+            // The branch rows are found by the one with no chat; the project's name is in Pinned as well.
+            let branch = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'old-pricing-table'")).firstMatch
+            for _ in 0..<14 where !(branch.exists && branch.frame.maxY < app.frame.height * 0.8) { scrollList() }
+            XCTAssertTrue(branch.isHittable)
+            let project = app.staticTexts.matching(NSPredicate(format: "label == 'levantto-shop'")).allElementsBoundByIndex
+                .filter { $0.frame.minY < branch.frame.minY }.max { $0.frame.minY < $1.frame.minY }!
+            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'to push'")).firstMatch.waitForExistence(timeout: 3), level == "1")
             try shot("\(name)-rows")
             project.press(forDuration: 1.1)
             XCTAssertTrue(app.buttons["Remove project"].waitForExistence(timeout: 5))
@@ -67,8 +79,8 @@ final class ListsUITests: XCTestCase {
             launch(["-macLists", level])
             XCTAssertTrue(app.staticTexts["superagent"].firstMatch.waitForExistence(timeout: 20))
             let foot = app.buttons["New group"].firstMatch
-            for _ in 0..<14 where !foot.isHittable { app.swipeUp() }
-            app.swipeUp()
+            for _ in 0..<14 where !(foot.exists && foot.isHittable) { scrollList() }
+            scrollList()
             XCTAssertEqual(app.buttons["lists-arrange"].exists, level == "1")
             XCTAssertEqual(app.buttons["lists-archive"].exists, level == "1")
             try shot("\(name)-foot")
