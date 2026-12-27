@@ -79,6 +79,7 @@ struct ChatTreeLabel: View {
 
 /// One branch of a project: the conversation in it first, the branch to the right.
 struct BranchRowLabel: View {
+    let connection: Connection
     let chat: WireChat?
     let worktree: WireWorktree
 
@@ -99,6 +100,8 @@ struct BranchRowLabel: View {
             } else if chat == nil {
                 Text("no chat yet").superFont(10.5).foregroundStyle(Theme.textTertiary)
             }
+            // Only there when it is on: the branch name needs the room.
+            if let chat, connection.unread.isUnread(chat) { UnreadDot(on: true) }
         }
         .contentShape(Rectangle())
     }

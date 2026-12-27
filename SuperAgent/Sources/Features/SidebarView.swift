@@ -932,7 +932,7 @@ struct SidebarView: View {
             Button {
                 if let chat { open(chat) } else { showBranch(wt, in: ws) }
             } label: {
-                BranchRowLabel(chat: chat, worktree: wt)
+                BranchRowLabel(connection: connection, chat: chat, worktree: wt)
             }
             .buttonStyle(.hoverPlain)
             .disabled(chat == nil && (connection.listsLevel < 1 || wt.branch == nil))
@@ -940,6 +940,9 @@ struct SidebarView: View {
                 if let chat {
                     // A conversation on a branch is still a conversation: it
                     // pins like any other. Its menu offered only Delete.
+                    if let openBeside {
+                        Button { openBeside(chat) } label: { Label("Open in Split", systemImage: "rectangle.split.2x1") }
+                    }
                     Button { duplicate(chat) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                     Button { togglePin(chat) } label: {
                         Label(chat.isPinned ? "Unpin" : "Pin", systemImage: chat.isPinned ? "pin.slash" : "pin")
@@ -1111,7 +1114,7 @@ struct SidebarView: View {
                 }
                 moveMenu(for: chat)
                 HistoryChatEntries(connection: connection, chat: chat)
-            ListsChatEntries(connection: connection, chat: chat, inList: true)
+                ListsChatEntries(connection: connection, chat: chat, inList: true)
                 Button(role: .destructive) {
                     deletingChat = chat
                 } label: {
@@ -1167,7 +1170,7 @@ struct SidebarView: View {
                 }
                 if connection.listsLevel >= 1 {
                     if !connection.unread.isUnread(root) {
-                        Button { connection.unread.markUnread(root) } label: { Label("Mark as unread", systemImage: "circle.fill") }
+                        Button { connection.unread.markUnread(root) } label: { Label("Mark as unread", systemImage: "message.badge") }
                     }
                     Button { connection.listsState.clearing = root } label: { Label("Clear chat…", systemImage: "eraser") }
                 }

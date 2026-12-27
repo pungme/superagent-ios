@@ -41,9 +41,9 @@ struct ListsLayer: ViewModifier {
             .animation(.snappy(duration: 0.25), value: state.note)
             #if DEBUG
             // `-listsSheet archive|arrange|shortcuts|changes:<chat>|branch:<project>:<branch>`: open on it, to look at.
-            .task {
+            .task(id: connection.machine.id) {
                 guard let want = UserDefaults.standard.string(forKey: "listsSheet") else { return }
-                try? await Task.sleep(for: .seconds(1))
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 let p = want.split(separator: ":").map(String.init)
                 switch p[0] {
                 case "archive": state.sheet = .archive

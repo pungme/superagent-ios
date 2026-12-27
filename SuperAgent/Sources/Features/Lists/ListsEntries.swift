@@ -16,7 +16,7 @@ struct ListsChatEntries: View {
                 Button { connection.listsState.sheet = .changes(chatId: now.id) } label: { Label("Changes…", systemImage: "plus.forwardslash.minus") }
             }
             if inList, !connection.unread.isUnread(now) {
-                Button { connection.unread.markUnread(now) } label: { Label("Mark as unread", systemImage: "circle.fill") }
+                Button { connection.unread.markUnread(now) } label: { Label("Mark as unread", systemImage: "message.badge") }
             }
             Button { connection.listsState.clearing = now } label: { Label("Clear chat…", systemImage: "eraser") }
         }
