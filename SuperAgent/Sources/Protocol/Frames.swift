@@ -565,7 +565,16 @@ struct WireMachine: Codable, Hashable, Sendable {
     var conductor: Int?
     /// The prompt library this Mac answers for (`prompts.*`). nil from a Mac from before: nothing of it shows.
     var promptLibrary: Int?
-    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor, promptLibrary }
+    /// What the Mac answers of each phone work package (Connection+<Name>.swift). nil from a Mac from before.
+    var packages: Packages?
+    struct Packages: Codable, Hashable, Sendable {
+        var agents: Int?
+        var history: Int?
+        var lists: Int?
+        var panels: Int?
+        var macSettings: Int?
+    }
+    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor, promptLibrary, packages }
 }
 
 // MARK: - Frames

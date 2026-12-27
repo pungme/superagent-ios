@@ -224,8 +224,9 @@ final class Connection {
     /// This link has reached the Mac at least once since the app started: a
     /// drop after that reads "Reconnecting…", not "Connecting".
     private(set) var everConnected = false
-    private(set) var tree: [WireGroup] = [] { didSet { rescope() } }
-    private(set) var chats: [WireChat] = [] { didSet { rescope() } }
+    /// `tree` and `chats` are written by the packages' extensions too: what they changed shows before the Mac's own push.
+    var tree: [WireGroup] = [] { didSet { rescope() } }
+    var chats: [WireChat] = [] { didSet { rescope() } }
     // MARK: Workspaces (the Mac's "Spaces")
     /// The Mac's workspaces; empty from a Mac too old to have them, which turns the whole feature off.
     private(set) var spaces: [WireSpace] = [] { didSet { rescope() } }
@@ -332,6 +333,12 @@ final class Connection {
     /// A Mac from before the library leaves it out: no button, no menu entry, and nothing asked.
     var promptLibraryOn: Bool { (info?.promptLibrary ?? 0) >= 1 }
     #endif
+    /// The phone work packages' own state, each in its Connection+<Name>.swift.
+    let agentsState = AgentsState()
+    let historyState = HistoryState()
+    let listsState = ListsState()
+    let panelsState = PanelsState()
+    let macSettingsState = MacSettingsState()
     /// The Mac's screen while a remote session runs. Frames are taken off the
     /// socket into this and never go through the observed properties above.
     let remoteScreen = RemoteScreenPipeline()
@@ -1533,7 +1540,7 @@ final class Connection {
     }
 
     /// The answer as it came, for a caller that decodes it itself.
-    private func rpcData(_ method: String, _ params: JSONValue?) async throws -> Data {
+    func rpcData(_ method: String, _ params: JSONValue?) async throws -> Data {
         guard canAsk else { throw RpcError.notConnected }
         let id = UUID().uuidString
         return try await withCheckedThrowingContinuation { c in

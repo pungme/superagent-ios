@@ -1034,6 +1034,8 @@ struct ChatView: View {
                     Label("Branch: \(b)", systemImage: "arrow.triangle.branch")
                 }
             }
+            if let openPanel { PanelsProjectEntries(connection: connection, workspace: workspace, open: openPanel) }
+            ListsChatEntries(connection: connection, chat: chat)
             if inSplitTile || stripIsHeader || paneMore {
                 let pinned = connection.chats.first { $0.id == chat.id }?.isPinned ?? false
                 Button {

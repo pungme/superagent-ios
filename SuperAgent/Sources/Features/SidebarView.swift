@@ -1011,6 +1011,7 @@ struct SidebarView: View {
                 Label("Rename", systemImage: "pencil")
             }
             moveMenu(for: chat)
+            HistoryChatEntries(connection: connection, chat: chat)
             // The Mac drags pins into order; a hold menu is the phone's way.
             if let i = pinned.firstIndex(where: { $0.id == chat.id }) {
                 if i > 0 {
@@ -1088,6 +1089,7 @@ struct SidebarView: View {
                     Label("Rename", systemImage: "pencil")
                 }
                 moveMenu(for: chat)
+                HistoryChatEntries(connection: connection, chat: chat)
                 Button(role: .destructive) {
                     deletingChat = chat
                 } label: {
@@ -1162,6 +1164,7 @@ struct SidebarView: View {
                     try await connection.assignProject(ws.id, toSpace: target)
                 }
             }
+            PanelsProjectEntries(connection: connection, workspace: ws) { path.append($0) }
             Button(role: .destructive) { removing = ws } label: { Label("Remove project", systemImage: "xmark") }
         }
 
@@ -1434,7 +1437,7 @@ struct SidebarView: View {
 /// Files / Todo / Routines behind a project, pushed from its bar.
 
 struct WorkspacePanel: Hashable {
-    enum Kind: Hashable { case files, board, routines, chats, conductor }
+    enum Kind: Hashable { case files, board, routines, chats, conductor, contacts }
     let kind: Kind
     let workspace: WireWorkspace
     /// Conductor: pulse this agent's row when the list opens (a receipt in Main was tapped).
