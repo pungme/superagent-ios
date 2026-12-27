@@ -132,7 +132,7 @@ struct BrowserMirror: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ContentUnavailableView("Nothing to show yet", systemImage: "safari",
-                                               description: Text(unavailable + "\nType an address above and it opens on the Mac."))
+                                               description: Text(app == nil ? unavailable + "\nType an address above and it opens on the Mac." : unavailable))
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -148,18 +148,27 @@ struct BrowserMirror: View {
     private var omnibar: some View {
         HStack(spacing: 8) {
             Image(systemName: "globe").superFont(compact ? 12 : 15).foregroundStyle(Theme.textTertiary)
-            TextField(app.map { "Open a page in \($0)…" } ?? "Open a page on the Mac…", text: $url)
-                .superFont(compact ? 12.5 : 16)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .focused($urlFocused)
-                .onSubmit(open)
-            if opening { ProgressView().controlSize(.small) }
-            else if !url.isEmpty, url != shot?.url {
-                Button(action: open) { Image(systemName: "arrow.right.circle.fill").superFont(compact ? 16 : 20) }
-                    .tint(Theme.textPrimary).accessibilityLabel("Open")
+            if app != nil {
+                // Only looked at: where the page is, not a field to go elsewhere.
+                Text(shot?.url ?? connection.browsers[chat.id]?.url ?? "")
+                    .superFont(compact ? 12.5 : 16).foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("page-address")
+            } else {
+                TextField("Open a page on the Mac…", text: $url)
+                    .superFont(compact ? 12.5 : 16)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .focused($urlFocused)
+                    .onSubmit(open)
+                if opening { ProgressView().controlSize(.small) }
+                else if !url.isEmpty, url != shot?.url {
+                    Button(action: open) { Image(systemName: "arrow.right.circle.fill").superFont(compact ? 16 : 20) }
+                        .tint(Theme.textPrimary).accessibilityLabel("Open")
+                }
             }
             // Close in the top-right, matching the desktop. Reopenable via the
             // Show bar. Was only a chevron in the toolbar below — not recognised.
@@ -558,6 +567,10 @@ struct SimulatorMirror: View {
             }
             .clipped()
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("The simulator's screen")
+            .accessibilityAddTraits(.isImage)
+            .accessibilityIdentifier("sim-picture")
             // A tap lands where you put it: the still is the device's own
             // pixels, so the maths is undoing the zoom, then scaledToFit.
             .gesture(

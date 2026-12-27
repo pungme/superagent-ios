@@ -443,7 +443,7 @@ struct ChatView: View {
             // way instead.
             // Kept for the Conductor's chat too: its Back is the system's own, in every posture (2026-12-21).
             .toolbar(theater ? .hidden : .automatic, for: .navigationBar)
-            .statusBarHidden(theater)
+            // The clock stays in full screen: its place at the top is kept free either way.
             // The simulator asked for from here is there: on screen, whatever was put away before.
             .onChange(of: simAttached) { _, there in
                 guard there, connection.panelsState.simWanted == chat.id else { return }

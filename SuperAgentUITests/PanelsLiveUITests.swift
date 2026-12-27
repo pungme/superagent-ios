@@ -150,8 +150,26 @@ final class PanelsLiveUITests: XCTestCase {
         XCTAssertTrue(card.waitForNonExistence(timeout: 10))
     }
 
-    /// PANELS_SIM names the device to start. On the iPhone it is the very one this runs on: Home then puts this app away.
-    /// From another device: a swipe and Home, with a still of the target after each for `simctl` to compare (PANELS_PAUSE).
+    /// The agent's page in the person's own browser: seen small and in full screen, and only looked at.
+    func testLookAtThePage() throws {
+        let small = app.buttons["mirror-pip"].firstMatch
+        let sim = app.buttons["Close the simulator"].firstMatch
+        if sim.waitForExistence(timeout: 3) { sim.tap() }
+        // Put away before: back from its bar.
+        let back = app.buttons.matching(NSPredicate(format: "label CONTAINS 'superagent.computer'")).firstMatch
+        if !small.waitForExistence(timeout: 3), back.exists { back.tap() }
+        XCTAssertTrue(small.waitForExistence(timeout: 30))
+        sleep(3); shot("brave-small")
+        small.tap()
+        XCTAssertTrue(app.staticTexts["page-address"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["page-address"].firstMatch.label.hasPrefix("https://"))
+        XCTAssertFalse(app.textFields["Open a page on the Mac…"].exists, "no address can be opened from here")
+        sleep(3); shot("brave")
+    }
+
+    /// PANELS_SIM names the device to start. PANELS_OWN=1: it is the very one this runs on, which then shows itself. Home puts
+    /// this app away, and on an iPad a swipe in the picture scrolls its own sidebar first.
+    /// From another device: a swipe and Home, with a picture after each to look at.
     func testStartSwipeAndHome() throws {
         let want = env["PANELS_SIM"] ?? ""
         if app.buttons["Close the simulator"].firstMatch.waitForExistence(timeout: 3) || want.isEmpty { throw XCTSkip("it has one already") }
@@ -167,7 +185,24 @@ final class PanelsLiveUITests: XCTestCase {
         let home = app.buttons["sim-home"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 20))
         shot("sim")
-        if env["PANELS_NAME"] == "iphone" {
+        let own = env["PANELS_OWN"] == "1"
+        if own {
+            // The device shows itself: a finger down the picture's left side scrolls its own sidebar.
+            let row = app.staticTexts["mff-landingpage"].firstMatch
+            let before = row.exists ? row.frame.minY : nil
+            if UIDevice.current.userInterfaceIdiom == .pad, let before {
+                let pic = app.otherElements["sim-picture"].firstMatch.exists ? app.otherElements["sim-picture"].firstMatch : app.images["sim-picture"].firstMatch
+                XCTAssertTrue(pic.waitForExistence(timeout: 5))
+                let f = pic.frame, w = app.windows.firstMatch.frame
+                let k = min(f.width / w.width, f.height / w.height)
+                let o = CGPoint(x: f.midX - w.width * k / 2, y: f.midY - w.height * k / 2)
+                func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+                    app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: o.x + x * k, dy: o.y + y * k))
+                }
+                at(160, w.height * 0.7).press(forDuration: 0.02, thenDragTo: at(160, w.height * 0.4), withVelocity: 600, thenHoldForDuration: 0)
+                sleep(3); shot("sim-swiped")
+                XCTAssertTrue(!row.exists || row.frame.minY < before - 40, "the swipe in the picture scrolled the device's own list")
+            }
             home.tap()
             XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15), "Home was pressed on this very device")
             return

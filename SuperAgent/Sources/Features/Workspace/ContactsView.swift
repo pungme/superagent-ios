@@ -216,6 +216,8 @@ private struct ContactSheet: View {
     @State private var base: ContactDraft
     @State private var draft: ContactDraft
     @State private var note = ""
+    /// This sheet's save, by name: pressed again after a lost answer, the Mac does it once.
+    @State private var saveKey = UUID().uuidString
     /// Fields added here, not yet the project's.
     @State private var added: [String] = []
     @State private var naming = false
@@ -355,7 +357,7 @@ private struct ContactSheet: View {
             defer { saving = false }
             do {
                 let r = try await connection.saveContact(workspaceId: workspaceId, id: contact?.id, change: draft.change(from: base),
-                                                         note: note.trimmingCharacters(in: .whitespacesAndNewlines))
+                                                         note: note.trimmingCharacters(in: .whitespacesAndNewlines), key: saveKey)
                 onSaved(r.contact)
                 if r.saved { Haptics.success(); dismiss(); return }
                 let now = ContactDraft(r.contact, fields: defs)

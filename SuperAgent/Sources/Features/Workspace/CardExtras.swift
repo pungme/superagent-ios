@@ -17,7 +17,7 @@ struct CardTags: View {
                         .buttonStyle(.borderless).accessibilityLabel("Remove tag \(t)")
                 }
             }
-            if tags.count < 20 {
+            if tags.count < Self.most {
                 TextField("Add a tag", text: $new).submitLabel(.done).onSubmit(add).accessibilityIdentifier("card-tag")
             }
         }
@@ -29,10 +29,16 @@ struct CardTags: View {
         if next != tags { onChange(next) }
     }
 
-    /// One tag more, unless it is there already. The Mac takes 40 characters.
+    /// What the Mac keeps (`cleanTags`): the rest it cuts off without a word.
+    static let most = 12, longest = 32
+
+    /// One tag more, unless it is there already.
     static func adding(_ raw: String, to tags: [String]) -> [String] {
-        let t = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-        guard !t.isEmpty, !tags.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) else { return tags }
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Counted as the Mac does: an emoji is two or more.
+        while t.utf16.count > longest { t.removeLast() }
+        t = t.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, tags.count < most, !tags.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) else { return tags }
         return tags + [t]
     }
 }

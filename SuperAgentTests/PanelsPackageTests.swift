@@ -49,7 +49,7 @@ struct PanelsPackageTests {
         c.info?.packages = .init(panels: 1)
         var d = ContactDraft()
         d.name = "New Person"
-        let r = try await c.saveContact(workspaceId: "w-site", id: nil, change: d.change(from: ContactDraft()), note: "Met at the fair")
+        let r = try await c.saveContact(workspaceId: "w-site", id: nil, change: d.change(from: ContactDraft()), note: "Met at the fair", key: "k")
         #expect(r.saved && r.contact.name == "New Person" && r.contact.history.last?.text == "Met at the fair")
         try await c.removeContact(id: r.contact.id)
         #expect(try await !c.contacts(workspaceId: "w-site").contacts.contains { $0.id == r.contact.id })
@@ -73,6 +73,11 @@ struct PanelsPackageTests {
         #expect(CardTags.adding("  Bug ", to: ["iOS"]) == ["iOS", "Bug"])
         #expect(CardTags.adding("ios", to: ["iOS"]) == ["iOS"])
         #expect(CardTags.adding(" ", to: []) == [])
+        // As much as the Mac keeps, 12 of 32 characters.
+        #expect(CardTags.adding(String(repeating: "x", count: 40), to: []) == [String(repeating: "x", count: 32)])
+        #expect(CardTags.adding(String(repeating: "👍", count: 20), to: []) == [String(repeating: "👍", count: 16)])
+        let full = (1...12).map { "t\($0)" }
+        #expect(CardTags.adding("one more", to: full) == full)
         #expect(CardLoss.words(pictures: 2, hasChat: true).contains("its 2 pictures"))
     }
 

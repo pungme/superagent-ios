@@ -58,8 +58,8 @@ extension Connection {
     func contacts(workspaceId: String) async throws -> WireContacts {
         try await panels("panels.contacts", ["workspaceId": .string(workspaceId)], as: WireContacts.self)
     }
-    func saveContact(workspaceId: String, id: String?, change: ContactChange, note: String) async throws -> WireContactSaved {
-        var p: [String: JSONValue] = ["workspaceId": .string(workspaceId), "set": change.set]
+    func saveContact(workspaceId: String, id: String?, change: ContactChange, note: String, key: String) async throws -> WireContactSaved {
+        var p: [String: JSONValue] = ["workspaceId": .string(workspaceId), "set": change.set, "key": .string(key)]
         if let id { p["id"] = .string(id); p["was"] = change.was }
         if !note.isEmpty { p["note"] = .string(note) }
         return try await panels("panels.contactSave", p, as: WireContactSaved.self)
