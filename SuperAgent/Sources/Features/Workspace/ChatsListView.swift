@@ -51,27 +51,7 @@ struct ChatsListView: View {
     private func chatRow(_ chat: WireChat) -> some View {
         Button { open(chat) } label: {
             // No icon: every chat here is of the one project, so all rows would show the same.
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(chat.title ?? "New chat")
-                        .superFont(14.5, weight: .medium)
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                    if chat.isPinned { Image(systemName: "pin.fill").superFont(10).foregroundStyle(Theme.textTertiary) }
-                    if chat.live { ProgressView().controlSize(.mini) }
-                    UnreadDot(on: connection.unread.isUnread(chat))
-                    Spacer()
-                    Text(Date(timeIntervalSince1970: chat.updatedAt / 1000), format: .relative(presentation: .named))
-                        .superFont(11)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-                if let p = Self.previewText(chat.preview) {
-                    Text(p)
-                        .superFont(12.5)
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(2)
-                }
-            }
+            ChatRowLabel(chat: chat, unread: connection.unread.isUnread(chat), line: Self.previewText(chat.preview))
             .padding(.leading, Self.titleIndent)
             .contentShape(Rectangle())
         }
@@ -192,6 +172,37 @@ struct ChatsListView: View {
         Task {
             do { try await connection.pinChat(chatId: chat.id, pinned: !chat.isPinned); Haptics.tap() }
             catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// A conversation in a list: its title, whether it works or has something unread, when it last moved, and one thing
+/// under it (what was last said in Chats, its project in Today).
+struct ChatRowLabel: View {
+    let chat: WireChat
+    let unread: Bool
+    var line: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(chat.title ?? "New chat")
+                    .superFont(14.5, weight: .medium)
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                if chat.isPinned { Image(systemName: "pin.fill").superFont(10).foregroundStyle(Theme.textTertiary) }
+                if chat.live { ProgressView().controlSize(.mini) }
+                UnreadDot(on: unread)
+                Spacer()
+                Text(Date(timeIntervalSince1970: chat.updatedAt / 1000), format: .relative(presentation: .named))
+                    .superFont(11)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            if let line {
+                Text(line)
+                    .superFont(12.5)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
+            }
         }
     }
 }

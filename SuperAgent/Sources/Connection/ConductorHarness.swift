@@ -134,6 +134,14 @@ extension Connection {
         return try? JSONDecoder().decode([String: [WireConductorSession]].self, from: data)
     }
 
+    /// Projects `CONDUCTOR_STATES` names beyond the harness's own two ("w-film-projects"): each gets a Conductor of its own,
+    /// so lists over many projects (Today's strip) can be checked.
+    static var harnessMoreProjects: [String] {
+        (harnessRealAgents ?? [:]).keys.filter { $0 != "w-site" && $0 != "w-api" }.sorted()
+    }
+    static func harnessProjectName(_ id: String) -> String { id.hasPrefix("w-") ? String(id.dropFirst(2)) : id }
+    static func harnessMainChat(_ id: String) -> String { id == "w-site" ? "cm" : id == "w-api" ? "cm-api" : "m-" + id }
+
     /// The `api` project's Conductor: two agents of its own, named so a test can tell them from the first project's.
     static var harnessApiAgents: [WireConductorSession] {
         let now = Date().timeIntervalSince1970 * 1000
