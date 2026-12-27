@@ -380,6 +380,7 @@ extension RootView {
         .onChange(of: app.chatsVersion) { _, _ in restoreTiles(c) }
         .onAppear { restoreTiles(c) }
         .onChange(of: c.splits) { _, _ in followSplit(c) }
+        .onChange(of: c.listsState.splitAnswers) { _, _ in followSplit(c) }
         // Windows changed while the Mac was away.
         .onChange(of: c.state == .connected) { _, on in if on { Task { await c.saveSplit() } } }
         #if DEBUG
@@ -617,9 +618,10 @@ extension RootView {
     /// The person's own change to the windows: the Mac's split follows. Left behind (nothing side by side any more), the
     /// split stays in the list, as on the Mac.
     private func setTiles(_ next: [WireChat]) {
+        let before = tiles.map(\.id)
         showTiles(next)
         guard let c = currentConnection else { return }
-        if next.count >= 2 { c.shareSplit(next.map(\.id)) } else { c.sharedSplitId = nil }
+        if next.count >= 2 { c.shareSplit(next.map(\.id), from: before) } else { c.sharedSplitId = nil }
     }
 
     /// The Mac's split changed: these windows too, with your typing where it was.
@@ -665,7 +667,7 @@ extension RootView {
         next.remove(at: i)
         if next.count < 2 {
             shown = next.first
-            currentConnection?.endSharedSplit()
+            currentConnection?.endSharedSplit(was: tiles.map(\.id))
             setTiles([])
         } else {
             setTiles(next)

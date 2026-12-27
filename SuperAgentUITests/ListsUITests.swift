@@ -43,6 +43,62 @@ final class ListsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["lists-arrange"].exists)
     }
 
+    /// The pictures of this package, from real-shaped data, scrolled to where its rows are. Only when asked:
+    /// `TEST_RUNNER_LISTS_SHOTS=<folder/prefix>` and `TEST_RUNNER_SA_REAL_SHAPE=<file>`.
+    func testPictures() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let out = env["LISTS_SHOTS"], let data = env["SA_REAL_SHAPE"] else { throw XCTSkip("Only for pictures") }
+        app.launchEnvironment["SA_REAL_SHAPE"] = data
+        func shot(_ name: String) throws {
+            sleep(1)
+            try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)-\(name).png"))
+        }
+        for (name, level) in [("list", "1"), ("older-mac", "0")] {
+            launch(["-macLists", level])
+            let project = app.staticTexts["shotcaller"].firstMatch
+            XCTAssertTrue(app.staticTexts["superagent"].firstMatch.waitForExistence(timeout: 20))
+            scrollTo(project)
+            try shot("\(name)-rows")
+            project.press(forDuration: 1.1)
+            XCTAssertTrue(app.buttons["Remove project"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.buttons["Archive project"].exists, level == "1")
+            try shot("\(name)-project-menu")
+            app.terminate()
+            launch(["-macLists", level])
+            XCTAssertTrue(app.staticTexts["superagent"].firstMatch.waitForExistence(timeout: 20))
+            let foot = app.buttons["New group"].firstMatch
+            for _ in 0..<14 where !foot.isHittable { app.swipeUp() }
+            app.swipeUp()
+            XCTAssertEqual(app.buttons["lists-arrange"].exists, level == "1")
+            XCTAssertEqual(app.buttons["lists-archive"].exists, level == "1")
+            try shot("\(name)-foot")
+        }
+        launch(["-macLists", "1", "-listsSheet", "arrange"])
+        let clients = app.staticTexts["Clients"].firstMatch
+        XCTAssertTrue(app.navigationBars["Arrange projects"].waitForExistence(timeout: 20))
+        for _ in 0..<10 where !clients.isHittable { app.swipeUp(velocity: .slow) }
+        app.swipeUp(velocity: .slow)
+        try shot("arrange")
+        launch(["-macLists", "1", "-branchUnread", "-listsSheet", "branch:w:old-pricing-table"])
+        XCTAssertTrue(app.navigationBars["old-pricing-table"].waitForExistence(timeout: 20))
+        try shot("branch-unread")
+        launch(["-macLists", "1", "-listsSheet", "archive"])
+        XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 20))
+        sleep(2)
+        try shot("archive")
+    }
+
+    /// The handle a group is dragged by sits on the line of its name.
+    func testGroupHandleIsLevelWithItsName() {
+        launch(["-macLists", "1", "-listsSheet", "arrange"])
+        XCTAssertTrue(app.navigationBars["Arrange projects"].waitForExistence(timeout: 20))
+        let row = app.cells.containing(NSPredicate(format: "label ==[c] 'HOBBY'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let name = row.staticTexts.firstMatch, handle = row.images.firstMatch.exists ? row.images.firstMatch : row.buttons.firstMatch
+        XCTAssertTrue(handle.exists, row.debugDescription)
+        XCTAssertEqual(name.frame.midY, handle.frame.midY, accuracy: 2)
+    }
+
     func testKeyboardOnTheIPad() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         launch(["-macLists", "1"])

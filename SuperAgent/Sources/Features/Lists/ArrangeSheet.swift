@@ -36,7 +36,7 @@ struct ArrangeSheet: View {
         case let .group(_, name):
             Text(name.isEmpty ? "Projects" : name).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
                 .foregroundStyle(Theme.textSecondary)
-                .frame(minHeight: 36, alignment: .bottomLeading)
+                .frame(minHeight: 36)
                 .listRowBackground(Theme.panel)
                 .accessibilityAddTraits(.isHeader)
         case let .project(ws):

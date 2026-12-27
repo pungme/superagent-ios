@@ -16,11 +16,12 @@ struct BranchLossView: View {
         List {
             if let b = info {
                 Section {
-                    fact("arrow.triangle.branch", b.commits == 0 ? "Everything on it is in \(b.base ?? "the project")" : "\(ListsWords.count(b.commits, "commit")) not in \(b.base ?? "another branch")")
-                    ForEach(b.subjects, id: \.self) { s in
+                    // The Mac could not read it: no count is better than a wrong one.
+                    if b.unknown != true { fact("arrow.triangle.branch", b.commits == 0 ? "Everything on it is in \(b.base ?? "the project")" : "\(ListsWords.count(b.commits, "commit")) not in \(b.base ?? "another branch")") }
+                    ForEach(Array((b.unknown == true ? [] : b.subjects).enumerated()), id: \.offset) { _, s in
                         Text(s).superFont(13).foregroundStyle(Theme.textSecondary).lineLimit(2).padding(.leading, 32).listRowBackground(Theme.card)
                     }
-                    if b.unsaved > 0 { fact("doc.badge.ellipsis", "\(ListsWords.count(b.unsaved, "file")) in its folder never committed") }
+                    if b.unsaved > 0, b.unknown != true { fact("doc.badge.ellipsis", "\(ListsWords.count(b.unsaved, "file")) in its folder never committed") }
                     if let why = b.refused { fact("lock", why) }
                 }
             } else if error == nil {
@@ -82,7 +83,7 @@ struct BranchLossView: View {
     }
 
     private func merge() async throws -> String? {
-        let r = try await connection.mergeBranch(workspaceId, branch)
+        let r = try await connection.mergeBranch(workspaceId, branch, into: info?.base)
         return r.kept || r.nothing == true ? nil : r.why ?? "The Mac did not merge it."
     }
 

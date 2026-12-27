@@ -109,8 +109,24 @@ struct ListsPackageTests {
         #expect(c.sharedSplitId == "split-ipad")
         #expect(c.splits.first?.tiles.map(\.chatId) == ["c1", "c2"])
         #expect(c.listsState.splitWanted == nil)
-        c.endSharedSplit()
+        c.endSharedSplit(was: ["c1", "c2"])
         #expect(c.splits.isEmpty && c.sharedSplitId == nil)
+    }
+
+    /// Review of #684: saving replaced the Mac's windows, so one opened there meanwhile was closed.
+    @Test func aWindowOpenedOnTheMacMeanwhileStays() async throws {
+        let c = Connection.sidebarHarness()
+        c.info?.packages = .init(lists: 1)
+        c.sharedSplitId = "s"
+        c.splits = [WireSplit(id: "s", name: nil, tiles: ["c1", "c2"].map { .init(workspaceId: "w-site", chatId: $0) })]
+        c.listsState.harness.macWindows = ["c4"]
+        c.listsState.splitWanted = ["c1", "c3"]
+        c.listsState.splitBase = ["c1", "c2"]
+        await c.saveSplit()
+        #expect(c.listsState.harness.asked["was"] == .array([.string("c1"), .string("c2")]), "the Mac needs what the iPad knew")
+        #expect(SplitLink.follow(windows: ["c1", "c3"], id: c.sharedSplitId, splits: c.splits, unsaved: false) == .take(["c1", "c3", "c4"]))
+        #expect(c.listsState.splitAnswers == 1, "the windows look again even when the list had come first")
+        c.sharedSplitId = nil
     }
 
     // MARK: Words
