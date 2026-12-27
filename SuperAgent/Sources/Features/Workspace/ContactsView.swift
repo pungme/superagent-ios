@@ -26,22 +26,25 @@ struct ContactsView: View {
         let shown = ContactFilter.list(contacts, filter: filter, query: query, today: today)
         List {
             if !contacts.isEmpty {
-                filters(today).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                Section { filters(today).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden) }
             }
-            ForEach(shown) { c in
-                Button { editing = Edit(contact: c) } label: { ContactRow(contact: c, today: today) }
-                    .listRowBackground(Theme.card)
-                    .accessibilityIdentifier("contact-row")
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button { deleting = c } label: { Label("Delete", systemImage: "trash") }.tint(.red)
-                    }
-            }
-            if !contacts.isEmpty, shown.isEmpty {
-                Text(query.isEmpty ? "No one here right now." : "No contact matches “\(query)”.")
-                    .foregroundStyle(Theme.textSecondary).listRowBackground(Theme.card)
+            Section {
+                ForEach(shown) { c in
+                    Button { editing = Edit(contact: c) } label: { ContactRow(contact: c, today: today) }
+                        .listRowBackground(Theme.card)
+                        .accessibilityIdentifier("contact-row")
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button { deleting = c } label: { Label("Delete", systemImage: "trash") }.tint(.red)
+                        }
+                }
+                if !contacts.isEmpty, shown.isEmpty {
+                    Text(query.isEmpty ? "No one here right now." : "No contact matches “\(query)”.")
+                        .foregroundStyle(Theme.textSecondary).listRowBackground(Theme.card)
+                }
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(6)
         .scrollContentBackground(.hidden)
         .overlay { if contacts.isEmpty { empty } }
         .background(Theme.panel)
@@ -166,10 +169,11 @@ private struct ContactRow: View {
             if !line.isEmpty { Text(line).superFont(13).foregroundStyle(Theme.textSecondary).lineLimit(2) }
             if !contact.followUp.isEmpty, contact.status == .sent || contact.status == .notSent {
                 let due = contact.isDue(today)
-                Label(ContactDay.words(contact.followUp, today: today), systemImage: due ? "bell.badge" : "bell")
-                    .superFont(12, weight: due ? .semibold : .regular)
-                    .foregroundStyle(due ? Theme.textPrimary : Theme.textTertiary)
-                    .symbolRenderingMode(.multicolor)
+                HStack(spacing: 5) {
+                    Image(systemName: due ? "bell.fill" : "bell").foregroundStyle(due ? Theme.needsYou : Theme.textTertiary)
+                    Text(ContactDay.words(contact.followUp, today: today)).foregroundStyle(due ? Theme.textPrimary : Theme.textTertiary)
+                }
+                .superFont(12, weight: due ? .semibold : .regular)
             }
         }
         .padding(.vertical, 3)
