@@ -1856,9 +1856,17 @@ enum SectionHeaderTuck { static let top: CGFloat = -14 }
 
 struct SmallCapsHeader: View {
     let title: String
+    /// How many are under it, quiet after the title; none for a list that does not count.
+    var count = 0
+    var tint: Color? = nil
     var body: some View {
-        Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-            .foregroundStyle(Theme.textSecondary)
+        HStack(spacing: 6) {
+            Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
+                .foregroundStyle(tint ?? Theme.textSecondary)
+            if count > 0 {
+                Text("\(count)").font(.footnote).monospacedDigit().foregroundStyle(tint?.opacity(0.8) ?? Theme.textTertiary)
+            }
+        }
             .frame(minHeight: 36, alignment: .leading)
             .padding(.top, SectionHeaderTuck.top)
             .textCase(nil)
@@ -1955,13 +1963,20 @@ struct SidebarFootPanel: View {
             }
             .padding(.horizontal, 12).padding(.top, usage ? 6 : 0).padding(.bottom, usage ? 8 : 0)
             .background(Theme.panel)
-            // The list fades out above the panel instead of stopping at a rule.
-            .overlay(alignment: .top) {
-                if usage {
-                    LinearGradient(colors: [Theme.panel.opacity(0), Theme.panel], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 18).offset(y: -18).allowsHitTesting(false)
-                }
+            .modifier(FootFade(on: usage))
+    }
+}
+
+/// The list fades out above a foot on the panel instead of stopping at a rule.
+struct FootFade: ViewModifier {
+    var on = true
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            if on {
+                LinearGradient(colors: [Theme.panel.opacity(0), Theme.panel], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 18).offset(y: -18).allowsHitTesting(false)
             }
+        }
     }
 }
 

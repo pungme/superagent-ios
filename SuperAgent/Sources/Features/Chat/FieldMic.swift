@@ -7,6 +7,8 @@ struct FieldMic: View {
     let connection: Connection
     @Binding var text: String
     var size: CGFloat = 30
+    /// Drawn as the composer's own mic (AskComposer).
+    var inComposer = false
     @State private var dictation = Dictation()
     /// What the field held when dictation started; the words go after it.
     @State private var base = ""
@@ -21,8 +23,8 @@ struct FieldMic: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: dictation.listening ? "waveform.circle.fill" : "mic")
-                        .font(.system(size: size * 0.55, weight: .medium))
-                        .foregroundStyle(dictation.listening ? Theme.danger : Theme.textSecondary)
+                        .modifier(MicFont(size: size, inComposer: inComposer))
+                        .foregroundStyle(dictation.listening ? Theme.danger : inComposer ? Theme.textTertiary : Theme.textSecondary)
                 }
             }
             .frame(width: size, height: size)
@@ -45,5 +47,13 @@ struct FieldMic: View {
         .onChange(of: dictation.transcript) { _, t in
             if !t.isEmpty { text = DictationWords.joined(base: base, dictated: t) }
         }
+    }
+}
+
+private struct MicFont: ViewModifier {
+    let size: CGFloat
+    let inComposer: Bool
+    func body(content: Content) -> some View {
+        if inComposer { content.superFont(15, weight: .medium) } else { content.font(.system(size: size * 0.55, weight: .medium)) }
     }
 }

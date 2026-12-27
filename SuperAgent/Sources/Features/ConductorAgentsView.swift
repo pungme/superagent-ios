@@ -862,6 +862,73 @@ struct AgentFilterRow: View {
 
 // MARK: - A card
 
+/// The first lines of an agent wherever it is listed (the agents list's cards, Today): topic tile, id, title and its
+/// status pill, beside the title or under it by the room there is.
+struct AgentCardTop: View {
+    let session: WireConductorSession
+    /// The search on screen: the letters it found are tinted in the title (AgentFuzzy.highlighted).
+    var query = ""
+    /// It changed section and waits a moment in the old one: where it goes (SectionLinger).
+    var lingerTo: AgentGroup? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// "→ Working": where the card is about to go, quiet, in the status pill's place while it lingers.
+    private func lingerTag(_ to: AgentGroup) -> some View {
+        Text("→ \(to.label)").superFont(11, weight: .semibold).foregroundStyle(CD.working)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 9).padding(.vertical, 3)
+            .background(CD.working.opacity(0.12), in: Capsule())
+            .frame(minHeight: 24)
+            .transition(.opacity)
+            .accessibilityIdentifier("agent-linger-tag")
+    }
+
+    /// The progress the pill carries (desktop's `ProgressPill`): only while the agent works or needs you.
+    private func meter(_ group: AgentGroup) -> WireProgress? {
+        guard group == .working || group == .needsYou else { return nil }
+        return session.progress
+    }
+
+    var body: some View {
+        let group = session.group
+        // A pill with a reason ("Ready to check · Not checked yet: …") is as wide as a sentence: beside
+        // the title it squeezed the title to a letter a line, or (fixed size) made the card wider than
+        // the screen. A long one gets the row under the title and shortens with an ellipsis there.
+        let long = StatusPill.isLong(group, session.stateWhy)
+        return VStack(alignment: .leading, spacing: 6) {
+            // Pill beside the title, or under it when the card is too narrow for both (TitlePillRow): decided in
+            // the layout pass itself, so the list always measures the row's real height.
+            // With very large text always under it: beside, the title was left a few letters a line, broken mid-word.
+            TitlePillRow(minTitle: typeSize.isAccessibilitySize ? 10_000 : 180) {
+                HStack(alignment: .top, spacing: 8) {
+                    AgentTile(topic: session.topic, size: 24)
+                    AgentRefPill(session: session).frame(minHeight: 24)
+                    Text(AgentFuzzy.highlighted(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey,
+                                                query: query, tint: Theme.accent.opacity(0.18)))
+                        .superFont(15, weight: .semibold)
+                        .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
+                }
+                // While it lingers the pill's slot says where it goes, so the title ends before it (never under it).
+                if let to = lingerTo { lingerTag(to) }
+                else if !long {
+                    if let p = meter(group) {
+                        // The word and the number where the slot has room for both, the number alone where not.
+                        ViewThatFits(in: .horizontal) {
+                            StatusPill(group: group, why: session.stateWhy, progress: p)
+                            StatusPill(group: group, why: session.stateWhy, progress: p, compact: true)
+                        }
+                    } else {
+                        StatusPill(group: group, why: session.stateWhy)
+                    }
+                }
+            }
+            if long && lingerTo == nil { StatusPill(group: group, why: session.stateWhy, fill: true, progress: meter(group)) }
+        }
+    }
+}
+
 /// One agent as its own card: a status dot on the card's edge where the wire lands, the topic tile, title and a
 /// status pill, its words, the live step, chips (review, branch), the quiet meta line (key, #number,
 /// messages, age) and thumbnails of what it sent. A needs-you agent's card breathes amber and carries the readable
@@ -903,17 +970,6 @@ struct AgentRow: View {
 
     private static let shape = RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
 
-    /// "→ Working": where the card is about to go, quiet, in the status pill's place while it lingers.
-    private func lingerTag(_ to: AgentGroup) -> some View {
-        Text("→ \(to.label)").superFont(11, weight: .semibold).foregroundStyle(CD.working)
-            .lineLimit(1).fixedSize()
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .background(CD.working.opacity(0.12), in: Capsule())
-            .frame(minHeight: 24)
-            .transition(.opacity)
-            .accessibilityIdentifier("agent-linger-tag")
-    }
-
     /// The soft highlight the eye lands on when the card arrives (a fade on reduced motion).
     @ViewBuilder private var arrivalGlow: some View {
         if arrived {
@@ -933,7 +989,7 @@ struct AgentRow: View {
         let asking = needs && session.approval == nil
             && session.ask?.choices.map { !AskDismissals.shared.isDismissed(session.chatId, $0) } == true
         VStack(alignment: .leading, spacing: 6) {
-            top(group)
+            AgentCardTop(session: session, query: query, lingerTo: lingerTo)
             line(working: working)
             if !session.liveRunning.isEmpty {
                 RunningMiniRow(items: session.liveRunning, open: openRunning)
@@ -1043,49 +1099,6 @@ struct AgentRow: View {
         .padding(3).background(Theme.content, in: Circle()).padding(-3)
         .scaleEffect(dotPop ? 1.7 : 1)
         .accessibilityHidden(true)
-    }
-
-    /// The progress the pill carries (desktop's `ProgressPill`): only while the agent works or needs you.
-    private func meter(_ group: AgentGroup) -> WireProgress? {
-        guard group == .working || group == .needsYou else { return nil }
-        return session.progress
-    }
-
-    private func top(_ group: AgentGroup) -> some View {
-        // A pill with a reason ("Ready to check · Not checked yet: …") is as wide as a sentence: beside
-        // the title it squeezed the title to a letter a line, or (fixed size) made the card wider than
-        // the screen. A long one gets the row under the title and shortens with an ellipsis there.
-        let long = StatusPill.isLong(group, session.stateWhy)
-        return VStack(alignment: .leading, spacing: 6) {
-            // Pill beside the title, or under it when the card is too narrow for both (TitlePillRow): decided in
-            // the layout pass itself, so the list always measures the row's real height.
-            TitlePillRow {
-                HStack(alignment: .top, spacing: 8) {
-                    AgentTile(topic: session.topic, size: 24)
-                    AgentRefPill(session: session).frame(minHeight: 24)
-                    Text(AgentFuzzy.highlighted(session.titleWithoutKey.isEmpty ? "Untitled" : session.titleWithoutKey,
-                                                query: query, tint: Theme.accent.opacity(0.18)))
-                        .superFont(15, weight: .semibold)
-                        .foregroundStyle(session.status == "closed" ? Theme.textSecondary : Theme.textPrimary)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 24, alignment: .leading)
-                }
-                // While it lingers the pill's slot says where it goes, so the title ends before it (never under it).
-                if let to = lingerTo { lingerTag(to) }
-                else if !long {
-                    if let p = meter(group) {
-                        // The word and the number where the slot has room for both, the number alone where not.
-                        ViewThatFits(in: .horizontal) {
-                            StatusPill(group: group, why: session.stateWhy, progress: p)
-                            StatusPill(group: group, why: session.stateWhy, progress: p, compact: true)
-                        }
-                    } else {
-                        StatusPill(group: group, why: session.stateWhy)
-                    }
-                }
-            }
-            if long && lingerTo == nil { StatusPill(group: group, why: session.stateWhy, fill: true, progress: meter(group)) }
-        }
     }
 
     @ViewBuilder
@@ -1359,6 +1372,8 @@ struct StatusPill: View {
     var progress: WireProgress? = nil
     /// A narrow card (desktop's `.cr-meter` under 400 px): the progress pill keeps its number only, one width still.
     var compact = false
+    /// The pill grows with its words (Larger Text); fixed, they were cut ("56…") or stood out over its edges.
+    @ScaledMetric(relativeTo: .caption) private var unit: CGFloat = 1
     /// Too long to sit beside a title on a phone: its row goes under the title. A finished review's always does,
     /// so every review's title keeps the whole first line and says which one found problems.
     static func isLong(_ group: AgentGroup, _ why: String?) -> Bool {
@@ -1396,7 +1411,7 @@ struct StatusPill: View {
                     Text("\(Int(pct * 100))%").superFont(11.5, weight: approx ? .medium : .semibold).monospacedDigit().lineLimit(1)
                 }
                 .foregroundStyle(fg)
-                .padding(.horizontal, 8).frame(width: compact ? 52 : 124, height: 22)
+                .padding(.horizontal, 8).frame(width: (compact ? 52 : 124) * unit, height: 22 * unit)
                 .background(alignment: .leading) {
                     GeometryReader { g in
                         Rectangle().fill(tint.opacity(approx ? 0.16 : 0.26)).frame(width: g.size.width * pct)
@@ -1412,7 +1427,7 @@ struct StatusPill: View {
                     Text(label).superFont(11.5, weight: .medium).lineLimit(1)
                 }
                 .foregroundStyle(fg)
-                .padding(.horizontal, 8).frame(height: 22)
+                .padding(.horizontal, 8).frame(height: 22 * unit)
                 .background(quiet ? Color.gray.opacity(0.14) : tint.opacity(0.14), in: Capsule())
                 .fixedSize(horizontal: !fill, vertical: true)
                 .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
