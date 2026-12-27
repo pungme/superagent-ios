@@ -17,7 +17,7 @@ struct ChatsListView: View {
     @State private var besideColumn = false
 
     private var chats: [WireChat] {
-        connection.chats.filter { $0.workspaceId == workspace.id }.sorted {
+        connection.chats.filter { $0.workspaceId == workspace.id && !$0.isArchived }.sorted {
             $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
         }
     }
@@ -64,6 +64,7 @@ struct ChatsListView: View {
             Button { togglePin(chat) } label: {
                 Label(chat.isPinned ? "Unpin" : "Pin", systemImage: chat.isPinned ? "pin.slash" : "pin")
             }
+            ListsChatEntries(connection: connection, chat: chat, inList: true)
             Button(role: .destructive) { deleting = chat } label: { Label("Delete", systemImage: "trash") }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

@@ -56,7 +56,9 @@ extension Connection {
         // Conversations with no branch of their own yet, and none of the copies git knows about. A chat
         // waiting for its first message is one of these; so is one whose copy has been merged away.
         let claimed = Set(trees.compactMap(\.chatId))
-        return ProjectTree(chats: chats, branches: trees.filter { !$0.main }, loose: chats.filter { !claimed.contains($0.id) })
+        // An archived chat takes its branch out of the list with it.
+        let archived = Set(archivedChats.map(\.id))
+        return ProjectTree(chats: chats, branches: trees.filter { !$0.main && !($0.chatId.map(archived.contains) ?? false) }, loose: chats.filter { !claimed.contains($0.id) })
     }
 
     /// The conversation a project's own row is — the one in the folder itself.
@@ -122,7 +124,7 @@ extension Connection {
     /// A Conductor's agents, in the groups its own Agents list has: the state the Mac's overview gives, else
     /// (an older Mac, or past the overview's 24) no state, under "Agents".
     func agentGroups(of row: WireConductorOverview) -> [(title: String, agents: [WireOverviewAgent])] {
-        let open = chats.filter { $0.workspaceId == row.workspaceId && $0.conductor == "session" && !$0.isClosedSession }
+        let open = chats.filter { $0.workspaceId == row.workspaceId && $0.conductor == "session" && !$0.isClosedSession && !$0.isArchived }
         let known = Dictionary((row.agents ?? []).map { ($0.chatId, $0) }, uniquingKeysWith: { a, _ in a })
         let all = open.sorted { $0.updatedAt > $1.updatedAt }.map { c in
             var a = known[c.id] ?? WireOverviewAgent(chatId: c.id, title: c.displayTitle, ticket: c.ticket, key: nil, state: "", icon: nil)

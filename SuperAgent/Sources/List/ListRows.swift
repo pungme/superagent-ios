@@ -118,7 +118,9 @@ struct ProjectRowLabel: View {
                 .superFont(14.5, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
             Spacer(minLength: 6)
             if let b = ws.branch, !b.isEmpty {
-                Text("⎇ \(b)").superFont(10).foregroundStyle(Theme.textTertiary)
+                let level = connection.listsState.aheadBehind[ws.id]
+                Text(["⎇ \(b)", level?.mark].compactMap { $0 }.joined(separator: " ")).superFont(10).foregroundStyle(Theme.textTertiary)
+                    .accessibilityLabel(["Branch \(b)", level?.spoken].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
                     .padding(.horizontal, 7).padding(.vertical, 1)
                     .background(Theme.hover, in: Capsule()).lineLimit(1)
             }

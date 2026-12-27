@@ -129,6 +129,7 @@ struct SearchTabView: View {
                 connection.sendMessage(chatId: main.id, text: text)
                 query = ""
                 push(main)
+            case let .act(a): connection.act(a)
             }
         } label: {
             HStack(spacing: 10) {

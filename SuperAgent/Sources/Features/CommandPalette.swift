@@ -10,6 +10,8 @@ struct CommandPalette: View {
     let connection: Connection
     /// The project you are in, for "New chat" to start one there.
     let current: WireWorkspace?
+    /// The chat on screen: what Stop and Archive are about.
+    var currentChat: WireChat? = nil
     let openChat: (WireChat) -> Void
     let openProject: (WireWorkspace) -> Void
     let newChat: (WireWorkspace, String) -> Void
@@ -25,13 +27,17 @@ struct CommandPalette: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        let listed = connection.listed
         let items = CommandPaletteModel.items(
             query: query,
-            chats: connection.chats,
-            workspaces: connection.tree.flatMap(\.workspaces),
+            chats: listed.chats,
+            workspaces: listed.tree.flatMap(\.workspaces),
             current: current,
             conductors: conductors,
-            allChats: connection.chats
+            allChats: connection.chats,
+            acts: PaletteAct.offered(chat: currentChat.flatMap { c in connection.chats.first { $0.id == c.id } }, project: current,
+                                     hasConductor: connection.chats.contains { $0.isConductorMain && $0.workspaceId == current?.id },
+                                     canRemoveConductor: connection.canRemoveConductor, lists: connection.listsLevel)
         )
         let selected = CommandPaletteModel.selectedIndex(selectedID, in: items)
         VStack(spacing: 0) {
@@ -159,6 +165,35 @@ struct CommandPalette: View {
             // As the Mac's ⇥ ask mode: the words go to that Conductor's Main, and its chat opens.
             connection.sendMessage(chatId: main.id, text: text)
             openChat(main)
+        case let .act(a): connection.act(a)
+        }
+    }
+}
+
+/// What ⌘K can do besides going somewhere, as on the Mac: to the chat and the project on screen.
+enum PaletteAct: Hashable {
+    case stop(WireChat), archiveChat(WireChat), archiveProject(WireWorkspace), startConductor(WireWorkspace), removeConductor(WireWorkspace)
+
+    static func offered(chat: WireChat?, project: WireWorkspace?, hasConductor: Bool, canRemoveConductor: Bool, lists: Int) -> [PaletteAct] {
+        var out: [PaletteAct] = []
+        if let chat, chat.live { out.append(.stop(chat)) }
+        if let project, !project.isComputer, !project.isBrowser {
+            if !hasConductor { out.append(.startConductor(project)) } else if canRemoveConductor { out.append(.removeConductor(project)) }
+        }
+        if lists >= 1 {
+            if let chat, chat.conductor == nil, !chat.isArchived { out.append(.archiveChat(chat)) }
+            if let project, !project.isComputer, !project.isArchived { out.append(.archiveProject(project)) }
+        }
+        return out
+    }
+
+    var item: (id: String, title: String, subtitle: String, icon: String) {
+        switch self {
+        case let .stop(c): ("act:stop", "Stop the agent", c.displayTitle, "stop.circle")
+        case let .archiveChat(c): ("act:archive-chat", "Archive this chat", c.displayTitle, "archivebox")
+        case let .archiveProject(w): ("act:archive-project", "Archive project", w.name, "archivebox")
+        case let .startConductor(w): ("act:start-conductor", "Start Conductor", "on \(w.name)", "square.stack.3d.up")
+        case let .removeConductor(w): ("act:remove-conductor", "Remove Conductor…", "from \(w.name)", "xmark.circle")
         }
     }
 }
@@ -179,6 +214,7 @@ enum CommandPaletteModel {
         case settings
         /// Send the text to this Conductor's Main and open it.
         case ask(WireChat, String)
+        case act(PaletteAct)
     }
 
     struct Item: Identifiable {
@@ -213,7 +249,8 @@ enum CommandPaletteModel {
         current: WireWorkspace?,
         conductors: [WireConductorOverview] = [],
         allChats: [WireChat] = [],
-        draftFallback: Bool = true
+        draftFallback: Bool = true,
+        acts: [PaletteAct] = []
     ) -> [Item] {
         let query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let byId = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -231,6 +268,10 @@ enum CommandPaletteModel {
             actions.append(Item(id: "new:\(ws.id)", section: .actions, title: "New chat",
                                 subtitle: "in \(ws.isComputer ? "Computer" : ws.name)",
                                 systemImage: "square.and.pencil", workspace: nil, action: .newChat(ws)))
+        }
+        for a in acts {
+            let i = a.item
+            actions.append(Item(id: i.id, section: .actions, title: i.title, subtitle: i.subtitle, systemImage: i.icon, workspace: nil, action: .act(a)))
         }
         actions.append(Item(id: "settings", section: .actions, title: "Settings", subtitle: nil,
                             systemImage: "gearshape", workspace: nil, action: .settings))

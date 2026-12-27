@@ -116,6 +116,7 @@ struct RootView: View {
                     .modifier(PushIconsKept(connection: c))
                     // A delete that waits for the person, over whatever is open; its own per Mac.
                     .modifier(BulkDeleteLayer(connection: c))
+                    .modifier(ListsLayer(connection: c) { go(to: $0) })
                     .environment(\.openConductorAgent, { chat in
                         // An agent opens with its list under it, a Conductor's Main on its own view (chat + agents).
                         if chat.isConductorMain { openMain(chat, c) } else { openAgent(chat, c) }
@@ -146,6 +147,7 @@ struct RootView: View {
                     .keyboardShortcut("n", modifiers: .command)
                     .opacity(0).frame(width: 0, height: 0)
                     .accessibilityHidden(true)
+                ShortcutKeys(act: shortcutActs)
             }
         }
         // A phone gets a sheet. An iPad gets a card over the window, there
@@ -304,10 +306,12 @@ extension RootView {
                 openId: tiles.indices.contains(focusedTile) ? tiles[focusedTile].id : shown?.id,
                 asSidebar: true,
                 openBeside: { chat in openBeside(chat) },
-                openSplit: { chats in
+                openSplit: { split, chats in
                     guard chats.count >= 2 else { return }
                     path = NavigationPath()
-                    setTiles(Array(chats.prefix(IPadSplit.max)))
+                    showTiles(Array(chats.prefix(IPadSplit.max)))
+                    // The Mac's own from here on, when all of it is on screen; else a copy.
+                    c.sharedSplitId = SplitLink.fits(split, shown: chats.count) ? split.id : nil
                     focusedTile = 0
                 }
             )
@@ -375,6 +379,9 @@ extension RootView {
         }
         .onChange(of: app.chatsVersion) { _, _ in restoreTiles(c) }
         .onAppear { restoreTiles(c) }
+        .onChange(of: c.splits) { _, _ in followSplit(c) }
+        // Windows changed while the Mac was away.
+        .onChange(of: c.state == .connected) { _, on in if on { Task { await c.saveSplit() } } }
         #if DEBUG
         .task { await repeatConductorPicks(c) }
         #endif
@@ -607,7 +614,34 @@ extension RootView {
         return true
     }
 
+    /// The person's own change to the windows: the Mac's split follows. Left behind (nothing side by side any more), the
+    /// split stays in the list, as on the Mac.
     private func setTiles(_ next: [WireChat]) {
+        showTiles(next)
+        guard let c = currentConnection else { return }
+        if next.count >= 2 { c.shareSplit(next.map(\.id)) } else { c.sharedSplitId = nil }
+    }
+
+    /// The Mac's split changed: these windows too, with your typing where it was.
+    private func followSplit(_ c: Connection) {
+        switch SplitLink.follow(windows: tiles.map(\.id), id: c.sharedSplitId, splits: c.splits, unsaved: c.listsState.splitWanted != nil) {
+        case .keep: break
+        case .gone:
+            let here = tiles.indices.contains(focusedTile) ? tiles[focusedTile] : tiles.first
+            c.sharedSplitId = nil
+            showTiles([])
+            shown = here
+        case let .take(ids):
+            let next = ids.compactMap { id in c.chats.first { $0.id == id } }
+            // More than fit, or one this iPad has not heard of: these windows go on by themselves.
+            guard next.count == ids.count, next.count >= 2, next.count <= IPadSplit.max else { c.sharedSplitId = nil; return }
+            let here = tiles.indices.contains(focusedTile) ? tiles[focusedTile].id : nil
+            showTiles(next)
+            focusedTile = next.firstIndex { $0.id == here } ?? min(focusedTile, next.count - 1)
+        }
+    }
+
+    private func showTiles(_ next: [WireChat]) {
         tiles = next
         savedTileIds = next.count >= 2 ? next.map(\.id).joined(separator: ",") : ""
         if focusedTile >= next.count { focusedTile = max(0, next.count - 1) }
@@ -631,6 +665,7 @@ extension RootView {
         next.remove(at: i)
         if next.count < 2 {
             shown = next.first
+            currentConnection?.endSharedSplit()
             setTiles([])
         } else {
             setTiles(next)
@@ -958,6 +993,7 @@ extension RootView {
             CommandPalette(
                 connection: c,
                 current: paletteProject(c),
+                currentChat: chatOnScreen,
                 openChat: { go(to: $0) },
                 openProject: { ws in openProject(ws, c) },
                 newChat: { ws, draft in startChat(in: ws, c, draft: draft) },
@@ -990,13 +1026,46 @@ extension RootView {
     private func openProject(_ candidate: WireWorkspace, _ c: Connection) {
         guard let ws = c.tree.flatMap(\.workspaces).first(where: { $0.id == candidate.id }) else { return }
         if let space = ws.spaceId { c.selectSpace(space) }
-        let projectChats = c.chats.filter { $0.workspaceId == ws.id }
+        let projectChats = c.chats.filter { $0.workspaceId == ws.id && !$0.isArchived }
         if let latest = projectChats.first(where: { $0.isConductorMain })
             ?? projectChats.filter({ $0.conductor == nil }).max(by: { $0.updatedAt < $1.updatedAt }) {
             go(to: latest)
         } else {
             startChat(in: ws, c)
         }
+    }
+
+    /// The chat your typing goes to; nil on a list.
+    private var chatOnScreen: WireChat? {
+        if width == .regular { return tiles.count >= 2 && tiles.indices.contains(focusedTile) ? tiles[focusedTile] : agentChat ?? narrowAgent ?? shown }
+        return openDepth > 0 ? lastOpened : nil
+    }
+
+    /// What each key of `Shortcut.all` does now; one that has nothing to do is not there.
+    private var shortcutActs: [String: () -> Void] {
+        guard let c = currentConnection else { return [:] }
+        var act: [String: () -> Void] = [
+            "new-chat-here": { newChatFromKeyboard() },
+            "settings": { showSettings = true },
+            "shortcuts": { c.listsState.sheet = c.listsState.sheet == .shortcuts ? nil : .shortcuts },
+            "new-group": { Task { do { try await c.createGroup(name: "New group") } catch { c.listsState.error = error.localizedDescription } } }
+        ]
+        if width == .regular {
+            act["sidebar"] = { withAnimation(.snappy(duration: 0.25)) { columns = columns == .detailOnly ? .all : .detailOnly } }
+        }
+        if tiles.count >= 2 {
+            act["next-tile"] = { focusedTile = (focusedTile + 1) % tiles.count }
+            act["prev-tile"] = { focusedTile = (focusedTile + tiles.count - 1) % tiles.count }
+        }
+        if let chat = chatOnScreen, let live = c.chats.first(where: { $0.id == chat.id }), live.live { act["stop"] = { c.act(.stop(live)) } }
+        let mains = c.conductorSectionRows.compactMap { row in c.visibleChats.first { $0.id == row.mainChatId } }
+        if !mains.isEmpty {
+            let here = chatOnScreen.flatMap { chat in mains.first { $0.workspaceId == chat.workspaceId } }
+            if let here { act["conductor"] = { openMain(here, c) } }
+            act["next-conductor"] = { if let m = Shortcut.step(mains, from: here, by: 1) { openMain(m, c) } }
+            act["prev-conductor"] = { if let m = Shortcut.step(mains, from: here, by: -1) { openMain(m, c) } }
+        }
+        return act
     }
 
     private func newChatFromKeyboard() {

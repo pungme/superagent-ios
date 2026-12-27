@@ -29,7 +29,7 @@ struct SidebarView: View {
     var openBeside: ((WireChat) -> Void)? = nil
     /// The iPad: open all of a Mac split's conversations as windows. nil on the
     /// phone, where a split opens as a grid.
-    var openSplit: (([WireChat]) -> Void)? = nil
+    var openSplit: ((WireSplit, [WireChat]) -> Void)? = nil
     @Environment(AppState.self) private var app
 
     /// The column's width: what its bar has room for.
@@ -560,6 +560,7 @@ struct SidebarView: View {
             await connection.loadSplits()
             await loadRoutines()
             await connection.loadWorktrees()
+            await connection.loadAheadBehind()
         }
         .refreshable {
             connection.retryNow()
@@ -567,6 +568,7 @@ struct SidebarView: View {
             await connection.loadSplits()
             await loadRoutines()
             await connection.loadWorktrees()
+            await connection.loadAheadBehind()
             #if DEBUG
             // `-slowRefresh 4`: a Mac that takes its time, to look at the sidebar while it refreshes.
             let slow = UserDefaults.standard.double(forKey: "slowRefresh")
@@ -710,6 +712,7 @@ struct SidebarView: View {
             }
             .buttonStyle(.hoverPlain)
             .listRowBackground(rowBackground(false))
+            ListsFootRows(connection: connection).listRowBackground(rowBackground(false))
         }
     }
 
@@ -753,7 +756,7 @@ struct SidebarView: View {
                 ForEach(splits) { split in
                     let chats = split.tiles.compactMap { t in connection.visibleChats.first { $0.id == t.chatId } }
                     Button {
-                        if let openSplit { openSplit(chats) } else { path.append(SplitRoute(id: split.id)) }
+                        if let openSplit { openSplit(split, chats) } else { path.append(SplitRoute(id: split.id)) }
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "rectangle.split.2x2")
@@ -871,10 +874,19 @@ struct SidebarView: View {
         } label: {
             Label("Rename group", systemImage: "pencil")
         }
+        arrangeEntry
         Button(role: .destructive) {
             Task { await run { try await connection.deleteGroup(id: group.id) } }
         } label: {
             Label("Delete group", systemImage: "trash")
+        }
+    }
+
+    /// The Mac drags projects and groups in its list; here the rows are held for their menus, so it is a list of its own.
+    @ViewBuilder
+    private var arrangeEntry: some View {
+        if connection.listsLevel >= 1 {
+            Button { connection.listsState.sheet = .arrange } label: { Label("Arrange projects…", systemImage: "arrow.up.arrow.down") }
         }
     }
 
@@ -918,12 +930,12 @@ struct SidebarView: View {
         let chat = wt.chatId.flatMap { id in connection.visibleChats.first { $0.id == id } }
         return TreeRow(last: last) {
             Button {
-                if let chat { open(chat) }
+                if let chat { open(chat) } else { showBranch(wt, in: ws) }
             } label: {
                 BranchRowLabel(chat: chat, worktree: wt)
             }
             .buttonStyle(.hoverPlain)
-            .disabled(chat == nil)
+            .disabled(chat == nil && (connection.listsLevel < 1 || wt.branch == nil))
             .contextMenu {
                 if let chat {
                     // A conversation on a branch is still a conversation: it
@@ -932,17 +944,25 @@ struct SidebarView: View {
                     Button { togglePin(chat) } label: {
                         Label(chat.isPinned ? "Unpin" : "Pin", systemImage: chat.isPinned ? "pin.slash" : "pin")
                     }
+                    ListsChatEntries(connection: connection, chat: chat, inList: true)
                     Button(role: .destructive) {
                         deletingChat = chat
                     } label: {
                         Label(deleteLabel(chat), systemImage: "trash")
                     }
+                } else if connection.listsLevel >= 1, wt.branch != nil {
+                    Button { showBranch(wt, in: ws) } label: { Label("Merge or delete branch…", systemImage: "arrow.triangle.branch") }
                 }
             }
         }
         .id(wt.path)
     }
 
+
+    /// A branch with a folder and no chat: what is on it, to merge or delete.
+    private func showBranch(_ wt: WireWorktree, in ws: WireWorkspace) {
+        if let b = wt.branch { connection.listsState.sheet = .branch(workspaceId: ws.id, name: b) }
+    }
 
     /// Favorites: the chats you work in, above Projects (the Mac's section), of this workspace only.
     @AppStorage("sidebar.favoritesAll") private var favoritesAll = false
@@ -1012,6 +1032,7 @@ struct SidebarView: View {
             }
             moveMenu(for: chat)
             HistoryChatEntries(connection: connection, chat: chat)
+            ListsChatEntries(connection: connection, chat: chat, inList: true)
             // The Mac drags pins into order; a hold menu is the phone's way.
             if let i = pinned.firstIndex(where: { $0.id == chat.id }) {
                 if i > 0 {
@@ -1090,6 +1111,7 @@ struct SidebarView: View {
                 }
                 moveMenu(for: chat)
                 HistoryChatEntries(connection: connection, chat: chat)
+            ListsChatEntries(connection: connection, chat: chat, inList: true)
                 Button(role: .destructive) {
                     deletingChat = chat
                 } label: {
@@ -1143,6 +1165,12 @@ struct SidebarView: View {
                 Button { togglePin(root) } label: {
                     Label(root.isPinned ? "Unpin" : "Pin", systemImage: root.isPinned ? "pin.slash" : "pin")
                 }
+                if connection.listsLevel >= 1 {
+                    if !connection.unread.isUnread(root) {
+                        Button { connection.unread.markUnread(root) } label: { Label("Mark as unread", systemImage: "circle.fill") }
+                    }
+                    Button { connection.listsState.clearing = root } label: { Label("Clear chat…", systemImage: "eraser") }
+                }
             }
             // Starting a conversation was reachable only by opening the project
             // and finding "+ New chat" inside it, so the menu you get by holding
@@ -1165,6 +1193,10 @@ struct SidebarView: View {
                 }
             }
             PanelsProjectEntries(connection: connection, workspace: ws) { path.append($0) }
+            if connection.listsLevel >= 1, !ws.isComputer {
+                if !ws.isBrowser { arrangeEntry }
+                Button { connection.archive(ws, true) } label: { Label("Archive project", systemImage: "archivebox") }
+            }
             Button(role: .destructive) { removing = ws } label: { Label("Remove project", systemImage: "xmark") }
         }
 
