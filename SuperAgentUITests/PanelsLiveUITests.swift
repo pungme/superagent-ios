@@ -116,6 +116,28 @@ final class PanelsLiveUITests: XCTestCase {
         shot("card-handed")
     }
 
+    func testAddAndRemoveAPicture() {
+        menu("Todo")
+        let card = app.buttons["Write the pricing page"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10)); card.tap()
+        let add = app.buttons["Add pictures"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !add.isHittable { app.swipeUp(velocity: .slow) }
+        add.tap()
+        let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15)); photo.tap()
+        app.buttons["Add"].firstMatch.tap()
+        let picture = app.buttons["card-picture"].firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 40), "added, and read back from the Mac")
+        shot("card-picture")
+        picture.tap()
+        let bin = app.buttons["Remove picture"].firstMatch
+        XCTAssertTrue(bin.waitForExistence(timeout: 5)); shot("card-picture-open"); bin.tap()
+        XCTAssertTrue(app.alerts["Remove this picture?"].waitForExistence(timeout: 5), "asks first")
+        app.alerts.buttons["Remove"].tap()
+        XCTAssertTrue(picture.waitForNonExistence(timeout: 10))
+    }
+
     func testDeleteACard() {
         menu("Todo")
         let card = app.staticTexts["Delete me"].firstMatch

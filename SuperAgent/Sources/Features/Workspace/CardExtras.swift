@@ -65,10 +65,11 @@ struct CardPictures: View {
                 }
             }
             .disabled(adding > 0)
-        }
-        .onChange(of: picked) { _, items in add(items) }
-        .fullScreenCover(item: $viewing) { p in
-            PictureCover(image: p.image) { remove(p.path) }
+            // On this one row: on the section they would be on every row of it, and none would open.
+            .onChange(of: picked) { _, items in add(items) }
+            .fullScreenCover(item: $viewing) { p in
+                PictureCover(image: p.image) { remove(p.path) }
+            }
         }
     }
 
@@ -127,7 +128,7 @@ private struct PictureCover: View {
 
     var body: some View {
         NavigationStack {
-            ZoomableImage(image: image)
+            ZoomableImage(image: image).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.content)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
