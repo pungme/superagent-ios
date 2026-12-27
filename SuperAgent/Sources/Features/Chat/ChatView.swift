@@ -144,9 +144,8 @@ struct ChatView: View {
     /// let go.
     @State private var dragBy: CGFloat = 0
     @State private var containerWidth: CGFloat = 0
-    /// The transcript's width once it has stopped changing; see transcript().
-    @State private var settledWidth: CGFloat = 0
-    @State private var widthSettle: Task<Void, Never>?
+    /// The transcript's width once it has stopped changing; see SettledWidth.
+    @State private var settledWidth = SettledWidth()
     @Environment(\.horizontalSizeClass) private var width
     @State private var showBranches = false
     @State private var creating = false
@@ -598,18 +597,6 @@ struct ChatView: View {
         push?(FileRef(workspaceId: req.workspaceId, path: req.path, chatId: chat.id))
     }
 
-    /// Take a new transcript width at once the first time, and otherwise only
-    /// after it has held still for a moment.
-    private func settle(width w: CGFloat) {
-        widthSettle?.cancel()
-        guard w > 0, w != settledWidth else { return }
-        if settledWidth == 0 { settledWidth = w; return }
-        widthSettle = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(120))
-            if !Task.isCancelled { settledWidth = w }
-        }
-    }
-
     /// Extracted from `body`: with the composer's focus binding threaded
     /// through, the whole view was one expression too large for the type
     /// checker to finish.
@@ -691,22 +678,7 @@ struct ChatView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            // Laid out at the last width the column SETTLED at, not the one
-            // it has this frame. Dragging the sidebar wider (or the window's
-            // edge) changes the width sixty times a second, and re-wrapping
-            // every line of the conversation at each of them is what made
-            // the drag stutter. It keeps its width while the edge moves and
-            // re-wraps once, when the edge stops.
-            .frame(width: settledWidth > 0 ? settledWidth : nil, alignment: .leading)
-            // minWidth 0: the kept width must not hold the column open. With
-            // only a maximum, this frame is at least as wide as what is in
-            // it, so a width taken on the first layout pass kept the whole
-            // conversation that wide for good: the scroll view never
-            // narrowed, so it never reported the narrower width to settle
-            // to. On a folded foldable, whose side bar takes its room a
-            // moment after the first pass, that left every row of the screen
-            // too wide and cut off on the left.
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .wrapped(at: settledWidth)
             .environment(\.chatGallery, chatGallery)
             .environment(\.rowAnchors, prependKeeper)
             .environment(\.highlightRequest, highlightRequest)
@@ -728,7 +700,6 @@ struct ChatView: View {
         .opacity(landed ? 1 : 0)
         .onScrollGeometryChange(for: ScrollSnapshot.self) { geo in
             ScrollSnapshot(
-                width: geo.containerSize.width.rounded(),
                 height: geo.containerSize.height.rounded(),
                 offsetY: geo.contentOffset.y.rounded(),
                 contentHeight: geo.contentSize.height.rounded(),
@@ -768,7 +739,6 @@ struct ChatView: View {
             // Emptied (the Mac told the phone to drop its copy and is sending it again): the refill
             // lands like a first open, so it is hidden until it is at its end, as then.
             if landed, new.contentHeight <= 40, old.contentHeight > 40 { hideUntilLanded() }
-            if new.width != old.width { settle(width: new.width) }
             // The transcript's own height changing (tab bar hiding, keyboard,
             // banner) moves where the end is. Defer off this layout commit so
             // mutating ScrollPosition cannot re-enter the same AttributeGraph pass.
@@ -2311,7 +2281,6 @@ private final class RebuildGate: @unchecked Sendable {
 /// Snapshot of scroll geometry reported by the single `.onScrollGeometryChange`
 /// on the transcript. Rounded so subpixel layout jitter never fires callbacks.
 private struct ScrollSnapshot: Equatable {
-    var width: CGFloat
     var height: CGFloat
     var offsetY: CGFloat
     var contentHeight: CGFloat

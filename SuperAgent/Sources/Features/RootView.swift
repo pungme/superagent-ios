@@ -426,6 +426,31 @@ extension RootView {
     }
     #endif
 
+    /// The chat pane's share of the split.
+    private struct ConductorChatWidth: ViewModifier {
+        let total: CGFloat
+        #if DEBUG
+        /// `-widthTwiceInAFrame`: 4 s in, the pane is as wide as before an unfolded iPhone Duo's status column takes its
+        /// room (84 pt), and is put right from its own measurement, inside the same update.
+        @State private var early: CGFloat = 0
+        #else
+        private let early: CGFloat = 0
+        #endif
+
+        func body(content: Content) -> some View {
+            content
+                .frame(width: ConductorPanes.chatWidth(in: total + early))
+                #if DEBUG
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in if early != 0 { early = early > 80 ? 80 : 0 } }
+                .task {
+                    guard ProcessInfo.processInfo.arguments.contains("-widthTwiceInAFrame") else { return }
+                    try? await Task.sleep(for: .seconds(4))
+                    early = 84
+                }
+                #endif
+        }
+    }
+
     /// Clips what spills to the left or right of a pane, never what reaches below its bottom edge.
     private struct SidewaysClip: Shape {
         func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 200)) }
@@ -525,7 +550,7 @@ extension RootView {
             .environment(\.agentsBeside, true)
             // A fixed share, not "at least 320": an agent's conversation opened on the right has a wider
             // natural width than the pane, and without a fixed left it pushed the Conductor chat off screen.
-            .frame(width: ConductorPanes.chatWidth(in: geo.size.width))
+            .modifier(ConductorChatWidth(total: geo.size.width))
             // Sideways only: the composer sits down in the home indicator's band (ChatView), and a plain
             // clip cut its model and mode pills in half there.
             .clipShape(SidewaysClip())

@@ -3941,6 +3941,12 @@ extension Connection {
             if ProcessInfo.processInfo.arguments.contains("-conductorMac") {
                 c.harnessConductorMac = ConductorHarnessMac(connection: c)
             } else {
+                // `-conductorAsked`: your own messages are the last thing in it, still being answered.
+                if args.contains("-conductorAsked") {
+                    put(.user(id: "m6", text: "How is the 320pt check doing?", images: [], from: .ios, replyTo: nil))
+                    put(.tool(id: "mt4", name: "mcp__cove-browser__conductor_list_sessions", detail: "", task: nil))
+                    put(.user(id: "m7", text: "Still running?", images: [], from: .ios, replyTo: nil))
+                }
                 c.transcripts["cm"] = m
             }
         }
