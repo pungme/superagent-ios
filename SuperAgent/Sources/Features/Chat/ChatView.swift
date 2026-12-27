@@ -1155,6 +1155,7 @@ struct ChatView: View {
             onRetrySaved: { connection.flushSaved(chatId: chat.id) },
             onSaveForLater: { text in Task { try? await connection.addSaved(chatId: chat.id, text: text) } },
             onRemoveSaved: { id in Task { try? await connection.removeSaved(chatId: chat.id, id: id) } },
+            library: connection.promptLibraryOn ? connection.library : nil,
             focused: $composerFocused)
         // The Answers pill's first value; after that every Conductor state the page polls (its summary,
         // or the agents column beside it) keeps it current, a flip on the Mac included.
@@ -2729,6 +2730,13 @@ enum StreamPace {
         found = nil
         UIApplication.shared.sendAction(#selector(UIResponder.superagentCaptureFirstResponder), to: nil, from: nil, for: nil)
         return found is UITextInput
+    }
+    /// Scrolls the text view with the keyboard to what is selected in it. It does so by itself, but not once its
+    /// own height has changed under it (a long prompt put in an empty box).
+    static func revealSelection() {
+        guard isTyping, let v = found as? UITextView else { return }
+        v.layoutIfNeeded()
+        v.scrollRangeToVisible(v.selectedRange)
     }
     fileprivate static func capture(_ r: UIResponder) { found = r }
 }
