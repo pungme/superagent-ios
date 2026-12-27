@@ -99,7 +99,7 @@ enum QuietTurns {
             if case let .assistant(_, t) = e.data, quietReply(t, afterCheck: false) { i += 1; continue }
             guard case let .notice(line) = e.data, isCheck(line) else {
                 switch e.data {
-                case .user, .assistant, .notice, .tool, .file, .approval: prev = nil
+                case .user, .assistant, .notice, .tool, .file, .approval, .secureAsk: prev = nil
                 default: break
                 }
                 out.append(e); i += 1; continue
@@ -120,7 +120,7 @@ enum QuietTurns {
                 out.append(e); i += 1; continue // news: drawn as it is
             }
             // A permission it asks for stays answerable, folded or not.
-            let asks = turn.filter { switch $0.data { case .approval, .approvalEnd: true; default: false } }
+            let asks = turn.filter { switch $0.data { case .approval, .secureAsk, .approvalEnd: true; default: false } }
             let over = turn.contains { if case .turnEnd = $0.data { return true }; return false }
             guard over else {
                 prev = nil

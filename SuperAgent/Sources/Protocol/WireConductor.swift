@@ -9,6 +9,14 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var line: String? = nil
         /// Why it deserves a careful look ("force push"), when it does. Newer Macs.
         var risk: String? = nil
+        /// The tool that asks. Newer Macs.
+        var toolName: String? = nil
+        /// Answered where its whole card is, not from here (keys). Newer Macs.
+        var openOnly: Bool? = nil
+        /// "Allow for this turn" is on offer. Newer Macs.
+        var turnTrust: Bool? = nil
+        /// What it wants in one line: the Mac's words, else made from the command.
+        var words: String { line.flatMap { $0.isEmpty ? nil : $0 } ?? HumanApproval.of(preview).line }
     }
     /// The question its last message ended with (an ```ask block, or one the Mac made from a
     /// plain-text question: `fromText`), while nobody has answered it. Newer Macs.
@@ -368,7 +376,7 @@ extension WireConductorSession {
 
     /// The one line under the title: what it asks, what it reported, or its last words, as plain text.
     var contextLine: String {
-        if let a = approval { return HumanApproval.of(a.preview).line }
+        if let a = approval { return a.words }
         let text = summary.isEmpty ? (preview ?? "") : summary
         return PlainText.of(text)
     }

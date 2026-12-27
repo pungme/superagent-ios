@@ -149,6 +149,7 @@ struct ConductorAgentsView: View {
     @State private var marking: (WireConductorSession, String)?
     @State private var markNote = ""
     /// The failed "Ask for a report" on screen.
+    @State private var approvalProblem: String?
     @State private var shownReport: ReportAsk?
 
     private var needing: Int { sessions.filter { $0.status == "needs-you" }.count }
@@ -306,6 +307,7 @@ struct ConductorAgentsView: View {
         }
         // One at a time, the oldest first. The next waits until this one is off the screen: an alert
         // put up while another is leaving does not show.
+        .approvalProblem($approvalProblem)
         .task(id: [connection.failedReport?.id, shownReport?.id]) {
             guard shownReport == nil, connection.failedReport != nil else { return }
             try? await Task.sleep(for: .milliseconds(400))
@@ -473,7 +475,7 @@ struct ConductorAgentsView: View {
                  isLast: isLast,
                  showCommand: shownCommands.contains(s.chatId),
                  toggleCommand: { toggle(s.chatId) },
-                 answer: { approve in answer(s, approve) },
+                 answer: { approve, turn in answer(s, approve, turn: turn) },
                  answerAsk: { c, picked in answerAsk(s, c, picked) },
                  replyToAsk: { goInside(s) },
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
@@ -711,10 +713,10 @@ struct ConductorAgentsView: View {
         if shownCommands.contains(id) { shownCommands.remove(id) } else { shownCommands.insert(id) }
     }
 
-    private func answer(_ s: WireConductorSession, _ approve: Bool) {
-        guard let id = s.approval?.requestId else { return }
+    private func answer(_ s: WireConductorSession, _ approve: Bool, turn: Bool = false) {
+        guard let a = s.approval else { return }
         Haptics.tap()
-        Task { try? await connection.answerApproval(id: id, approve: approve); await load() }
+        Task { approvalProblem = await AgentApproval.answer(a, approve: approve, turn: turn, on: connection); await load() }
     }
 
     /// An option tapped on the card: sent to the agent as your reply, as the Mac's card does.
@@ -942,7 +944,8 @@ struct AgentRow: View {
     var isLast = false
     var showCommand = false
     var toggleCommand: () -> Void = {}
-    var answer: (Bool) -> Void = { _ in }
+    /// Yes or no, and whether the yes is for the rest of the turn.
+    var answer: (Bool, Bool) -> Void = { _, _ in }
     /// An option of its open question, sent as your reply.
     var answerAsk: (AskChoices, [String]) -> Void = { _, _ in }
     /// It asked in plain words: open it to write an answer of your own.
@@ -1202,6 +1205,17 @@ struct AgentRow: View {
 
     // Needs you: a short human line, the command behind a toggle, Allow and Deny (the Mac's words
     // and order: Allow first, filled; Deny outlined).
+    @ViewBuilder private func turnButton(_ a: WireConductorSession.Approval) -> some View {
+        if AgentApproval.offersTurn(a) {
+            Button { answer(true, true) } label: {
+                Text("Allow for this turn").superFont(12).underline()
+                    .foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize().frame(minHeight: 34)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("agent-turn")
+        }
+    }
+
     @ViewBuilder private func commandToggle(_ human: HumanApproval) -> some View {
         if human.command != nil {
             Button(action: toggleCommand) {
@@ -1212,14 +1226,27 @@ struct AgentRow: View {
         }
     }
 
-    private var approvalButtons: some View {
+    @ViewBuilder private func approvalButtons(_ a: WireConductorSession.Approval) -> some View {
+        if AgentApproval.opensChat(a) {
+            Button(action: replyToAsk) {
+                Text("Open to answer").superFont(13, weight: .semibold).foregroundStyle(CD.accentText).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("agent-open-to-answer")
+        } else {
+            yesNo
+        }
+    }
+
+    private var yesNo: some View {
         HStack(spacing: 8) {
-            Button { answer(true) } label: {
+            Button { answer(true, false) } label: {
                 Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText).lineLimit(1).fixedSize()
                     .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
             }
             .accessibilityIdentifier("agent-approve")
-            Button { answer(false) } label: {
+            Button { answer(false, false) } label: {
                 Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize()
                     .padding(.horizontal, 16).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
             }
@@ -1231,7 +1258,8 @@ struct AgentRow: View {
     private func approval(_ a: WireConductorSession.Approval) -> some View {
         let human = HumanApproval.of(a.preview)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(human.line).superFont(13, weight: .medium).foregroundStyle(Theme.textPrimary)
+            Text(a.words).superFont(13, weight: .medium).foregroundStyle(Theme.textPrimary)
+            if let risk = a.risk, !risk.isEmpty { CarefulTag(risk: risk) }
             if let command = human.command, showCommand {
                 ScrollView { Text(command).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.textSecondary)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
@@ -1244,12 +1272,13 @@ struct AgentRow: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     commandToggle(human)
+                    turnButton(a)
                     Spacer(minLength: 4)
-                    approvalButtons
+                    approvalButtons(a)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    approvalButtons
-                    commandToggle(human)
+                    approvalButtons(a)
+                    HStack(spacing: 12) { commandToggle(human); turnButton(a) }
                 }
             }
             .buttonStyle(.plain)
@@ -1716,6 +1745,7 @@ struct SessionInspectorSheet: View {
     @State private var selection: TextSelection?
     @FocusState private var typing: Bool
     @State private var mergeNote: String?
+    @State private var approvalProblem: String?
     @State private var merging = false
     @State private var confirmMerge = false
     @State private var showCommand = false
@@ -1740,17 +1770,24 @@ struct SessionInspectorSheet: View {
             if let a = session.approval {
                 let human = HumanApproval.of(a.preview)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(human.line).superFont(14, weight: .semibold).foregroundStyle(CD.needsYou)
+                    Text(a.words).superFont(14, weight: .semibold).foregroundStyle(CD.needsYou)
+                    if let risk = a.risk, !risk.isEmpty { CarefulTag(risk: risk) }
                     if let c = human.command {
                         Button { showCommand.toggle() } label: {
                             Text(showCommand ? "Hide command" : "Show command").superFont(12, weight: .medium).foregroundStyle(Theme.textSecondary)
                         }
                         if showCommand {
-                            Text(c).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.textSecondary)
-                                .lineLimit(14).textSelection(.enabled)
+                            CommandBox(text: c)
                         }
                     }
                     // Allow first, then Deny: the Mac's order and words everywhere a permission shows.
+                    if AgentApproval.opensChat(a) {
+                        Button { open(session.chatId) } label: {
+                            Text("Open to answer").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
+                                .background(CD.accent, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
                     HStack(spacing: 8) {
                         Button { answer(true) } label: {
                             Text("Allow").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
@@ -1764,6 +1801,7 @@ struct SessionInspectorSheet: View {
                         .accessibilityIdentifier("agent-open-deny")
                     }
                     .buttonStyle(.plain)
+                    }
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(CD.needsYou.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1920,9 +1958,9 @@ struct SessionInspectorSheet: View {
     }
 
     private func answer(_ approve: Bool) {
-        guard let id = session.approval?.requestId else { return }
+        guard let a = session.approval else { return }
         Haptics.tap()
-        Task { try? await connection.answerApproval(id: id, approve: approve); changed() }
+        Task { approvalProblem = await AgentApproval.answer(a, approve: approve, on: connection); changed() }
     }
 
     private func act(_ action: String) {

@@ -52,7 +52,7 @@ struct ProtocolTests {
         #expect(id == "L-1" && text == "ship it" && from == .ios && images.first?.size == 12345)
         guard case let .diff(_, file, hunks) = f.events[5].data else { Issue.record("diff"); return }
         #expect(file == "app.ts" && hunks == [DiffHunk(removed: ["y"], added: ["z"])])
-        guard case let .approvalEnd(_, outcome, by) = f.events[7].data else { Issue.record("approval_end"); return }
+        guard case let .approvalEnd(_, outcome, by, _) = f.events[7].data else { Issue.record("approval_end"); return }
         #expect(outcome == .approved && by == .ios)
         guard case let .turnEnd(ok, _, cost, tokens, contextTokens) = f.events[10].data else { Issue.record("turn_end"); return }
         #expect(contextTokens == 51200)

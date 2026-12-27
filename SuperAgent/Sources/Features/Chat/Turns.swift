@@ -40,7 +40,7 @@ enum TurnItem: Identifiable, Equatable {
         case .steps(let g): return 120 * min(g.events.count, 20)
         case .event(let e):
             switch e.data {
-            case .user(_, let t, _, _, _), .assistant(_, let t), .thinking(_, let t), .notice(let t):
+            case .user(_, let t, _, _, _), .assistant(_, let t), .thinking(_, let t), .notice(let t), .secureAsk(_, let t):
                 return Self.textWeight(t)
             case .toolResult(_, _, let summary, _): return min(summary.utf8.count, 400)
             case .diff(_, _, let hunks):
@@ -159,7 +159,7 @@ enum TurnBuilder {
             // A file the agent handed over is a thing you came back for, not a
             // step it took: it gets its own row rather than folding into a
             // "3 steps" group you would have to open to find it again.
-            case .assistant, .approval, .approvalEnd, .notice, .file:
+            case .assistant, .approval, .secureAsk, .approvalEnd, .notice, .file:
                 closeGroup()
                 current.items.append(.event(e))
             case let .turnEnd(_, _, cost, tokens, _):
@@ -399,7 +399,7 @@ enum ConversationOrder {
                 out += held
                 held.removeAll()
                 answering = false
-            case .assistant, .thinking, .tool, .toolResult, .diff, .approval, .approvalEnd, .file:
+            case .assistant, .thinking, .tool, .toolResult, .diff, .approval, .secureAsk, .approvalEnd, .file:
                 answering = true
             case .user, .notice, .unknown:
                 break

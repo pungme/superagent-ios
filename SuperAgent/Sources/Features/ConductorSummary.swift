@@ -22,6 +22,7 @@ struct ConductorSummary: View {
     @State private var expandedCommand: Set<String> = []
     @State private var contentHeight: CGFloat = 0
     /// Agents whose question is opened out; the rest show a one-line row so the chat keeps the room.
+    @State private var approvalProblem: String?
     @State private var openedAsk: Set<String> = []
     /// A column narrower than the composer's `tightWidth` (a folded iPhone Duo's outer screen, an iPhone mini):
     /// smaller margins, the counts and the agent's title wrap instead of cutting off, Answer goes under the question.
@@ -304,8 +305,17 @@ struct ConductorSummary: View {
             } else {
             let layout = tight ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                Text(human.line).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(tight ? 3 : 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(s.approval?.words ?? human.line).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(tight ? 3 : 2)
+                    if let risk = s.approval?.risk, !risk.isEmpty { CarefulTag(risk: risk) }
+                }
                 if !tight { Spacer(minLength: 4) }
+                if let a = s.approval, AgentApproval.opensChat(a) {
+                    Button { showAgents(s.chatId) } label: {
+                        Text("Open to answer").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
+                            .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
+                    }
+                } else {
                 HStack(spacing: 8) {
                 Button { answer(s, true) } label: {
                     Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
@@ -314,6 +324,7 @@ struct ConductorSummary: View {
                 Button { answer(s, false) } label: {
                     Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal, 14).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
+                }
                 }
                 }
             }
@@ -339,6 +350,7 @@ struct ConductorSummary: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CD.needsYou.opacity(0.35)))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("conductor-escalation")
+        .approvalProblem($approvalProblem)
     }
 
     /// An option of an agent's question, sent to it as your reply.
@@ -350,10 +362,10 @@ struct ConductorSummary: View {
     }
 
     private func answer(_ s: WireConductorSession, _ approve: Bool) {
-        guard let id = s.approval?.requestId else { return }
+        guard let a = s.approval else { return }
         Haptics.tap()
         Task {
-            try? await connection.answerApproval(id: id, approve: approve)
+            approvalProblem = await AgentApproval.answer(a, approve: approve, on: connection)
             if let next = try? await connection.conductorState(workspaceId: workspace.id) { state = next }
         }
     }

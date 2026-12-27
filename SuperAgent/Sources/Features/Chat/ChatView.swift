@@ -239,7 +239,7 @@ struct ChatView: View {
     }
     /// The agent's last finished message, so a stream it replaced is not shown twice.
     @State private var lastReply: String?
-    @State private var pendingApprovals: Set<String> = []
+    @State private var approvals = ApprovalStates()
     /// Working while the Mac says this chat's agent process is alive (`live`,
     /// pushed on start/exit), or while text is streaming / a send is in flight.
     /// The last event alone was wrong: a turn that ended without a turn_end
@@ -654,7 +654,7 @@ struct ChatView: View {
                     .accessibilityIdentifier("show-earlier")
                 }
                 ForEach(window.turns) { turn in
-                    TurnView(connection: connection, turn: turn, pendingApprovals: pendingApprovals,
+                    TurnView(connection: connection, turn: turn, approvals: approvals,
                              timeIds: timeIds, askAnswers: shownAskAnswers, askNotes: macAsks.notes,
                              askSaid: askAnswers, askHolds: askHolds, answer: answer,
                              choose: { pick($0) },
@@ -665,7 +665,7 @@ struct ChatView: View {
                 // meanwhile goes under it, sent or still on its way (ConversationOrder).
                 streamingTail
                 ForEach(queuedTurns) { turn in
-                    TurnView(connection: connection, turn: turn, pendingApprovals: pendingApprovals,
+                    TurnView(connection: connection, turn: turn, approvals: approvals,
                              timeIds: timeIds, askHolds: askHolds, answer: answer,
                              choose: { pick($0) },
                              reply: beginReply)
@@ -1257,7 +1257,7 @@ struct ChatView: View {
         if askAnswers != d.askAnswers { askAnswers = d.askAnswers }
         refreshMacAsks()
         if lastReply != d.lastReply { lastReply = d.lastReply }
-        pendingApprovals = d.openApprovals
+        approvals = d.approvals
         // What is laid out right now, so a freeze report says what was on screen:
         // the two that froze builds 201 and 202 differed in size (54 turns, 5 turns)
         // and the report could not say which rows were being measured.
@@ -2049,9 +2049,9 @@ struct ChatView: View {
         }
     }
 
-    private func answer(id: String, approve: Bool) {
+    private func answer(id: String, approve: Bool, turn: Bool) {
         Task {
-            do { try await connection.answerApproval(id: id, approve: approve); Haptics.success() }
+            do { try await connection.answerApproval(id: id, approve: approve, trustRest: turn); Haptics.success() }
             catch { self.error = error.localizedDescription }
         }
     }
@@ -2571,7 +2571,7 @@ private struct ChatDerived: Sendable {
     let timeIds: Set<String>
     let askAnswers: AskAnswers.Map
     let lastReply: String?
-    let openApprovals: Set<String>
+    let approvals: ApprovalStates
     /// What the freeze log says about this conversation (HangGuard.note).
     let stats: [String: String]
 
@@ -2588,15 +2588,7 @@ private struct ChatDerived: Sendable {
         lastReply = events.last { e in
             switch e.data { case .user, .assistant: true; default: false }
         }.flatMap { if case let .assistant(_, t) = $0.data { t } else { nil } }
-        var open = Set<String>()
-        for e in events {
-            switch e.data {
-            case .approval(let id, _, _, _, _): open.insert(id)
-            case .approvalEnd(let id, _, _): open.remove(id)
-            default: break
-            }
-        }
-        openApprovals = open
+        approvals = ApprovalStates(events)
         var longest = 0, longestKind = "", textBytes = 0, diffLines = 0, maxDiff = 0
         for e in events {
             let n: Int

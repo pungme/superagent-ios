@@ -86,7 +86,7 @@ extension WireConductorSession {
     /// The line under a Needs-you agent's title: its question, its permission, or what it reported.
     var attentionLine: String {
         if let q = ask?.question, !q.isEmpty { return q }
-        if let a = approval { return HumanApproval.of(a.preview).line }
+        if let a = approval { return a.words }
         return PlainText.of(summary.isEmpty ? (preview ?? "") : summary)
     }
 

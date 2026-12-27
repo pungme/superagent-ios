@@ -56,6 +56,8 @@ final class HangGuard: @unchecked Sendable {
         Connection.pendingDiagnostics = { PhoneDiagnostics.pending() }
         Connection.removeDiagnostic = { PhoneDiagnostics.remove($0) }
         Connection.markDiagnosticSent = { PhoneDiagnostics.markSent($0) }
+        Connection.approvalPublicKey = { ApprovalKey.publicKey(machineId: $0) }
+        Connection.approvalSign = { try await ApprovalKey.sign($0, machineId: $1, reason: $2) }
         StackSampler.start()
         let t = Thread { [weak self] in self?.watch() }
         t.name = "HangGuard"

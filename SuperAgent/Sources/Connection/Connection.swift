@@ -1279,6 +1279,7 @@ final class Connection {
             writeShareSnapshot()
             onChatsChanged?()
             Task { await loadSplits() }
+            Task { try? await enrollApprovalKey() }
             Task { await loadSpaces(force: true) }
             Task { await uploadDiagnostics() }
             state = .connected
@@ -1810,6 +1811,40 @@ final class Connection {
         var params: [String: JSONValue] = ["id": .string(id), "approve": .bool(approve), "trustRest": .bool(trustRest)]
         if approve, faceIdChecked.remove(id) != nil { params["faceId"] = .bool(true) }
         _ = try await rpc("approval.answer", .object(params))
+    }
+
+    /// This phone's half of the signed answers (ApprovalKey), filled in by the app. The share sheet leaves
+    /// it empty: it neither keeps a key with the Mac nor answers.
+    nonisolated(unsafe) static var approvalPublicKey: ((String) -> String?)?
+    nonisolated(unsafe) static var approvalSign: ((Data, String, String) async throws -> String)?
+
+    /// Give the Mac the key this phone will sign with. The first one after pairing is kept; again is nothing.
+    func enrollApprovalKey() async throws {
+        guard info?.approvals != nil, let key = Connection.approvalPublicKey?(machine.id) else { return }
+        _ = try await rpc("approval.enroll", .object(["key": .string(key)]))
+    }
+
+    /// Answer for a key or a login. A yes is signed after Face ID, over what the card showed; the Mac decides.
+    func answerSecure(_ ask: SecureAsk, approve: Bool) async throws {
+        #if DEBUG
+        if machine.id == "harness" { return harnessEnd(ask.id, approve ? .approved : .denied) }
+        #endif
+        guard info?.approvals != nil else { throw RpcError(code: "unavailable", message: "Answer this one on your Mac.") }
+        let digest = SecureAnswer.digest(ask)
+        var params: [String: JSONValue] = ["id": .string(ask.id), "approve": .bool(approve), "digest": .string(digest)]
+        if approve {
+            guard let sign = Connection.approvalSign else { throw RpcError(code: "unavailable", message: "Open Superagent to answer this.") }
+            // A phone that got its passcode after it connected has not given its key yet.
+            try await enrollApprovalKey()
+            let bytes = SecureAnswer.bytes(machineId: machine.id, deviceId: machine.deviceId, id: ask.id, digest: digest, approve: true)
+            params["sig"] = .string(try await sign(bytes, machine.id, ask.what == "key" ? "Allow this command to use a key, once" : "Allow this sign-in, once"))
+        }
+        _ = try await rpc("approval.secure", .object(params))
+    }
+
+    /// A question nobody answered in time, put up once more.
+    func askAgain(id: String) async throws {
+        _ = try await rpc("approval.again", .object(["id": .string(id)]))
     }
 
     /// The app's freeze log, filled in by the app (not the share extension,
@@ -4130,16 +4165,20 @@ extension Connection {
         // ordinary one the phone can answer.
         for (flag, tool, preview) in [
             ("-macApproval", "mcp__cove-browser__computer_use", "Use this Mac: see the screen, move the pointer, click and type in your apps, for this task."),
-            ("-toolApproval", "Bash", "rm -rf build")
+            ("-toolApproval", "Bash", "rm -rf build"),
+            ("-longApproval", "Bash", HarnessApprovals.script)
         ] where ProcessInfo.processInfo.arguments.contains(flag) {
             guard var t = c.transcripts["c1"] else { continue }
             let at = Date().timeIntervalSince1970 * 1000
             t.lastSeq += 1
             t.events.append(WireEvent(chatId: "c1", seq: t.lastSeq, ts: at,
                                       data: .approval(id: "gate-\(t.lastSeq)", toolName: tool, preview: preview,
-                                                      approvalKind: "permission", expiresAt: at + 600_000)))
+                                                      approvalKind: flag == "-longApproval" ? "guardrail" : "permission", expiresAt: at + 600_000,
+                                                      line: flag == "-longApproval" ? "Wants to run: git push --force-with-lease origin main" : nil,
+                                                      risk: flag == "-longApproval" ? "force push" : nil)))
             c.transcripts["c1"] = t
         }
+        HarnessApprovals.add(to: c)
         // What a Mac with Brave installed answers, so the pill has something to show.
         c.browserChoices["c1"] = BrowserChoices(current: "builtin", browsers: [
             .init(id: "builtin", name: "Superagent"), .init(id: "brave", name: "Brave"), .init(id: "chrome", name: "Chrome")

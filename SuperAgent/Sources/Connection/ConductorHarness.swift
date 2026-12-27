@@ -100,7 +100,21 @@ extension Connection {
                                    O(label: "Caption ending", hint: "'Both days at KiM Kino im Einstein, with the filmmakers of the day and our jury...'"),
                                    O(label: "Website panel pages", hint: "'With the day's filmmakers and the jury...' EN and DE"),
                                    O(label: "Booklet p20", hint: "'After film 0X, one hour' on both days; rebuild PDFs again")]))]
-        return longAsk + [
+        // `-conductorKeyAsk`: agents that ask for a key and, after a page was read, for a careful command.
+        let keyAsk: [WireConductorSession] = !ProcessInfo.processInfo.arguments.contains("-conductorKeyAsk") ? [] : [
+            ("c15", "Check the prod rollout", 118, WireConductorSession.Approval(
+                requestId: "r-c15", preview: "Use the key “storefront-prod” in:\nkubectl auth can-i --list",
+                line: "Wants to use the key “storefront-prod”: kubectl auth can-i --list", risk: "uses a key",
+                toolName: "mcp__cove-browser__run_with_key", openOnly: true)),
+            ("c16", "Ship the checkout fix", 119, WireConductorSession.Approval(
+                requestId: "r-c16", preview: HarnessApprovals.script,
+                line: "Wants to run: git push --force-with-lease origin main", risk: "force push", toolName: "Bash", turnTrust: true)),
+        ].map { id, title, n, a in
+            var x = s(id, title, n, "needs-you", ago: 0)
+            x.approval = a
+            return x
+        }
+        return keyAsk + longAsk + [
             s("c6", "Darken the footer", 102, "needs-you", ago: 1, icon: "design",
               approval: "source ~/.nvm/nvm.sh; python3 - <<'E'\nimport shutil\nshutil.rmtree('dist')\nE", branch: "darken-the-footer"),
             s("c7", "WD-301 Fix the invoice rounding", 107, "needs-you", ago: 3, approval: "Edit src/billing/invoice.ts", progress: WireProgress(pct: 38, source: "tasks", detail: "3 of 8 tasks", needsYou: true)),

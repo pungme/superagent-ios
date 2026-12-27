@@ -84,7 +84,7 @@ struct TurnView: View, Equatable {
     /// from the Mac; nothing else down here talks to it.
     let connection: Connection
     let turn: Turn
-    let pendingApprovals: Set<String>
+    let approvals: ApprovalStates
     /// WireEvent.id of every message that shows its own timestamp — see
     /// MessageTimeGroups. A message NOT in here is a quick follow-up to the
     /// next one, so the row that comes after it sits closer, iMessage-style.
@@ -97,14 +97,14 @@ struct TurnView: View, Equatable {
     var askSaid: AskAnswers.Map = [:]
     /// Answers tapped here and still on their way, or not sent (AskSends).
     var askHolds = AskHolds()
-    let answer: (String, Bool) -> Void
+    let answer: (String, Bool, Bool) -> Void
     let choose: (ChoicePick) -> Void
     /// Hold a message to answer that one specifically.
     let reply: (ReplyQuote) -> Void
     @Environment(\.rowAnchors) private var rowAnchors
 
     nonisolated static func == (lhs: TurnView, rhs: TurnView) -> Bool {
-        lhs.turn == rhs.turn && lhs.pendingApprovals == rhs.pendingApprovals && lhs.timeIds == rhs.timeIds
+        lhs.turn == rhs.turn && lhs.approvals == rhs.approvals && lhs.timeIds == rhs.timeIds
             && lhs.askAnswers == rhs.askAnswers && lhs.askNotes == rhs.askNotes
             && lhs.askSaid == rhs.askSaid && lhs.askHolds == rhs.askHolds
     }
@@ -116,7 +116,7 @@ struct TurnView: View, Equatable {
                     switch item {
                     case .event(let e):
                         EventRow(connection: connection, event: e,
-                                 pending: pendingApprovals.contains(approvalId(e) ?? ""),
+                                 approvals: approvals,
                                  showTime: timeIds.contains(e.id),
                                  answered: askAnswers,
                                  notes: askNotes, said: askSaid, holds: askHolds,
@@ -145,10 +145,6 @@ struct TurnView: View, Equatable {
         }
     }
 
-    private func approvalId(_ e: WireEvent) -> String? {
-        if case .approval(let id, _, _, _, _) = e.data { return id }
-        return nil
-    }
 }
 
 struct StepGroupRow: View {
@@ -332,7 +328,7 @@ struct DiffLine: View {
 struct EventRow: View {
     let connection: Connection
     let event: WireEvent
-    let pending: Bool
+    let approvals: ApprovalStates
     /// This message is the last in its burst (or sent alone) — show its own
     /// timestamp. See MessageTimeGroups.
     var showTime: Bool = false
@@ -342,7 +338,7 @@ struct EventRow: View {
     var notes: AskLink.Notes = [:]
     var said: AskAnswers.Map = [:]
     var holds = AskHolds()
-    let answer: (String, Bool) -> Void
+    let answer: (String, Bool, Bool) -> Void
     let choose: (ChoicePick) -> Void
     let reply: (ReplyQuote) -> Void
 
@@ -542,8 +538,14 @@ struct EventRow: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 6)
-        case let .approval(id, toolName, preview, kind, _):
-            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, pending: pending, answer: answer,
+        case let .secureAsk(ask, _):
+            SecureAskCard(ask: ask, states: approvals,
+                          answer: { try await connection.answerSecure(ask, approve: $0) },
+                          again: { try await connection.askAgain(id: ask.id) })
+        case let .approval(id, toolName, preview, kind, expiresAt, line, risk):
+            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk,
+                         expiresAt: expiresAt, pending: approvals.open.contains(id), end: approvals.ended[id], answer: answer,
+                         again: { try await connection.askAgain(id: id) },
                          verify: {
                              // Letting an agent use the Mac's mouse and keyboard: Face ID
                              // (or the passcode) first, so a phone left unlocked is not enough.
@@ -552,8 +554,10 @@ struct EventRow: View {
                              connection.noteFaceIdChecked(id)
                              return true
                          })
-        case let .approvalEnd(_, outcome, by):
-            Text("\(outcome == .approved ? "Allowed" : outcome == .denied ? "Denied" : "Expired") · \(by == .ios ? "from \(thisDevice)" : "on the Mac")")
+        // The card itself says that it ran out, and has the way back.
+        case .approvalEnd(_, .expired, _, _): EmptyView()
+        case let .approvalEnd(_, outcome, by, _):
+            Text("\(outcome == .approved ? "Allowed" : "Denied") · \(by == .ios ? "from \(thisDevice)" : "on the Mac")")
                 .superFont(11).foregroundStyle(Theme.textTertiary)
                 .frame(maxWidth: .infinity, alignment: .center)
         default:
@@ -858,8 +862,16 @@ struct ApprovalCard: View {
     /// "handoff": the agent is stuck on something only a person can do (a
     /// captcha, a login) and waits for Done — not a yes/no on an action.
     var kind: String = "guardrail"
+    /// The Mac's plain sentence ("Wants to run: git status") and why it needs care ("force push").
+    var line: String? = nil
+    var risk: String? = nil
+    var expiresAt: Double = 0
+    /// Not answered yet, as far as the conversation says.
     let pending: Bool
-    let answer: (String, Bool) -> Void
+    var end: ApprovalStates.End? = nil
+    /// Id, yes or no, and whether the yes is for the rest of the turn.
+    let answer: (String, Bool, Bool) -> Void
+    var again: () async throws -> Void = {}
     /// Face ID before a yes that needs it (`isMacOnly`); true when it passed.
     var verify: () async -> Bool = { true }
 
@@ -867,7 +879,19 @@ struct ApprovalCard: View {
 
     var body: some View {
         Group { if kind == "handoff" { handoff } else { approval } }
-            .modifier(RequestGlow(on: highlight && pending))
+            .modifier(RequestGlow(on: highlight && waiting))
+            .modifier(RequestClock(until: expiresAt > 0 ? Date(timeIntervalSince1970: expiresAt / 1000) : .distantFuture, over: $over))
+    }
+
+    @State private var over = false
+    private var waiting: Bool { pending && !over }
+    private var expired: Bool { end?.outcome == .expired || (pending && over) }
+
+    /// "Allow for this turn" answers the check on what a page may have planted, and only that: the one
+    /// place where the Mac's agent cards have it, and never for the Mac itself, a key or a login.
+    nonisolated static func offersTurn(kind: String, toolName: String) -> Bool {
+        kind == "guardrail" && !isMacOnly(toolName)
+            && !["run_with_key", "sign_in", "ask_for_key"].contains { toolName.hasSuffix("__\($0)") }
     }
 
     private var handoff: some View {
@@ -875,46 +899,54 @@ struct ApprovalCard: View {
             Label("The agent needs you", systemImage: "hand.raised")
                 .superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
             Text(preview).superFont(14).foregroundStyle(Theme.textPrimary)
-            if pending {
+            if waiting {
                 HStack(spacing: 8) {
-                    Button { answer(id, false) } label: { Text("Skip").frame(maxWidth: .infinity) }
+                    Button { answer(id, false, false) } label: { Text("Skip").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered)
-                    Button { answer(id, true) } label: { Text("Done").frame(maxWidth: .infinity) }
+                    Button { answer(id, true, false) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                 }
             }
         }
         .padding(12)
-        .background(Theme.needsYou.opacity(pending ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(pending ? 0.5 : 0.15)))
+        .background(Theme.needsYou.opacity(waiting ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(waiting ? 0.5 : 0.15)))
     }
 
     private var approval: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(pending ? "Claude wants to \(verb)" : "Asked to \(verb)", systemImage: "hand.raised")
+            Label(title, systemImage: "hand.raised")
                 .superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
-            Text(preview)
-                .superFont(12, design: .monospaced)
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(6)
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            if pending {
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("approval-line")
+            if let risk, !risk.isEmpty {
+                CarefulTag(risk: risk)
+            }
+            CommandBox(text: preview)
+            if waiting {
                 // Allow first, then Deny: the Mac's words and order wherever a permission shows.
                 HStack(spacing: 8) {
                     Button {
                         Task {
                             if Self.isMacOnly(toolName) { guard await verify() else { return } }
-                            answer(id, true)
+                            answer(id, true, false)
                         }
                     } label: {
                         Label("Allow", systemImage: Self.isMacOnly(toolName) ? "faceid" : "checkmark")
                             .labelStyle(.titleOnly).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
-                    Button { answer(id, false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+                    Button { answer(id, false, false) } label: { Text("Deny").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).tint(Theme.danger)
+                }
+                if Self.offersTurn(kind: kind, toolName: toolName) {
+                    Button { answer(id, true, true) } label: {
+                        Text("Allow for this turn").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Allows this and anything else the check would stop until the agent's turn ends")
+                    .accessibilityIdentifier("approval-turn")
                 }
                 // Control of the Mac's mouse and keyboard: this phone's Face ID
                 // comes first, and ⌥Esc at the Mac stops it at any time.
@@ -923,17 +955,25 @@ struct ApprovalCard: View {
                         .superFont(12).foregroundStyle(Theme.textSecondary)
                         .accessibilityIdentifier("approval-mac-only")
                 }
+            } else if expired {
+                ExpiredLine(again: end?.again == true ? again : nil)
             }
         }
         .padding(12)
-        .background(Theme.needsYou.opacity(pending ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(pending ? 0.5 : 0.15)))
+        .background(Theme.needsYou.opacity(waiting ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(waiting ? 0.5 : 0.15)))
     }
 
     /// Requests the Mac will only take a yes for at the Mac itself: letting an
     /// agent work its mouse and keyboard.
-    static func isMacOnly(_ toolName: String) -> Bool {
+    nonisolated static func isMacOnly(_ toolName: String) -> Bool {
         toolName == "mcp__cove-browser__computer_use"
+    }
+
+    private var title: String {
+        guard let line, !line.isEmpty else { return waiting ? "Claude wants to \(verb)" : "Asked to \(verb)" }
+        return waiting ? "Claude \(line.replacingOccurrences(of: "Wants to", with: "wants to", options: .anchored))"
+            : line.replacingOccurrences(of: "Wants to", with: "Asked to", options: .anchored)
     }
 
     private var verb: String {
