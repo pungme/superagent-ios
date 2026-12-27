@@ -103,7 +103,10 @@ extension Connection {
         try await lists("lists.changes", ["chatId": .string(chatId)], as: WireChatChanges.self)
     }
     func keepChanges(_ chatId: String) async throws -> WireKeepResult {
-        try await lists("lists.keepChanges", ["chatId": .string(chatId)], as: WireKeepResult.self)
+        let r = try await lists("lists.keepChanges", ["chatId": .string(chatId)], as: WireKeepResult.self)
+        // One more commit in the project: its count says so at once.
+        Task { await loadAheadBehind() }
+        return r
     }
     /// `rev`: the changes the person was shown. More than those, and the Mac refuses.
     func throwChanges(_ chatId: String, rev: String) async throws -> WireThrowResult {
@@ -136,6 +139,7 @@ extension Connection {
     func mergeBranch(_ workspaceId: String, _ branch: String) async throws -> WireKeepResult {
         let r = try await lists("lists.mergeBranch", ["workspaceId": .string(workspaceId), "branch": .string(branch)], as: WireKeepResult.self)
         await loadWorktrees()
+        Task { await loadAheadBehind() }
         return r
     }
     func deleteBranch(_ workspaceId: String, _ branch: String, rev: String) async throws -> WireThrowResult {
