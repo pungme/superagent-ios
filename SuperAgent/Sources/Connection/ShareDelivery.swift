@@ -1,19 +1,57 @@
+import CryptoKit
 import Foundation
 
 /// Sends one shared item from the app-group inbox into its chat — a project's
 /// Conductor, an agent, any other chat, or a new one — over a connected link.
 ///
 /// One path for both callers: the share sheet (live, while it is on screen)
-/// and the app (an item that waited for the Mac). The item's id travels as
-/// the message's localId, so if both get to it, the Mac takes it once.
+/// and the app (an item that waited for the Mac). The message's localId is made
+/// of the item's id and its chat, so if both get to it, the Mac takes it once.
 @MainActor
 enum ShareDelivery {
-    enum Outcome: Equatable { case sent, notConnected, gone, failed(String) }
+    enum Outcome: Equatable {
+        case sent, notConnected, gone, failed(String)
+        /// It went to this chat and no answer came: it may be there.
+        case unconfirmed
+        /// It was sent (or deleted) by something else meanwhile.
+        case already
+    }
 
     /// Items this process is sending right now: the welcome and a foreground can both ask.
     private static var inFlight: Set<String> = []
 
-    static func localId(_ item: ShareInbox.Item) -> String { "share-" + item.id }
+    /// The same item to the same chat is the same message however often it is tried. To another chat it is another
+    /// one: under one id the Mac says "I have that" of the first, and the phone would say it is in the second.
+    /// The first chat has the plain id, which is what earlier builds sent.
+    static func localId(_ item: ShareInbox.Item, chat: String) -> String {
+        let id = "share-" + item.id
+        return item.firstChat == nil || item.firstChat == chat ? id : id + "-" + short(chat)
+    }
+    /// One new chat for this item in this project and workspace; another project's is another chat.
+    static func requestId(_ item: ShareInbox.Item) -> String {
+        "share-\(item.id)-new-" + short("\(item.workspaceId ?? "")\n\(item.spaceId ?? "")")
+    }
+    private static func short(_ s: String) -> String {
+        SHA256.hash(data: Data(s.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The app's inbox sheet: send it to the place chosen there. Not sent, it is left with no destination, to choose again.
+    static func redirect(_ item: ShareInbox.Item, via conn: Connection) async -> Outcome {
+        guard ShareInbox.has(item) else { return .already }
+        guard !inFlight.contains(item.id) else { return .failed("It is being sent right now. Try again in a moment.") }
+        var aimed = item
+        let kept = ShareInbox.current(item)
+        aimed.firstChat = kept.firstChat
+        aimed.maybeIn = kept.maybeIn
+        ShareInbox.update(aimed)
+        let outcome = await deliver(aimed, via: conn)
+        guard outcome != .sent else { return outcome }
+        var back = ShareInbox.current(aimed)
+        back.workspaceId = nil
+        back.chatId = nil
+        ShareInbox.update(back)
+        return outcome
+    }
 
     @discardableResult
     static func deliver(_ item: ShareInbox.Item, via conn: Connection) async -> Outcome {
@@ -27,6 +65,8 @@ enum ShareDelivery {
         } catch is Gone {
             letGo(item)
             return .gone
+        } catch is Unsure {
+            return .unconfirmed
         } catch let e as RpcError {
             return .failed(e.message)
         } catch {
@@ -36,6 +76,8 @@ enum ShareDelivery {
 
     /// The chat (or a new chat's project) is no longer on the Mac.
     private struct Gone: Error {}
+    /// The message left the phone and nothing came back.
+    private struct Unsure: Error {}
     private static func there<T>(_ ask: () async throws -> T) async throws -> T {
         do { return try await ask() } catch let e as RpcError where e.code == "not-found" { throw Gone() }
     }
@@ -53,7 +95,7 @@ enum ShareDelivery {
 
     /// Uploads what has to be uploaded and sends the message; returns once the Mac said it has it.
     private static func hand(_ item: ShareInbox.Item, via conn: Connection) async throws {
-        let item = ShareInbox.current(item)
+        var item = ShareInbox.current(item)
         var lines: [String] = []
         for f in ShareInbox.fileDatas(item) {
             let r = try await conn.uploadFile(name: f.name, data: f.data)
@@ -66,15 +108,24 @@ enum ShareDelivery {
         if let chatId = item.chatId {
             target = chatId
         } else if let ws = item.workspaceId {
-            target = try await there { try await conn.createChat(workspaceId: ws, space: item.spaceId, requestId: localId(item)) }
+            target = try await there { try await conn.createChat(workspaceId: ws, space: item.spaceId, requestId: requestId(item)) }
             // From here on it is for this chat: sent again, it must not make another one.
-            var made = item
-            made.chatId = target
-            ShareInbox.update(made)
+            item.chatId = target
+            ShareInbox.update(item)
         } else {
             throw RpcError(code: "bad-params", message: "no destination")
         }
-        try await there { try await conn.sendMessageNow(chatId: target, text: text, images: images, localId: localId(item)) }
+        if item.firstChat == nil {
+            item.firstChat = target
+            ShareInbox.update(item)
+        }
+        do {
+            try await there { try await conn.sendMessageNow(chatId: target, text: text, images: images, localId: localId(item, chat: target)) }
+        } catch let e as RpcError where [RpcError.dropped, "timeout", "closed"].contains(e.code) {
+            item.maybeIn = item.place
+            ShareInbox.update(item)
+            throw Unsure()
+        }
     }
 
     /// Everything waiting for this Mac, oldest first. Items without a
@@ -87,7 +138,7 @@ enum ShareDelivery {
             switch await deliver(item, via: conn) {
             case .notConnected: return ask
             case .gone: ask = true
-            case .sent, .failed: break
+            case .sent, .failed, .unconfirmed, .already: break
             }
         }
         return ask
@@ -163,6 +214,8 @@ enum ShareDelivery {
             try await hand(item, via: conn)
             ShareInbox.remove(item)
             return .sent
+        } catch is Unsure {
+            return .again
         } catch let e as RpcError where [RpcError.dropped, "timeout", "closed", "unavailable"].contains(e.code) {
             return .again
         } catch is Gone {

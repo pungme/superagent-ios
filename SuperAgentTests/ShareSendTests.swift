@@ -90,7 +90,7 @@ struct ShareSendTests {
         await settle(500)
         let again = try #require(sends(back.heard()).first)
         let id = { (o: [String: Any]) in (o["params"] as? [String: Any])?["localId"] as? String }
-        #expect(id(first) == ShareDelivery.localId(item) && id(again) == id(first))
+        #expect(id(first) == ShareDelivery.localId(item, chat: "main") && id(again) == id(first))
         try back.answer(again["id"] as! String)
         #expect(await sending.value == .sent)
         #expect(!kept(item))
@@ -142,7 +142,7 @@ struct ShareSendTests {
         let delivering = Task { await ShareDelivery.deliverWaiting(via: app) }
         await settle(200)
         let sent = try #require(sends(other.heard()).first)
-        #expect((sent["params"] as? [String: Any])?["localId"] as? String == ShareDelivery.localId(item))
+        #expect((sent["params"] as? [String: Any])?["localId"] as? String == ShareDelivery.localId(item, chat: "main"))
         try other.answer(sent["id"] as! String)
         await delivering.value
         // The app's own hook (Connection.onConnected) may have been the one sending it.
@@ -254,7 +254,7 @@ struct ShareSendTests {
         let create = try #require(mac.heard().first { $0["method"] as? String == "chat.create" })
         let p = try #require(create["params"] as? [String: Any])
         #expect(p["spaceId"] as? String == "hobby")
-        #expect(p["requestId"] as? String == ShareDelivery.localId(item))
+        #expect(p["requestId"] as? String == ShareDelivery.requestId(item))
         mac.socket.emit(.text(try mac.sealer.seal("{\"t\":\"res\",\"id\":\"\(create["id"] as! String)\",\"ok\":true,\"result\":{\"chatId\":\"new1\",\"spaceId\":\"hobby\"}}")))
         await settle(200)
         #expect(ShareInbox.current(item).chatId == "new1")
@@ -270,6 +270,114 @@ struct ShareSendTests {
         try back.answer(again["id"] as! String)
         #expect(await sending.value == .sent)
         #expect(!kept(item))
+    }
+
+    private func ok(_ mac: Mac, _ f: [String: Any], _ result: String = "{}") throws {
+        mac.socket.emit(.text(try mac.sealer.seal("{\"t\":\"res\",\"id\":\"\(f["id"] as! String)\",\"ok\":true,\"result\":\(result)}")))
+    }
+    private func params(_ f: [String: Any]) -> [String: Any] { f["params"] as? [String: Any] ?? [:] }
+    private func words(_ m: PairedMachine, _ workspace: String, _ chat: String?) throws -> ShareInbox.Item {
+        try #require(ShareInbox.save(text: "words", imageDatas: [],
+                                     destination: .init(id: "", text: "", imageFile: nil, ts: 0, machineId: m.id, workspaceId: workspace, chatId: chat, place: chat ?? "new")))
+    }
+    /// The app's own link, up, with nothing of the test host's in between.
+    private func appLink() async throws -> (Connection, Mac, PairedMachine, () -> Void) {
+        let hook = Connection.onConnected
+        Connection.onConnected = nil
+        let (c, made, machine) = setUp()
+        c.sendOnly = false
+        c.connect()
+        let mac = Mac(made.relay[0], machine)
+        made.relay[0].emit(.opened)
+        try mac.welcome()
+        await settle()
+        _ = mac.heard()
+        return (c, mac, machine, { c.disconnect(); Connection.onConnected = hook; OfflineCache.remove(machine.id); ShareSnapshot.remove(machineId: machine.id) })
+    }
+
+    /// New chat in A is made and the message refused; then New chat in B. It must be another chat, asked for as another.
+    @Test func aNewChatInAnotherProjectIsAnotherChat() async throws {
+        let (c, mac, machine, done) = try await appLink()
+        let item = try words(machine, "A", nil)
+        defer { ShareInbox.remove(item); done() }
+        let first = Task { await ShareDelivery.deliver(item, via: c) }
+        await settle(200)
+        let a = try #require(mac.heard().first { $0["method"] as? String == "chat.create" })
+        try ok(mac, a, "{\"chatId\":\"in-A\"}")
+        await settle(200)
+        try no(mac, try #require(sends(mac.heard()).first)["id"] as! String, "agent", "no agent here")
+        #expect(await first.value == .failed("no agent here"))
+
+        var other = ShareInbox.current(item)
+        other.workspaceId = "B"; other.chatId = nil
+        ShareInbox.update(other)
+        let second = Task { await ShareDelivery.deliver(other, via: c) }
+        await settle(200)
+        let b = try #require(mac.heard().first { $0["method"] as? String == "chat.create" })
+        #expect(params(b)["workspaceId"] as? String == "B")
+        #expect(params(b)["requestId"] as? String != params(a)["requestId"] as? String)
+        try ok(mac, b, "{\"chatId\":\"in-B\"}")
+        await settle(200)
+        let sent = try #require(sends(mac.heard()).first)
+        #expect(params(sent)["chatId"] as? String == "in-B")
+        try ok(mac, sent)
+        #expect(await second.value == .sent)
+    }
+
+    /// No answer from A, which may have it. To B it is another message, or the Mac says "I have that one" and the phone
+    /// says B has it. To A again it is the same one.
+    @Test func anotherChatIsAnotherMessageAndTheSameChatTheSameOne() async throws {
+        let (c, mac, machine, done) = try await appLink()
+        let item = try words(machine, "w", "A")
+        defer { ShareInbox.remove(item); done() }
+        var ids: [String] = []
+        for chat in ["A", "B", "A", "B"] {
+            var aimed = ShareInbox.current(item)
+            aimed.workspaceId = "w"; aimed.chatId = chat
+            ShareInbox.update(aimed)
+            let going = Task { await ShareDelivery.deliver(aimed, via: c) }
+            await settle(200)
+            let f = try #require(sends(mac.heard()).first)
+            #expect(params(f)["chatId"] as? String == chat)
+            let id = try #require(params(f)["localId"] as? String)
+            #expect(id.count <= 80)
+            ids.append(id)
+            try no(mac, f["id"] as! String, "timeout", "no answer")
+            _ = await going.value
+        }
+        #expect(ids[0] != ids[1])
+        #expect(ids[0] == ids[2] && ids[1] == ids[3])
+        // What an earlier build sent it under: a share waiting across the update still goes once.
+        #expect(ids[0] == "share-" + item.id)
+    }
+
+    /// The inbox sheet: no answer from A leaves the item to choose again and says where it may be; B then gets it once,
+    /// and what has gone out is not sent again.
+    @Test func choosingAgainAfterNoAnswerSaysWhereItMayBe() async throws {
+        let (c, mac, machine, done) = try await appLink()
+        let item = try words(machine, "w", "A")
+        defer { ShareInbox.remove(item); done() }
+        let first = Task { await ShareDelivery.redirect(item, via: c) }
+        await settle(200)
+        let a = try #require(sends(mac.heard()).first)
+        #expect(await ShareDelivery.redirect(item, via: c) != .sent)
+        try no(mac, a["id"] as! String, "timeout", "no answer")
+        #expect(await first.value == .unconfirmed)
+        let left = ShareInbox.current(item)
+        #expect(left.chatId == nil && left.workspaceId == nil && left.maybeIn == "A")
+
+        var other = item // as the sheet's row still has it
+        other.chatId = "B"; other.place = "B"
+        let second = Task { await ShareDelivery.redirect(other, via: c) }
+        await settle(200)
+        let b = try #require(sends(mac.heard()).first)
+        #expect(params(b)["chatId"] as? String == "B")
+        #expect(params(b)["localId"] as? String != params(a)["localId"] as? String)
+        try ok(mac, b)
+        #expect(await second.value == .sent)
+        #expect(!kept(item))
+        #expect(await ShareDelivery.redirect(item, via: c) == .already)
+        #expect(sends(mac.heard()).isEmpty)
     }
 
     /// The Mac's list replaces the kept one, a deleted chat with it, and the sheet's own line asks for it only then.

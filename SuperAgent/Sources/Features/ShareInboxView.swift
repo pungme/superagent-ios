@@ -42,6 +42,7 @@ struct ShareInboxSheet: View {
             }
             .sheet(item: $aiming) { item in
                 ShareDestinationSheet(connection: connection, item: item) { sent in
+                    items = ShareInbox.items()
                     if sent {
                         ShareInbox.remove(item)
                         items.removeAll { $0.id == item.id }
@@ -69,6 +70,10 @@ struct ShareInboxSheet: View {
                     Text("\(gone) was deleted on your Mac. Choose another place.")
                         .superFont(12.5).foregroundStyle(Theme.textSecondary)
                         .accessibilityIdentifier("share-inbox-gone")
+                } else if let maybe = item.maybeIn {
+                    Text("Your Mac didn't answer. It may already be in \(maybe).")
+                        .superFont(12.5).foregroundStyle(Theme.textSecondary)
+                        .accessibilityIdentifier("share-inbox-maybe")
                 }
             }
             Spacer()
@@ -94,6 +99,8 @@ private struct ShareDestinationSheet: View {
     let onDone: (Bool) -> Void
     @State private var sending = false
     @State private var error: String?
+    /// It went out by itself meanwhile: nothing left to choose.
+    @State private var over = false
     /// The user's own words, sent above the shared thing — "summarize this",
     /// "build one like it". Optional; the share alone is a fine message.
     @State private var note: String
@@ -170,7 +177,7 @@ private struct ShareDestinationSheet: View {
             .overlay { if sending { ProgressView() } }
             .disabled(sending)
             .alert("Could not send", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("OK") {}
+                Button("OK") { if over { dismiss(); onDone(true) } }
             } message: { Text(error ?? "") }
         }
     }
@@ -212,23 +219,22 @@ private struct ShareDestinationSheet: View {
         aimed.gone = nil
         aimed.place = chatId.flatMap { id in connection.chats.first { $0.id == id } }.map { connection.place(of: $0).words }
             ?? connection.newChatPlace(in: ws).words
-        ShareInbox.update(aimed)
         Task {
-            let outcome = await ShareDelivery.deliver(aimed, via: connection)
+            let outcome = await ShareDelivery.redirect(aimed, via: connection)
             if outcome == .sent {
                 Haptics.tap()
                 dismiss()
                 onDone(true)
                 return
             }
-            // Still undecided: it stays in this list.
-            var back = ShareInbox.current(aimed)
-            back.workspaceId = nil
-            back.chatId = nil
-            ShareInbox.update(back)
+            // Still undecided: it stays in this list, with what is known of it now.
+            if outcome == .already { over = true } else { onDone(false) }
+            let place = aimed.place ?? "that chat"
             error = switch outcome {
             case .failed(let why): why
             case .gone: "\(aimed.place ?? "That chat") was deleted on your Mac. Choose another place."
+            case .unconfirmed: "Your Mac didn't answer. It may already be in \(place). Choosing \(place) again won't send it twice."
+            case .already: "This isn't waiting any more, so nothing was sent again."
             default: "Your Mac isn't connected. It's still here for when it is."
             }
             sending = false

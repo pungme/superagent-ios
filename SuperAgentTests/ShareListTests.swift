@@ -206,7 +206,7 @@ final class ShareListTests: XCTestCase {
         XCTAssertEqual(back.place, "“X”")
         XCTAssertEqual(ShareInbox.fileDatas(back).map(\.name), ["brief.pdf"])
         XCTAssertEqual(ShareInbox.imageDatas(back), [Data([1, 2, 3])])
-        XCTAssertEqual(ShareDelivery.localId(back), "share-" + item.id)
+        XCTAssertEqual(ShareDelivery.localId(back, chat: "any"), "share-" + item.id)
         // Sent by the app meanwhile: writing its destination must not bring it back.
         ShareInbox.remove(item)
         ShareInbox.update(back)

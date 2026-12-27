@@ -45,6 +45,10 @@ enum ShareInbox {
         /// The same, once it was deleted before this arrived: the item then has no destination,
         /// and the app asks for another one.
         var gone: String? = nil
+        /// The first chat it was sent to. To another one it is another message (ShareDelivery.localId).
+        var firstChat: String? = nil
+        /// Where it was sent with no answer: it may be there already.
+        var maybeIn: String? = nil
 
         struct File: Codable, Hashable {
             /// The name the person sees, as the sharing app gave it.
@@ -115,6 +119,11 @@ enum ShareInbox {
     static func current(_ item: Item) -> Item {
         guard let dir, let data = try? Data(contentsOf: dir.appendingPathComponent(item.id + ".json")) else { return item }
         return (try? JSONDecoder().decode(Item.self, from: data)) ?? item
+    }
+
+    /// Still here: not sent and not deleted meanwhile.
+    static func has(_ item: Item) -> Bool {
+        dir.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent(item.id + ".json").path) } ?? false
     }
 
     static func items() -> [Item] {
