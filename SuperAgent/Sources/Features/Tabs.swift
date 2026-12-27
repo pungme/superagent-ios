@@ -279,9 +279,19 @@ struct TodayTab: View {
             .scrollContentBackground(.hidden)
     }
 
-    /// The Projects list's margins, for the flat rows; its cards stand 3 pt apart.
-    private static let rowInsets = EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 12)
+    /// The Projects list's margins; its cards stand 3 pt apart. Everything listed on this page is one of those cards:
+    /// a flat row's white ran from edge to edge between them.
     private static let cardInsets = EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 12)
+
+    /// The margins inside a card.
+    private func inCard<V: View>(_ content: V) -> some View {
+        content.boundedWidth().padding(.leading, 11).padding(.trailing, 10).padding(.vertical, 10)
+    }
+
+    /// A card in the list: no row behind it, no line under it.
+    private func cardRow<V: View>(_ card: V) -> some View {
+        card.listRowInsets(Self.cardInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
 
     private func heading(_ title: String, count: Int = 0, tint: Color? = nil) -> some View {
         SmallCapsHeader(title: title, count: count, tint: tint)
@@ -359,8 +369,9 @@ struct TodayTab: View {
         }
         Section {
             ForEach(allMoving ? t.moving : Array(t.moving.prefix(Self.few))) { a in agentRow(a, line: a.session.standingLine) }
-            if t.moving.count > Self.few { showAll($allMoving, t.moving.count) }
             ForEach(working) { c in chatRow(c) }
+            // Last, so it closes the section, and with the heading's number.
+            if t.moving.count > Self.few { showAll($allMoving, t.moving.count + working.count) }
             if t.moving.isEmpty && working.isEmpty {
                 quiet(t.needsYou.isEmpty && t.ready.isEmpty ? "All quiet: no agent is running." : "No agent is running or waiting.")
             }
@@ -425,21 +436,18 @@ struct TodayTab: View {
     /// where it stands. The whole card opens the agent.
     private func agentRow(_ a: TodayAgent, line: String, landed: Bool = false) -> some View {
         let s = a.session
-        return Button { openAgent(a) } label: {
-            VStack(alignment: .leading, spacing: 6) {
+        return cardRow(Button { openAgent(a) } label: {
+            inCard(VStack(alignment: .leading, spacing: 6) {
                 AgentCardTop(session: s)
                 Text(a.project + (line.isEmpty ? "" : " · \(line)") + (landed ? " · \(Self.clock(a.at))" : ""))
                     .superFont(12.5).foregroundStyle(Theme.textSecondary).lineLimit(2).multilineTextAlignment(.leading)
                 if let r = s.review { ReviewChip(review: r) }
-            }
-            .boundedWidth()
-            .padding(.leading, 11).padding(.trailing, 10).padding(.vertical, 10)
+            })
         }
         .buttonStyle(ConductorCardButtonStyle(needs: a.group == .needsYou))
         // On the card, not on the list's whole row: VoiceOver's frame is the card.
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("today-agent")
-        .listRowInsets(Self.cardInsets).listRowSeparator(.hidden).listRowBackground(Color.clear)
+        .accessibilityIdentifier("today-agent"))
     }
 
     private static func clock(_ ms: Double) -> String {
@@ -485,7 +493,7 @@ struct TodayTab: View {
             Section {
                 if let events = today?.events, !events.isEmpty {
                     ForEach(events) { e in
-                        HStack(spacing: 10) {
+                        cardRow(inCard(HStack(spacing: 10) {
                             Text(e.allDay ? "All day" : Self.hhmm(e.startMinutes))
                                 .superFont(12.5, monospacedDigit: true).foregroundStyle(Theme.textSecondary)
                                 .lineLimit(1).fixedSize().frame(minWidth: 46, alignment: .leading)
@@ -505,9 +513,10 @@ struct TodayTab: View {
                                     .superFont(11.5, weight: .medium).foregroundStyle(CD.working)
                             }
                         }
-                        .opacity(!e.allDay && e.endMinutes <= nowMin ? 0.45 : 1)
-                        .listRowInsets(Self.rowInsets).listRowBackground(Theme.card)
+                        .opacity(!e.allDay && e.endMinutes <= nowMin ? 0.45 : 1))
+                        .modifier(ConductorCardFace())
                         .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("today-event"))
                     }
                 } else {
                     quiet(today == nil && error == nil ? "Loading…" : "Nothing on the calendar today.")
@@ -517,7 +526,7 @@ struct TodayTab: View {
             Section {
                 if let cards = today?.cards, !cards.isEmpty {
                     ForEach(cards) { c in
-                        HStack(spacing: 10) {
+                        cardRow(inCard(HStack(spacing: 10) {
                             Button { tick(c) } label: {
                                 Image(systemName: "circle").superFont(18).foregroundStyle(Theme.textTertiary)
                             }
@@ -539,8 +548,8 @@ struct TodayTab: View {
                                 .buttonStyle(.hoverPlain).disabled(handing != nil || connection.state != .connected)
                                 .accessibilityIdentifier("hand-\(c.id)")
                             }
-                        }
-                        .listRowInsets(Self.rowInsets).listRowBackground(Theme.card)
+                        })
+                        .modifier(ConductorCardFace()))
                     }
                 } else {
                     quiet(today == nil && error == nil ? "Loading…" : "No open to-dos in any project.")
@@ -553,20 +562,20 @@ struct TodayTab: View {
                 } header: { heading("Recent") }
             }
         if let error {
-            Section { Text(error).superFont(12.5).foregroundStyle(Theme.danger).listRowInsets(Self.rowInsets) }
+            Section { Text(error).superFont(12.5).foregroundStyle(Theme.danger).listRowInsets(Self.cardInsets) }
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
     }
 
-    /// A conversation, as the Chats list draws it, with its project under the title.
+    /// A conversation, in the Chats list's words on a card, with its project under the title.
     private func chatRow(_ c: WireChat) -> some View {
-        Button {
+        cardRow(Button {
             if c.conductor != nil, let openConductorAgent { openConductorAgent(c) } else { path.append(c) }
         } label: {
-            ChatRowLabel(chat: c, unread: connection.unread.isUnread(c), line: name(c.workspaceId)).contentShape(Rectangle())
+            inCard(ChatRowLabel(chat: c, unread: connection.unread.isUnread(c), line: name(c.workspaceId)))
         }
-        .buttonStyle(.hoverPlain)
-        .listRowInsets(Self.rowInsets).listRowBackground(Theme.card)
+        .buttonStyle(ConductorCardButtonStyle())
+        .accessibilityIdentifier("today-chat"))
     }
 
     private func load() async {

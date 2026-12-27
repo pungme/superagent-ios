@@ -70,6 +70,14 @@ final class TodayUITests: XCTestCase {
                 let moving = app.staticTexts["Moving"].firstMatch
                 for _ in 0..<8 where !(moving.exists && moving.isHittable && moving.frame.minY < app.frame.height * 0.5) { app.swipeUp() }
                 if tag != "before" { shot(app, name + "-moving") }
+                if env["TODAY_PAGES"] != nil {
+                    // And the whole way down, for the calendar, the to-dos and the recent chats.
+                    for page in 1...4 {
+                        app.swipeUp(velocity: .slow)
+                        Thread.sleep(forTimeInterval: 0.8)
+                        shot(app, name + "-page\(page)")
+                    }
+                }
 
                 if tag != "before", !dark, oname == "portrait" {
                     // A row opens its agent: Today's own headline leaves the screen.
@@ -161,10 +169,15 @@ final class TodayUITests: XCTestCase {
     func testTodayStillDoesItsWork() throws {
         let app = today(try busyDay())
         XCTAssertTrue(agentRows(app).firstMatch.waitForExistence(timeout: 12))
-        let all = app.buttons["Show all 34"].firstMatch
+        // 34 agents and the chat that is working: the heading's number.
+        let all = app.buttons["Show all 35"].firstMatch
         for _ in 0..<8 where !all.isHittable { app.swipeUp(velocity: .slow) }
+        // The working chat is one of the section's cards, and the button closes the section.
+        let chat = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Tighten the hero copy")).firstMatch
+        XCTAssertTrue(chat.exists, "the working chat is in Moving")
+        XCTAssertLessThanOrEqual(chat.frame.maxY, all.frame.minY + 1, "Show all comes after the chat")
         all.tap()
-        XCTAssertTrue(all.waitForNonExistence(timeout: 5), "all 34 moving agents are listed")
+        XCTAssertTrue(all.waitForNonExistence(timeout: 5), "all of Moving is listed")
 
         let field = any(app, "today-ask")
         field.tap()
