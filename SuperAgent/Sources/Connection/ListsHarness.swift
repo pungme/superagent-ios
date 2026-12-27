@@ -4,6 +4,7 @@ import Foundation
 /// `-macLists 0`: the same lists from a Mac from before this package. `-macLists 1` with `-sidebarHarness`: a stand-in Mac for package C. Chats have their own copies, one chat and one
 /// project are archived, and what is kept, thrown away, moved or deleted stays so.
 /// `-branchUnread`: the Mac cannot read a branch. `-chatClash`: Keep clashes. `-chatWorking`: the agent is at work. `-projectBusy`: a project will not archive.
+/// `-changesLoose`: a folder of repos with a repository and notes beside them. `-changesForeign`: the copy is on main.
 struct ListsHarness {
     var done: Set<String> = []
     var archivedAt: [String: Double] = [:]
@@ -79,6 +80,14 @@ extension Connection {
                                        projects: h.archivedAt.map { id, at in .init(id: id, archivedAt: at, chats: chats.filter { $0.workspaceId == id }.count) }))
         case "lists.changes":
             if h.done.contains(s("chatId")) { return try say(WireChatChanges(state: "none", base: "main", commits: 0, files: [], total: 0, rev: "0")) }
+            if args.contains("-changesForeign") {
+                return try say(WireChatChanges(state: "unknown", base: "dev", commits: 2, files: [], total: 0, rev: "r",
+                    why: "This chat's copy is on “main”, not on “darken-the-footer”, the branch it was made with, so “main” itself would be moved back. Ask its agent to switch to the chat's own branch first."))
+            }
+            if args.contains("-changesLoose") {
+                let paths = ["web/src/components/Footer.tsx", "tool (a git repository of its own)", "tool/README.md", "tool/src/convert.ts", "notes/launch/plan.md"]
+                return try say(WireChatChanges(state: "changes", base: "main", commits: 1, files: paths.map { .init(path: $0, how: "added") }, total: 5, rev: "r1"))
+            }
             return try say(WireChatChanges(state: "changes", base: "main", commits: 2, files: [
                 .init(path: "src/components/Footer.tsx", how: "changed"), .init(path: "src/styles/footer.css", how: "changed"),
                 .init(path: "src/styles/tokens-dark.css", how: "added"), .init(path: "public/footer-old.svg", how: "deleted")
@@ -90,6 +99,9 @@ extension Connection {
             listsState.harness.done.insert(s("chatId"))
             return try say(WireKeepResult(kept: true))
         case "lists.throwChanges":
+            if args.contains("-changesLoose") {
+                return try say(WireThrowResult(thrown: false, why: "tool in this chat is a git repository of its own, and its history may be nowhere else. Nothing was thrown away. Move it out of the chat's copy on the Mac first."))
+            }
             listsState.harness.done.insert(s("chatId"))
             return try say(WireThrowResult(thrown: true))
         case "lists.aheadBehind":

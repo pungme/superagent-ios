@@ -100,6 +100,32 @@ final class ListsUITests: XCTestCase {
         try shot("archive")
     }
 
+    /// A repository beside the repos is named and stays; a copy on another branch offers neither Keep nor Throw away.
+    func testChangesThatCannotBeThrownAway() throws {
+        let out = ProcessInfo.processInfo.environment["LISTS_SHOTS"]
+        func shot(_ name: String) throws {
+            guard let out else { return }
+            sleep(1)
+            try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)-\(name).png"))
+        }
+        func says(_ words: String) -> Bool {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch.waitForExistence(timeout: 20)
+        }
+        launch(["-macLists", "1", "-changesLoose", "-listsSheet", "changes:c6"])
+        XCTAssertTrue(says("tool (a git repository of its own)"))
+        try shot("loose")
+        app.buttons["changes-throw"].tap()
+        app.alerts.buttons["Throw away"].firstMatch.tap()
+        XCTAssertTrue(says("its history may be nowhere else"))
+        XCTAssertTrue(says("notes/launch/plan.md"), "still there")
+        try shot("loose-refused")
+        launch(["-macLists", "1", "-changesForeign", "-listsSheet", "changes:c6"])
+        XCTAssertTrue(says("copy is on “main”"))
+        XCTAssertFalse(app.buttons["changes-throw"].exists)
+        XCTAssertFalse(app.buttons["changes-keep"].exists)
+        try shot("on-main")
+    }
+
     /// The handle a group is dragged by sits on the line of its name.
     func testGroupHandleIsLevelWithItsName() {
         launch(["-macLists", "1", "-listsSheet", "arrange"])
