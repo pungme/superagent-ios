@@ -1035,6 +1035,7 @@ struct ChatView: View {
                 }
             }
             if let openPanel { PanelsProjectEntries(connection: connection, workspace: workspace, open: openPanel) }
+            if let openPanel { RoutinesEntry(connection: connection, workspace: workspace, open: openPanel) }
             ListsChatEntries(connection: connection, chat: chat)
             if inSplitTile || stripIsHeader || paneMore {
                 let pinned = connection.chats.first { $0.id == chat.id }?.isPinned ?? false

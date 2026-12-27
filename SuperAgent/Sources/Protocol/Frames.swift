@@ -1151,6 +1151,8 @@ struct WireCalendarEvent: Codable, Hashable, Sendable, Identifiable {
     var allDay: Bool
     var notes: String
     var color: String?
+    /// Its last change, sent back with an edit so a newer one on the Mac is not written over.
+    var updatedAt: Double? = nil
 
     /// Minutes past midnight, for a timed event.
     var startMinutes: Int { Self.minutes(start) }

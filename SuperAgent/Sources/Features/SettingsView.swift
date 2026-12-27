@@ -98,17 +98,21 @@ struct SettingsView: View {
                 // near-black beside the grey of Appearance and Dictation in dark mode.
                 .listRowBackground(Theme.card)
                 if let c = app.connections[app.selectedMachineId ?? ""] {
-                    Section {
-                        NavigationLink {
-                            SkillsView(connection: c)
-                        } label: {
-                            Label("Skills", systemImage: "wand.and.stars")
+                    MacSettingsSections(connection: c)
+                    // Its row is among the Mac's own settings above, where the Mac answers for those.
+                    if c.macSettingsLevel < 1 {
+                        Section {
+                            NavigationLink {
+                                SkillsView(connection: c)
+                            } label: {
+                                Label("Skills", systemImage: "wand.and.stars")
+                            }
+                            .accessibilityIdentifier("settings-skills")
+                        } footer: {
+                            Text("What the agents on \(c.machine.name) can run, your claude.ai skills included.")
                         }
-                        .accessibilityIdentifier("settings-skills")
-                    } footer: {
-                        Text("What the agents on \(c.machine.name) can run, your claude.ai skills included.")
+                        .listRowBackground(Theme.card)
                     }
-                    .listRowBackground(Theme.card)
                     AccountsUsageSection(connection: c)
                     // What the phone sees of this Mac's Conductor, so a missing section can be explained.
                     Section {
@@ -200,12 +204,18 @@ struct SettingsView: View {
 
 /// Settings → Skills: what an agent on the Mac can run, as the Mac's Settings →
 /// Skills lists it. The claude.ai ones are synced from the account and managed
-/// there; adding and removing the rest is done on the Mac.
+/// there; the rest is added from a link and removed here (with a Mac from before: on the Mac).
 struct SkillsView: View {
     let connection: Connection
     @State private var provider = "claude"
     @State private var skills: [WireSkill]?
     @State private var error: String?
+    /// The project whose own skills are listed too; nil: only what every project has.
+    @State private var workspace: WireWorkspace?
+    @State private var adding = false
+    @State private var removing: WireSkill?
+    @State private var refused: String?
+    private var canChange: Bool { connection.macSettingsLevel >= 1 && connection.state == .connected }
 
     private var groups: [(title: String, items: [WireSkill])] {
         let all = skills ?? []
@@ -228,6 +238,16 @@ struct SkillsView: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
+            if connection.macSettingsLevel >= 1 {
+                Section {
+                    Picker("Project", selection: $workspace) {
+                        Text("All projects").tag(WireWorkspace?.none)
+                        ForEach(connection.visibleTree.flatMap(\.workspaces).filter { !$0.isComputer && !$0.isBrowser }) { Text($0.name).tag(WireWorkspace?.some($0)) }
+                    }
+                    .accessibilityIdentifier("skills-project")
+                }
+                .listRowBackground(Theme.card)
+            }
             if let error {
                 Section { Text(error).foregroundStyle(Theme.danger) }
             } else if skills == nil {
@@ -249,13 +269,21 @@ struct SkillsView: View {
                         }
                         .padding(.vertical, 2)
                         .accessibilityElement(children: .combine)
+                        .swipeActions {
+                            // A project's commands are its own files: the Mac does not remove those either.
+                            if canChange, s.scope != "claude.ai", !(s.scope == "project" && s.kind == "command") {
+                                Button { removing = s } label: { Label("Remove", systemImage: "trash") }.tint(Theme.danger)
+                            }
+                        }
                     }
                 }
                 .listRowBackground(Theme.card)
             }
             Section {
             } footer: {
-                Text("Type / in a chat to use one. Add or remove skills on the Mac in Settings → Skills; the claude.ai ones are managed at claude.ai.")
+                Text(connection.macSettingsLevel >= 1
+                     ? "Type / in a chat to use one. Swipe to remove one; the claude.ai ones are managed at claude.ai."
+                     : "Type / in a chat to use one. Add or remove skills on the Mac in Settings → Skills; the claude.ai ones are managed at claude.ai.")
             }
         }
         .scrollContentBackground(.hidden)
@@ -263,12 +291,38 @@ struct SkillsView: View {
         .navigationTitle("Skills")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task(id: provider) { await load() }
+        .task(id: provider + (workspace?.id ?? "")) { await load() }
+        .toolbar {
+            if connection.macSettingsLevel >= 1 {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { adding = true } label: { Label("Add a skill", systemImage: "plus") }.disabled(!canChange).accessibilityIdentifier("skill-add")
+                }
+            }
+        }
+        .sheet(isPresented: $adding) {
+            AddSkillSheet(connection: connection, provider: provider, workspace: workspace) { Task { await load() } }
+        }
+        .confirmationDialog("Remove /\(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
+            Button("Remove", role: .destructive) { remove(s) }
+        } message: { s in
+            Text("Agents \(s.scope == "project" ? "in this project" : "on this Mac") can no longer use it. It goes to the Mac's Trash.")
+        }
+        .alert("That didn’t work", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused = nil } })) {
+            Button("OK") {}
+        } message: { Text(refused ?? "") }
+    }
+
+    private func remove(_ s: WireSkill) {
+        Task {
+            do { try await connection.removeSkill(s, provider: provider, workspaceId: workspace?.id); Haptics.success() }
+            catch { refused = error.plainWords }
+            await load()
+        }
     }
 
     private func load() async {
         do {
-            skills = try await connection.listSkills(provider: provider)
+            skills = try await connection.skills(provider: provider, workspaceId: workspace?.id)
             error = nil
         } catch {
             self.error = connection.state == .connected
