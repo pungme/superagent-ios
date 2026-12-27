@@ -175,6 +175,22 @@ final class TodayUITests: XCTestCase {
         XCTAssertTrue(any(app, "composer-field").waitForExistence(timeout: 10), "the question opens its chat")
     }
 
+    /// The mic in the box writes what you say into the question (scripted words: a simulator hears nothing).
+    func testDictatingAQuestion() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-tab", "activity"]
+        app.launchEnvironment["DICTATION_TEST_WORDS"] = "What is waiting on a build slot today?"
+        app.launch()
+        let mic = app.buttons["field-mic"], field = any(app, "today-ask")
+        XCTAssertTrue(mic.waitForExistence(timeout: 20))
+        mic.tap()
+        let heard = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS[c] %@", "build slot"), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [heard], timeout: 25), .completed, "the words land in the box: \(field.value ?? "")")
+        mic.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", "Send")).firstMatch.isEnabled, "and can be sent")
+        shot(app, "today-dictated")
+    }
+
     func testAProjectOpensItsConductor() throws {
         let app = today(try busyDay())
         let chip = any(app, "today-conductor")
