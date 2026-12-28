@@ -29,8 +29,12 @@ final class PrependKeeper {
     private var reference: Held?
     private var followed: CGFloat = 0
     private var capturePending = false
-    /// Set by the chat: true once it is showing and the reader is not following the end.
+    /// Set by the chat: true while the reader's finger moves it, wherever that started.
     var mayHold: () -> Bool = { false }
+    /// Set by the chat each time it is drawn: it shows, and the reader is not following the end. Plain values, because
+    /// this asks in the middle of a layout, where a view's `@State` reads as it was at the start: the place was kept
+    /// under a flick only, and a tap on "Try again" went to the top of what it brought (2026-12-28).
+    var shown = false, away = false
 
     /// The row's name in the transcript, as the probe in it last said.
     private var names: [ObjectIdentifier: String] = [:]
@@ -80,10 +84,14 @@ final class PrependKeeper {
         capture()
     }
 
+    /// A row went. SwiftUI may make the row the page is measured by anew, after all the others have moved: nothing
+    /// changes place after that, so the next row takes over here, or the place is lost.
+    fileprivate func left() { laidOut() }
+
     /// Something in the content changed place or size: keep the reader's row where it was on screen.
     private func laidOut() {
         captureSoon()
-        guard let sv = scrollView, mayHold() else { return }
+        guard let sv = scrollView, shown, away || mayHold() else { return }
         if reference?.view?.window == nil { reference = pick(sv) }
         guard let r = reference, let v = r.view else { return }
         let moved = contentY(v, sv) - r.y
@@ -156,6 +164,7 @@ struct RowAnchorProbe: UIViewRepresentable {
         var name: String?
         override func didMoveToWindow() { super.didMoveToWindow(); tell() }
         func tell() {
+            if window == nil { keeper?.left() }
             guard window != nil, let keeper else { return }
             // Its host: that is the view SwiftUI moves, this one never changes place inside it.
             keeper.register(superview ?? self, name: name)

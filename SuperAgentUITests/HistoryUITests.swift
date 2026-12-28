@@ -8,7 +8,7 @@ final class HistoryUITests: XCTestCase {
     private func open(_ args: [String]) {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-openChat", "c1"] + args
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-hang.chats", "{}", "-diagnostics.askedAt", "99999999999", "-openChat", "c1"] + args
             + (ProcessInfo.processInfo.environment["HISTORY_DARK"] == "1" ? ["-AppleInterfaceStyle", "Dark"] : [])
         app.launch()
         XCTAssertTrue(app.composerField.waitForExistence(timeout: 20))
@@ -21,13 +21,21 @@ final class HistoryUITests: XCTestCase {
             try? s.pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         }
     }
+    /// One flick up through the chat. A whole flick of a finger, not XCUITest's swipe, which waits seconds between two.
+    private func fling(_ frame: CGRect? = nil) {
+        let f = frame ?? app.frame, w = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        w.withOffset(CGVector(dx: f.midX, dy: f.minY + f.height * 0.3))
+            .press(forDuration: 0.01, thenDragTo: w.withOffset(CGVector(dx: f.midX, dy: f.minY + f.height * 0.72)), withVelocity: 4500, thenHoldForDuration: 0)
+        usleep(150_000)
+    }
     private func label(_ part: String) -> XCUIElement { app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
 
     func testReadsBackToTheVeryFirstMessage() {
         open(["-longTranscript", "-macHistory", "1", "-historyEvents", "900"])
         let list = app.scrollViews.firstMatch
         let start = app.staticTexts["chat-start"]
-        for _ in 0..<120 where !start.exists { list.swipeDown(velocity: .fast) }
+        for _ in 0..<120 where !start.exists { fling() }
+        for _ in 0..<8 where !start.isHittable { fling() }
         XCTAssertTrue(start.exists, "the beginning was reached by scrolling alone")
         XCTAssertTrue(label("Message 1:").exists)
         shot("start")
@@ -38,6 +46,104 @@ final class HistoryUITests: XCTestCase {
         shot("back-at-the-end")
     }
 
+    /// Up to where the Mac's page did not come.
+    private func scrollToTheTrouble() -> XCUIElement {
+        let list = app.scrollViews.firstMatch
+        let trouble = app.buttons.containing(NSPredicate(format: "label CONTAINS 'did not load'")).firstMatch
+        for _ in 0..<60 where !trouble.exists { fling() }
+        XCTAssertTrue(trouble.exists)
+        for _ in 0..<10 where !trouble.isHittable { list.swipeDown() }
+        sleep(1)
+        return trouble
+    }
+    /// A reply in the middle of the screen, and where it is. (A message sent into a running turn moves to where it was
+    /// picked up once the page before it is here.)
+    private func onScreen() -> (XCUIElement, CGFloat) {
+        let h = app.frame.height
+        let all = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answer '")).allElementsBoundByIndex
+        let row = all.first { $0.frame.minY > h * 0.2 && $0.frame.minY < h * 0.8 }
+        XCTAssertNotNil(row)
+        let e = label(String((row ?? all[0]).label.prefix(14)))
+        return (e, e.frame.minY)
+    }
+
+    func testAPageThatDidNotComeIsAskedAgainWithoutAJump() {
+        open(["-macHistory", "1", "-historyPage", "60", "-historyEvents", "2000", "-historyFail", "2"])
+        let trouble = scrollToTheTrouble()
+        shot("page-failed")
+        let (row, y) = onScreen()
+        // Until the Mac answers again. Nothing asks by itself meanwhile: the link never went.
+        sleep(25)
+        XCTAssertTrue(trouble.exists)
+        trouble.tap()
+        XCTAssertTrue(trouble.waitForNonExistence(timeout: 8))
+        sleep(2)
+        shot("page-came")
+        // Less the line the button itself gave up when it went from "did not load…" to "Loading": at the very top the list cannot follow that.
+        XCTAssertEqual(row.frame.minY, y, accuracy: 22, "what was on screen stays there")
+        for _ in 0..<4 { fling() }
+        XCTAssertFalse(trouble.exists, "and it goes on from there")
+    }
+
+    func testTheLinkComingBackBringsThePageWithoutAJump() {
+        open(["-macHistory", "1", "-historyPage", "60", "-historyEvents", "2000", "-historyOutage", "2"])
+        let trouble = scrollToTheTrouble()
+        let (row, y) = onScreen()
+        XCTAssertTrue(trouble.waitForNonExistence(timeout: 35), "nobody has to ask again")
+        sleep(2)
+        XCTAssertEqual(row.frame.minY, y, accuracy: 2, "what was on screen stays there")
+    }
+
+    func testAChatClearedOnTheMacWhileReadFarUp() {
+        open(["-macHistory", "1", "-historyPage", "60", "-historyEvents", "2000", "-historyClear", "2"])
+        let fresh = label("A fresh start")
+        for _ in 0..<40 where !fresh.exists { fling() }
+        XCTAssertTrue(fresh.waitForExistence(timeout: 8))
+        sleep(1)
+        shot("cleared")
+        XCTAssertTrue(fresh.isHittable)
+        XCTAssertFalse(app.buttons["show-earlier"].exists)
+        XCTAssertFalse(app.buttons["show-later"].exists)
+        XCTAssertFalse(app.buttons["scroll-to-latest"].exists)
+    }
+
+    func testAMessageSentWhileFarUpLandsAtTheEnd() {
+        open(["-longTranscript", "-macHistory", "1", "-historyEvents", "2000"])
+        for _ in 0..<14 { fling() }
+        XCTAssertTrue(app.buttons["scroll-to-latest"].exists)
+        let box = app.composerField
+        box.tap(); box.typeText("Sent from far up")
+        app.buttons["Send"].tap()
+        let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Sent from far up'")).firstMatch
+        _ = mine.waitForExistence(timeout: 8)
+        sleep(2)
+        shot("sent-from-far-up")
+        let box2 = app.composerField.frame
+        XCTAssertTrue(mine.exists && mine.frame.minY > app.frame.height * 0.3 && mine.frame.maxY < box2.minY, "in view, at the end: \(mine.exists ? "\(mine.frame)" : "none"), box \(box2)")
+        XCTAssertFalse(app.buttons["show-later"].exists)
+    }
+
+    /// The same chat twice on an iPad: one reads far back, the other opens it, reads and goes back to the end.
+    func testTheSameChatInTwoTiles() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        open(["-longTranscript", "-macHistory", "1", "-historyEvents", "2000", "-split", "c1,c1"])
+        // The two conversations, not the sidebar or a row of pills.
+        let two = app.scrollViews.allElementsBoundByIndex.filter { $0.frame.height > 400 && $0.staticTexts.count > 3 }
+            .sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(two.count, 2)
+        let left = two[0], right = two[1]
+        for _ in 0..<14 { fling(left.frame) }
+        let words = left.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Message ' OR label BEGINSWITH 'Answer '")).allElementsBoundByIndex
+            .first { $0.frame.minY > left.frame.minY + 100 && $0.frame.minY < left.frame.maxY - 200 }
+        let row = left.staticTexts[try XCTUnwrap(words).label].firstMatch, y = row.frame.minY
+        for _ in 0..<5 { fling(right.frame) }
+        shot("two-tiles")
+        app.buttons.matching(identifier: "scroll-to-latest").element(boundBy: 1).tap()
+        sleep(3)
+        XCTAssertTrue(row.exists, "still read there")
+        XCTAssertEqual(row.frame.minY, y, accuracy: 2)
+    }
+
     func testAPinTakesYouToItsMessage() {
         open(["-longTranscript", "-macHistory", "1", "-historyEvents", "4000", "-historyPins"])
         let strip = app.buttons["pin-strip"]
@@ -46,8 +152,11 @@ final class HistoryUITests: XCTestCase {
         let words = strip.label.replacingOccurrences(of: "Pinned message: ", with: "")
         let first = String(words.prefix(24))
         strip.tap()
-        XCTAssertTrue(label(first).waitForExistence(timeout: 30), "went to \(first)")
-        XCTAssertTrue(label(first).isHittable)
+        // In the chat itself: the strip says the same words.
+        let there = app.scrollViews.firstMatch.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", first)).firstMatch
+        XCTAssertTrue(there.waitForExistence(timeout: 30), "went to \(first)")
+        sleep(1)
+        XCTAssertTrue(there.isHittable)
         XCTAssertTrue(app.buttons["scroll-to-latest"].exists)
         shot("pin-found")
         app.buttons["pin-strip-unpin"].tap()
@@ -56,7 +165,7 @@ final class HistoryUITests: XCTestCase {
 
     func testPinFromAMessage() {
         open(["-macHistory", "1", "-longTranscript"])
-        let mine = label("Round 397")
+        let mine = label("Round 395")
         XCTAssertTrue(mine.waitForExistence(timeout: 5))
         mine.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Pin to Top of Chat"].waitForExistence(timeout: 5))
@@ -66,7 +175,7 @@ final class HistoryUITests: XCTestCase {
     }
 
     private func edit() {
-        let mine = label("Round 397")
+        let mine = label("Round 395")
         XCTAssertTrue(mine.waitForExistence(timeout: 5))
         mine.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Edit & Resend"].waitForExistence(timeout: 5))
@@ -80,19 +189,30 @@ final class HistoryUITests: XCTestCase {
         box.tap(); box.typeText("half a thought")
         edit()
         XCTAssertTrue(app.staticTexts["edit-warning"].label.contains("everything after it"))
-        XCTAssertTrue((box.value as? String ?? "").contains("Round 397"))
+        XCTAssertTrue((box.value as? String ?? "").contains("Round 395"))
         shot("edit")
         app.buttons["edit-cancel"].tap()
         XCTAssertTrue(box.waitForValue("half a thought"))
-        XCTAssertTrue(label("Round 397").exists, "nothing was removed")
+        XCTAssertTrue(label("Round 395").exists, "nothing was removed")
         edit()
         box.typeText(" Only the header.")
         app.buttons["Send"].tap()
         XCTAssertTrue(label("Only the header.").waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["edit-warning"].waitForNonExistence(timeout: 3))
         XCTAssertTrue(box.waitForValue("half a thought"))
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Round 397:'")).count, 1)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Round 395:'")).count, 1)
         shot("edit-sent")
+    }
+
+    func testEditWaitsForTheAgent() {
+        open(["-macHistory", "1", "-longTranscript", "-historyWorking"])
+        label("Round 395").press(forDuration: 1)
+        app.buttons["Edit & Resend"].tap()
+        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS 'The agent is working'")).firstMatch.waitForExistence(timeout: 5))
+        shot("edit-refused")
+        app.alerts.buttons["OK"].tap()
+        XCTAssertFalse(app.staticTexts["edit-warning"].exists)
+        XCTAssertTrue(label("Round 395").exists)
     }
 
     func testTheLinkGoingUnderAnEditCutsOnce() {
@@ -101,8 +221,8 @@ final class HistoryUITests: XCTestCase {
         app.composerField.typeText(" Only the header.")
         app.buttons["Send"].tap()
         XCTAssertTrue(label("Only the header.").waitForExistence(timeout: 10))
-        XCTAssertTrue(label("Round 391").exists, "the turn before is still there")
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Round 397:'")).count, 1)
+        XCTAssertTrue(label("Round 394").exists, "the turn before is still there")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Round 395:'")).count, 1)
     }
 
     func testAnAtFindsFiles() {
@@ -142,15 +262,17 @@ final class HistoryUITests: XCTestCase {
         open(["-macHistory", "0", "-longTranscript", "-composer.settingsOpen", "YES"])
         XCTAssertFalse(app.buttons["until-done-pill"].exists)
         XCTAssertFalse(app.buttons["pin-strip"].exists)
-        label("Round 397").press(forDuration: 1)
+        label("Round 395").press(forDuration: 1)
         XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Pin to Top of Chat"].exists)
         XCTAssertFalse(app.buttons["Edit & Resend"].exists)
-        app.buttons["Copy"].tap()
+        // Out of the menu.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        sleep(1)
         let list = app.scrollViews.firstMatch
-        for _ in 0..<60 where app.buttons["show-earlier"].exists || !label("Round 1:").exists { list.swipeDown(velocity: .fast) }
-        XCTAssertTrue(label("Round 1:").exists, "everything held can still be read")
+        for _ in 0..<110 where app.buttons["show-earlier"].exists || !label("Make the headline shorter").exists { fling() }
         shot("older-mac")
+        XCTAssertTrue(label("Make the headline shorter").exists, "everything held can still be read")
     }
 }
 

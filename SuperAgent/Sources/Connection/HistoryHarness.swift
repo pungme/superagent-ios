@@ -4,7 +4,10 @@ import Foundation
 /// `-macHistory 1` with `-sidebarHarness`: a stand-in Mac for package B. `-macHistory 0`: one from before it.
 /// The chat on screen ("c1") is the END of a long one: `-historyEvents 4000` events come before it (or
 /// `-historyFile <path>`: a JSON array of wire events, older than the ones shown), handed out in the Mac's page sizes.
-/// `-historySlow <ms>`: how long a page takes. `-historyDrop`: the link goes under the first edit, after the cut.
+/// `-historyPage <n>`: that many events a page instead. `-historySlow <ms>`: how long a page takes. `-historyDrop`: the link goes under the first edit, after the cut.
+/// `-historyWorking`: the agent in it is still working.
+/// `-historyFail <n>`: from the n-th page on none comes for 25 s. `-historyOutage <n>`: the link goes under the
+/// n-th page and is back 25 s later. `-historyClear <n>`: the chat is cleared on the Mac 3 s after the n-th page.
 struct HistoryHarness {
     var pins: [WirePin] = []
     var until = WireUntilDone(on: false, count: 0, max: 10, note: nil,
@@ -14,6 +17,7 @@ struct HistoryHarness {
     var cut: Set<String> = []
     var drops = 0
     var pages = 0
+    var failsUntil = Date.distantPast
 }
 
 extension Connection {
@@ -23,6 +27,8 @@ extension Connection {
         info?.packages = p
         guard level > 0, let t = transcripts["c1"] else { return }
         let args = ProcessInfo.processInfo.arguments
+        // Its agent is done, so the last message can be edited; `-historyWorking`: not yet.
+        if !args.contains("-historyWorking"), !args.contains("-liveChat"), let i = chats.firstIndex(where: { $0.id == "c1" }) { chats[i].live = false }
         func arg(_ n: String) -> String? { args.firstIndex(of: n).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
         if let path = arg("-historyFile"), let d = try? Data(contentsOf: URL(fileURLWithPath: path)),
            let events = try? JSONDecoder().decode([WireEvent].self, from: d) {
@@ -78,12 +84,31 @@ extension Connection {
         switch method {
         case "history.before":
             historyState.harness.pages += 1
+            func now(_ flag: String) -> Bool { args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? Int(args[$0 + 1]) : nil } == historyState.harness.pages }
+            if now("-historyFail") { historyState.harness.failsUntil = Date().addingTimeInterval(25) }
+            if Date() < historyState.harness.failsUntil { throw RpcError(code: "timeout", message: "the Mac did not answer") }
+            if now("-historyOutage") {
+                _dropForTests()
+                Task { try? await Task.sleep(for: .seconds(25)); _connectForTests() }
+                throw RpcError.notConnected
+            }
+            if now("-historyClear") {
+                let chatId = s("chatId")
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    historyState.harness.older = []
+                    _applyForTests(.reset(chatId: chatId))
+                    _applyForTests(.event(WireEvent(chatId: chatId, seq: 1, ts: Date().timeIntervalSince1970 * 1000,
+                                                    data: .user(id: "fresh", text: "A fresh start", images: [], from: .desktop, replyTo: nil))))
+                }
+            }
             let all = historyState.harness.older.filter { $0.seq < (n("before") ?? 0) }
             // The Mac's page: 400 events, or fewer when they are long.
+            let size = args.firstIndex(of: "-historyPage").flatMap { $0 + 1 < args.count ? Int(args[$0 + 1]) : nil } ?? 400
             var bytes = 0, page: [WireEvent] = []
             for e in all.reversed() {
                 bytes += (try say(e)).count * 4 / 3
-                if !page.isEmpty, page.count >= 400 || bytes > 330_000 { break }
+                if !page.isEmpty, page.count >= size || bytes > 330_000 { break }
                 page.append(e)
             }
             return try say(WireHistoryPage(events: page.reversed(), atStart: page.count == all.count))

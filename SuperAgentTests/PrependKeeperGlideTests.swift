@@ -27,7 +27,8 @@ final class PrependKeeperGlideTests: XCTestCase {
             sv.addSubview(v); rows.append(v)
         }
         let keeper = PrependKeeper()
-        keeper.mayHold = { true }
+        keeper.shown = true
+        keeper.away = true
         rows.forEach { keeper.register($0) }
         keeper.attach(sv)
         sv.contentOffset = CGPoint(x: 0, y: 2050) // reading in the middle: the anchor is captured

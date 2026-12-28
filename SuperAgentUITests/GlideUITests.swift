@@ -86,7 +86,7 @@ final class GlideUITests: XCTestCase {
         try? FileManager.default.removeItem(atPath: out)
         let app = XCUIApplication()
         var args = ["-sidebarHarness", "-noKeyboard", "-glideProbe",
-                    "-diagnostics.askedAt", "99999999999"] + (fixture.contains("-glideList") ? [] : ["-openChat", "c1"]) + fixture
+                    "-hang.chats", "{}", "-diagnostics.askedAt", "99999999999"] + (fixture.contains("-glideList") ? [] : ["-openChat", "c1"]) + fixture
         if let real = env["GLIDE_TRANSCRIPT"] { args += ["-transcriptFile", real] }
         app.launchArguments = args
         app.launchEnvironment["GLIDE_PROBE_OUT"] = out

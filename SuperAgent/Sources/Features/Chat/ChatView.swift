@@ -654,6 +654,7 @@ struct ChatView: View {
                     .accessibilityIdentifier("safe-mode-banner")
                 }
                 let window = self.window
+                let _ = (prependKeeper.shown, prependKeeper.away) = (landed, !following)
                 let askHolds = connection.askHolds(chatId: chat.id)
                 if !pins.isEmpty { Color.clear.frame(height: PinStrip.room - 10) }
                 EarlierRow(hidden: window.hidden, more: connection.canReadBack(chat.id),
@@ -710,7 +711,7 @@ struct ChatView: View {
             .background(PrependKeeperProbe(keeper: prependKeeper))
         }
         .task {
-            prependKeeper.mayHold = { landed && (!following || scrollMetrics.fingerScrolling) }
+            prependKeeper.mayHold = { [scrollMetrics] in scrollMetrics.fingerScrolling }
             guard ScrollProbe.autoScroll else { return }
             try? await Task.sleep(for: .seconds(3))
             ScrollProbe.drive(prependKeeper, hidden: { window.hidden }, more: { showEarlier() })
@@ -730,7 +731,10 @@ struct ChatView: View {
                 contentHeight: geo.contentSize.height.rounded(),
                 endOffset: max(geo.contentSize.height + geo.contentInsets.bottom - geo.containerSize.height,
                                -geo.contentInsets.top).rounded(),
+                // All of it on screen is the end too, wherever the bottom anchor put it (a chat cleared while read
+                // far up: a few lines, resting 117 pt above where a long chat's end would).
                 atEnd: geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height - 40
+                    || geo.contentSize.height <= geo.containerSize.height
             )
         } action: { old, new in
             if ScrollProbe.on {
@@ -743,7 +747,7 @@ struct ChatView: View {
             metrics.contentHeight = new.contentHeight
             // The end of what is laid out is not the end of the chat while newer rows are left out.
             let atEnd = new.atEnd && windowEnd == nil
-            metrics.atBottom = atEnd
+            metrics.atBottom = new.atEnd
             metrics.gapToEnd = new.endOffset - new.offsetY
             if !landed, new.contentHeight > 40, abs(new.endOffset - new.offsetY) <= 1 { landed = true }
             // Not landed yet and the column still changing under it (a sidebar stepping aside, the rows re-wrapping
@@ -845,7 +849,8 @@ struct ChatView: View {
             guard newPhase == .idle, oldPhase == .interacting || oldPhase == .decelerating else {
                 return
             }
-            let end = scrollMetrics.atBottom
+            // Asked now: `windowEnd` can go (the chat was cleared under the finger) with nothing moving after it.
+            let end = scrollMetrics.atBottom && windowEnd == nil
             let next = ScrollFollowPolicy.onFingerRest(
                 atEnd: end, currentFloor: windowFloor, firstVisibleId: window.firstItemId
             )
@@ -1282,7 +1287,7 @@ struct ChatView: View {
         // done off the main thread, and the newest result wins. A long
         // conversation used to hold the screen thread for the whole pass.
         // Emptied under the reader (cleared on the Mac, or sent anew): from the end again.
-        if reading != nil, transcript.older == nil { reading = nil; windowFloor = nil; windowEnd = nil; following = true }
+        if reading != nil, transcript.older == nil { reading = nil; windowFloor = nil; windowEnd = nil; following = true; atBottom = true }
         let events = reading?.events(transcript) ?? Array(transcript.events.suffix(Self.eventCap))
         let breaks = reading?.breaks ?? []
         let gate = rebuildGate
