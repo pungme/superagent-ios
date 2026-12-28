@@ -46,6 +46,8 @@ final class MacSettingsWalkUITests: XCTestCase {
         // A test ends the app without a goodbye, which the next launch reports as a crash.
         let notNow = app.alerts.buttons["Not Now"]
         if notNow.waitForExistence(timeout: 4) { notNow.tap() }
+        // On the iPad Today is the page beside the sidebar: there is no button for it.
+        if name == "Today", wide, app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 8) { return }
         let all = app.buttons.matching(NSPredicate(format: "label == %@", name))
         for _ in 0..<50 {
             if let b = all.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable && $0.frame.width > 1 }) { b.tap(); return }
@@ -53,6 +55,28 @@ final class MacSettingsWalkUITests: XCTestCase {
         }
         shot("no-\(name)")
         XCTFail("no \(name) button")
+    }
+    private var wide: Bool { app.windows.firstMatch.frame.width > 700 }
+    /// Scrolls gently until the row lies inside what shows. On the iPad Settings is a sheet in the middle of the
+    /// screen: a full swipe jumps past rows, and a row under its edge still counts as one a finger can reach.
+    @discardableResult
+    private func reveal(_ e: XCUIElement) -> XCUIElement {
+        guard wide else { return app.reveal(e) }
+        let all = app.windows.firstMatch.frame
+        var top: CGFloat = 40
+        for bar in app.navigationBars.allElementsBoundByIndex {
+            let f: CGRect = bar.frame
+            if f.width < all.width * 0.75, abs(f.midX - all.midX) < 60, f.minY < all.height / 2 { top = max(top, f.minY) }
+        }
+        // A full page (the calendar) has its bar at the top; a sheet sits in the middle, as far from the bottom.
+        let shown: ClosedRange<CGFloat> = (top + 60)...max(top + 61, all.height - top - 20)
+        for i in 0..<30 {
+            if e.waitForExistence(timeout: i == 0 ? 6 : 0.4), shown.contains(e.frame.minY), shown.contains(e.frame.maxY), e.isHittable { return e }
+            let up = !e.exists || e.frame.maxY > shown.upperBound
+            let c = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            c.withOffset(CGVector(dx: 0, dy: up ? 110 : -110)).press(forDuration: 0.05, thenDragTo: c.withOffset(CGVector(dx: 0, dy: up ? -110 : 110)), withVelocity: .default, thenHoldForDuration: 0.1)
+        }
+        return e
     }
     private func back() {
         let b = app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch
@@ -64,9 +88,9 @@ final class MacSettingsWalkUITests: XCTestCase {
         tab("Settings")
         see(app.navigationBars["Settings"])
     }
-    private func door(_ id: String) { app.reveal(any(id)).tap() }
+    private func door(_ id: String) { reveal(any(id)).tap() }
     private func flip(_ e: XCUIElement) {
-        app.reveal(e)
+        reveal(e)
         let knob = e.switches.firstMatch
         (knob.exists ? knob : e).coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
     }
@@ -91,7 +115,7 @@ final class MacSettingsWalkUITests: XCTestCase {
     func test1NotificationsReachTheMac() {
         mac("cove.setNotifyPrefs?.({done:true,needsYou:true})")
         openSettings()
-        let done = app.reveal(any("notify-done"))
+        let done = reveal(any("notify-done"))
         shot("settings")
         flip(done)
         macSays("return (await cove.notifyPrefs()).done", "false", "off on the phone is off on the Mac")
@@ -185,15 +209,15 @@ final class MacSettingsWalkUITests: XCTestCase {
         any("event-save").tap()
         macSays(count, "\"\(title)\"", "added on the Mac")
         let row = app.buttons.matching(NSPredicate(format: "identifier == 'calendar-event' AND label CONTAINS %@", title)).firstMatch
-        app.reveal(row).tap()
+        reveal(row).tap()
         let t2 = see(any("event-title"))
         t2.tap()
         t2.typeText(" moved")
         any("event-save").tap()
         macSays(count, "\"\(title) moved\"", "changed on the Mac")
         XCTAssertTrue(any("event-title").waitForNonExistence(timeout: 8))
-        app.reveal(row).tap()
-        app.reveal(any("event-delete")).tap()
+        reveal(row).tap()
+        reveal(any("event-delete")).tap()
         see(app.alerts.buttons["Delete"], "asks first")
         shot("event-delete-ask")
         app.alerts.buttons["Delete"].tap()
@@ -215,7 +239,7 @@ final class MacSettingsWalkUITests: XCTestCase {
         let dentist = app.buttons.matching(NSPredicate(format: "identifier == 'calendar-event' AND label CONTAINS 'Dentist'")).firstMatch
         see(dentist)
         shot("calendar-events")
-        app.reveal(dentist).tap()
+        reveal(dentist).tap()
         let t = see(any("event-title"))
         t.tap()
         t.typeText(" (moved)")
@@ -243,13 +267,13 @@ final class MacSettingsWalkUITests: XCTestCase {
         any("routine-save").tap()
         macSays(q, "\"\(words)|24\"", "added on the Mac")
         let row = app.buttons[words].firstMatch
-        app.reveal(row).tap()
+        reveal(row).tap()
         see(any("routine-edit")).tap()
         see(any("routine-every")).tap()
         see(app.buttons["6 hours"].firstMatch).tap()
         any("routine-save").tap()
         macSays(q, "\"\(words)|6\"", "changed on the Mac")
-        app.reveal(any("routine-delete")).tap()
+        reveal(any("routine-delete")).tap()
         see(app.alerts.buttons["Delete"], "asks first")
         shot("routine-delete-ask")
         app.alerts.buttons["Delete"].tap()
@@ -261,8 +285,8 @@ final class MacSettingsWalkUITests: XCTestCase {
         door("settings-routines")
         sleep(2)
         let old = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Read-only check'")).firstMatch
-        app.reveal(old).tap()
-        app.reveal(any("routine-run"))
+        reveal(old).tap()
+        reveal(any("routine-run"))
         XCTAssertTrue(any("routine-run").exists, "its past runs are there")
         shot("routine")
         any("routine-run").tap()
@@ -283,8 +307,10 @@ final class MacSettingsWalkUITests: XCTestCase {
     /// Last: the Mac's stand-in writes down that it would have installed.
     func test7UpdateAsksFirst() {
         openSettings()
-        let go = app.reveal(any("update-install"))
+        let go = reveal(any("update-install"))
         XCTAssertTrue(go.exists, "a waiting update is offered")
+        // Greyed until the link is up.
+        XCTAssertTrue(go.wait(for: \.isEnabled, toEqual: true, timeout: 20), "can be pressed")
         go.tap()
         let alert = app.alerts.firstMatch
         see(alert)
@@ -303,7 +329,7 @@ final class MacSettingsWalkUITests: XCTestCase {
     func test8AnOlderMacShowsNoneOfIt() {
         app.launchArguments = ["-sidebarHarness"]
         openSettings()
-        let skills = app.reveal(any("settings-skills"))
+        let skills = reveal(any("settings-skills"))
         XCTAssertTrue(skills.exists)
         shot("older-settings")
         for id in ["notify-done", "settings-power", "settings-statistics", "settings-routines", "settings-connections", "update-install", "settings-account-order"] {

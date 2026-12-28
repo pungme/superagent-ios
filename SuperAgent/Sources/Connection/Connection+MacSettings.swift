@@ -16,6 +16,9 @@ final class MacSettingsState {
     var order: WireAccountsOrder?
     /// The version the Mac is restarting into, and since when.
     var restarting: (version: String, since: Date)?
+    /// The update Settings asks about before it installs, and what to say when something there failed.
+    var confirming: WireUpdate?
+    var error: String?
 }
 
 extension Connection {

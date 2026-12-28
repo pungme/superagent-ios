@@ -197,6 +197,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if showsDone { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
+            .modifier(MacSettingsAsks(connection: app.connections[app.selectedMachineId ?? ""]))
             .sheet(isPresented: $showPlus) { PlusSheet(connection: app.connections[app.selectedMachineId ?? ""]) }
         }
     }

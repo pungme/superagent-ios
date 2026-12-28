@@ -4,8 +4,6 @@ import SwiftUI
 /// Nothing of it shows with a Mac from before (`macSettingsLevel` 0).
 struct MacSettingsSections: View {
     let connection: Connection
-    @State private var error: String?
-    @State private var confirming: WireUpdate?
 
     private var state: MacSettingsState { connection.macSettingsState }
     private var mac: String { connection.machine.name }
@@ -35,14 +33,6 @@ struct MacSettingsSections: View {
                 Text("These are the Mac's own settings: a change here shows there. Computer use, remote control, saved logins, keys and new accounts are set on the Mac.")
             }
             .listRowBackground(Theme.card)
-            .task(id: live) { if live { await connection.loadMacSettings(); await connection.loadUpdate() } }
-            .alert("That didn’t work", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("OK") {}
-            } message: { Text(error ?? "") }
-            .alert("Restart Superagent on \(mac)?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { u in
-                Button("Restart and update") { install(u) }
-                Button("Cancel", role: .cancel) {}
-            } message: { u in Text(u.warning(mac: mac, device: thisDevice)) }
         }
     }
 
@@ -56,7 +46,7 @@ struct MacSettingsSections: View {
             state.notifications?[keyPath: path] = on
             Task {
                 do { try await connection.setNotifications([key: .bool(on)]) }
-                catch { state.notifications = before; self.error = error.plainWords }
+                catch { state.notifications = before; state.error = error.plainWords }
             }
         }))
         .disabled(state.notifications == nil || !live)
@@ -91,7 +81,7 @@ struct MacSettingsSections: View {
                 }
                 Button("Restart and update…") {
                     // Who works now, not when Settings opened.
-                    Task { await connection.loadUpdate(); confirming = state.update?.ready == nil ? nil : state.update }
+                    Task { await connection.loadUpdate(); state.confirming = state.update?.ready == nil ? nil : state.update }
                 }
                 .disabled(!live)
                 .accessibilityIdentifier("update-install")
@@ -99,12 +89,35 @@ struct MacSettingsSections: View {
             .listRowBackground(Theme.card)
         }
     }
+}
+
+/// What the sections above ask and say, and their loading, for the whole Settings list. Hung on one of the sections
+/// they did nothing while that one was still below the edge: in the iPad's short sheet, Restart and update… was dead.
+struct MacSettingsAsks: ViewModifier {
+    let connection: Connection?
+
+    private var state: MacSettingsState? { connection?.macSettingsState }
+    private var mac: String { connection?.machine.name ?? "" }
+    private var live: Bool { connection?.state == .connected && (connection?.macSettingsLevel ?? 0) >= 1 }
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: "\(connection?.machine.id ?? "") \(live)") { if live, let connection { await connection.loadMacSettings(); await connection.loadUpdate() } }
+            .alert("That didn’t work", isPresented: Binding(get: { state?.error != nil }, set: { if !$0 { state?.error = nil } })) {
+                Button("OK") {}
+            } message: { Text(state?.error ?? "") }
+            .alert("Restart Superagent on \(mac)?", isPresented: Binding(get: { state?.confirming != nil }, set: { if !$0 { state?.confirming = nil } }), presenting: state?.confirming) { u in
+                Button("Restart and update") { install(u) }
+                Button("Cancel", role: .cancel) {}
+            } message: { u in Text(u.warning(mac: mac, device: thisDevice)) }
+            .onDisappear { state?.confirming = nil; state?.error = nil }
+    }
 
     private func install(_ u: WireUpdate) {
-        guard let v = u.ready else { return }
+        guard let connection, let v = u.ready else { return }
         Task {
             do { try await connection.installUpdate(v); Haptics.success() }
-            catch { self.error = error.plainWords; await connection.loadUpdate() }
+            catch { state?.error = error.plainWords; await connection.loadUpdate() }
         }
     }
 }
