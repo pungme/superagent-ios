@@ -47,7 +47,7 @@ asked what exists rather than the app trusting what it recorded).
 | Nested repos tree, "Start session →" | ✅ | `workspace.add` |
 | Project row **is** the folder's own conversation; the list below is the extras | ✅ | tapping the project opens the root chat, not whichever was touched last |
 | Nested rows: one per branch, plus chats with no branch yet; none means no list | 🟡 | rows render from `worktrees.list`; needs a Mac new enough to answer it, and falls back to listing conversations otherwise |
-| A branch with no conversation yet reads as one, and says so | ✅ | shown as `⎇ name · no chat yet`; tapped, it says what is on it and offers Merge or Delete (`lists.branchInfo`, `mergeBranch`, `deleteBranch`). An older Mac: not tappable |
+| A branch with no conversation yet reads as one, and says so | ✅ | shown as `⎇ name · no chat yet`; tapped, it says what is on it and offers Merge or Delete (`lists.branchInfo`, `mergeBranch`, `deleteBranch`). Refused in words while a chat or a program works in its folder, when the folder is not Superagent's own, holds a repository of its own, or git can't say what would be lost; ignored files and `.superagent` go to the project first. An older Mac: not tappable |
 | Nested routines | ✅ | tap opens the Routines panel |
 | Drag to reorder projects / groups | ✅ | "Arrange projects" at the foot of the list and in the project and group menus: one list to drag in, as the rows themselves are held for their menus (`lists.moveProject`, `lists.moveGroup`; Mac at `machine.packages.lists` ≥ 1). ❌ browser tabs |
 | Archive and unarchive chats and projects, the Archive | ✅ | archived ones leave every list (the mark is read from any Mac); the Archive is at the foot of the list, Undo for 6 s after archiving. Archiving, and bringing a project back: Mac at `machine.packages.lists` ≥ 1; bringing a chat back works on an older one too |
@@ -183,7 +183,7 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 | Offline cache (sidebar, chats, recent transcripts) | ✅ |
 | Dynamic Type — every size scales, Larger Text moves the whole app | ✅ |
 | iPad split layout | ✅ | sidebar and detail side by side, and the page or simulator beside the conversation rather than above it |
-| iPad split shared with the Mac | ✅ | windows opened, closed or changed on either show on the other (`lists.saveSplit`, `removeSplit`). The iPad shows 4 windows, the Mac 8: a larger Mac split opens here as a copy and is never written back |
+| iPad split shared with the Mac | ✅ | windows opened, closed or changed on either show on the other (`lists.saveSplit`, `removeSplit`). The iPad shows 4 windows, the Mac 8: a larger Mac split opens here as a copy and is never written back. Changed on both at once, the windows opened and closed on the Mac meanwhile are kept (`was`), also while its window is closed |
 | Keyboard shortcuts and the ⌘/ list | 🟡 | one table (`Shortcut.all`), the Mac's keys where they mean the same. ❌ ⌘L, ⌘F, ⌘↓, ⌘B, ⌘W (closes the iPad's own window) and the agents-column keys |
 | ⌘K actions: stop agent, start / remove Conductor, archive chat / project | ✅ | for the chat and project on screen |
 | Conductor split on a wide screen (iPad, unfolded Duo) | ✅ | the Conductor chat and the agent cards side by side, the sidebar steps aside while it is open; narrower than 700 pt it stacks like the phone |

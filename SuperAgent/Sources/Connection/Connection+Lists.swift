@@ -50,7 +50,11 @@ final class ListsState {
     // The split on this iPad, as one of the Mac's (SplitLink).
     /// The windows the Mac has not saved yet; nil when it has them all.
     @ObservationIgnored var splitWanted: [String]?
+    /// The windows both had before that change, so that the Mac can tell what was opened or closed over there since.
+    @ObservationIgnored var splitBase: [String]?
     @ObservationIgnored var splitSaving = false
+    /// Goes up when the Mac has answered: what it says now is for the windows here to follow.
+    var splitAnswers = 0
     #if DEBUG
     @ObservationIgnored var harness = ListsHarness()
     #endif
@@ -136,8 +140,11 @@ extension Connection {
     func branchLoss(_ workspaceId: String, _ branch: String) async throws -> WireBranchLoss {
         try await lists("lists.branchInfo", ["workspaceId": .string(workspaceId), "branch": .string(branch)], as: WireBranchLoss.self)
     }
-    func mergeBranch(_ workspaceId: String, _ branch: String) async throws -> WireKeepResult {
-        let r = try await lists("lists.mergeBranch", ["workspaceId": .string(workspaceId), "branch": .string(branch)], as: WireKeepResult.self)
+    /// `into`: the branch the person was told it lands on; on another one now, the Mac refuses.
+    func mergeBranch(_ workspaceId: String, _ branch: String, into: String?) async throws -> WireKeepResult {
+        var params: [String: JSONValue] = ["workspaceId": .string(workspaceId), "branch": .string(branch)]
+        if let into { params["into"] = .string(into) }
+        let r = try await lists("lists.mergeBranch", params, as: WireKeepResult.self)
         await loadWorktrees()
         Task { await loadAheadBehind() }
         return r
@@ -157,9 +164,10 @@ extension Connection {
         set { UserDefaults.standard.set(newValue, forKey: splitKey) }
     }
 
-    /// The person changed the windows: the Mac's split follows, or a new one is made there.
-    func shareSplit(_ chatIds: [String]) {
+    /// The person changed the windows from `before`: the Mac's split follows, or a new one is made there.
+    func shareSplit(_ chatIds: [String], from before: [String]) {
         guard listsLevel >= 1, chatIds.count >= 2 else { return }
+        if listsState.splitWanted == nil { listsState.splitBase = before }
         listsState.splitWanted = chatIds
         Task { await saveSplit() }
     }
@@ -170,31 +178,37 @@ extension Connection {
         guard !s.splitSaving else { return }
         s.splitSaving = true
         defer { s.splitSaving = false }
-        struct R: Decodable { var id: String?; var gone: Bool? }
+        struct R: Decodable { var id: String?; var gone: Bool?; var chatIds: [String]? }
         while let wanted = s.splitWanted {
             var params: [String: JSONValue] = ["chatIds": .array(wanted.map { .string($0) })]
-            if let id = sharedSplitId { params["id"] = .string(id) }
+            if let id = sharedSplitId {
+                params["id"] = .string(id)
+                if let base = s.splitBase { params["was"] = .array(base.map { .string($0) }) }
+            }
             do {
                 let r = try await lists("lists.saveSplit", params, as: R.self)
                 // Taken apart on the Mac meanwhile: these windows stay, and are the iPad's own.
                 sharedSplitId = r.id
-                if let id = r.id { keepSplit(id, wanted) }
+                s.splitBase = wanted
                 if s.splitWanted == wanted || r.id == nil { s.splitWanted = nil }
+                // With what was opened on the Mac meanwhile: the windows here take that over (SplitLink.follow).
+                if let id = r.id { keepSplit(id, r.chatIds ?? wanted) }
+                if s.splitWanted == nil { s.splitAnswers += 1 }
             } catch {
                 // No link: kept for when it is back. Refused: asking again would not help.
-                if let e = error as? RpcError, !["timeout", RpcError.dropped, RpcError.notConnected.code].contains(e.code), s.splitWanted == wanted { s.splitWanted = nil }
+                if let e = error as? RpcError, !["timeout", RpcError.dropped, RpcError.notConnected.code].contains(e.code), s.splitWanted == wanted { s.splitWanted = nil; s.splitAnswers += 1 }
                 return
             }
         }
     }
 
     /// The last window but one was closed: there is no split any more, on either.
-    func endSharedSplit() {
+    func endSharedSplit(was: [String]) {
         listsState.splitWanted = nil
         guard let id = sharedSplitId else { return }
         sharedSplitId = nil
         splits.removeAll { $0.id == id }
-        Task { _ = try? await lists("lists.removeSplit", ["id": .string(id)]) }
+        Task { _ = try? await lists("lists.removeSplit", ["id": .string(id), "was": .array(was.map { .string($0) })]) }
     }
 
     private func keepSplit(_ id: String, _ chatIds: [String]) {

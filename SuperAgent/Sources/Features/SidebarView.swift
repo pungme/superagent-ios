@@ -557,10 +557,12 @@ struct SidebarView: View {
         }
         .task(id: connection.state) {
             guard connection.state == .connected else { return }
+            // Beside the others: one slow answer does not hold it back.
+            async let ahead: Void = connection.loadAheadBehind()
             await connection.loadSplits()
             await loadRoutines()
             await connection.loadWorktrees()
-            await connection.loadAheadBehind()
+            await ahead
         }
         .refreshable {
             connection.retryNow()

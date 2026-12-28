@@ -60,6 +60,8 @@ struct WireBranchLoss: Codable, Hashable, Sendable {
     var rev: String
     /// It cannot be deleted, in words.
     var refused: String?
+    /// The Mac could not read it, so the counts mean nothing; `refused` says why.
+    var unknown: Bool?
     var canMerge: Bool?
 }
 
