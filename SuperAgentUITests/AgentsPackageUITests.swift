@@ -117,6 +117,7 @@ final class AgentsPackageUITests: XCTestCase {
         app.buttons["auto-allow-undo"].tap()
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 6), "more of it is asked first")
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Folder: '")).firstMatch.exists, "it names the folder")
         shot("11-auto-allow-ask")
         alert.buttons["Cancel"].tap()
         XCTAssertFalse(app.buttons["auto-allow-edit-w-api"].waitForExistence(timeout: 2), "a no changes nothing")

@@ -121,8 +121,8 @@ extension Connection {
             let on = b("on"), keep = on && b("keep")
             if (on && !r.on) || (keep && !r.keep) {
                 let ask = SecureAsk(id: UUID().uuidString, what: "auto-allow", title: "Auto-allow for \(r.project)",
-                                    command: keep ? "Every permission request of the agents in “\(r.project)” is allowed at once, also after Superagent restarts, until you turn it off."
-                                        : "Every permission request of the agents in “\(r.project)” is allowed at once, until you turn it off or Superagent restarts.",
+                                    command: "Folder: /Users/you/\(r.project)\n\n" + (keep ? "Every permission request of the agents in “\(r.project)” is allowed at once, also after Superagent restarts, until you turn it off."
+                                        : "Every permission request of the agents in “\(r.project)” is allowed at once, until you turn it off or Superagent restarts."),
                                     note: "Agents then run commands and edit files on your Mac without asking. Computer use, saved logins, keys, sending mail and the phone remote still ask.",
                                     says: "", agent: "", project: r.project, chat: "", expiresAt: Int64(Date().timeIntervalSince1970 * 1000) + 120_000)
                 agentsState.harness.waiting = (ask, keep)
