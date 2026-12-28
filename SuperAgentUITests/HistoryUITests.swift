@@ -8,17 +8,25 @@ final class HistoryUITests: XCTestCase {
     private func open(_ args: [String]) {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-hang.chats", "{}", "-diagnostics.askedAt", "99999999999", "-openChat", "c1"] + args
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-hang.chats", "{}", "-diagnostics.askedAt", "99999999999"]
+            + (args.contains("-withSplit") ? [] : ["-openChat", "c1"]) + args
             + (ProcessInfo.processInfo.environment["HISTORY_DARK"] == "1" ? ["-AppleInterfaceStyle", "Dark"] : [])
         app.launch()
+        if args.contains("-withSplit") {
+            XCTAssertTrue(app.buttons["split-row-s1"].waitForExistence(timeout: 20))
+            app.buttons["split-row-s1"].tap()
+        }
         XCTAssertTrue(app.composerField.waitForExistence(timeout: 20))
         sleep(2)
     }
     private func shot(_ name: String) {
-        let s = app.screenshot()
-        let a = XCTAttachment(screenshot: s); a.name = name; a.lifetime = .keepAlways; add(a)
+        // The whole screen, redrawn upright: a landscape iPad's own picture comes out sideways and cut.
+        let i = XCUIScreen.main.screenshot().image, up = UIGraphicsImageRendererFormat()
+        up.scale = i.scale
+        let s = UIGraphicsImageRenderer(size: i.size, format: up).image { _ in i.draw(at: .zero) }
+        let a = XCTAttachment(image: s); a.name = name; a.lifetime = .keepAlways; add(a)
         if let dir = ProcessInfo.processInfo.environment["HISTORY_SHOTS"] {
-            try? s.pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+            try? s.pngData()?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         }
     }
     /// One flick up through the chat. A whole flick of a finger, not XCUITest's swipe, which waits seconds between two.
@@ -34,7 +42,7 @@ final class HistoryUITests: XCTestCase {
         open(["-longTranscript", "-macHistory", "1", "-historyEvents", "900"])
         let list = app.scrollViews.firstMatch
         let start = app.staticTexts["chat-start"]
-        for _ in 0..<120 where !start.exists { fling() }
+        for _ in 0..<40 where !start.exists { (0..<3).forEach { _ in fling() } }
         for _ in 0..<8 where !start.isHittable { fling() }
         XCTAssertTrue(start.exists, "the beginning was reached by scrolling alone")
         XCTAssertTrue(label("Message 1:").exists)
@@ -89,8 +97,26 @@ final class HistoryUITests: XCTestCase {
         open(["-macHistory", "1", "-historyPage", "60", "-historyEvents", "2000", "-historyOutage", "2"])
         let trouble = scrollToTheTrouble()
         let (row, y) = onScreen()
-        XCTAssertTrue(trouble.waitForNonExistence(timeout: 35), "nobody has to ask again")
+        XCTAssertTrue(trouble.waitForNonExistence(timeout: 75), "nobody has to ask again")
         sleep(2)
+        XCTAssertEqual(row.frame.minY, y, accuracy: 2, "what was on screen stays there")
+    }
+
+    /// "Show earlier" by a tap, with the button itself in view: under an iPad's title bar XCUITest scrolls it out before
+    /// it taps, which moves the page by hand.
+    func testATapForEarlierMessagesKeepsThePlace() {
+        open(["-longTranscript", "-earlierByTap"])
+        let button = app.buttons["show-earlier"], list = app.scrollViews.firstMatch
+        for _ in 0..<20 where !(button.exists && button.frame.minY > 88) { list.swipeDown() }
+        sleep(3)
+        XCTAssertGreaterThan(button.frame.minY, 88)
+        let h = app.frame.height
+        let rows = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Round '")).allElementsBoundByIndex
+        guard let words = rows.first(where: { $0.frame.minY > button.frame.maxY && $0.frame.minY < h * 0.7 })?.label else { return XCTFail("no row") }
+        let row = app.staticTexts[words].firstMatch, y = row.frame.minY, before = button.label
+        button.tap()
+        sleep(3)
+        XCTAssertNotEqual(button.exists ? button.label : "", before, "older ones came")
         XCTAssertEqual(row.frame.minY, y, accuracy: 2, "what was on screen stays there")
     }
 
@@ -123,13 +149,15 @@ final class HistoryUITests: XCTestCase {
         XCTAssertFalse(app.buttons["show-later"].exists)
     }
 
-    /// The same chat twice on an iPad: one reads far back, the other opens it, reads and goes back to the end.
+    /// The same chat twice on an iPad: one reads far back, the other reads and goes back to the end. Only a
+    /// split of the Mac's can hold it twice: the iPad itself goes to the window that has it.
     func testTheSameChatInTwoTiles() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
-        open(["-longTranscript", "-macHistory", "1", "-historyEvents", "2000", "-split", "c1,c1"])
+        open(["-longTranscript", "-macHistory", "1", "-historyEvents", "2000", "-withSplit", "-splitTwice"])
         // The two conversations, not the sidebar or a row of pills.
         let two = app.scrollViews.allElementsBoundByIndex.filter { $0.frame.height > 400 && $0.staticTexts.count > 3 }
             .sorted { $0.frame.minX < $1.frame.minX }
+        shot("two-tiles-open")
         XCTAssertEqual(two.count, 2)
         let left = two[0], right = two[1]
         for _ in 0..<14 { fling(left.frame) }
@@ -270,7 +298,8 @@ final class HistoryUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
         sleep(1)
         let list = app.scrollViews.firstMatch
-        for _ in 0..<110 where app.buttons["show-earlier"].exists || !label("Make the headline shorter").exists { fling() }
+        // Asking whether something is there takes seconds in a long chat: not after every flick.
+        for _ in 0..<22 where app.buttons["show-earlier"].exists || !label("Make the headline shorter").exists { (0..<5).forEach { _ in fling() } }
         shot("older-mac")
         XCTAssertTrue(label("Make the headline shorter").exists, "everything held can still be read")
     }

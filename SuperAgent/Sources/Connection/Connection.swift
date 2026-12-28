@@ -3791,7 +3791,8 @@ extension Connection {
         // Two of them have moved since this phone last looked.
         // `-withSplit`: one of the Mac's splits, so the grid can be looked at.
         if ProcessInfo.processInfo.arguments.contains("-withSplit") {
-            let ids = Array(c.chats.prefix(4))
+            // `-splitTwice`: the first conversation in two windows.
+            let ids = ProcessInfo.processInfo.arguments.contains("-splitTwice") ? [c.chats[0], c.chats[0]] : Array(c.chats.prefix(4))
             c.splits = [WireSplit(id: "s1", name: nil, tiles: ids.map { WireSplit.Tile(workspaceId: $0.workspaceId, chatId: $0.id) })]
         }
         c.unread.note(c.chats.map { var x = $0; if x.id == "c1" || x.id == "c3" { x.updatedAt -= 600_000 }; return x })

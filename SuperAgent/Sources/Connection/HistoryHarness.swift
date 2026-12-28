@@ -7,7 +7,7 @@ import Foundation
 /// `-historyPage <n>`: that many events a page instead. `-historySlow <ms>`: how long a page takes. `-historyDrop`: the link goes under the first edit, after the cut.
 /// `-historyWorking`: the agent in it is still working.
 /// `-historyFail <n>`: from the n-th page on none comes for 25 s. `-historyOutage <n>`: the link goes under the
-/// n-th page and is back 25 s later. `-historyClear <n>`: the chat is cleared on the Mac 3 s after the n-th page.
+/// n-th page and is back 60 s later. `-historyClear <n>`: the chat is cleared on the Mac 3 s after the n-th page.
 struct HistoryHarness {
     var pins: [WirePin] = []
     var until = WireUntilDone(on: false, count: 0, max: 10, note: nil,
@@ -17,7 +17,7 @@ struct HistoryHarness {
     var cut: Set<String> = []
     var drops = 0
     var pages = 0
-    var failsUntil = Date.distantPast
+    var failsUntil = Date.distantPast, downUntil = Date.distantPast
 }
 
 extension Connection {
@@ -89,9 +89,10 @@ extension Connection {
             if Date() < historyState.harness.failsUntil { throw RpcError(code: "timeout", message: "the Mac did not answer") }
             if now("-historyOutage") {
                 _dropForTests()
-                Task { try? await Task.sleep(for: .seconds(25)); _connectForTests() }
-                throw RpcError.notConnected
+                historyState.harness.downUntil = Date().addingTimeInterval(60)
+                Task { try? await Task.sleep(for: .seconds(60.2)); _connectForTests() }
             }
+            if Date() < historyState.harness.downUntil { throw RpcError.notConnected }
             if now("-historyClear") {
                 let chatId = s("chatId")
                 Task {
