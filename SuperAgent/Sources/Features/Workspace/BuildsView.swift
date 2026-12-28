@@ -17,7 +17,7 @@ struct BuildsView: View {
             List {
                 if let page {
                     if !page.checked { Section {} header: { stale(page, t.date) } }
-                    ForEach(page.repos) { RepoBuildsSection(r: $0, now: t.date) }
+                    ForEach(page.repos) { RepoBuildsSection(r: $0, checked: page.checked, now: t.date) }
                 }
             }
             .listStyle(.insetGrouped)
@@ -42,8 +42,8 @@ struct BuildsView: View {
     }
 
     private func stale(_ page: WireBuildsPage, _ now: Date) -> some View {
-        Text(page.checkedAt.map { "GitHub can’t be reached. Last checked \(BuildWords.day($0, now: now))." }
-            ?? "GitHub hasn’t been checked, so newer builds may be missing.")
+        Text(page.checkedAt.map { "GitHub couldn’t be fully checked. Last checked \(BuildWords.day($0, now: now))." }
+            ?? "GitHub couldn’t be fully checked, so newer builds may be missing.")
             .superFont(12.5).foregroundStyle(Theme.textSecondary).textCase(nil)
     }
 
@@ -73,6 +73,7 @@ struct BuildsView: View {
 
 private struct RepoBuildsSection: View {
     let r: WireRepoBuilds
+    let checked: Bool
     let now: Date
     @State private var all = false
     @State private var past = false
@@ -104,7 +105,7 @@ private struct RepoBuildsSection: View {
     private var waiting: some View {
         let shown = all ? r.waiting : Array(r.waiting.prefix(Self.short))
         VStack(alignment: .leading, spacing: 7) {
-            Text(r.waitingWord).superFont(13, weight: r.waitingTotal > 0 ? .medium : .regular)
+            Text(r.waitingWord(checked: checked)).superFont(13, weight: r.waitingTotal > 0 ? .medium : .regular)
                 .foregroundStyle(r.waitingTotal > 0 ? Theme.textPrimary : Theme.textTertiary)
             ForEach(shown) { c in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -195,6 +196,7 @@ private struct FailedRow: View {
 private struct RunningRow: View {
     let run: WireRepoBuilds.Running
     let now: Date
+    private var left: String { BuildWords.left(run, now: now) }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
@@ -204,7 +206,7 @@ private struct RunningRow: View {
                 if let u = BuildWords.link(run.url) { Link("Open", destination: u).superFont(13, weight: .medium).buttonStyle(.borderless) }
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text("\(run.out == true ? "Is out, finishing up" : "Is being built") · \(BuildWords.left(run, now: now))")
+                Text(run.out == true ? "Is out, finishing up · \(left)" : run.queued == true ? "Waiting to start" : "Is being built · \(left)")
                     .superFont(12.5).foregroundStyle(Theme.textSecondary)
                 ForEach(Array(run.steps.enumerated()), id: \.offset) { _, s in step(s) }
                 if run.changes > 0 {

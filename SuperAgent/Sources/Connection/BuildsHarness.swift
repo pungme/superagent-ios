@@ -3,6 +3,7 @@ import Foundation
 #if DEBUG
 /// `-macBuilds 1` with `-sidebarHarness`: a stand-in Mac whose "mobile-app" ships, with a running and a failed release.
 /// `-buildsFile <path>`: a page a real Mac wrote (desktop e2e/builds-real.spec.ts). `-buildsOffline`: GitHub did not answer it.
+/// `-buildsUnchecked`: GitHub never answered whole, and nothing is known to wait.
 extension Connection {
     func harnessBuilds(_ method: String, _ p: [String: JSONValue]) async throws -> Data {
         try await Task.sleep(for: .milliseconds(120))
@@ -14,6 +15,15 @@ extension Connection {
             page = try JSONDecoder().decode(WireBuildsPage.self, from: Data(contentsOf: URL(fileURLWithPath: args[i + 1])))
         }
         if args.contains("-buildsOffline") { page.checked = false; page.checkedAt = page.at - 3_600_000 }
+        if args.contains("-buildsUnchecked") {
+            page.checked = false
+            page.checkedAt = nil
+            for i in page.repos.indices {
+                page.repos[i].running = nil
+                page.repos[i].failed = nil
+                if i > 0 { page.repos[i].waiting = []; page.repos[i].waitingTotal = 0 }
+            }
+        }
         return try JSONEncoder().encode(WireBuildsAnswer(page: page))
     }
 

@@ -60,8 +60,24 @@ final class BuildsUITests: XCTestCase {
 
     func testOffline() {
         openPage(["-buildsOffline"])
-        XCTAssertTrue(says("be reached"))
+        XCTAssertTrue(says("be fully checked. Last checked"))
         shoot("offline-light")
+    }
+
+    private func unchecked(_ look: XCUIDevice.Appearance, _ word: String) {
+        XCUIDevice.shared.appearance = look
+        openPage(["-buildsUnchecked"])
+        XCTAssertTrue(says("newer builds may be missing"))
+        shoot("unchecked-top-\(word)")
+        app.swipeUp()
+        XCTAssertTrue(says("Not known whether changes are waiting"))
+        XCTAssertFalse(app.staticTexts["Everything is in the last build"].exists)
+        shoot("unchecked-\(word)")
+    }
+    func testNeverCheckedLight() { unchecked(.light, "light") }
+    func testNeverCheckedDark() {
+        unchecked(.dark, "dark")
+        XCUIDevice.shared.appearance = .light
     }
 
     func testNotForAProjectThatShipsNothing() {

@@ -65,6 +65,8 @@ struct WireRepoBuilds: Codable, Hashable, Sendable, Identifiable {
         var changes: Int
         /// Published already, while the rest of it goes on.
         var out: Bool?
+        /// Asked for, not started.
+        var queued: Bool?
     }
     var repo: String
     var label: String
@@ -76,7 +78,12 @@ struct WireRepoBuilds: Codable, Hashable, Sendable, Identifiable {
     var past: [WireBuild]
     var id: String { repo }
 
-    var waitingWord: String {
+    /// Nothing is said to be complete on a page GitHub did not answer whole (`WireBuildsPage.checked`).
+    func waitingWord(checked: Bool) -> String {
+        if !checked {
+            return waitingTotal > 0 ? "\(waitingTotal) \(waitingTotal == 1 ? "change" : "changes") not in a build, as far as is known"
+                : "Not known whether changes are waiting"
+        }
         if waitingTotal > 0 { return "\(waitingTotal) \(waitingTotal == 1 ? "change" : "changes") not in a build yet" }
         if running != nil { return "Nothing else is waiting" }
         return out.isEmpty ? "Nothing is waiting" : "Everything is in the last build"
@@ -89,10 +96,11 @@ struct WireRepoBuilds: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// The Mac's own words for times (shared/builds.ts `dayWord`, `leftWord`).
+/// The Mac's own words for times (shared/builds.ts `dayWord`, `leftWord`), and which links open (`buildLink`).
 enum BuildWords {
     static func link(_ s: String?) -> URL? {
-        guard let s, let u = URL(string: s), u.scheme == "https" else { return nil }
+        guard let s, let u = URL(string: s), u.scheme == "https", u.user == nil, u.password == nil, u.port == nil,
+              ["github.com", "appstoreconnect.apple.com"].contains(u.host()) else { return nil }
         return u
     }
 
@@ -108,6 +116,7 @@ enum BuildWords {
     }
 
     static func left(_ r: WireRepoBuilds.Running, now: Date = Date()) -> String {
+        if r.queued == true { return "waiting to start" }
         let ran = max(0, now.timeIntervalSince1970 * 1000 - r.startedAt)
         guard let usual = r.usualMs, usual > 0 else {
             let m = Int(ran / 60_000)

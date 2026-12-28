@@ -5,8 +5,14 @@ import Observation
 @MainActor
 @Observable
 final class BuildsState {
-    /// The projects that have one, as the Mac last said. The phone never decides this itself.
+    /// The projects that have one, as the Mac last said: its list, or a page of it. The phone never decides this itself.
     var projects: Set<String> = []
+
+    /// A page that came is newer than the list: a project that began or stopped to ship shows it at once.
+    func heard(_ page: WireBuildsPage?, of id: String) {
+        guard let page, projects.contains(id) == page.repos.isEmpty else { return }
+        if page.repos.isEmpty { projects.remove(id) } else { projects.insert(id) }
+    }
 }
 
 extension Connection {
@@ -24,7 +30,9 @@ extension Connection {
     }
 
     func buildsPage(workspaceId: String) async throws -> WireBuildsPage? {
-        try await builds("builds.get", ["workspaceId": .string(workspaceId)], as: WireBuildsAnswer.self).page
+        let page = try await builds("builds.get", ["workspaceId": .string(workspaceId)], as: WireBuildsAnswer.self).page
+        buildsState.heard(page, of: workspaceId)
+        return page
     }
 
     /// Asked while the app is open and connected: at once, soon again while the Mac still looks, else every ten minutes.
