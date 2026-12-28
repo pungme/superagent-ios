@@ -2646,6 +2646,9 @@ extension Connection {
     func conductorState(workspaceId: String) async throws -> WireConductorState {
         if machine.id == "harness" {
             var st = try await harnessConductorState(workspaceId: workspaceId)
+            #if DEBUG
+            st = harnessBeside(st)
+            #endif
             let groups = (harnessGroups[workspaceId] ?? []).filter { g in g.members.contains { m in st.sessions.contains { $0.chatId == m } } }
             st.groups = groups
             st.selfAnswer = harnessSelfAnswer[workspaceId] ?? false
@@ -3101,6 +3104,9 @@ extension Connection {
 
     /// "close", "reopen", "connect" or "disconnect".
     func conductorSession(workspaceId: String, chatId: String, action: String) async throws {
+        #if DEBUG
+        if machine.id == "harness", action == "connect" { agentsState.harness.connected.insert(chatId); return }
+        #endif
         _ = try await rpc("conductor.session", .object(["workspaceId": .string(workspaceId), "chatId": .string(chatId), "action": .string(action)]))
     }
 
@@ -3125,11 +3131,12 @@ extension Connection {
     /// The person's Conductor rules for a project (global first, then the project's), after one change if given.
     func conductorRules(workspaceId: String, action: String? = nil, id: String? = nil, scope: String? = nil,
                         text: String? = nil, enabled: Bool? = nil) async throws -> [WireConductorRule] {
+        #if DEBUG
         if machine.id == "harness" {
-            return [.init(id: "r1abcd", scope: "global", text: "Always ask before merging", enabled: true, source: "person"),
-                    .init(id: "r2abcd", scope: "global", text: "Never use more than 3 agents at once", enabled: false, source: "person"),
-                    .init(id: "r3abcd", scope: "project", text: "Show me screenshots before landing UI changes", enabled: true, source: "conductor")]
+            if let action { harnessConductorRule(action, id: id, scope: scope, text: text, enabled: enabled) }
+            return agentsState.harness.conductorRules
         }
+        #endif
         var params: [String: JSONValue] = ["workspaceId": .string(workspaceId)]
         if let action { params["action"] = .string(action) }
         if let id { params["id"] = .string(id) }
@@ -3590,6 +3597,8 @@ extension Connection {
         #if DEBUG
         // `-macLists 1`: a Mac that answers package C (ListsHarness); without it, one from before.
         defer { if let n = arg("-macLists").flatMap(Int.init) { c.seedHarnessLists(level: n) } }
+        // `-macAgents 1`: the same for package A (AgentsHarness).
+        defer { if let n = arg("-macAgents").flatMap(Int.init) { c.seedHarnessAgents(level: n) } }
         // `-macPanels 1`: the same for package D (PanelsHarness).
         defer {
             if let n = arg("-macPanels").flatMap(Int.init) {

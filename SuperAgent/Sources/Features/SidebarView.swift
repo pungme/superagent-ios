@@ -127,6 +127,8 @@ struct SidebarView: View {
     }
 
     private func startConductor(in ws: WireWorkspace) {
+        // A Mac that can say which chats it could take over: clean, or with those (StartConductorSheet).
+        if connection.agentsLevel >= 1 { connection.agentsState.starting = ws; return }
         Task {
             do {
                 try await connection.conductorEnable(workspaceId: ws.id)

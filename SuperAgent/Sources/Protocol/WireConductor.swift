@@ -104,6 +104,11 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var keepRunNote: String? = nil
     var queued: Bool? = nil
     var queuedShort: String? = nil
+    /// Why it is held, in a sentence ("The Mac is busy: load 31 of 18 cores"). Newer Macs.
+    var queuedWhy: String? = nil
+    /// The account it runs on, and until when that one is used up. Only when its agent has more than one.
+    var accountId: String? = nil
+    var accountLimitedUntil: Double? = nil
     var slot: Slot? = nil
     struct Slot: Codable, Hashable, Sendable { var state: String; var kind: String; var ahead: Int? }
     var unmergedApprox: Bool? = nil
@@ -146,6 +151,12 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var outOfUsageUntil: Double? {
         guard status != "closed", stalledOnLimit == true, let at = limitResumeAt else { return nil }
         return at
+    }
+    /// Held until the Mac has room: it has never run, so it is no Stopped agent (the Mac's `isQueued`).
+    var isQueued: Bool { queued == true && status != "closed" && status != "needs-you" }
+    /// Its account is used up, or its last turn ended on that: what "Move agents" moves.
+    func isOnUsedUpAccount(now: Date = .now) -> Bool {
+        status != "closed" && (stalledOnLimit == true || (accountLimitedUntil ?? 0) / 1000 > now.timeIntervalSince1970)
     }
     /// Something to answer right here: a permission, or a question with options.
     var hasRequest: Bool { approval != nil || ask?.choices != nil }
@@ -217,6 +228,10 @@ struct WireConductorState: Codable, Hashable, Sendable {
     /// This Conductor's "Answers: Off / Obvious" (Mac level 14): true lets it answer agents' obvious,
     /// low-risk questions itself. Absent from older Macs: then the phone shows no Answers pill.
     var selfAnswer: Bool? = nil
+    /// The project's own main is behind its remote. nil when it is not, or not known.
+    var mainBehind: WireMainBehind? = nil
+    /// The project's chats that are not connected to the Conductor.
+    var unlinked: [WireLooseChat]? = nil
 }
 
 /// Auto-allow: every permission request of this Conductor's agents is allowed at once (not computer use,
@@ -242,12 +257,13 @@ struct WireAgentGroup: Codable, Hashable, Sendable, Identifiable {
 
 /// Where a card sits: Needs you, a custom group, the rest, or Closed (the Mac's `sectionOf`).
 enum AgentSection: Hashable, Sendable {
-    case needs, group(String), rest, stopped, closed
+    case needs, queued, group(String), rest, stopped, closed
 }
 
 func agentSection(_ s: WireConductorSession, groups: [WireAgentGroup]) -> AgentSection {
     if s.status == "needs-you" { return .needs }
     if s.status == "closed" { return .closed }
+    if s.isQueued { return .queued }
     if let g = groups.first(where: { $0.members.contains(s.chatId) }) { return .group(g.id) }
     return s.group == .stopped ? .stopped : .rest
 }
@@ -656,12 +672,58 @@ extension WireConductorSession {
 
 /// The filter row above the cards (the Mac's `AgentFilter`).
 enum AgentFilter: String, CaseIterable, Sendable {
-    case active, needs, closed
-    var label: String { switch self { case .active: "Active"; case .needs: "Needs you"; case .closed: "Closed" } }
+    case active, needs, working, waiting, later, ready, done, stopped, closed
+    var label: String {
+        switch self {
+        case .active: "All"
+        case .needs: "Needs you"
+        case .working: "Working"
+        case .waiting: "Waiting"
+        case .later: "Later"
+        case .ready: "Ready to check"
+        case .done: "Done"
+        case .stopped: "Stopped"
+        case .closed: "Closed"
+        }
+    }
+    /// The calm line an empty one shows.
+    var empty: String {
+        switch self {
+        case .active: "No active agents."
+        case .needs: "Nothing needs you."
+        case .working: "Nothing working right now."
+        case .waiting: "Nothing waiting right now."
+        case .later: "Nothing set aside for later."
+        case .ready: "Nothing waiting for you to check."
+        case .done: "Nothing done yet."
+        case .stopped: "Nothing stopped."
+        case .closed: "No closed agents."
+        }
+    }
+    /// Whether an agent belongs here: the same state its pill shows (the Mac's `inFilter`).
+    func holds(_ s: WireConductorSession) -> Bool {
+        if s.status == "closed" { return self == .closed }
+        switch self {
+        case .closed: return false
+        case .active: return true
+        case .needs: return s.group == .needsYou
+        case .working: return s.group == .working
+        case .waiting: return s.group == .idle
+        case .later: return s.group == .later
+        case .ready: return s.group == .ready
+        case .done: return s.group == .done
+        case .stopped: return s.group == .stopped && !s.isQueued
+        }
+    }
+    static func counts(_ sessions: [WireConductorSession]) -> [AgentFilter: Int] {
+        var out: [AgentFilter: Int] = [:]
+        for s in sessions { for f in allCases where f.holds(s) { out[f, default: 0] += 1 } }
+        return out
+    }
 }
 
 /// The cards list: one flat order, Needs you first, then Working, then the rest; the most recently active first inside each. Active hides Closed;
-/// Needs you and Closed show just those; a search looks through all of them (the Mac's `orderAgents`).
+/// the others show just those; a search looks through all of them (the Mac's `orderAgents`).
 func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query: String = "", groups: [WireAgentGroup] = []) -> [WireConductorSession] {
     let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
     // Scored once per agent, not per comparison.
@@ -674,6 +736,8 @@ func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query:
     func rank(_ s: WireConductorSession) -> Int {
         switch agentSection(s, groups: groups) {
         case .needs: return 0
+        // Held ones are the next to run: right after Needs you, above the groups they will go to.
+        case .queued: return 5
         case .group(let id): return (1 + (place[id] ?? 0)) * 10 + state(s)
         case .rest: return (1 + order.count) * 10 + state(s)
         case .stopped: return (1 + order.count) * 10 + 3
@@ -683,11 +747,7 @@ func orderAgents(_ sessions: [WireConductorSession], filter: AgentFilter, query:
     return sessions
         .filter { s in
             if searching { return (scores[s.chatId] ?? 0) > 0 }
-            switch filter {
-            case .closed: return s.status == "closed"
-            case .needs: return s.status == "needs-you"
-            case .active: return s.status != "closed"
-            }
+            return filter.holds(s)
         }
         .sorted {
             // A search puts an exact number or key first, then the rest by the usual order.

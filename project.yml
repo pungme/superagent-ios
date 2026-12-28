@@ -56,7 +56,7 @@ targets:
         # Asked by iOS the first time the phone is on its Mac's own network (Connection.tryDirect).
         # No NSBonjourServices: nothing is browsed for, the Mac says where it is over the relay.
         NSLocalNetworkUsageDescription: Superagent connects straight to your paired Mac when both are on the same Wi-Fi, so it is faster. Without this it goes through the relay, as before.
-        NSFaceIDUsageDescription: Superagent asks for Face ID before this device controls your Mac, or allows an agent to use a key, a saved login or your Mac.
+        NSFaceIDUsageDescription: Superagent asks for Face ID before this device controls your Mac, or allows an agent to use a key, a saved login or your Mac, or turns on Auto-allow.
         NSMicrophoneUsageDescription: Superagent listens only while you hold the microphone button, to dictate a message.
         NSSpeechRecognitionUsageDescription: Your dictation is transcribed on this device, so you can review it before sending. Only the words, never the sound, may go to your paired Mac to be tidied.
         NSPhotoLibraryAddUsageDescription: Superagent saves a picture to your photos only when you tap Save on it.
