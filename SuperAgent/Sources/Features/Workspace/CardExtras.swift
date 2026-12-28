@@ -112,7 +112,7 @@ struct CardPictures: View {
             for item in items {
                 defer { adding -= 1 }
                 guard let a = await ChatView.attachment(from: item) else { onError("That photo could not be read. If it is in iCloud, wait for it to download and try again."); continue }
-                do { card = try await connection.addCardPicture(card: card.id, jpeg: a.jpeg(maxBytes: 700_000)); Haptics.tap() }
+                do { card = try await connection.addCardPicture(card: card.id, jpeg: a.jpeg(maxBytes: Attachment.messageBudget)); Haptics.tap() }
                 catch { onError(error.localizedDescription) }
             }
         }
