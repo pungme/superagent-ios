@@ -1474,7 +1474,7 @@ struct SidebarView: View {
 /// Files / Todo / Routines behind a project, pushed from its bar.
 
 struct WorkspacePanel: Hashable {
-    enum Kind: Hashable { case files, board, routines, chats, conductor, contacts }
+    enum Kind: Hashable { case files, board, routines, chats, conductor, contacts, builds }
     let kind: Kind
     let workspace: WireWorkspace
     /// Conductor: pulse this agent's row when the list opens (a receipt in Main was tapped).

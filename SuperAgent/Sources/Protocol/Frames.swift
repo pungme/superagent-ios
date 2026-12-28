@@ -596,6 +596,7 @@ struct WireMachine: Codable, Hashable, Sendable {
         var lists: Int?
         var panels: Int?
         var macSettings: Int?
+        var builds: Int?
     }
     /// This Mac takes a phone's signed answer about keys and logins. nil from a Mac from before.
     var approvals: Int? = nil

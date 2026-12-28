@@ -3,10 +3,15 @@ import SwiftUI
 /// Package D's sheets, over whatever is open: a menu asks for them (`connection.panelsState`).
 struct PanelsLayer: ViewModifier {
     let connection: Connection
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         @Bindable var state = connection.panelsState
         content.sheet(item: $state.pickingSim) { SimulatorPicker(connection: connection, chatId: $0.id) }
+            // Which projects have a Builds page, known before a menu opens.
+            .task(id: scenePhase == .active && connection.state == .connected && connection.buildsLevel >= 1) {
+                if scenePhase == .active, connection.state == .connected { await connection.followBuildsProjects() }
+            }
     }
 }
 

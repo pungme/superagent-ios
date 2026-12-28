@@ -343,6 +343,7 @@ final class Connection {
     let historyState = HistoryState()
     let listsState = ListsState()
     let panelsState = PanelsState()
+    let buildsState = BuildsState()
     let macSettingsState = MacSettingsState()
     /// The Mac's screen while a remote session runs. Frames are taken off the
     /// socket into this and never go through the observed properties above.
@@ -3594,6 +3595,14 @@ extension Connection {
             if let n = arg("-macPanels").flatMap(Int.init) {
                 var p = c.info?.packages ?? WireMachine.Packages()
                 p.panels = n
+                c.info?.packages = p
+            }
+        }
+        // `-macBuilds 1`: a Mac with Builds pages (BuildsHarness).
+        defer {
+            if let n = arg("-macBuilds").flatMap(Int.init) {
+                var p = c.info?.packages ?? WireMachine.Packages()
+                p.builds = n
                 c.info?.packages = p
             }
         }
