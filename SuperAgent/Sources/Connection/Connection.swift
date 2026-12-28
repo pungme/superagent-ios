@@ -2104,7 +2104,7 @@ extension Connection {
     private var hello: ClientFrame {
         .hello(device: machine.deviceId, token: machine.token, app: "ios/\(Bundle.main.shortVersion)",
                // The share sheet only sends: it has no library to keep fresh.
-               caps: ["chats-delta", "direct"] + (sendOnly ? ["send-only"] : ["bulk-delete", "prompts"]))
+               caps: ["chats-delta", "direct", "agent-page"] + (sendOnly ? ["send-only"] : ["bulk-delete", "prompts"]))
     }
     private func directSeal(_ keys: DeviceKeys) -> (Sealer, Opener) {
         (Sealer(key: keys.p2m, aad: aad(machineId: machine.id, direction: .p2m)),
@@ -3550,6 +3550,14 @@ extension Connection {
         #if DEBUG
         // `-macLists 1`: a Mac that answers package C (ListsHarness); without it, one from before.
         defer { if let n = arg("-macLists").flatMap(Int.init) { c.seedHarnessLists(level: n) } }
+        // `-macPanels 1`: the same for package D (PanelsHarness).
+        defer {
+            if let n = arg("-macPanels").flatMap(Int.init) {
+                var p = c.info?.packages ?? WireMachine.Packages()
+                p.panels = n
+                c.info?.packages = p
+            }
+        }
         #endif
         c.info = WireMachine(name: "MacBook Pro", appVersion: arg("-macVersion") ?? "2.1.3-beta.79", protocolVersion: 1,
                              conductor: arg("-macConductor").flatMap(Int.init) ?? (arg("-macVersion") == nil ? 3 : nil))

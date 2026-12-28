@@ -439,7 +439,14 @@ struct ChatView: View {
             // way instead.
             // Kept for the Conductor's chat too: its Back is the system's own, in every posture (2026-12-21).
             .toolbar(theater ? .hidden : .automatic, for: .navigationBar)
-            .statusBarHidden(theater)
+            // The clock stays in full screen: its place at the top is kept free either way.
+            // The simulator asked for from here is there: on screen, whatever was put away before.
+            .onChange(of: simAttached) { _, there in
+                guard there, connection.panelsState.simWanted == chat.id else { return }
+                connection.panelsState.simWanted = nil
+                setSimHidden(false)
+                if !regular { setPageHidden(true) }
+            }
             // Nothing left to watch (closed on the Mac, put away here, or the
             // phone turned wide): back to the conversation.
             .onChange(of: pageShown || simShown) { _, watching in
@@ -1007,6 +1014,7 @@ struct ChatView: View {
                 }
             }
             if let openPanel { PanelsProjectEntries(connection: connection, workspace: workspace, open: openPanel) }
+            PanelsChatEntries(connection: connection, chat: chat)
             ListsChatEntries(connection: connection, chat: chat)
             if inSplitTile || stripIsHeader || paneMore {
                 let pinned = connection.chats.first { $0.id == chat.id }?.isPinned ?? false
@@ -1303,7 +1311,8 @@ struct ChatView: View {
                 }
                 agentDropZone(conversationColumn)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Under a page or simulator in full screen only the message box is left of it: it takes no more room than that.
+            .frame(maxWidth: .infinity, maxHeight: chatFloats ? nil : .infinity, alignment: .top)
             if isMain && wide {
                 Rectangle().fill(Theme.border).frame(width: 0.5)
                 MiniAgentsColumn(state: conductorState, open: openMiniAgent,
