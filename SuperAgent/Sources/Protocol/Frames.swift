@@ -172,6 +172,9 @@ enum WireEventData: Hashable, Sendable {
     case secureAsk(SecureAsk, text: String)
     /// `again`: nobody answered, and it can be shown once more.
     case approvalEnd(id: String, outcome: ApprovalOutcome, by: Origin, again: Bool = false)
+    /// The person edited their last message and sent it again: every event from `from` up to this one is no longer
+    /// part of the conversation (Transcript.cut).
+    case cut(from: Int)
     /// A kind this build doesn't know. Kept so an old app never chokes on a new Mac.
     case unknown(kind: String)
 
@@ -189,6 +192,7 @@ enum WireEventData: Hashable, Sendable {
         case .file: "file"
         case .approval: "approval"
         case .approvalEnd: "approval_end"
+        case .cut: "cut"
         case .unknown(let k): k
         }
     }
@@ -283,6 +287,8 @@ extension WireEventData: Codable {
                 expiresAt: try c.decodeIfPresent(Double.self, forKey: .expiresAt) ?? 0,
                 line: try c.decodeIfPresent(String.self, forKey: .line),
                 risk: try c.decodeIfPresent(String.self, forKey: .risk))
+        case "cut":
+            self = .cut(from: try c.decode(Int.self, forKey: .from))
         case "approval_end":
             self = .approvalEnd(
                 id: try c.decode(String.self, forKey: .id),
@@ -344,6 +350,8 @@ extension WireEventData: Codable {
         case let .approvalEnd(id, outcome, by, again):
             if again { try c.encode(true, forKey: .again) }
             try c.encode(id, forKey: .id); try c.encode(outcome, forKey: .outcome); try c.encode(by, forKey: .by)
+        case let .cut(from):
+            try c.encode(from, forKey: .from)
         case .unknown:
             break
         }

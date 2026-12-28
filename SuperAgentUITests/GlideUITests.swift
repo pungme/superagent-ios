@@ -162,6 +162,29 @@ final class GlideUITests: XCTestCase {
 
     func testFlicksThroughAQuietChat() throws { check(try run(["-heavyTranscript", "-imageHistory"], name: "quiet")) }
     func testFlicksWhileTheAgentWorks() throws { check(try run(["-heavyTranscript", "-imageHistory", "-liveChat"], name: "live")) }
+    /// Older pages come from the Mac under the flicks, thousands of messages before the ones held (package B, row 2).
+    /// Pages take 400 ms, and what is laid out moves up with the reader.
+    func testFlicksWhileOlderPagesLoad() throws {
+        let t = try run(["-heavyTranscript", "-macHistory", "1", "-historyEvents", "4000", "-historySlow", "400"], name: "older",
+                        flicks: 40, pause: 350_000)
+        check(t)
+    }
+    /// The same while the agent goes on writing at the other end, then all the way back down by hand.
+    func testFlicksThroughOlderPagesWhileTheAgentWorks() throws {
+        let t = try run(["-longTranscript", "-liveChat", "-macHistory", "1", "-historyEvents", "4000", "-historySlow", "400"], name: "older-live",
+                        flicks: 30, pause: 350_000)
+        check(t)
+    }
+    func testFlicksBackDownThroughWhatWasLeftOut() throws {
+        let t = try run(["-longTranscript", "-macHistory", "1", "-historyEvents", "4000", "-historyPins"], name: "down",
+                        flicks: 24, pause: 350_000, down: true, first: { app in
+            let strip = app.buttons["pin-strip"]
+            XCTAssertTrue(strip.waitForExistence(timeout: 15))
+            strip.tap()
+            sleep(6)
+        })
+        check(t)
+    }
     func testQuickFlicksWhileTheAgentWorks() throws {
         check(try run(["-heavyTranscript", "-imageHistory", "-liveChat"], name: "quick", flicks: 14, pause: 250_000))
     }

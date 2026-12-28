@@ -169,8 +169,18 @@ struct ChatView: View {
     @State private var finished: String?
     /// Sent while the agent was still answering; see ConversationOrder.
     @State private var queuedTurns: [Turn] = []
-    /// How many earlier turns have been asked for, beyond the newest ones.
-    @State private var extraTurns = 0
+    /// Set while someone reads further up: where the list of rows begins (ReadBack). Nil: the newest few hundred.
+    @State private var reading: ReadBack?
+    /// The last row laid out while reading further up; nil when that is the newest (TurnWindow.between).
+    @State private var windowEnd: String?
+    @State private var actions = MessageActions()
+    /// A pin was tapped and the pages up to it are on their way.
+    @State private var finding = false
+    @State private var foundRow: String?
+    /// A pinned message that is only in the Mac's own copy of the chat.
+    @State private var pinText: SelectedText?
+    /// Something asked for here that cannot be, and why.
+    @State private var notice: String?
     /// A conversation that froze the app lately (HangGuard) lays out far less,
     /// until asked for more: a cap on how much is on screen is a cap on how long
     /// the main thread can be held.
@@ -189,7 +199,6 @@ struct ChatView: View {
         #endif
         return keyboardOnScreen && keyboardHeight > 0 && UIScreen.main.bounds.height - keyboardHeight < 480
     }
-    private static let moreTurns = 20
     private var initialTurns: Int { safeMode ? 6 : 14 }
     /// The newest turns are laid out by how much they SAY, not only how many:
     /// forty turns of long replies took the main thread past the ten seconds
@@ -199,7 +208,8 @@ struct ChatView: View {
     /// (two turns, 110 000 characters) the app-switcher snapshot cost 1.26 s of
     /// main thread at 16 000 before rows were cut, 0.47 s with them, and 0.31 s,
     /// the cost of an empty chat, at 8 000.
-    private var textBudget: Int { (safeMode ? 3_000 : 5_000) * (1 + extraTurns / Self.moreTurns) }
+    private var textBudget: Int { safeMode ? 3_000 : 5_000 }
+    private var readingCap: Int { safeMode ? 12_000 : TurnWindow.readingCap }
     /// Rows, not turns: a turn is everything the agent did for one message and
     /// can be most of the conversation, so the cut falls inside it if it must.
     private var leastItems: Int { safeMode ? 4 : 8 }
@@ -207,8 +217,8 @@ struct ChatView: View {
     private static let eventCap = 600
     /// The rows that are laid out; see TurnWindow.
     private var window: TurnWindow.Result {
-        TurnWindow.visible(turns, maxTurns: initialTurns + extraTurns, budget: textBudget,
-                           leastItems: leastItems, floor: windowFloor)
+        if let windowFloor, !turns.isEmpty { return TurnWindow.between(turns, floor: windowFloor, end: windowEnd) }
+        return TurnWindow.visible(turns, maxTurns: initialTurns, budget: textBudget, leastItems: leastItems)
     }
     /// The oldest row laid out when the reader began to scroll, or when they last asked for more.
     /// Until they are back at the end, a new row arriving must not drop the oldest ones (the page
@@ -505,6 +515,7 @@ struct ChatView: View {
                 connection.subscribe(chatId: chat.id)
                 safeMode = HangGuard.recentHangs(in: chat.id) > 0
                 HangGuard.shared.setOpen(chat.id)
+                setUpHistory()
                 rebuild()
                 loadHidden()
                 markRead()
@@ -543,6 +554,9 @@ struct ChatView: View {
             // Both move on every appended event, so this ran rebuild — a full
             // pass over every event in the conversation — twice per event.
             .onChange(of: [transcript.lastSeq, transcript.events.count]) { _, _ in scheduleRebuild() }
+            .modifier(ChatHistoryWatch(connected: connection.state == .connected && connection.historyLevel >= 1, working: isWorking,
+                                       pinText: $pinText, notice: $notice,
+                                       refresh: { await connection.refreshHistory(chatId: chat.id) }, back: linkBack))
             // The stream ends in the same update as the message that replaces
             // it lands; hold the words on screen until that message has a row.
             .onChange(of: connection.stream(chat.id).active) { was, now in
@@ -641,18 +655,12 @@ struct ChatView: View {
                 }
                 let window = self.window
                 let askHolds = connection.askHolds(chatId: chat.id)
-                if window.hidden > 0 {
-                    Button {
-                        showEarlier()
-                    } label: {
-                        Text("Show \(window.hidden) earlier \(window.hidden == 1 ? "message" : "messages")")
-                            .font(.footnote.weight(.medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("show-earlier")
-                }
+                if !pins.isEmpty { Color.clear.frame(height: PinStrip.room - 10) }
+                EarlierRow(hidden: window.hidden, more: connection.canReadBack(chat.id),
+                           loading: connection.historyState.loading.contains(chat.id),
+                           trouble: connection.historyState.trouble[chat.id],
+                           atStart: reading != nil && connection.historyLevel >= 1,
+                           show: showEarlier)
                 ForEach(window.turns) { turn in
                     TurnView(connection: connection, turn: turn, approvals: approvals,
                              timeIds: timeIds, askAnswers: shownAskAnswers, askNotes: macAsks.notes,
@@ -661,6 +669,15 @@ struct ChatView: View {
                              reply: beginReply)
                         .equatable()
                 }
+                // Reading far up: the newest rows are not laid out (TurnWindow.between), nor what comes after them.
+                if window.below > 0 {
+                    Button(action: showLater) {
+                        Text("Show \(window.below) newer \(window.below == 1 ? "message" : "messages")")
+                            .font(.footnote.weight(.medium)).frame(maxWidth: .infinity).padding(.vertical, 8)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("show-later")
+                } else {
                 // The reply still being written is the end of the turn before: what you send
                 // meanwhile goes under it, sent or still on its way (ConversationOrder).
                 streamingTail
@@ -674,10 +691,12 @@ struct ChatView: View {
                 ForEach(transcript.outbox) { msg in
                     OutgoingRow(message: msg,
                                 retry: { connection.retry(chatId: chat.id, id: msg.id) },
-                                discard: { connection.discard(chatId: chat.id, id: msg.id) })
+                                discard: { connection.discard(chatId: chat.id, id: msg.id) },
+                                asNew: { connection.sendEditAsNew(chatId: chat.id, id: msg.id) })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 workingTail
+                }
                 Color.clear.frame(height: 8)
             }
             .padding(.horizontal, 12)
@@ -686,6 +705,8 @@ struct ChatView: View {
             .environment(\.chatGallery, chatGallery)
             .environment(\.rowAnchors, prependKeeper)
             .environment(\.highlightRequest, highlightRequest)
+            .environment(\.messageActions, actions)
+            .environment(\.foundRow, foundRow)
             .background(PrependKeeperProbe(keeper: prependKeeper))
         }
         .task {
@@ -720,7 +741,9 @@ struct ChatView: View {
             let metrics = scrollMetrics
             metrics.top = new.offsetY
             metrics.contentHeight = new.contentHeight
-            metrics.atBottom = new.atEnd
+            // The end of what is laid out is not the end of the chat while newer rows are left out.
+            let atEnd = new.atEnd && windowEnd == nil
+            metrics.atBottom = atEnd
             metrics.gapToEnd = new.endOffset - new.offsetY
             if !landed, new.contentHeight > 40, abs(new.endOffset - new.offsetY) <= 1 { landed = true }
             // Not landed yet and the column still changing under it (a sidebar stepping aside, the rows re-wrapping
@@ -753,9 +776,8 @@ struct ChatView: View {
             // @State `atBottom` only while NOT following avoids redrawing the whole
             // chat on every arriving batch, while still hiding the scroll-to-latest
             // button as soon as the reader scrolls back to the bottom.
-            if !following, !chatFloats, atBottom != new.atEnd {
-                atBottom = new.atEnd
-            }
+            if !following, !chatFloats, atBottom != atEnd { atBottom = atEnd }
+            if windowEnd != nil, new.offsetY > old.offsetY, metrics.gapToEnd ?? 0 < 1.5 * new.height { loadLaterIfAtEnd() }
         }
         .background(Theme.content)
         .contentShape(Rectangle())
@@ -782,6 +804,7 @@ struct ChatView: View {
             if !atBottom && !following {
                 Button {
                     windowFloor = nil
+                    windowEnd = nil
                     atBottom = true
                     following = true
                     scrollToEnd()
@@ -800,11 +823,12 @@ struct ChatView: View {
         }
         // Back at the end: what was loaded on the way up is let go again, so a long chat read to its
         // beginning does not stay laid out whole.
-        .onChange(of: following) { _, now in if now { extraTurns = 0 } }
+        .onChange(of: following) { _, now in if now { stopReading() } }
         // Your own message always brings you back to the end, wherever you
         // were reading.
         .onChange(of: transcript.outbox.count) { _, _ in
             windowFloor = nil
+            windowEnd = nil
             atBottom = true
             following = true
             scrollToEnd()
@@ -828,6 +852,7 @@ struct ChatView: View {
             if windowFloor != next.floor { windowFloor = next.floor }
             if atBottom != end { atBottom = end }
             if following != next.following { following = next.following }
+            if windowEnd != nil, scrollMetrics.gapToEnd ?? 0 < 200 { showLater() }
         }
     }
 
@@ -1055,6 +1080,12 @@ struct ChatView: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if let editing {
+                EditBar(edit: editing, late: editIsLate, blocked: !attachments.isEmpty || !files.isEmpty || !droppedAgents.isEmpty) {
+                    withAnimation(.easeOut(duration: 0.18)) { connection.keepEdit(chat.id, nil) }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             composerBar
         }
     }
@@ -1126,6 +1157,22 @@ struct ChatView: View {
             onAnswers: { on in
                 Haptics.tap()
                 Task { await connection.conductorSetSelfAnswer(workspaceId: workspace.id, on: on) }
+            },
+            untilDone: connection.historyLevel >= 1 ? connection.historyState.untilDone[chat.id] : nil,
+            onUntilDone: { on in
+                Haptics.tap()
+                Task {
+                    do { try await connection.setUntilDone(chatId: chat.id, on: on) }
+                    catch { notice = error.localizedDescription }
+                }
+            },
+            findFiles: connection.historyLevel >= 1 && !workspace.isBrowser && !workspace.isComputer
+                ? { [connection, id = chat.id] q in await connection.mentionFiles(chatId: id, query: q) } : nil,
+            editing: editing,
+            onEditText: { text in
+                guard var e = editing, e.text != text else { return }
+                e.text = text
+                connection.keepEdit(chat.id, e)
             },
             onSend: { text in send(text: text) },
             onStop: { Task { try? await connection.interrupt(chatId: chat.id) } },
@@ -1222,22 +1269,27 @@ struct ChatView: View {
         guard !rebuildGate.pending else { return }
         rebuildGate.pending = true
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(50))
+            // Reading far up, what arrives at the end is out of sight and the list is long: seldom is enough.
+            try? await Task.sleep(for: .milliseconds(windowEnd == nil ? 50 : 1_000))
             rebuildGate.pending = false
             rebuild()
         }
     }
 
-    private func rebuild() {
+    @discardableResult
+    private func rebuild() -> Task<Void, Never> {
         // Grouping, task lists and time marks are pure functions of the events:
         // done off the main thread, and the newest result wins. A long
         // conversation used to hold the screen thread for the whole pass.
-        let events = Array(transcript.events.suffix(Self.eventCap))
+        // Emptied under the reader (cleared on the Mac, or sent anew): from the end again.
+        if reading != nil, transcript.older == nil { reading = nil; windowFloor = nil; windowEnd = nil; following = true }
+        let events = reading?.events(transcript) ?? Array(transcript.events.suffix(Self.eventCap))
+        let breaks = reading?.breaks ?? []
         let gate = rebuildGate
         gate.generation += 1
         let generation = gate.generation
-        Task.detached(priority: .userInitiated) {
-            let derived = ChatDerived(events)
+        return Task.detached(priority: .userInitiated) {
+            let derived = ChatDerived(events, breaks: breaks)
             await MainActor.run { apply(derived, generation: generation, gate: gate) }
         }
     }
@@ -1248,6 +1300,9 @@ struct ChatView: View {
         for (k, v) in d.stats { HangGuard.shared.note(k, v) }
         HangGuard.shared.mark("rebuilt: \(d.turns.count) turns")
         turns = d.turns
+        if actions.lastOwn != d.lastOwn { actions.lastOwn = d.lastOwn }
+        // What arrives while someone reads further up is left out once the whole weighs too much.
+        if let windowFloor, windowEnd == nil { windowEnd = TurnWindow.end(turns, from: windowFloor, keep: prependKeeper.onScreen.last, cap: readingCap) }
         // Its own row is in these turns now (or the turn ended without one).
         if finished != nil { finished = nil }
         queuedTurns = d.queued
@@ -1280,6 +1335,7 @@ struct ChatView: View {
         // reply under it is forty. Say where to go on every batch, coalesced
         // off the current layout commit.
         if following { scheduleScrollToEnd() }
+        if scrollMetrics.wantsEarlier { earlierArrived() }
     }
 
     /// The Conductor's own chat, with its agents beside or above it on this page.
@@ -1381,6 +1437,11 @@ struct ChatView: View {
                 // Folded away, it isn't there for VoiceOver either — the
                 // floating chat reads out instead.
                 .accessibilityHidden(chatFloats)
+                .overlay(alignment: .top) {
+                    if !pins.isEmpty, !chatFloats, !squeezed {
+                        PinStrip(pins: pins, finding: finding, go: goTo, unpin: { pin(seq: $0.seq, id: $0.id, on: false) })
+                    }
+                }
                 .overlay { pip }
                 .overlay(alignment: .bottom) {
                     ZStack {
@@ -1781,6 +1842,7 @@ struct ChatView: View {
                       quoting: ReplyQuote? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || (fromComposer && (!attachments.isEmpty || !files.isEmpty)) else { return }
+        if fromComposer, let editing { sendEdit(editing, text); return }
         // `/loop …` is Superagent's, not the agent's: the Mac runs the loop and
         // answers in the conversation, the same as when it is typed there.
         if text.lowercased().hasPrefix("/loop"), text.dropFirst(5).first.map(\.isWhitespace) ?? true {
@@ -2114,13 +2176,184 @@ struct ChatView: View {
     /// `PrependKeeper` keeps the reader's place as the rows are added above it.
     private func showEarlier() {
         if ScrollProbe.on { ScrollProbe.mark = "load@\(Int(scrollMetrics.top)) hidden=\(window.hidden)" }
-        // From the rows on screen up, not from the newest down: with enough new ones arrived since, a
-        // bigger budget from the end reached no further than what was already shown.
-        let first = window.firstItemId
         // Asking for older ones is reading, wherever the page is: in a chat just opened too.
         following = false
-        extraTurns += Self.moreTurns
-        windowFloor = TurnWindow.earlier(turns, than: first, weight: safeMode ? 3_000 : 5_000)
+        beginReading()
+        let now = window
+        guard let first = now.firstItemId, now.hidden > 0 else {
+            scrollMetrics.wantsEarlier = true
+            moreFromTheMac()
+            return
+        }
+        // From the rows on screen up, not from the newest down: with enough new ones arrived since, a
+        // bigger budget from the end reached no further than what was already shown.
+        let floor = TurnWindow.earlier(turns, than: first, weight: textBudget)
+        windowFloor = floor
+        if let floor { windowEnd = TurnWindow.end(turns, from: floor, keep: prependKeeper.onScreen.last, cap: readingCap) }
+        // The next page is asked for before the reader gets to the last rows held here.
+        if window.hidden < Self.earlyRows { moreFromTheMac() }
+    }
+    private static let earlyRows = 60
+
+    /// The list stays put at its top from now on (ReadBack), and nothing the phone holds is let go of.
+    private func beginReading() {
+        guard reading == nil, let first = transcript.events.suffix(Self.eventCap).first?.seq else { return }
+        connection.startReadingBack(chatId: chat.id)
+        reading = ReadBack(breaks: [first])
+        if windowFloor == nil { windowFloor = window.firstItemId }
+    }
+
+    /// The list goes further up: over what is held already, else over a page from the Mac.
+    private func moreFromTheMac() {
+        guard let from = reading?.from else { return }
+        if let first = transcript.firstSeq, first < from {
+            reading?.begin(at: first)
+            rebuild()
+        } else if connection.canReadBack(chat.id) {
+            Task {
+                guard await connection.loadOlder(chatId: chat.id), let first = connection.transcripts[chat.id]?.firstSeq else { return }
+                reading?.begin(at: first)
+                rebuild()
+            }
+        } else {
+            scrollMetrics.wantsEarlier = false
+        }
+    }
+
+    /// Rows the reader waited for at the top are here. A page can hold none that shows (hidden wake-ups): the next one then.
+    private func earlierArrived() {
+        guard reading != nil else { scrollMetrics.wantsEarlier = false; return }
+        if window.hidden > 0 { scrollMetrics.wantsEarlier = false; showEarlier() }
+        else if !connection.historyState.loading.contains(chat.id), connection.historyState.trouble[chat.id] == nil { moreFromTheMac() }
+    }
+
+    /// One batch of newer rows at the bottom, and as much less at the top, out of sight.
+    private func showLater() {
+        guard let floor = windowFloor, let end = windowEnd else { return }
+        let next = TurnWindow.later(turns, floor: floor, end: end, top: prependKeeper.onScreen.first, weight: 2 * textBudget, cap: readingCap)
+        windowFloor = next.floor
+        windowEnd = next.end
+    }
+
+    private func loadLaterIfAtEnd() {
+        let metrics = scrollMetrics
+        guard metrics.fingerScrolling, !metrics.laterPending else { return }
+        metrics.laterPending = true
+        // Off this layout commit, as every other change made from the scroll's own measurements.
+        Task { @MainActor in
+            showLater()
+            try? await Task.sleep(for: .milliseconds(150))
+            metrics.laterPending = false
+        }
+    }
+
+    /// Back at the newest message: nothing old is kept or laid out any more.
+    private func stopReading() {
+        windowEnd = nil
+        scrollMetrics.wantsEarlier = false
+        guard reading != nil else { return }
+        reading = nil
+        connection.stopReadingBack(chatId: chat.id)
+        rebuild()
+    }
+
+    // MARK: Pins, and changing the last message (Connection+History)
+
+    private var pins: [WirePin] { connection.historyLevel >= 1 ? connection.historyState.pins[chat.id] ?? [] : [] }
+    private var editing: EditTarget? { connection.historyLevel >= 1 ? connection.historyState.edits[chat.id] : nil }
+    /// The person wrote again since (on the Mac, say): the edit is a message of its own now.
+    private var editIsLate: Bool { editing.map { e in (actions.lastOwn ?? e.seq) > e.seq } ?? false }
+
+    private func setUpHistory() {
+        // A view made anew starts at the end, whatever an earlier one had read back to.
+        if reading == nil { connection.stopReadingBack(chatId: chat.id) }
+        connection.restoreEdit(chat.id)
+        actions.pin = { e, on in pin(seq: e.seq, id: nil, on: on) }
+        actions.edit = beginEdit
+    }
+
+    private func linkBack() {
+        guard connection.historyState.trouble[chat.id] != nil else { return }
+        connection.historyState.trouble[chat.id] = nil
+        if scrollMetrics.wantsEarlier { moreFromTheMac() }
+    }
+
+    private func pin(seq: Int?, id: String?, on: Bool) {
+        Task {
+            do { try await connection.setPinned(chatId: chat.id, seq: seq, id: id, on: on); Haptics.tap() }
+            catch { notice = error.localizedDescription }
+        }
+    }
+
+    /// To a pinned message, however far back: the pages up to it first, then its rows at the top of the screen.
+    private func goTo(_ pin: WirePin) {
+        // A second tap while it is on its way: never mind.
+        guard !finding else { finding = false; return }
+        guard let seq = pin.seq else { pinText = SelectedText(text: pin.text); return }
+        finding = true
+        following = false
+        atBottom = false
+        beginReading()
+        Task {
+            defer { finding = false }
+            while finding, onScreen, let first = connection.transcripts[chat.id]?.firstSeq, first > seq {
+                if connection.historyState.loading.contains(chat.id) { try? await Task.sleep(for: .milliseconds(60)); continue }
+                guard connection.canReadBack(chat.id), await connection.loadOlder(chatId: chat.id) else { break }
+            }
+            guard finding, onScreen, reading != nil else { return }
+            if let first = connection.transcripts[chat.id]?.firstSeq { reading?.begin(at: first) }
+            var row: String?
+            // Another rebuild may overtake this one; its rows are as good.
+            for _ in 0..<4 where row == nil {
+                await rebuild().value
+                row = TurnWindow.row(ofSeq: seq, in: turns)
+            }
+            guard let row else {
+                if let why = connection.historyState.trouble[chat.id] { notice = "This message did not load: \(why)." }
+                else { pinText = SelectedText(text: pin.text) }
+                return
+            }
+            scrollMetrics.wantsEarlier = false
+            let floor = TurnWindow.earlier(turns, than: row, weight: 1_500) ?? row
+            windowFloor = floor
+            windowEnd = TurnWindow.end(turns, from: floor, keep: row, cap: readingCap)
+            // Until its rows are laid out, and once more when they have their real heights.
+            for _ in 0..<25 {
+                try? await Task.sleep(for: .milliseconds(30))
+                if prependKeeper.show(row, below: PinStrip.room) { break }
+            }
+            foundRow = row
+            try? await Task.sleep(for: .milliseconds(120))
+            if !scrollMetrics.fingerScrolling { _ = prependKeeper.show(row, below: PinStrip.room) }
+            try? await Task.sleep(for: .seconds(1.6))
+            if foundRow == row { foundRow = nil }
+        }
+    }
+
+    /// The person's last message back in the box, as the Mac's Edit does; nothing is removed until it is sent.
+    private func beginEdit(_ e: WireEvent) {
+        guard case let .user(_, text, images, _, replyTo) = e.data else { return }
+        if isWorking { notice = "The agent is working. Stop it or wait until it is done, then edit your message."; return }
+        if !transcript.outbox.isEmpty { notice = "You have a newer message on its way. Wait until it is sent."; return }
+        withAnimation(.easeOut(duration: 0.18)) {
+            replyTarget = nil
+            connection.keepEdit(chat.id, EditTarget(seq: e.seq, text: text, bare: !images.isEmpty || replyTo != nil))
+        }
+        composerFocused = true
+        Haptics.tap()
+    }
+
+    private func sendEdit(_ edit: EditTarget, _ text: String) {
+        let late = editIsLate
+        if isWorking, !late { notice = "The agent is working. Stop it or wait until it is done, then send this. Nothing was removed."; return }
+        if dictation.listening { dictation.stop() }
+        withAnimation(.easeOut(duration: 0.2)) {
+            connection.sendMessage(chatId: chat.id, text: text,
+                                   model: app.preferredModel.isEmpty ? nil : app.preferredModel, mode: app.preferredMode,
+                                   edits: late ? nil : edit.seq)
+            connection.keepEdit(chat.id, nil)
+        }
+        Haptics.tap()
     }
 
     /// Scrolled up to near the top by the reader (not by us): show the next batch of earlier messages,
@@ -2131,7 +2364,9 @@ struct ChatView: View {
         if ProcessInfo.processInfo.arguments.contains("-earlierByTap") { return }
         #endif
         let metrics = scrollMetrics
-        guard metrics.fingerScrolling, !metrics.earlierPending, window.hidden > 0, metrics.contentHeight > 0 else { return }
+        guard metrics.fingerScrolling, !metrics.earlierPending, metrics.contentHeight > 0 else { return }
+        // Nothing held is left: the Mac's next page, once, and not again by itself after it said no.
+        guard window.hidden > 0 || (!metrics.wantsEarlier && connection.canReadBack(chat.id) && connection.historyState.trouble[chat.id] == nil) else { return }
         metrics.earlierPending = true
         showEarlier()
         Task { @MainActor in
@@ -2295,6 +2530,32 @@ struct ChatHarness: View {
     }
 }
 #endif
+
+/// What the chat asks the Mac about itself (Connection+History), and what it has to say about it. Its own modifier:
+/// one more in `events` and the type checker gave up.
+private struct ChatHistoryWatch: ViewModifier {
+    let connected: Bool
+    let working: Bool
+    @Binding var pinText: SelectedText?
+    @Binding var notice: String?
+    let refresh: () async -> Void
+    let back: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: connected) {
+                guard connected else { return }
+                back()
+                await refresh()
+            }
+            // A turn that ended may have used one of its goes on, or stopped it.
+            .onChange(of: working) { _, now in if !now, connected { Task { await refresh() } } }
+            .sheet(item: $pinText) { SelectTextSheet(text: $0.text) }
+            .alert("Not now", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+                Button("OK") {}
+            } message: { Text(notice ?? "") }
+    }
+}
 
 /// See ChatView.scheduleRebuild.
 private final class RebuildGate: @unchecked Sendable {
@@ -2465,6 +2726,10 @@ private final class ScrollMetrics: @unchecked Sendable {
     var scrollEndPending = false
     /// Earlier rows were just asked for by scrolling and are being laid out.
     var earlierPending = false
+    /// The same for newer rows at the bottom.
+    var laterPending = false
+    /// The reader is at the top of all that is held and waits for more.
+    var wantsEarlier = false
     /// Points between the view and the transcript's very end (negative: past it). Nil until the
     /// first layout.
     var gapToEnd: CGFloat?
@@ -2574,12 +2839,14 @@ private struct ChatDerived: Sendable {
     let approvals: ApprovalStates
     /// What the freeze log says about this conversation (HangGuard.note).
     let stats: [String: String]
+    let lastOwn: Int?
 
-    init(_ all: [WireEvent]) {
+    init(_ all: [WireEvent], breaks: [Int]) {
+        lastOwn = MessageActions.lastOwn(in: all)
         let order = ConversationOrder.arrange(all)
         // Superagent's check-ins fold into one quiet line; "[quiet]" replies are not drawn.
         let events = QuietTurns.fold(order.events)
-        turns = TurnBuilder.build(events)
+        turns = TurnBuilder.build(events, breaks: breaks)
         queued = TurnBuilder.build(QuietTurns.fold(order.queued))
         gallery = ChatGallery.sources(in: events + order.queued)
         tasks = TaskList.build(all)

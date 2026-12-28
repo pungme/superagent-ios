@@ -30,6 +30,8 @@ struct Kept: Codable, Equatable, Sendable {
     var images: [String]?
     var triedAt: Double?
     var route: AgentRoute?
+    /// Edit & resend: the message it replaces.
+    var edits: Int?
     // A report's own.
     var title: String?
     // A removed prompt's own: the Mac's id for it, when known.

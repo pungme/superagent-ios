@@ -4,7 +4,7 @@ import Foundation
 /// starts a turn; inside a turn, runs of tool activity collapse into one
 /// "steps" row between the assistant's messages.
 struct Turn: Identifiable, Equatable {
-    let id: String
+    var id: String
     var items: [TurnItem]
     var cost: Double?
     var tokens: Int?
@@ -111,9 +111,14 @@ struct StepGroup: Identifiable, Equatable {
 }
 
 enum TurnBuilder {
-    static func build(_ events: [WireEvent]) -> [Turn] {
+    /// `breaks`: the numbers of the events a list that grew upwards once began with, oldest first (ReadBack). A turn
+    /// begun before one of them already had a name on screen, given when its beginning was not here yet, and keeps it:
+    /// named after its first message instead, all its rows would be new ones and the reader's place gone with them.
+    static func build(_ events: [WireEvent], breaks: [Int] = []) -> [Turn] {
         var turns: [Turn] = []
-        var current = Turn(id: "t0", items: [])
+        var current = Turn(id: breaks.count > 1 ? "t\(breaks[0])" : "t0", items: [])
+        var seen = breaks.first ?? 0
+        let last = breaks.last
         var group: StepGroup?
 
         func closeGroup() {
@@ -139,6 +144,12 @@ enum TurnBuilder {
         }
 
         for e in events {
+            if e.seq > seen {
+                if let b = breaks.last(where: { $0 > seen && $0 <= e.seq }) {
+                    if case .user = e.data {} else { current.id = b == last ? "t0" : "t\(b)" }
+                }
+                seen = e.seq
+            }
             switch e.data {
             case .user:
                 closeTurn()
@@ -167,7 +178,7 @@ enum TurnBuilder {
                 current.cost = cost
                 current.tokens = tokens
                 current.endedAt = e.ts
-            case .session, .unknown:
+            case .session, .cut, .unknown:
                 break
             }
         }
@@ -205,6 +216,8 @@ enum TurnWindow {
         var hidden: Int
         /// The oldest row shown, nil when there is nothing.
         var firstItemId: String?
+        /// Rows newer than the last one shown (the reader is far up, see `between`).
+        var below = 0
     }
 
     /// - maxTurns: never more turns than this are touched.
@@ -228,6 +241,69 @@ enum TurnWindow {
         var best: (turn: Int, item: Int)? = turns.first.map { _ in (0, 0) }
         for (t, turn) in turns.enumerated() { for (i, item) in turn.items.enumerated() where item.seq <= seq { best = (t, i) } }
         return best
+    }
+
+    /// The most that is laid out while someone reads further up. Past it the NEWEST rows go: they are many screens
+    /// below, where nothing moves by it, and come back as the reader does. The whole of a long chat laid out at once
+    /// is what froze the app.
+    static let readingCap = 40_000
+
+    /// The rows from `floor` to `end` (nil: to the newest).
+    static func between(_ turns: [Turn], floor: String, end: String?) -> Result {
+        guard let f = place(of: floor, in: turns) else { return Result(turns: turns, hidden: 0, firstItemId: turns.first?.items.first?.id) }
+        var e = (turn: turns.count - 1, item: max(0, turns[turns.count - 1].items.count - 1))
+        if let p = end.flatMap({ place(of: $0, in: turns) }), (p.turn, p.item) >= (f.turn, f.item) { e = p }
+        var out = Array(turns[f.turn...e.turn])
+        let below = max(0, turns[e.turn].items.count - 1 - e.item) + turns[(e.turn + 1)...].reduce(0) { $0 + $1.items.count }
+        if below > 0 { out[out.count - 1].items = Array(out[out.count - 1].items.prefix(e.item + 1)) }
+        if f.item > 0 { out[0].items = Array(out[0].items.dropFirst(f.item)) }
+        return Result(turns: out, hidden: turns[..<f.turn].reduce(0) { $0 + $1.items.count } + f.item,
+                      firstItemId: out.first?.items.first?.id, below: below)
+    }
+
+    /// The last row to lay out from `floor` on: `cap` worth of them, and always up to `keep` (what is on screen) and
+    /// a few rows. Nil when that reaches the newest.
+    static func end(_ turns: [Turn], from floor: String, keep: String?, cap: Int = readingCap) -> String? {
+        let items = turns.flatMap(\.items)
+        guard let f = index(of: floor, in: turns) else { return nil }
+        let least = max(f + 5, keep.flatMap { index(of: $0, in: turns) }.map { $0 + 3 } ?? 0)
+        var used = 0
+        for i in f..<items.count {
+            used += items[i].weight
+            if used > cap, i >= least { return i == items.count - 1 ? nil : items[i].id }
+        }
+        return nil
+    }
+
+    /// One batch of newer rows below `end`, and the floor that then keeps the whole within the cap: never past
+    /// `top`, the first row on screen, less a few.
+    static func later(_ turns: [Turn], floor: String, end: String, top: String?, weight: Int, cap: Int = readingCap) -> (floor: String, end: String?) {
+        let items = turns.flatMap(\.items)
+        guard let f = index(of: floor, in: turns), let e = index(of: end, in: turns) else { return (floor, nil) }
+        var last = e, used = 0
+        while last < items.count - 1, used <= weight { last += 1; used += items[last].weight }
+        var first = last, all = items[last].weight
+        while first > f, all + items[first - 1].weight <= cap { first -= 1; all += items[first].weight }
+        let most = max(f, (top.flatMap { index(of: $0, in: turns) } ?? f) - 4)
+        return (items[min(first, most)].id, last == items.count - 1 ? nil : items[last].id)
+    }
+
+    /// The row's place among all of them.
+    static func index(of id: String, in turns: [Turn]) -> Int? {
+        place(of: id, in: turns).map { p in turns[..<p.turn].reduce(0) { $0 + $1.items.count } + p.item }
+    }
+
+    /// The row that holds the event with this number.
+    static func row(ofSeq seq: Int, in turns: [Turn]) -> String? {
+        for turn in turns {
+            for item in turn.items {
+                switch item {
+                case .event(let e): if e.seq == seq { return item.id }
+                case .steps(let g): if g.events.contains(where: { $0.seq == seq }) { return item.id }
+                }
+            }
+        }
+        return nil
     }
 
     /// The floor for one more batch of earlier rows: `weight` worth of them above `id`.
@@ -401,7 +477,7 @@ enum ConversationOrder {
                 answering = false
             case .assistant, .thinking, .tool, .toolResult, .diff, .approval, .secureAsk, .approvalEnd, .file:
                 answering = true
-            case .user, .notice, .unknown:
+            case .user, .notice, .cut, .unknown:
                 break
             }
             out.append(e)

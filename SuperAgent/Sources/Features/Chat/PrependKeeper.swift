@@ -32,7 +32,35 @@ final class PrependKeeper {
     /// Set by the chat: true once it is showing and the reader is not following the end.
     var mayHold: () -> Bool = { false }
 
-    func register(_ row: UIView) {
+    /// The row's name in the transcript, as the probe in it last said.
+    private var names: [ObjectIdentifier: String] = [:]
+
+    /// The first and last rows on screen, by name.
+    var onScreen: (first: String?, last: String?) {
+        guard let sv = scrollView else { return (nil, nil) }
+        let top = sv.contentOffset.y + sv.adjustedContentInset.top, bottom = sv.contentOffset.y + sv.bounds.height
+        let seen = live(sv).filter { $0.y + $0.view.bounds.height > top && $0.y < bottom }.sorted { $0.y < $1.y }
+        return (seen.first.flatMap { names[ObjectIdentifier($0.view)] }, seen.last.flatMap { names[ObjectIdentifier($0.view)] })
+    }
+
+    /// Puts the row at the top of the screen, or as near as the end allows. False while it is not laid out.
+    func show(_ name: String, below room: CGFloat = 0) -> Bool {
+        guard let sv = scrollView, let row = live(sv).first(where: { names[ObjectIdentifier($0.view)] == name }) else { return false }
+        let end = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
+        let y = min(end, max(-sv.adjustedContentInset.top, row.y - sv.adjustedContentInset.top - room - 16))
+        sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: y), animated: false)
+        captureSoon()
+        return true
+    }
+
+    private func live(_ sv: UIScrollView) -> [(view: UIView, y: CGFloat)] {
+        (rows.keyEnumerator().allObjects as? [UIView] ?? [])
+            .filter { $0.window != nil && $0.bounds.height > 0 && $0.isDescendant(of: sv) }
+            .map { ($0, contentY($0, sv)) }
+    }
+
+    func register(_ row: UIView, name: String? = nil) {
+        names[ObjectIdentifier(row)] = name
         guard rows.object(forKey: row) == nil else { return }
         rows.setObject(row.layer.observe(\.position, options: []) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.laidOut() }
@@ -114,16 +142,22 @@ struct PrependKeeperProbe: UIViewRepresentable {
 /// One per transcript row: lets the keeper find where a row sits in the content (see PrependKeeper).
 struct RowAnchorProbe: UIViewRepresentable {
     let keeper: PrependKeeper?
+    var name: String? = nil
     func makeUIView(context: Context) -> UIView { Row() }
-    func updateUIView(_ view: UIView, context: Context) { (view as? Row)?.keeper = keeper }
+    func updateUIView(_ view: UIView, context: Context) {
+        guard let row = view as? Row else { return }
+        row.keeper = keeper
+        if row.name != name { row.name = name; row.tell() }
+    }
 
     private final class Row: UIView {
         var keeper: PrependKeeper?
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
+        var name: String?
+        override func didMoveToWindow() { super.didMoveToWindow(); tell() }
+        func tell() {
             guard window != nil, let keeper else { return }
             // Its host: that is the view SwiftUI moves, this one never changes place inside it.
-            keeper.register(superview ?? self)
+            keeper.register(superview ?? self, name: name)
         }
     }
 }

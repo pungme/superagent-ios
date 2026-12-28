@@ -11,6 +11,13 @@ private let log = Logger(subsystem: "dev.superagent.ios", category: "connection"
 /// streaming in lives apart from it, in LiveStream.
 struct Transcript: Sendable {
     var events: [WireEvent] = []
+    /// What came before `events`, oldest first, while the reader is reading back (ReadBack): pages asked of the Mac,
+    /// and what `events` lets go of meanwhile. Nil: nobody is, and nothing old is kept.
+    var older: [WireEvent]?
+    /// The conversation's first event is held: there is nothing before it to ask for.
+    var atStart = false
+    /// The number of the oldest event held.
+    var firstSeq: Int? { older?.first?.seq ?? events.first?.seq }
     var lastSeq: Int = 0
     var subscribed = false
     /// Nothing is held and only the chat's tail was asked for: the first event
@@ -97,6 +104,8 @@ struct Transcript: Sendable {
     /// this phone, or held on the Mac for the end of a turn.
     mutating func reset() {
         events = []
+        older = nil
+        atStart = false
         lastSeq = 0
         contextTokens = nil
         model = nil
@@ -112,8 +121,42 @@ struct Transcript: Sendable {
         lastSeq = e.seq
         // The phone shows and caches the last few hundred events; holding thousands more only made
         // every catch-up and every screen rebuild bigger (a chat of 8 800 events was kept whole).
-        if events.count > Self.keep + 200 { events.removeFirst(events.count - Self.keep) }
+        if events.count > Self.keep + 200 {
+            let gone = events.count - Self.keep
+            // Someone is reading further up: what leaves here goes on being theirs to read.
+            if older != nil { older!.append(contentsOf: events[..<gone]) } else { atStart = false }
+            events.removeFirst(gone)
+        }
         return applyEffects(e)
+    }
+
+    /// A page of older events, put before everything held. Only what is older than all of it: the
+    /// answer to an ask made before the copy changed adds nothing twice.
+    mutating func prepend(_ page: [WireEvent], atStart: Bool) {
+        let first = firstSeq ?? Int.max
+        let new = page.filter { $0.seq < first }.sorted { $0.seq < $1.seq }
+        older = new + (older ?? [])
+        self.atStart = atStart
+    }
+
+    /// Nobody reads back any more.
+    mutating func letGoOfOlder() {
+        guard older != nil else { return }
+        if older?.isEmpty == false { atStart = false }
+        older = nil
+    }
+
+    /// The person's last message was edited: it and all after it are gone from the conversation. Their
+    /// numbers stay, so nothing reads as a gap.
+    private mutating func cut(from: Int, upTo: Int) {
+        func hide(_ list: inout [WireEvent]) {
+            for i in list.indices.reversed() {
+                if list[i].seq < from { break }
+                if list[i].seq < upTo { list[i].data = .unknown(kind: "hidden") }
+            }
+        }
+        hide(&events)
+        if older != nil { hide(&older!) }
     }
 
     private mutating func applyEffects(_ e: WireEvent) -> Bool {
@@ -128,6 +171,8 @@ struct Transcript: Sendable {
         case .user(let id, _, _, _, _):
             outbox.removeAll { $0.id == id }
             heldSends.removeAll { $0.id == id }
+        case let .cut(from):
+            cut(from: from, upTo: e.seq)
         default: break
         }
         return true
@@ -195,6 +240,9 @@ struct Outgoing: Identifiable, Hashable, Sendable {
     var unconfirmed = false
     /// Written on an agent's sheet: its open question is answered first (AgentSends.swift).
     var route: AgentRoute?
+    /// Edit & resend: the number of the message this one replaces. The Mac cuts the chat back to before it,
+    /// once for this id, and sends (`history.editResend`).
+    var edits: Int?
 }
 
 /// The live link to one Mac. Foreground-only by design: assume it is dead every
@@ -1588,12 +1636,13 @@ final class Connection {
     @discardableResult
     func sendMessage(chatId: String, text: String, images: [(mediaType: String, data: Data)] = [],
                      model: String? = nil, mode: String? = nil, replyTo: ReplyQuote? = nil,
-                     route: AgentRoute? = nil) -> String {
+                     route: AgentRoute? = nil, edits: Int? = nil) -> String {
         var msg = Outgoing(id: MessageOrigin.newId(), chatId: chatId, text: text,
                            images: images.map { Outgoing.Image(mediaType: $0.mediaType, data: $0.data) },
                            ts: Date().timeIntervalSince1970 * 1000, model: model, mode: mode,
                            replyTo: replyTo)
         msg.route = route
+        msg.edits = edits
         // The bytes go to the agent and not into the log. Keep a thumbnail here
         // so the message can show what you sent, now and after the round trip.
         SentImages.keep(messageId: msg.id, images: images.map(\.data))
@@ -1722,7 +1771,8 @@ final class Connection {
                 // Discarded while its question was looked up.
                 guard outgoing(chatId: chatId, id: id)?.status == .sending else { return }
                 changeOutgoing(chatId: chatId, id: id) { if $0.triedAt == nil { $0.triedAt = Date().timeIntervalSince1970 * 1000 } }
-                _ = try await rpc("chat.send", .object(params))
+                if let seq = msg.edits { try await sendEdit(chatId: chatId, seq: seq, params) }
+                else { _ = try await rpc("chat.send", .object(params)) }
             }
             flushEvents()
             setOutgoing(chatId: chatId, id: id, status: .sent)
@@ -3589,6 +3639,8 @@ extension Connection {
         if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
         #if DEBUG
         // `-macLists 1`: a Mac that answers package C (ListsHarness); without it, one from before.
+        // `-macHistory 1`: package B (HistoryHarness). First, so it runs last: the lists' harness sets the packages anew.
+        defer { if let n = arg("-macHistory").flatMap(Int.init) { c.seedHarnessHistory(level: n) } }
         defer { if let n = arg("-macLists").flatMap(Int.init) { c.seedHarnessLists(level: n) } }
         // `-macPanels 1`: the same for package D (PanelsHarness).
         defer {
