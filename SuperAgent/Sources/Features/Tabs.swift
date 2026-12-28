@@ -195,6 +195,9 @@ struct TodayTab: View {
     /// Grows with the text beside it, as the Projects cards' tile does.
     @ScaledMetric(relativeTo: .body) private var chipTile: CGFloat = 28
     private var twoColumns: Bool { paneWidth >= 760 }
+    /// The whole calendar, and an event of today opened to change (package E).
+    @State private var showCalendar = false
+    @State private var editing: EventDraft?
 
     private static func ymd(_ d: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
@@ -243,6 +246,12 @@ struct TodayTab: View {
             ToolbarItem(placement: .principal) {
                 PanelTitle(title: "Today", subtitle: now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
             }
+            // At the top too: with many agents moving, the day's own events are far down.
+            if connection.macSettingsLevel >= 1 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showCalendar = true } label: { Label("Calendar", systemImage: "calendar") }.accessibilityIdentifier("today-calendar")
+                }
+            }
             // The battery with no glass of its own, as in the Projects bar (see SidebarView for the `#if`).
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
@@ -261,6 +270,9 @@ struct TodayTab: View {
                         identifier: "today-ask", send: ask)
         }
         .refreshable { await load() }
+        .navigationDestination(isPresented: $showCalendar) { CalendarView(connection: connection) }
+        .onChange(of: showCalendar) { if !showCalendar { Task { await load() } } }
+        .sheet(item: $editing) { d in EventEditor(connection: connection, draft: d) { _ in Task { await load() } } }
         .task(id: "\(connection.state == .connected)|\(connection.currentSpaceId ?? "")") {
             // A workspace switch reloads at once. Kept fresh while the tab is on screen: the Mac's lists change under it.
             while !Task.isCancelled {
@@ -494,35 +506,33 @@ struct TodayTab: View {
             Section {
                 if let events = today?.events, !events.isEmpty {
                     ForEach(events) { e in
-                        cardRow(inCard(HStack(spacing: 10) {
-                            Text(e.allDay ? "All day" : Self.hhmm(e.startMinutes))
-                                .superFont(12.5, monospacedDigit: true).foregroundStyle(Theme.textSecondary)
-                                .lineLimit(1).fixedSize().frame(minWidth: 46, alignment: .leading)
-                            RoundedRectangle(cornerRadius: 2).fill(Color(hexString: e.color) ?? CD.working).frame(width: 4)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(e.title).superFont(14.5, weight: .medium).foregroundStyle(Theme.textPrimary)
-                                let mins = max(e.endMinutes - e.startMinutes, 0)
-                                let note = e.notes.split(separator: "\n").first.map(String.init) ?? ""
-                                Text([e.allDay ? "" : (mins >= 60 ? String(format: "%g h", (Double(mins) / 60 * 10).rounded() / 10) : "\(mins) min"), note]
-                                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .superFont(12.5).foregroundStyle(Theme.textSecondary)
-                            }
-                            Spacer()
-                            if !e.allDay, e.startMinutes > nowMin, e.id == events.first(where: { !$0.allDay && $0.startMinutes > nowMin })?.id {
-                                let left = e.startMinutes - nowMin
-                                Text(left >= 60 ? "in \(left / 60) h \(left % 60)" : "in \(left) min")
-                                    .superFont(11.5, weight: .medium).foregroundStyle(CD.working)
+                        cardRow(Group {
+                            if connection.macSettingsLevel >= 1 {
+                                Button { editing = EventDraft(e) } label: { eventCard(e, events, nowMin) }
+                                    .buttonStyle(.hoverPlain).accessibilityHint("Opens it to change")
+                            } else {
+                                eventCard(e, events, nowMin)
                             }
                         }
-                        .opacity(!e.allDay && e.endMinutes <= nowMin ? 0.45 : 1))
-                        .modifier(ConductorCardFace())
-                        .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("today-event"))
                     }
                 } else {
                     quiet(today == nil && error == nil ? "Loading…" : "Nothing on the calendar today.")
                 }
-            } header: { heading("Calendar") }
+            } header: {
+                HStack {
+                    heading("Calendar")
+                    Spacer()
+                    if connection.macSettingsLevel >= 1 {
+                        Button { showCalendar = true } label: {
+                            HStack(spacing: 4) { Text("All days"); Image(systemName: "chevron.right").superFont(10, weight: .semibold) }
+                                .superFont(13).foregroundStyle(Theme.textSecondary).textCase(nil).frame(minHeight: 36).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.hoverPlain).padding(.trailing, 4)
+                        .accessibilityLabel("Calendar, all days").accessibilityIdentifier("today-all-days")
+                    }
+                }
+            }
 
             Section {
                 if let cards = today?.cards, !cards.isEmpty {
@@ -566,6 +576,32 @@ struct TodayTab: View {
             Section { Text(error).superFont(12.5).foregroundStyle(Theme.danger).listRowInsets(Self.cardInsets) }
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
+    }
+
+    private func eventCard(_ e: WireCalendarEvent, _ events: [WireCalendarEvent], _ nowMin: Int) -> some View {
+        inCard(HStack(spacing: 10) {
+            Text(e.allDay ? "All day" : Self.hhmm(e.startMinutes))
+                .superFont(12.5, monospacedDigit: true).foregroundStyle(Theme.textSecondary)
+                .lineLimit(1).fixedSize().frame(minWidth: 46, alignment: .leading)
+            RoundedRectangle(cornerRadius: 2).fill(e.color == nil ? CD.working : Color(eventColour: e.color)).frame(width: 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.title).superFont(14.5, weight: .medium).foregroundStyle(Theme.textPrimary)
+                let mins = max(e.endMinutes - e.startMinutes, 0)
+                let note = e.notes.split(separator: "\n").first.map(String.init) ?? ""
+                Text([e.allDay ? "" : (mins >= 60 ? String(format: "%g h", (Double(mins) / 60 * 10).rounded() / 10) : "\(mins) min"), note]
+                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                    .superFont(12.5).foregroundStyle(Theme.textSecondary)
+            }
+            Spacer()
+            if !e.allDay, e.startMinutes > nowMin, e.id == events.first(where: { !$0.allDay && $0.startMinutes > nowMin })?.id {
+                let left = e.startMinutes - nowMin
+                Text(left >= 60 ? "in \(left / 60) h \(left % 60)" : "in \(left) min")
+                    .superFont(11.5, weight: .medium).foregroundStyle(CD.working)
+            }
+        }
+        .opacity(!e.allDay && e.endMinutes <= nowMin ? 0.45 : 1))
+        .modifier(ConductorCardFace())
+        .accessibilityElement(children: .combine)
     }
 
     /// A conversation, in the Chats list's words on a card, with its project under the title.
@@ -626,13 +662,5 @@ struct TodayTab: View {
                 if let chat = connection.visibleChats.first(where: { $0.id == chatId }) { path.append(chat) }
             } catch let e as RpcError { error = e.message } catch { self.error = error.localizedDescription }
         }
-    }
-}
-
-private extension Color {
-    /// "#22b573" → a colour; nil for anything else.
-    init?(hexString: String?) {
-        guard let h = hexString?.trimmingCharacters(in: CharacterSet(charactersIn: "#")), h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
-        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
     }
 }

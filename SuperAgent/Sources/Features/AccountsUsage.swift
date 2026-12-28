@@ -65,6 +65,10 @@ struct AccountsUsageSection: View {
             } else {
                 Text("Connect to your Mac to see usage.").foregroundStyle(.secondary)
             }
+            if connection.macSettingsLevel >= 1, let all, providers.contains(where: { all.accounts(for: $0.id).count > 1 }) || providers.filter({ !all.accounts(for: $0.id).isEmpty }).count > 1 {
+                NavigationLink("Order and default account") { AccountsOrderView(connection: connection) }
+                    .accessibilityIdentifier("settings-account-order")
+            }
         } header: {
             Text("Usage")
         } footer: {

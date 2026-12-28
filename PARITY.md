@@ -73,9 +73,9 @@ asked what exists rather than the app trusting what it recorded).
 | Drop files into the project | ➖ | share-sheet import later |
 | Todo board: columns, add, edit, move, tags, images | ✅ | columns/add/edit/move ✅; delete (asks first), pictures (see, add, remove), tags, "Hand to an agent" ✅ (Mac at `machine.packages.panels` ≥ 1) |
 | Contacts: list, search, add, change, follow-ups, own fields, delete | ✅ | in the project's hold menu and the chat's ⋯ menu; a contact changed on the Mac meanwhile is not overwritten (Mac at `machine.packages.panels` ≥ 1) |
-| Routines: list, enable, run now, last run | ✅ | |
+| Routines: list, enable, run now, change, delete, past runs | ✅ | Settings → Routines (every project) or the chat's ⋯ → Routines; `mac.routineSave`, `routineRemove`, `routineRuns` (Mac at `machine.packages.macSettings` ≥ 1) |
 | Routine run view (live transcript of a run) | ❌ | `lastRunTranscript` is on the Mac; a viewer is needed |
-| Create a routine | 🟡 | ask the agent (`create_routine`), same as the desktop |
+| Create a routine | ✅ | + in Routines (Mac at `machine.packages.macSettings` ≥ 1), or ask the agent |
 | Simulator pane (iOS simulator mirroring) | 🟡 | mirrored like the browser, docked above the chat, and it takes taps, swipes and Home; "Start a simulator…" in the chat's ⋯ menu (Mac at `machine.packages.panels` ≥ 1); it backs off to 6s when nothing changes |
 | Background strip (long-running shells) | ❌ | `bg:tail` on the Mac; needs an RPC + a strip |
 | Ports strip (dev servers) | ❌ | |
@@ -167,12 +167,17 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 
 | Desktop | Phone | Notes |
 |---|---|---|
-| Dashboard (usage, trends) | ❌ | `getDashboard()` exists; needs an RPC + a screen |
-| Calendar | ❌ | `calendar:*` IPC exists; needs RPCs + a screen |
-| Skills panel | 🟡 | Settings → Skills lists them per agent (`skills.list`), claude.ai ones included; adding and removing stay on the Mac |
-| Settings: appearance, notifications, advanced, about | 🟡 | phone has its own; Mac-side settings aren't editable from the phone |
+| Statistics (usage, trends) | ✅ | Settings → Statistics: the Mac's own figures (`mac.statistics`) (Mac at `machine.packages.macSettings` ≥ 1) |
+| Calendar | ✅ | Today → All days: a month and its days; add, change and delete an event. An event changed on the Mac meanwhile is not overwritten (`mac.calendar`, `calendarSave`, `calendarRemove`) (Mac at `machine.packages.macSettings` ≥ 1) |
+| Skills panel | ✅ | Settings → Skills: per agent and per project, claude.ai ones included; add from a link (shown before it is written), remove to the Mac's Trash (Mac at `machine.packages.macSettings` ≥ 1). A folder or file on the Mac is added there |
+| Settings: notifications, power, limits | ✅ | Agent finished / needs you (they also decide the pushes), lid closed and its battery level, busy-Mac limits (Mac at `machine.packages.macSettings` ≥ 1). Turning the lid setting on needs the Mac's password, so the first time is at the Mac |
+| Account order and default | ✅ | Settings → Usage → Order and default account (Mac at `machine.packages.macSettings` ≥ 1); adding an account stays on the Mac |
+| Connections | 🟡 | status only, by design; connecting is done on the Mac |
+| Settings: appearance, advanced, about | 🟡 | the phone has its own |
+| Computer use, remote control, saved logins, keys, new accounts | ➖ | changed on the Mac only, on purpose |
 | Settings → Phone (pair, test notification, keep-awake) | ➖ | Mac-side by nature |
-| Onboarding / intro / hook consent / updates | ➖ | |
+| Install a waiting Mac update | ✅ | Settings → Update: asks first and says which agents restart (Mac at `machine.packages.macSettings` ≥ 1) |
+| Onboarding / intro / hook consent | ➖ | |
 
 ## Phone-only
 
@@ -195,5 +200,4 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 2. Group collapse shared with the Mac. (Unread landed 31 Aug, phone-side.)
 3. PDF in the viewer.
 4. `@` file mentions.
-5. Routine run viewer; simulator mirror; background/ports strips.
-6. Dashboard, Calendar screens; adding skills from the phone.
+5. The transcript of a routine's run; simulator mirror; background/ports strips.
