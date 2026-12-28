@@ -1,0 +1,42 @@
+import Foundation
+import Observation
+
+/// The Builds page, read-only (Mac: desktop `main/companion/builds-rpc.ts`).
+@MainActor
+@Observable
+final class BuildsState {
+    /// The projects that have one, as the Mac last said. The phone never decides this itself.
+    var projects: Set<String> = []
+}
+
+extension Connection {
+    /// `machine.packages.builds`. 0 from a Mac from before: show nothing of it and ask nothing.
+    var buildsLevel: Int { info?.packages?.builds ?? 0 }
+
+    /// The one question every entry to the page asks.
+    func hasBuilds(_ workspace: WireWorkspace) -> Bool { buildsLevel >= 1 && buildsState.projects.contains(workspace.id) }
+
+    private func builds<T: Decodable>(_ method: String, _ params: [String: JSONValue], as type: T.Type) async throws -> T {
+        #if DEBUG
+        if machine.id == "harness" { return try JSONDecoder().decode(T.self, from: try await harnessBuilds(method, params)) }
+        #endif
+        return try await rpc(method, .object(params), as: T.self)
+    }
+
+    func buildsPage(workspaceId: String) async throws -> WireBuildsPage? {
+        try await builds("builds.get", ["workspaceId": .string(workspaceId)], as: WireBuildsAnswer.self).page
+    }
+
+    /// Asked while the app is open and connected: at once, soon again while the Mac still looks, else every ten minutes.
+    func followBuildsProjects() async {
+        while !Task.isCancelled, buildsLevel >= 1 {
+            var wait = 60
+            if let r = try? await builds("builds.projects", [:], as: WireBuildsProjects.self) {
+                let ids = Set(r.ids)
+                if buildsState.projects != ids { buildsState.projects = ids }
+                wait = r.looking ? 15 : 600
+            }
+            try? await Task.sleep(for: .seconds(wait))
+        }
+    }
+}

@@ -73,6 +73,7 @@ asked what exists rather than the app trusting what it recorded).
 | Drop files into the project | ➖ | share-sheet import later |
 | Todo board: columns, add, edit, move, tags, images | ✅ | columns/add/edit/move ✅; delete (asks first), pictures (see, add, remove), tags, "Hand to an agent" ✅ (Mac at `machine.packages.panels` ≥ 1) |
 | Contacts: list, search, add, change, follow-ups, own fields, delete | ✅ | in the project's hold menu and the chat's ⋯ menu; a contact changed on the Mac meanwhile is not overwritten (Mac at `machine.packages.panels` ≥ 1) |
+| Builds: what is out, what waits, a running or failed release | ✅ | in the project's hold menu and the chat's ⋯ menu, only for a project that ships, as on the Mac; read-only there too (`builds.projects`, `builds.get`; Mac at `machine.packages.builds` ≥ 1) |
 | Routines: list, enable, run now, last run | ✅ | |
 | Routine run view (live transcript of a run) | ❌ | `lastRunTranscript` is on the Mac; a viewer is needed |
 | Create a routine | 🟡 | ask the agent (`create_routine`), same as the desktop |

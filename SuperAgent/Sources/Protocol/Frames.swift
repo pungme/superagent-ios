@@ -581,6 +581,7 @@ struct WireMachine: Codable, Hashable, Sendable {
         var lists: Int?
         var panels: Int?
         var macSettings: Int?
+        var builds: Int?
     }
     enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor, promptLibrary, packages }
 }

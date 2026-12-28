@@ -825,6 +825,7 @@ extension RootView {
                 case .conductor: ConductorAgentsView(connection: c, workspace: panel.workspace, cue: panel.cue) { chat in path.wrappedValue.append(chat) }
                     .id(panel.workspace.id)
                 case .contacts: ContactsView(connection: c, workspace: panel.workspace)
+                case .builds: BuildsView(connection: c, workspace: panel.workspace)
                 case .chats: ChatsListView(connection: c, workspace: panel.workspace) { chat in
                     if chat.isConductorMain { openMain(chat, c) } else { path.wrappedValue.append(chat) }
                 }
