@@ -47,6 +47,12 @@ final class PrependKeeper {
         return (seen.first.flatMap { names[ObjectIdentifier($0.view)] }, seen.last.flatMap { names[ObjectIdentifier($0.view)] })
     }
 
+    /// Where the row's top is on screen now (for `-scrollProbe`). Nil while it is not laid out.
+    func screenY(of name: String) -> CGFloat? {
+        guard let sv = scrollView else { return nil }
+        return live(sv).first { names[ObjectIdentifier($0.view)] == name }.map { $0.y - sv.contentOffset.y }
+    }
+
     /// Puts the row at the top of the screen, or as near as the end allows. False while it is not laid out.
     func show(_ name: String, below room: CGFloat = 0) -> Bool {
         guard let sv = scrollView, let row = live(sv).first(where: { names[ObjectIdentifier($0.view)] == name }) else { return false }

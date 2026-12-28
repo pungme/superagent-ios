@@ -2646,8 +2646,8 @@ enum ScrollProbe {
     private static var driver: AutoDriver?
     /// `-scrollProbe -autoScroll`: scrolls the page up by itself at a steady speed, asks for earlier
     /// rows when it reaches the top (the same call the finger path makes) and records, per load,
-    /// how far the page's distance from the END moved (it must not: rows added above leave
-    /// everything below where it was), and the longest frame. Written to `<out>.drive`.
+    /// how far the row at the top of the screen moved (it must not). By the row and not by the distance from
+    /// the END: far up a chat its newest rows are left out, which moves the end and nothing on screen. And the longest frame. Written to `<out>.drive`.
     @MainActor static func drive(_ keeper: PrependKeeper, hidden: @escaping () -> Int, more: @escaping () -> Void) {
         guard autoScroll, driver == nil else { return }
         driver = AutoDriver(keeper: keeper, hidden: hidden, more: more)
@@ -2657,7 +2657,7 @@ enum ScrollProbe {
         let keeper: PrependKeeper, hidden: () -> Int, more: () -> Void
         var link: CADisplayLink?
         var last: CFTimeInterval = 0
-        var loading: (start: CFTimeInterval, dist: CGFloat, hidden: Int, maxDev: CGFloat, devs: [Int], maxDt: Double, frames: Int)?
+        var loading: (start: CFTimeInterval, row: String, y: CGFloat, hidden: Int, maxDev: CGFloat, devs: [Int], maxDt: Double, frames: Int)?
         var loads: [[String: Any]] = []
         var scrollFrames = 0, scrollHitches = 0
         var worstScrollDt = 0.0
@@ -2678,10 +2678,10 @@ enum ScrollProbe {
             defer { last = l.timestamp }
             guard let sv = keeper.scrollView, last > 0 else { return }
             let dt = l.timestamp - last
-            let dist = sv.contentSize.height - sv.contentOffset.y
             if var ld = loading {
                 ld.frames += 1; ld.maxDt = max(ld.maxDt, dt)
-                let dev = dist - ld.dist
+                // A row that is gone from the page did not stay in place either.
+                let dev = keeper.screenY(of: ld.row).map { $0 - ld.y } ?? 9_999
                 if abs(dev) > 1 { ld.devs.append(Int(dev)) }
                 ld.maxDev = max(ld.maxDev, abs(dev))
                 loading = ld
@@ -2698,8 +2698,8 @@ enum ScrollProbe {
                 return
             }
             if hidden() == 0 || loads.count >= 5 { write(done: true); link?.invalidate(); return }
-            if sv.contentOffset.y <= 120 {
-                loading = (l.timestamp, dist, hidden(), 0, [], 0, 0)
+            if sv.contentOffset.y <= 120, let row = keeper.onScreen.first, let y = keeper.screenY(of: row) {
+                loading = (l.timestamp, row, y, hidden(), 0, [], 0, 0)
                 more()
                 return
             }
