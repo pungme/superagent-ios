@@ -220,12 +220,13 @@ final class Connection {
         // on a connection, with the main thread perfectly free.
         didSet { Connection.trail?("connection \(state)") }
     }
-    private(set) var info: WireMachine?
+    var info: WireMachine?
     /// This link has reached the Mac at least once since the app started: a
     /// drop after that reads "Reconnecting…", not "Connecting".
     private(set) var everConnected = false
-    private(set) var tree: [WireGroup] = [] { didSet { rescope() } }
-    private(set) var chats: [WireChat] = [] { didSet { rescope() } }
+    /// `tree` and `chats` are written by the packages' extensions too: what they changed shows before the Mac's own push.
+    var tree: [WireGroup] = [] { didSet { rescope() } }
+    var chats: [WireChat] = [] { didSet { rescope() } }
     // MARK: Workspaces (the Mac's "Spaces")
     /// The Mac's workspaces; empty from a Mac too old to have them, which turns the whole feature off.
     private(set) var spaces: [WireSpace] = [] { didSet { rescope() } }
@@ -240,6 +241,9 @@ final class Connection {
     /// link into another workspace still finds its chat.
     private(set) var visibleTree: [WireGroup] = []
     private(set) var visibleChats: [WireChat] = []
+    /// Archived on the Mac, in the workspace on screen: in the Archive and in no list. A project's chats go with it.
+    private(set) var archivedProjects: [WireWorkspace] = []
+    private(set) var archivedChats: [WireChat] = []
     @ObservationIgnored private var lastSpacesLoad = Date.distantPast
     /// A load asked for inside the 3 s gap: it runs at the gap's end instead of being dropped, so a
     /// workspace icon changed on the Mac right after a load still reaches the phone.
@@ -269,7 +273,7 @@ final class Connection {
     /// Every copy of each git project — the folder itself and the branches cut
     /// from it — keyed by project. The Mac's sidebar is a row per one of these,
     /// asked of git rather than of anything the app recorded.
-    private(set) var worktreeLists: [String: [WireWorktree]] = [:]
+    var worktreeLists: [String: [WireWorktree]] = [:]
     /// Which conversations have moved since you last had them open, on this
     /// phone. Local by nature — see Unread.
     let unread: Unread
@@ -332,6 +336,12 @@ final class Connection {
     /// A Mac from before the library leaves it out: no button, no menu entry, and nothing asked.
     var promptLibraryOn: Bool { (info?.promptLibrary ?? 0) >= 1 }
     #endif
+    /// The phone work packages' own state, each in its Connection+<Name>.swift.
+    let agentsState = AgentsState()
+    let historyState = HistoryState()
+    let listsState = ListsState()
+    let panelsState = PanelsState()
+    let macSettingsState = MacSettingsState()
     /// The Mac's screen while a remote session runs. Frames are taken off the
     /// socket into this and never go through the observed properties above.
     let remoteScreen = RemoteScreenPipeline()
@@ -515,11 +525,7 @@ final class Connection {
     private static let flatGroupName = "__flat"
 
     private func rescope() {
-        guard let sp = currentSpaceId else {
-            if visibleTree != tree { visibleTree = tree }
-            if visibleChats != chats { visibleChats = chats }
-            return
-        }
+        guard let sp = currentSpaceId else { return show(tree, chats) }
         let first = spaces.first?.id
         var owner: [String: String] = [:]
         for g in tree { for w in g.workspaces { if let s = w.spaceId { owner[w.id] = s } } }
@@ -530,9 +536,16 @@ final class Connection {
             if g.name != Self.flatGroupName, !g.workspaces.isEmpty, mine.isEmpty { return nil }
             var copy = g; copy.workspaces = mine; return copy
         }
-        let c = Self.scoped(chats, owner: owner, space: sp, first: first)
-        if visibleTree != t { visibleTree = t }
-        if visibleChats != c { visibleChats = c }
+        show(t, Self.scoped(chats, owner: owner, space: sp, first: first))
+    }
+
+    /// The lists, without what is archived.
+    private func show(_ scopedTree: [WireGroup], _ scopedChats: [WireChat]) {
+        let split = ArchiveSplit(tree: scopedTree, chats: scopedChats)
+        if visibleTree != split.tree { visibleTree = split.tree }
+        if visibleChats != split.chats { visibleChats = split.chats }
+        if archivedProjects != split.archivedProjects { archivedProjects = split.archivedProjects }
+        if archivedChats != split.archivedChats { archivedChats = split.archivedChats }
     }
 
     /// The chats of one workspace. A project's chats follow the project; a loose chat follows its own workspace.
@@ -1533,7 +1546,7 @@ final class Connection {
     }
 
     /// The answer as it came, for a caller that decodes it itself.
-    private func rpcData(_ method: String, _ params: JSONValue?) async throws -> Data {
+    func rpcData(_ method: String, _ params: JSONValue?) async throws -> Data {
         guard canAsk else { throw RpcError.notConnected }
         let id = UUID().uuidString
         return try await withCheckedThrowingContinuation { c in
@@ -2775,7 +2788,7 @@ extension Connection {
     /// Only the Conductors of projects in the workspace on screen (the Mac answers for every workspace).
     /// Nothing is hidden when the Mac has no workspaces.
     func inCurrentSpace(_ rows: [WireConductorOverview]) -> [WireConductorOverview] {
-        guard currentSpaceId != nil else { return rows }
+        guard currentSpaceId != nil || !archivedProjects.isEmpty else { return rows }
         let mine = Set(visibleTree.flatMap(\.workspaces).map(\.id))
         return rows.filter { mine.contains($0.workspaceId) }
     }
@@ -3534,6 +3547,10 @@ extension Connection {
             }
         }
         if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
+        #if DEBUG
+        // `-macLists 1`: a Mac that answers package C (ListsHarness); without it, one from before.
+        defer { if let n = arg("-macLists").flatMap(Int.init) { c.seedHarnessLists(level: n) } }
+        #endif
         c.info = WireMachine(name: "MacBook Pro", appVersion: arg("-macVersion") ?? "2.1.3-beta.79", protocolVersion: 1,
                              conductor: arg("-macConductor").flatMap(Int.init) ?? (arg("-macVersion") == nil ? 3 : nil))
         #if !SHARE_EXTENSION

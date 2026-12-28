@@ -294,7 +294,7 @@ struct PlacePicker: View {
         if hasTree, !folded {
             ForEach(branches, id: \.tree.path) { b in
                 TreeRow(last: under.loose.isEmpty && b.tree.path == branches.last?.tree.path) {
-                    Button { choose(connection.place(of: b.chat)) } label: { BranchRowLabel(chat: b.chat, worktree: b.tree) }
+                    Button { choose(connection.place(of: b.chat)) } label: { BranchRowLabel(connection: connection, chat: b.chat, worktree: b.tree) }
                         .buttonStyle(.hoverPlain)
                         .fontWeight(isChosen(b.chat.id) ? .semibold : nil)
                 }

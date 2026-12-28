@@ -41,15 +41,17 @@ asked what exists rather than the app trusting what it recorded).
 | Group rename / delete, `+ New group` | ✅ | context menu on the header |
 | Group collapse caret | 🟡 | collapses on the phone (44 pt target); the Mac keeps its own state — no `group.update` RPC yet |
 | Project row: status, icon, name, `⎇` chip | ✅ | matches desktop's own detection now, not just browser/computer glyphs: a website's favicon, a native app's Xcode icon, a symbolic glyph for a screenplay/design/music/documents folder, or a manual override — `project.icon` RPC, added 19 Sep 2026 |
-| Ahead/behind on the chip | ❌ | `gitAheadBehind` exists on the Mac; add to `tree.list` |
+| Ahead/behind on the chip | ✅ | `↑2 ↓1` after the branch, `lists.aheadBehind`, as of the Mac's last fetch (Mac at `machine.packages.lists` ≥ 1) |
 | Unread dot on chats/projects | ✅ | the phone's own: a conversation that has moved since you last had it open, kept per Mac on the phone. The Mac's unread is its window's, and says nothing about what *you* have read |
 | × remove project | ✅ | swipe |
 | Nested repos tree, "Start session →" | ✅ | `workspace.add` |
 | Project row **is** the folder's own conversation; the list below is the extras | ✅ | tapping the project opens the root chat, not whichever was touched last |
 | Nested rows: one per branch, plus chats with no branch yet; none means no list | 🟡 | rows render from `worktrees.list`; needs a Mac new enough to answer it, and falls back to listing conversations otherwise |
-| A branch with no conversation yet reads as one, and says so | ✅ | shown as `⎇ name · no chat yet`, not tappable |
+| A branch with no conversation yet reads as one, and says so | ✅ | shown as `⎇ name · no chat yet`; tapped, it says what is on it and offers Merge or Delete (`lists.branchInfo`, `mergeBranch`, `deleteBranch`). Refused in words while a chat or a program works in its folder, when the folder is not Superagent's own, holds a repository of its own, or git can't say what would be lost; ignored files and `.superagent` go to the project first. An older Mac: not tappable |
 | Nested routines | ✅ | tap opens the Routines panel |
-| Drag to reorder projects / groups | ❌ | `moveWorkspace` / `moveGroup` need RPCs + drag UI |
+| Drag to reorder projects / groups | ✅ | "Arrange projects" at the foot of the list and in the project and group menus: one list to drag in, as the rows themselves are held for their menus (`lists.moveProject`, `lists.moveGroup`; Mac at `machine.packages.lists` ≥ 1). ❌ browser tabs |
+| Archive and unarchive chats and projects, the Archive | ✅ | archived ones leave every list (the mark is read from any Mac); the Archive is at the foot of the list, Undo for 6 s after archiving. Archiving, and bringing a project back: Mac at `machine.packages.lists` ≥ 1; bringing a chat back works on an older one too |
+| Clear chat, mark as unread | ✅ | hold a chat; Clear asks first (`lists.clearChat`). Unread is the phone's own |
 | Settings ⚙ | ✅ | phone's own settings (pair, remove Mac) |
 | Hide sidebar ⇤ | ➖ | |
 | Design (flat rows, small-caps headers, tree lines) | ✅ | values from `main.css` |
@@ -60,9 +62,9 @@ asked what exists rather than the app trusting what it recorded).
 |---|---|---|
 | Opens on the active conversation | ✅ | most recent, or a fresh one |
 | Header: Files, Todo, name, path, branch chip, New chat | ✅ | bar above the chat; path omitted |
-| First message cuts a branch, named from what you asked for | 🟡 | the Mac does it for a chat started with "+ New chat" wherever the message came from, and the phone sees the branch rows; the phone still cannot choose the name, or Keep/Throw away the work without deleting the chat |
+| First message cuts a branch, named from what you asked for | 🟡 | the Mac does it for a chat started with "+ New chat" wherever the message came from, and the phone sees the branch rows; the phone still cannot choose the name |
 | Deleting a chat with changes that were not kept: Keep / Throw away / Cancel | ✅ | `chat.delete` with `changes` (2026-12-26, Mac at `machine.conductor` ≥ 16). The Mac refuses without the answer, so an older phone gets the reason and loses nothing; an older Mac would delete silently, so the phone warns first and offers only Throw away or Cancel (for every chat except a browser project's, since the phone's list can be behind). When Keep clashes the phone says why; the Mac's "let the agent sort it out" is a message you type yourself |
-| Keep / discard a worktree chat's changes | ❌ | `keepWorktreeChat` |
+| Keep / discard a worktree chat's changes | ✅ | "Changes…" in the chat's menus: the files and commits, Keep (one commit on the project; the chat stays and goes on from there) or Throw away (says what is lost, and takes only what was shown). A clash changes nothing and is explained, with "Ask the agent to sort it out" (`lists.changes`, `keepChanges`, `throwChanges`; Mac at `machine.packages.lists` ≥ 1) |
 | Browser preview beside the chat (real, interactive) | 🟡 | docked **above** the chat when the Mac has a page open (drag to resize, compass hides it, collapses for the keyboard), URL bar, back/forward/reload, "Send to agent"; no tapping/typing into the page |
 | Layout toggle (chat beside / below the page) | ➖ | |
 | Files tree | ✅ | a folder per screen (push, swipe back), filter searches everything below |
@@ -180,15 +182,17 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 | Offline cache (sidebar, chats, recent transcripts) | ✅ |
 | Dynamic Type — every size scales, Larger Text moves the whole app | ✅ |
 | iPad split layout | ✅ | sidebar and detail side by side, and the page or simulator beside the conversation rather than above it |
+| iPad split shared with the Mac | ✅ | windows opened, closed or changed on either show on the other (`lists.saveSplit`, `removeSplit`). The iPad shows 4 windows, the Mac 8: a larger Mac split opens here as a copy and is never written back. Changed on both at once, the windows opened and closed on the Mac meanwhile are kept (`was`), also while its window is closed |
+| Keyboard shortcuts and the ⌘/ list | 🟡 | one table (`Shortcut.all`), the Mac's keys where they mean the same. ❌ ⌘L, ⌘F, ⌘↓, ⌘B, ⌘W (closes the iPad's own window) and the agents-column keys |
+| ⌘K actions: stop agent, start / remove Conductor, archive chat / project | ✅ | for the chat and project on screen |
 | Conductor split on a wide screen (iPad, unfolded Duo) | ✅ | the Conductor chat and the agent cards side by side, the sidebar steps aside while it is open; narrower than 700 pt it stacks like the phone |
 | Live Activity, widgets, share extension, Watch | ❌ (each needs a new target / capability) |
 
 ## Next, in order
 
-1. Worktree chats from the phone (`worktree.create`, Keep/Discard) — the biggest behavioural gap.
-2. Ahead/behind in `tree.list`; group collapse. (Unread landed 31 Aug, phone-side.)
+1. Choosing a new chat's branch name from the phone (`worktree.create`).
+2. Group collapse shared with the Mac. (Unread landed 31 Aug, phone-side.)
 3. `files.write` (editor), PDF in the viewer.
 4. `@` file mentions.
 5. Routine run viewer; simulator mirror; background/ports strips.
 6. Dashboard, Calendar screens; adding skills from the phone.
-7. Reorder by drag.

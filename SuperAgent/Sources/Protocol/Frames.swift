@@ -389,7 +389,10 @@ struct WireWorkspace: Codable, Hashable, Sendable, Identifiable {
     /// The workspace (the Mac's "Space") this project belongs to. nil from an older Mac, and for the
     /// Computer row, which no workspace owns.
     var spaceId: String? = nil
+    /// Archived on the Mac: out of every list, kept whole. Absent when it is not, and from older Macs.
+    var archived: Bool? = nil
 
+    var isArchived: Bool { archived == true }
     var isBrowser: Bool { kind == "browser" }
     var isComputer: Bool { kind == "desktop" }
     /// Host of a browser project, for its favicon and a short label.
@@ -487,6 +490,11 @@ struct WireChat: Codable, Hashable, Sendable, Identifiable {
     var favoriteAt: Double? = nil
     /// The workspace a Computer-row chat lives in; a project's chats follow the project.
     var spaceId: String? = nil
+    /// Archived on the Mac: out of every list until it is brought back or gets a message.
+    var archived: Bool? = nil
+    var isArchived: Bool { archived == true }
+    /// Works in its own copy of the project, which Keep and Throw away are about.
+    var hasOwnCopy: Bool { !(cwd ?? "").isEmpty }
     var isFavorite: Bool { favorite == true }
     var isCodex: Bool { provider == "codex" }
     var isClosedSession: Bool { conductor == "session" && closed == true }
@@ -565,7 +573,16 @@ struct WireMachine: Codable, Hashable, Sendable {
     var conductor: Int?
     /// The prompt library this Mac answers for (`prompts.*`). nil from a Mac from before: nothing of it shows.
     var promptLibrary: Int?
-    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor, promptLibrary }
+    /// What the Mac answers of each phone work package (Connection+<Name>.swift). nil from a Mac from before.
+    var packages: Packages?
+    struct Packages: Codable, Hashable, Sendable {
+        var agents: Int?
+        var history: Int?
+        var lists: Int?
+        var panels: Int?
+        var macSettings: Int?
+    }
+    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor, promptLibrary, packages }
 }
 
 // MARK: - Frames

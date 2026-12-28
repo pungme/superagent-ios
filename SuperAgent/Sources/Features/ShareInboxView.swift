@@ -115,7 +115,7 @@ private struct ShareDestinationSheet: View {
     }
 
     private var workspaces: [WireWorkspace] {
-        connection.tree.filter { $0.id != "computer" }.flatMap(\.workspaces)
+        connection.listed.tree.filter { $0.id != "computer" }.flatMap(\.workspaces)
     }
 
     var body: some View {
@@ -183,7 +183,7 @@ private struct ShareDestinationSheet: View {
     }
 
     private func chats(in ws: WireWorkspace) -> [WireChat] {
-        connection.chats.filter { $0.workspaceId == ws.id }.sorted {
+        connection.listed.chats.filter { $0.workspaceId == ws.id }.sorted {
             $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
         }
     }
@@ -193,7 +193,7 @@ private struct ShareDestinationSheet: View {
     private var recentChats: [WireChat] {
         let ids = Set(workspaces.map(\.id))
         return Array(
-            connection.chats.filter { ids.contains($0.workspaceId) }.sorted {
+            connection.listed.chats.filter { ids.contains($0.workspaceId) }.sorted {
                 $0.isPinned == $1.isPinned ? $0.updatedAt > $1.updatedAt : $0.isPinned
             }
             .prefix(6)
