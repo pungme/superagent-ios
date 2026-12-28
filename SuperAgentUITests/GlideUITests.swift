@@ -31,7 +31,8 @@ final class GlideUITests: XCTestCase {
             var i = 1
             while i < frames.count {
                 guard frames[i - 1].phase == 1, frames[i].phase != 1 else { i += 1; continue }
-                let lifted = speed(frames[max(0, i - 4)..<i])
+                // Its fastest frame: in a short column the finger is up again after two.
+                let lifted = (max(0, i - 4)...i).map { speed(frames[$0...$0]) }.max() ?? 0
                 var j = i
                 while j < frames.count, frames[j].phase == 2 { j += 1 }
                 if lifted > 600, j < frames.count {
@@ -79,18 +80,20 @@ final class GlideUITests: XCTestCase {
     }
 
     private func run(_ fixture: [String], name: String, flicks: Int = 8, pause: useconds_t = 2_300_000,
-                     then: (XCUIApplication) -> Void = { _ in }) throws -> Trace {
+                     down: Bool = false, first: (XCUIApplication) -> Void = { _ in }, then: (XCUIApplication) -> Void = { _ in }) throws -> Trace {
         let env = ProcessInfo.processInfo.environment
         let out = (env["GLIDE_OUT_DIR"] ?? NSTemporaryDirectory()) + "/glide-\(name).json"
         try? FileManager.default.removeItem(atPath: out)
         let app = XCUIApplication()
-        var args = ["-sidebarHarness", "-openChat", "c1", "-noKeyboard", "-glideProbe",
-                    "-diagnostics.askedAt", "99999999999"] + fixture
+        var args = ["-sidebarHarness", "-noKeyboard", "-glideProbe",
+                    "-diagnostics.askedAt", "99999999999"] + (fixture.contains("-glideList") ? [] : ["-openChat", "c1"]) + fixture
         if let real = env["GLIDE_TRANSCRIPT"] { args += ["-transcriptFile", real] }
         app.launchArguments = args
         app.launchEnvironment["GLIDE_PROBE_OUT"] = out
+        if let states = env["CONDUCTOR_STATES"], fixture.contains("-glideList") { app.launchEnvironment["CONDUCTOR_STATES"] = states }
         app.launch()
-        let list = app.scrollViews.firstMatch
+        first(app)
+        let list = fixture.contains("-glideList") ? app.collectionViews.firstMatch : app.scrollViews.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 20))
         sleep(4)
         let window = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
@@ -99,7 +102,7 @@ final class GlideUITests: XCTestCase {
             // Short and fast, the finger off the glass while it moves.
             let from = window.withOffset(CGVector(dx: f.midX, dy: f.minY + f.height * 0.40))
             let to = window.withOffset(CGVector(dx: f.midX, dy: f.minY + f.height * 0.62))
-            from.press(forDuration: 0.01, thenDragTo: to, withVelocity: 1800, thenHoldForDuration: 0)
+            (down ? to : from).press(forDuration: 0.01, thenDragTo: down ? from : to, withVelocity: 1800, thenHoldForDuration: 0)
             usleep(pause)
         }
         then(app)
@@ -122,17 +125,39 @@ final class GlideUITests: XCTestCase {
 
     /// Up through the history, then back with the arrow: at the newest message, and it stays there as more arrives.
     func testBackAtTheEndItFollowsAgain() throws {
-        let t = try run(["-heavyTranscript", "-imageHistory", "-liveChat"], name: "back", flicks: 4) { app in
+        let t = try run(["-heavyTranscript", "-imageHistory", "-liveChat"], name: "back", flicks: 4, then: { app in
             let arrow = app.buttons["scroll-to-latest"]
             XCTAssertTrue(arrow.waitForExistence(timeout: 5))
             arrow.tap()
             sleep(6)
-        }
+        })
         let last = t.frames.filter { $0.ms > t.frames.last!.ms - 4_000 }
         let gaps = last.map { $0.h + t.bottom - t.view - $0.y }
         XCTAssertGreaterThan(Set(last.map(\.h)).count, 3, "more arrived meanwhile")
         XCTAssertLessThan(gaps.filter { $0 > 60 }.count, gaps.count / 20, "it follows the end: furthest \(gaps.max() ?? 0) pt away")
         XCTAssertLessThan(gaps.last ?? 999, 60)
+    }
+
+    /// The keyboard coming up at the end keeps the end in view while the agent writes.
+    func testTheKeyboardKeepsTheEndInView() throws {
+        let t = try run(["-longTranscript", "-liveChat"], name: "keyboard", flicks: 0, then: { app in
+            app.composerField.tap()
+            sleep(5)
+            if !app.keyboards.firstMatch.exists { print("KEYBOARD not on screen (hardware keyboard)") }
+        })
+        let last = t.frames.filter { $0.ms > t.frames.last!.ms - 3_000 }
+        let gaps = last.map { $0.h + t.bottom - t.view - $0.y }
+        XCTAssertLessThan(gaps.filter { $0 > 60 }.count, gaps.count / 20, "furthest \(gaps.max() ?? 0) pt from the end")
+    }
+
+    /// Today, with the agents asked for again and again while it glides.
+    func testFlicksThroughToday() throws {
+        let t = try run(["-withConductor", "-conductorMany", "-storm", "-tab", "activity", "-glideList", "-conductorPollFast", "-conductorChurn"],
+                        name: "today", flicks: 3, down: true)
+        for g in t.glides { print("GLIDE at \(g.from) ms: \(g.ms) ms, from \(Int(g.startV)) to \(Int(g.endV)) pt/s\(g.atEdge ? " (edge)" : "")") }
+        let dead = t.glides.filter { !$0.atEdge && $0.endV > 150 }
+        XCTAssertFalse(t.glides.isEmpty)
+        XCTAssertTrue(dead.isEmpty, "stopped at speed: \(dead.map { "\(Int($0.endV)) pt/s after \($0.ms) ms" })")
     }
 
     func testFlicksThroughAQuietChat() throws { check(try run(["-heavyTranscript", "-imageHistory"], name: "quiet")) }

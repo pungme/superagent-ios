@@ -59,7 +59,7 @@ struct SuperAgentApp: App {
                 } else if ProcessInfo.processInfo.arguments.contains("-sidebarHarness") {
                     // The real RootView, with a made-up Mac behind it: the point
                     // is to look at the actual layout, not a copy of it.
-                    RootView().onAppear { app.useHarness(); TouchProbe.start() }
+                    RootView().onAppear { app.useHarness(); TouchProbe.start(); GlideProbe.watchList() }
                 } else {
                     RootView()
                 }

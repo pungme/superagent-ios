@@ -16,6 +16,21 @@ final class GlideProbe: NSObject {
         shared = GlideProbe(sv, rows)
     }
 
+    /// `-glideProbe -glideList`: the list on screen (the agents, Today) in place of the chat, by its cells.
+    static func watchList() {
+        guard on, ProcessInfo.processInfo.arguments.contains("-glideList") else { return }
+        func lists(_ v: UIView) -> [UICollectionView] { (v as? UICollectionView).map { [$0] } ?? v.subviews.flatMap(lists) }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+                let shown = windows.flatMap(lists).filter { l in
+                    !l.isHidden && l.window != nil && l.convert(l.bounds, to: nil).intersects(l.window!.bounds) && l.bounds.height > 300
+                }
+                if let l = shown.last { attach(l) { [weak l] in l?.visibleCells ?? [] } }
+            }
+        }
+    }
+
     private struct Frame { var t: Double; var y: CGFloat; var h: CGFloat; var phase: Int; var moved: CGFloat?; var dt: Double }
     private weak var sv: UIScrollView?
     private let rows: () -> [UIView]
