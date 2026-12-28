@@ -38,6 +38,9 @@ struct EditTarget: Codable, Equatable, Sendable {
     var bare: Bool
 }
 
+/// One view that reads a chat back (ReadBack), known by which object it is.
+final class ChatReader: Sendable {}
+
 /// What this package keeps while the app runs. An extension cannot hold properties of its own, so
 /// they go here and `Connection.historyState` holds the one copy.
 @MainActor
@@ -50,6 +53,11 @@ final class HistoryState {
     var pins: [String: [WirePin]] = [:]
     var untilDone: [String: WireUntilDone] = [:]
     var edits: [String: EditTarget] = [:]
+    /// How often the Mac said a chat's pins or "Until done" changed: a chat on screen asks again when it moves.
+    var changes: [String: Int] = [:]
+    /// Who reads a chat back now. The same chat can be open in two tiles of an iPad; held weakly, so a view that
+    /// went away without a word holds nothing.
+    @ObservationIgnored var readers: [String: NSHashTable<ChatReader>] = [:]
     #if DEBUG
     @ObservationIgnored var harness = HistoryHarness()
     #endif
@@ -95,12 +103,19 @@ extension Connection {
         }
     }
 
-    /// From here on nothing old is let go of (see `Transcript.older`).
-    func startReadingBack(chatId: String) {
+    /// From here on nothing old is let go of (see `Transcript.older`), until the last reader is done.
+    func startReadingBack(chatId: String, by reader: ChatReader) {
+        let all = historyState.readers[chatId] ?? .weakObjects()
+        all.add(reader)
+        historyState.readers[chatId] = all
         if transcripts[chatId] != nil, transcripts[chatId]!.older == nil { transcripts[chatId]!.older = [] }
     }
 
-    func stopReadingBack(chatId: String) {
+    /// `reader` is done; without one: let go of what is left from a view that is gone.
+    func stopReadingBack(chatId: String, by reader: ChatReader? = nil) {
+        if let reader { historyState.readers[chatId]?.remove(reader) }
+        guard historyState.readers[chatId]?.allObjects.isEmpty ?? true else { return }
+        historyState.readers[chatId] = nil
         if transcripts[chatId]?.older != nil { transcripts[chatId]!.letGoOfOlder() }
         if historyState.trouble[chatId] != nil { historyState.trouble[chatId] = nil }
     }

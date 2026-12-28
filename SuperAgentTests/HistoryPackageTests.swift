@@ -8,6 +8,8 @@ import Foundation
 struct HistoryPackageTests {
     final class Mac { var log: [(id: String, method: String, p: [String: JSONValue])] = [] }
 
+    private let me = ChatReader()
+
     private func make(history: Int? = 1) async -> (Connection, Mac) {
         let c = Connection(machine: PairedMachine(id: "history-\(UUID().uuidString)", name: "Mac", relay: "wss://example.invalid",
                                                   deviceId: "d", secret: Data(repeating: 7, count: 32), token: "t", pairedAt: .now))
@@ -51,7 +53,7 @@ struct HistoryPackageTests {
     @Test func pagesGoToTheFirstEventWithNothingMissing() async throws {
         let (c, mac) = await make()
         hold(c, 801...1200)
-        c.startReadingBack(chatId: "a")
+        c.startReadingBack(chatId: "a", by: me)
         for r in [401...800, 1...400] {
             let ask = Task { await c.loadOlder(chatId: "a") }
             await tick()
@@ -63,9 +65,30 @@ struct HistoryPackageTests {
         let t = try #require(c.transcripts["a"])
         #expect(((t.older ?? []) + t.events).map(\.seq) == Array(1...1200))
         #expect(!c.canReadBack("a"), "at the start there is nothing to ask for")
-        c.stopReadingBack(chatId: "a")
+        c.stopReadingBack(chatId: "a", by: me)
         #expect(c.transcripts["a"]?.older == nil)
         #expect(c.canReadBack("a"), "let go of, it can be read again")
+    }
+
+    /// The same chat in two tiles of an iPad.
+    @Test func whatOneTileReadsStaysWhileAnotherIsDone() {
+        let c = Connection(machine: PairedMachine(id: "history-\(UUID().uuidString)", name: "Mac", relay: "wss://example.invalid",
+                                                  deviceId: "d", secret: Data(repeating: 7, count: 32), token: "t", pairedAt: .now))
+        func held() -> Int? { c.transcripts["a"]?.older?.count }
+        hold(c, 801...1200)
+        c.startReadingBack(chatId: "a", by: me)
+        c.transcripts["a"]!.prepend(chat(401...800), atStart: false)
+        // The other one opens, reads, and goes back to the end.
+        c.stopReadingBack(chatId: "a")
+        #expect(held() == 400, "opened there: nothing is taken from this one")
+        let other = ChatReader()
+        c.startReadingBack(chatId: "a", by: other)
+        c.stopReadingBack(chatId: "a", by: other)
+        #expect(held() == 400)
+        // One that was closed while it read holds nothing.
+        do { let gone = ChatReader(); c.startReadingBack(chatId: "a", by: gone) }
+        c.stopReadingBack(chatId: "a", by: me)
+        #expect(held() == nil)
     }
 
     @Test func whatArrivesMeanwhileLeavesNoHole() {
@@ -82,7 +105,7 @@ struct HistoryPackageTests {
     @Test func aPageForAChatClearedMeanwhileIsNotTaken() async throws {
         let (c, mac) = await make()
         hold(c, 801...1200)
-        c.startReadingBack(chatId: "a")
+        c.startReadingBack(chatId: "a", by: me)
         let ask = Task { await c.loadOlder(chatId: "a") }
         await tick()
         c._applyForTests(.reset(chatId: "a"))
@@ -94,7 +117,7 @@ struct HistoryPackageTests {
     @Test func aPageThatDidNotComeSaysWhyAndCanBeAskedAgain() async throws {
         let (c, mac) = await make()
         hold(c, 801...1200)
-        c.startReadingBack(chatId: "a")
+        c.startReadingBack(chatId: "a", by: me)
         let ask = Task { await c.loadOlder(chatId: "a") }
         await tick()
         await no(c, mac.log.last?.id, "timeout", "the Mac did not answer")
@@ -111,7 +134,7 @@ struct HistoryPackageTests {
     func anOlderMacIsAskedNothing(level: Int?) async {
         let (c, mac) = await make(history: level)
         hold(c, 801...1200)
-        c.startReadingBack(chatId: "a")
+        c.startReadingBack(chatId: "a", by: me)
         #expect(!c.canReadBack("a"))
         #expect(await c.loadOlder(chatId: "a") == false)
         await c.refreshHistory(chatId: "a")
@@ -194,9 +217,9 @@ struct HistoryPackageTests {
     // MARK: Edit & resend
 
     @Test func aCutHidesTheMessageAndAllAfterItAndLeavesNoGap() throws {
-        let raw = #"{"chatId":"a","seq":13,"ts":1,"data":{"kind":"cut","from":11}}"#
+        let raw = #"{"chatId":"a","seq":13,"ts":1,"data":{"kind":"cut","from":11,"to":13}}"#
         let e = try JSONDecoder().decode(WireEvent.self, from: Data(raw.utf8))
-        #expect(e.data == .cut(from: 11))
+        #expect(e.data == .cut(from: 11, to: 13))
         #expect(try JSONDecoder().decode(WireEvent.self, from: JSONEncoder().encode(e)) == e)
         var t = Transcript(); t.events = chat(1...12); t.lastSeq = 12; t.older = []
         let cut = t.apply(e), next = t.apply(user(14))
@@ -205,6 +228,16 @@ struct HistoryPackageTests {
         #expect(turns.flatMap(\.items).map(\.seq) == Array(1...10) + [14])
         #expect(t.events.map(\.seq) == Array(1...14))
         #expect(MessageActions.lastOwn(in: t.events) == 14)
+    }
+
+    /// The Mac sent in the chat while it was cutting: that message came before the cut's own number, and stays.
+    @Test func aMessageThatCameWhileTheMacWasCuttingStays() {
+        var t = Transcript(); t.events = chat(1...12); t.lastSeq = 12
+        _ = t.apply(user(13, .desktop))
+        _ = t.apply(WireEvent(chatId: "a", seq: 14, ts: 1, data: .cut(from: 11, to: 13)))
+        _ = t.apply(says(15))
+        #expect(TurnBuilder.build(t.events).flatMap(\.items).map(\.seq) == Array(1...10) + [13, 15])
+        #expect(MessageActions.lastOwn(in: t.events) == 13)
     }
 
     @Test func onlyThePersonsOwnLastMessageCanBeEdited() {
@@ -285,6 +318,14 @@ struct HistoryPackageTests {
         await no(c, mac.log.last?.id, "not-found", "gone")
         await #expect(throws: RpcError.self) { try await off.value }
         #expect(c.historyState.pins["a"]?.count == 1, "refused: still pinned")
+    }
+
+    /// Pinned or switched on the Mac while the chat is open here: it says so, and the chat asks again.
+    @Test func theMacSaysWhenPinsOrUntilDoneChanged() async throws {
+        let (c, _) = await make()
+        c._applyForTests(try JSONDecoder().decode(ServerFrame.self, from: Data(#"{"t":"history","chatId":"a"}"#.utf8)))
+        await tick()
+        #expect(c.historyState.changes["a"] == 1 && c.historyState.changes["b"] == nil)
     }
 
     // MARK: @

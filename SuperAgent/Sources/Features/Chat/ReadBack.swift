@@ -8,6 +8,11 @@ import SwiftUI
 struct ReadBack: Equatable {
     var breaks: [Int]
     var from: Int { breaks.first ?? 0 }
+    /// This view, among those that read the same chat (Connection.startReadingBack).
+    let reader = ChatReader()
+
+    /// Who reads says nothing about what is shown.
+    static func == (a: ReadBack, b: ReadBack) -> Bool { a.breaks == b.breaks }
 
     mutating func begin(at seq: Int) {
         guard seq < from else { return }

@@ -18,7 +18,7 @@ import UIKit
 /// above, so it slid the page and stopped the next flicks ("when i scroll up it jumps for no reason").
 @MainActor
 final class PrependKeeper {
-    private struct Held { weak var view: UIView?; let y: CGFloat; let height: CGFloat }
+    private struct Held { weak var view: UIView?; let name: String?; let y: CGFloat; let height: CGFloat }
     private(set) weak var scrollView: UIScrollView?
     private var sizeObs: NSKeyValueObservation?
     /// Every row of the transcript (`RowAnchorProbe`), with the watch on its place.
@@ -88,8 +88,9 @@ final class PrependKeeper {
         guard let r = reference, let v = r.view else { return }
         let moved = contentY(v, sv) - r.y
         let d = moved - followed
-        // A row that jumped by many screens is a rebuilt list (the Mac re-sent the transcript): not ours to chase.
-        guard abs(d) > 0.5, abs(moved) < 20_000 else { return }
+        // However far: one older message can be taller than many screens. But only while the view still shows the
+        // row it was measured as; one that shows another now says nothing about where the reader was.
+        guard abs(d) > 0.5, names[ObjectIdentifier(v)] == r.name else { return }
         followed = moved
         sv.contentOffset.y += d
     }
@@ -115,7 +116,7 @@ final class PrependKeeper {
         guard let sv = scrollView else { return }
         held = (rows.keyEnumerator().allObjects as? [UIView] ?? [])
             .filter { $0.window != nil && $0.bounds.height > 0 && $0.isDescendant(of: sv) }
-            .map { Held(view: $0, y: contentY($0, sv), height: $0.bounds.height) }
+            .map { Held(view: $0, name: names[ObjectIdentifier($0)], y: contentY($0, sv), height: $0.bounds.height) }
     }
 
     private func contentY(_ v: UIView, _ sv: UIScrollView) -> CGFloat { v.convert(CGPoint.zero, to: sv).y }

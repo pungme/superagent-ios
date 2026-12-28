@@ -555,7 +555,7 @@ struct ChatView: View {
             // pass over every event in the conversation — twice per event.
             .onChange(of: [transcript.lastSeq, transcript.events.count]) { _, _ in scheduleRebuild() }
             .modifier(ChatHistoryWatch(connected: connection.state == .connected && connection.historyLevel >= 1, working: isWorking,
-                                       pinText: $pinText, notice: $notice,
+                                       changes: connection.historyState.changes[chat.id] ?? 0, pinText: $pinText, notice: $notice,
                                        refresh: { await connection.refreshHistory(chatId: chat.id) }, back: linkBack))
             // The stream ends in the same update as the message that replaces
             // it lands; hold the words on screen until that message has a row.
@@ -2198,8 +2198,9 @@ struct ChatView: View {
     /// The list stays put at its top from now on (ReadBack), and nothing the phone holds is let go of.
     private func beginReading() {
         guard reading == nil, let first = transcript.events.suffix(Self.eventCap).first?.seq else { return }
-        connection.startReadingBack(chatId: chat.id)
-        reading = ReadBack(breaks: [first])
+        let read = ReadBack(breaks: [first])
+        connection.startReadingBack(chatId: chat.id, by: read.reader)
+        reading = read
         if windowFloor == nil { windowFloor = window.firstItemId }
     }
 
@@ -2251,9 +2252,9 @@ struct ChatView: View {
     private func stopReading() {
         windowEnd = nil
         scrollMetrics.wantsEarlier = false
-        guard reading != nil else { return }
+        guard let reader = reading?.reader else { return }
         reading = nil
-        connection.stopReadingBack(chatId: chat.id)
+        connection.stopReadingBack(chatId: chat.id, by: reader)
         rebuild()
     }
 
@@ -2265,7 +2266,8 @@ struct ChatView: View {
     private var editIsLate: Bool { editing.map { e in (actions.lastOwn ?? e.seq) > e.seq } ?? false }
 
     private func setUpHistory() {
-        // A view made anew starts at the end, whatever an earlier one had read back to.
+        // A view made anew starts at the end, whatever an earlier one had read back to. Another tile may
+        // be reading this chat: what it reads stays.
         if reading == nil { connection.stopReadingBack(chatId: chat.id) }
         connection.restoreEdit(chat.id)
         actions.pin = { e, on in pin(seq: e.seq, id: nil, on: on) }
@@ -2536,6 +2538,8 @@ struct ChatHarness: View {
 private struct ChatHistoryWatch: ViewModifier {
     let connected: Bool
     let working: Bool
+    /// Moves when the Mac says its pins or Until done are others now.
+    let changes: Int
     @Binding var pinText: SelectedText?
     @Binding var notice: String?
     let refresh: () async -> Void
@@ -2550,6 +2554,7 @@ private struct ChatHistoryWatch: ViewModifier {
             }
             // A turn that ended may have used one of its goes on, or stopped it.
             .onChange(of: working) { _, now in if !now, connected { Task { await refresh() } } }
+            .onChange(of: changes) { _, _ in if connected { Task { await refresh() } } }
             .sheet(item: $pinText) { SelectTextSheet(text: $0.text) }
             .alert("Not now", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
                 Button("OK") {}

@@ -119,7 +119,7 @@ extension Connection {
                 _applyForTests(.event(WireEvent(chatId: chatId, seq: (transcripts[chatId]?.lastSeq ?? 0) + 1, ts: Date().timeIntervalSince1970 * 1000, data: d)))
             }
             if historyState.harness.cut.insert(id).inserted, let seq = n("seq") {
-                next(.cut(from: seq))
+                next(.cut(from: seq, to: (transcripts[chatId]?.lastSeq ?? 0) + 1))
                 try await Task.sleep(for: .milliseconds(60))
                 if args.contains("-historyDrop") { throw RpcError(code: RpcError.dropped, message: "the link dropped") }
             }

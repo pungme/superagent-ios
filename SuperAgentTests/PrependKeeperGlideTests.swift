@@ -66,6 +66,34 @@ final class PrependKeeperGlideTests: XCTestCase {
         XCTAssertEqual(sv.hardWrites, 0)
     }
 
+    /// One older message can be many screens tall (a sent one is never folded): the place holds all the same.
+    func testAVeryTallMessageAddedAboveMovesNobody() {
+        for gliding in [false, true] {
+            let (sv, rows, keeper) = setUp(gliding: gliding)
+            sv.contentSize.height += 90_000
+            for v in rows { v.frame.origin.y += 90_000 }
+            XCTAssertEqual(sv.contentOffset.y, 2050 + 90_000, accuracy: 0.5)
+            // Let go of again.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            for v in rows { v.frame.origin.y -= 90_000 }
+            XCTAssertEqual(sv.contentOffset.y, 2050, accuracy: 0.5)
+            XCTAssertEqual(sv.hardWrites, 0)
+            _ = keeper
+        }
+    }
+
+    /// A list made anew: the view now shows another row, and where that one sits is not the reader's place.
+    func testAViewThatShowsAnotherRowIsNotFollowed() {
+        let (sv, rows, keeper) = setUp(gliding: false)
+        for (i, v) in rows.enumerated() { keeper.register(v, name: "row \(i)") }
+        sv.contentOffset.y = 2051
+        sv.contentSize.height += 1
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        for (i, v) in rows.enumerated() { keeper.register(v, name: "other \(i)") }
+        for v in rows { v.frame.origin.y += 30_000 }
+        XCTAssertEqual(sv.contentOffset.y, 2051, accuracy: 0.5)
+    }
+
     /// What arrives at the end moves nobody, right after older messages were loaded too (it did for up to 12 s).
     func testTextArrivingAtTheEndMovesNobody() {
         let (sv, rows, keeper) = setUp(gliding: false)

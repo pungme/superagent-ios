@@ -171,8 +171,8 @@ struct Transcript: Sendable {
         case .user(let id, _, _, _, _):
             outbox.removeAll { $0.id == id }
             heldSends.removeAll { $0.id == id }
-        case let .cut(from):
-            cut(from: from, upTo: e.seq)
+        case let .cut(from, to):
+            cut(from: from, upTo: to)
         default: break
         }
         return true
@@ -1423,6 +1423,8 @@ final class Connection {
             battery = b
         case let .saved(chatId, prompts):
             takeSaved(chatId, prompts)
+        case let .history(chatId):
+            historyState.changes[chatId, default: 0] += 1
         case let .prompts(rev):
             #if !SHARE_EXTENSION
             library.heard(rev: rev)
