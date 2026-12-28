@@ -47,11 +47,43 @@ final class PrependKeeperGlideTests: XCTestCase {
         _ = keeper
     }
 
-    func testAGlideIsNeverStopped() {
+    func testAGlideIsNeverStoppedAndKeepsItsRow() {
         let (sv, rows, keeper) = setUp(gliding: true)
         growAbove(rows, from: 10)
         XCTAssertEqual(sv.hardWrites, 0, "no setContentOffset while the fling glides")
-        XCTAssertEqual(sv.contentOffset.y, 2050, accuracy: 0.5)
+        XCTAssertEqual(sv.contentOffset.y, 2050 + 120, accuracy: 0.5, "the glide goes on from the same row")
+        _ = keeper
+    }
+
+    /// Older messages arriving above, their rows placed after the content has grown.
+    func testRowsAddedAboveKeepThePlaceMidGlide() {
+        let (sv, rows, keeper) = setUp(gliding: true)
+        sv.contentSize.height += 2000
+        let new = UIView(frame: .zero); sv.addSubview(new); keeper.register(new)
+        for v in rows { v.frame.origin.y += 2000 }
+        new.frame = CGRect(x: 0, y: 0, width: 400, height: 2000)
+        XCTAssertEqual(sv.contentOffset.y, 2050 + 2000, accuracy: 0.5)
+        XCTAssertEqual(sv.hardWrites, 0)
+    }
+
+    /// What arrives at the end moves nobody, right after older messages were loaded too (it did for up to 12 s).
+    func testTextArrivingAtTheEndMovesNobody() {
+        let (sv, rows, keeper) = setUp(gliding: false)
+        sv.contentSize.height += 2000
+        for v in rows { v.frame.origin.y += 2000 }
+        XCTAssertEqual(sv.contentOffset.y, 4050, accuracy: 0.5)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        for _ in 0..<5 { sv.contentSize.height += 90 }
+        XCTAssertEqual(sv.contentOffset.y, 4050, accuracy: 0.5)
+        _ = keeper
+    }
+
+    /// The row being read is let go (its group changed): the next one takes over.
+    func testARowThatGoesAwayDoesNotLoseThePlace() {
+        let (sv, rows, keeper) = setUp(gliding: false)
+        rows[10].removeFromSuperview()
+        for v in rows[11...] { v.frame.origin.y -= 200 }
+        XCTAssertEqual(sv.contentOffset.y, 1850, accuracy: 0.5)
         _ = keeper
     }
 }

@@ -4136,6 +4136,7 @@ extension Connection {
         }
         #if DEBUG
         if stormOn { c.chats.append(contentsOf: stormChats()); c.startStorm() }
+        c.startLiveChat()
         if args.contains("-paletteScope"),
            let url = Bundle.main.url(forResource: "PaletteScopeFixture", withExtension: "json"),
            let data = try? Data(contentsOf: url) {

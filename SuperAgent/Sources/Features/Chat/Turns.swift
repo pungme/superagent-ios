@@ -56,6 +56,14 @@ enum TurnItem: Identifiable, Equatable {
         case .steps(let g): g.id
         }
     }
+
+    /// The number of its (first) event.
+    var seq: Int {
+        switch self {
+        case .event(let e): e.seq
+        case .steps(let g): g.events.first?.seq ?? 0
+        }
+    }
 }
 
 /// Consecutive tool calls, edits, results and thoughts.
@@ -204,8 +212,33 @@ enum TurnWindow {
     /// - leastItems: ...but always take at least this many, newest first.
     /// - floor: a row that stays shown even if the budget would cut it (what
     ///   the reader was looking at, see ChatView.windowFloor).
-    /// How many budgets of rows the reader's place may keep in the window.
-    static let floorCapFactor = 3
+    /// How much the reader's place may keep in the window: twice the budget (which grows with what they
+    /// asked to see) and this much of what has arrived below since. It was three budgets, a few long
+    /// replies: the agent writing two more while you read further up threw away the rows you were reading,
+    /// and the page with them (2026-12-28). 40 000 characters in all to begin with, still far from the
+    /// 110 000 that froze it.
+    static let floorAllowance = 30_000
+
+    /// Where the row `id` is now. A group of steps is named after its first event, and events change groups
+    /// (a message sent mid-turn finds its place, the oldest events leave the phone): then the row holding
+    /// that event's number stands in, or the oldest row there is.
+    private static func place(of id: String, in turns: [Turn]) -> (turn: Int, item: Int)? {
+        for (t, turn) in turns.enumerated() { for (i, item) in turn.items.enumerated() where item.id == id { return (t, i) } }
+        guard let seq = id.split(separator: "#").last.flatMap({ Int($0) }) else { return nil }
+        var best: (turn: Int, item: Int)? = turns.first.map { _ in (0, 0) }
+        for (t, turn) in turns.enumerated() { for (i, item) in turn.items.enumerated() where item.seq <= seq { best = (t, i) } }
+        return best
+    }
+
+    /// The floor for one more batch of earlier rows: `weight` worth of them above `id`.
+    static func earlier(_ turns: [Turn], than id: String?, weight: Int) -> String? {
+        let items = turns.flatMap(\.items)
+        guard let id, let p = place(of: id, in: turns) else { return id }
+        let at = turns[..<p.turn].reduce(0) { $0 + $1.items.count } + p.item
+        var i = at, used = 0
+        while i > 0, used <= weight { i -= 1; used += items[i].weight }
+        return items[i].id
+    }
 
     static func visible(_ turns: [Turn], maxTurns: Int, budget: Int, leastItems: Int,
                         floor: String? = nil) -> Result {
@@ -230,22 +263,13 @@ enum TurnWindow {
         // under someone reading higher up grew the window to the whole
         // conversation, and the app-switcher snapshot of it ran past the ten
         // seconds iOS allows (0x8BADF00D, build 201, 2026-11-24). Past
-        // `floorCapFactor` budgets the page may jump instead.
-        if let floor, let s = start {
-            search: for ti in turns.indices where ti <= s.turn {
-                for ii in turns[ti].items.indices where turns[ti].items[ii].id == floor {
-                    if ti < s.turn || ii < s.item {
-                        var kept = 0
-                        for tj in ti..<turns.count {
-                            for (ij, item) in turns[tj].items.enumerated() where tj > ti || ij >= ii {
-                                kept += item.weight
-                            }
-                        }
-                        if kept <= budget * floorCapFactor { start = (ti, ii) }
-                    }
-                    break search
-                }
+        // `floorAllowance` the page may jump instead.
+        if let s = start, let f = floor.flatMap({ place(of: $0, in: turns) }), (f.turn, f.item) < (s.turn, s.item) {
+            var kept = 0
+            for t in f.turn..<turns.count {
+                for (i, item) in turns[t].items.enumerated() where t > f.turn || i >= f.item { kept += item.weight }
             }
+            if kept <= 2 * budget + floorAllowance { start = f }
         }
         guard let start else { return Result(turns: [], hidden: turns.reduce(0) { $0 + $1.items.count }, firstItemId: nil) }
         var out = Array(turns[start.turn...])

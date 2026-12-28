@@ -75,6 +75,52 @@ extension Connection {
     }
 }
 
+extension Connection {
+    /// `-liveChat`: the agent keeps working in the open chat ("c1"): its last 150 events arrive again as they did,
+    /// two a second over the wire's own path, each reply streamed word by word first. For ever (they come round again).
+    func startLiveChat() {
+        guard ProcessInfo.processInfo.arguments.contains("-liveChat"), let t = transcripts["c1"] else { return }
+        let later = Array(t.events.suffix(150))
+        Task { @MainActor [weak self] in
+            var round = 0
+            while !Task.isCancelled {
+                round += 1
+                for e in later {
+                    guard let self else { return }
+                    if case let .assistant(_, text) = e.data {
+                        for word in text.prefix(400).split(separator: " ", omittingEmptySubsequences: false).chunks(6) {
+                            self._applyForTests(.delta(chatId: "c1", text: word.joined(separator: " ") + " "))
+                            try? await Task.sleep(for: .milliseconds(60))
+                        }
+                    }
+                    self._applyForTests(.event(Self.again(e, round: round, seq: (self.transcripts["c1"]?.lastSeq ?? 0) + 1)))
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        }
+    }
+
+    /// The same event, as a new one.
+    private static func again(_ e: WireEvent, round: Int, seq: Int) -> WireEvent {
+        let r = "-r\(round)"
+        let data: WireEventData
+        switch e.data {
+        case let .user(id, text, images, from, replyTo): data = .user(id: id + r, text: text, images: images, from: from, replyTo: replyTo)
+        case let .assistant(id, text): data = .assistant(id: id + r, text: text)
+        case let .thinking(id, text): data = .thinking(id: id + r, text: text)
+        case let .tool(id, name, detail, task, about, route): data = .tool(id: id + r, name: name, detail: detail, task: task, about: about, route: route)
+        case let .toolResult(id, ok, summary, images): data = .toolResult(toolId: id + r, ok: ok, summary: summary, images: images)
+        case let .diff(id, file, hunks): data = .diff(id: id + r, file: file, hunks: hunks)
+        default: data = e.data
+        }
+        return WireEvent(chatId: "c1", seq: seq, ts: Date().timeIntervalSince1970 * 1000, data: data)
+    }
+}
+
+private extension Array {
+    func chunks(_ n: Int) -> [[Element]] { stride(from: 0, to: count, by: n).map { Array(self[$0..<Swift.min($0 + n, count)]) } }
+}
+
 /// Counts what the main thread does while the storm runs: frames drawn late, frames that took
 /// over 100 ms, the longest, stalls seen from a thread of its own, and the app's CPU.
 final class PerfProbe: NSObject, @unchecked Sendable {

@@ -8,9 +8,10 @@ import XCTest
 /// depended on how fast the layout ran; so the row is looked up again by its own id/label after
 /// the load and must sit at the same y (±4 pt) when nothing but the load moved it.
 final class PrependKeepsPlaceTests: XCTestCase {
-    private func launch() -> XCUIApplication {
+    private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-longTranscript", "-noKeyboard"]
+        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-longTranscript", "-noKeyboard",
+                               "-diagnostics.askedAt", "99999999999"] + extra
         app.launch()
         return app
     }
@@ -20,7 +21,7 @@ final class PrependKeepsPlaceTests: XCTestCase {
     private func anchor(_ app: XCUIApplication) -> (label: String, y: CGFloat)? {
         let screen = app.windows.firstMatch.frame
         let button = app.buttons["show-earlier"]
-        let top = button.exists ? button.frame.maxY : 120
+        let top = max(120, button.exists ? button.frame.maxY : 0)
         var best: (String, CGFloat)?
         for t in app.staticTexts.allElementsBoundByIndex {
             let f = t.frame, label = t.label
@@ -49,9 +50,9 @@ final class PrependKeepsPlaceTests: XCTestCase {
         let button = app.buttons["show-earlier"]
         let list = app.scrollViews.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 15))
-        for _ in 0..<40 where !(button.exists && button.isHittable) { list.swipeDown(velocity: .fast) }
+        for _ in 0..<12 where !(button.exists && button.isHittable) { list.swipeDown(velocity: .fast) }
         XCTAssertTrue(button.exists, "a long conversation has earlier messages to show")
-        // Let the scroll's deceleration, and any auto-load it caused, finish.
+        // Let the scroll's deceleration finish.
         Thread.sleep(forTimeInterval: 3)
         return button
     }
@@ -62,7 +63,7 @@ final class PrependKeepsPlaceTests: XCTestCase {
 
     /// "Show N earlier messages" tapped: no finger moves the page, so the row stays on the same pixel.
     func testShowEarlierButtonKeepsTheSameRowOnTheSamePixel() throws {
-        let app = launch()
+        let app = launch(["-earlierByTap"])
         let button = scrollToEarlierButton(app)
         let hiddenBefore = hiddenCount(app)
         let before = try XCTUnwrap(anchor(app))
@@ -75,24 +76,24 @@ final class PrependKeepsPlaceTests: XCTestCase {
         XCTAssertEqual(after, before.y, accuracy: 4, "'\(before.label.prefix(14))' moved \(after - before.y) pt")
     }
 
-    /// Scrolling to the top loads the next page by itself. The only thing allowed to move the row
-    /// is the finger's own drag (40 pt down, minus the touch slop), never the rows added above it.
-    func testAutoLoadAtTheTopKeepsTheSameRowUnderYourEye() throws {
+    /// Scrolling up loads the next page by itself, a screen before the top. The only thing allowed to move a row is the
+    /// finger's own drag, never the rows added above it: slow drags with no glide, until a page has been loaded.
+    func testAutoLoadKeepsTheSameRowUnderYourEye() throws {
         let app = launch()
-        _ = scrollToEarlierButton(app)
-        let hiddenBefore = hiddenCount(app)
-        let before = try XCTUnwrap(anchor(app))
-        shot(app, "drag-before")
         let list = app.scrollViews.firstMatch
-        let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35 + 0.04))
-        from.press(forDuration: 0.1, thenDragTo: to)
-        Thread.sleep(forTimeInterval: 4)
-        shot(app, "drag-after")
-        XCTAssertLessThan(hiddenCount(app), hiddenBefore, "the drag at the top loaded older messages")
-        let after = try XCTUnwrap(yOf(before.label, near: before.y, app), "the row you were reading is still on screen")
-        let moved = after - before.y
-        XCTAssertGreaterThanOrEqual(moved, -4, "it did not move up (\(moved) pt)")
-        XCTAssertLessThanOrEqual(moved, list.frame.height * 0.04 + 4, "the row jumped \(moved) pt")
+        XCTAssertTrue(list.waitForExistence(timeout: 15))
+        sleep(3)
+        let start = hiddenCount(app)
+        for n in 0..<12 where hiddenCount(app) >= start {
+            let before = try XCTUnwrap(anchor(app))
+            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 160)), withVelocity: 150, thenHoldForDuration: 1)
+            Thread.sleep(forTimeInterval: 0.5)
+            let after = try XCTUnwrap(yOf(before.label, near: before.y + 150, app), "the row you were reading is still there")
+            XCTAssertGreaterThanOrEqual(after - before.y, -4, "drag \(n): it did not move up")
+            XCTAssertLessThanOrEqual(after - before.y, 164, "drag \(n): the row jumped")
+        }
+        shot(app, "auto-loaded")
+        XCTAssertLessThan(hiddenCount(app), start, "the drags loaded older messages")
     }
 }

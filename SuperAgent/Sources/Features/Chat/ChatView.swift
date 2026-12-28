@@ -206,16 +206,13 @@ struct ChatView: View {
     /// Events older than this are not even grouped: the phone keeps the newest few hundred.
     private static let eventCap = 600
     /// The rows that are laid out; see TurnWindow.
-    /// Keyed on `following` (the reader's own scrolling), not `atBottom` (which
-    /// flickers false for a frame whenever an arriving batch grows the content
-    /// before the scroll offset catches up, oscillating the window floor).
     private var window: TurnWindow.Result {
         TurnWindow.visible(turns, maxTurns: initialTurns + extraTurns, budget: textBudget,
-                           leastItems: leastItems, floor: following ? nil : windowFloor)
+                           leastItems: leastItems, floor: windowFloor)
     }
-    /// The oldest row on screen when the reader scrolled away from the end. While
-    /// they are reading, a new row arriving must not drop the oldest one off the
-    /// top (the page would jump under their thumb); at the end it can.
+    /// The oldest row laid out when the reader began to scroll, or when they last asked for more.
+    /// Until they are back at the end, a new row arriving must not drop the oldest ones (the page
+    /// jumped 2 142 pt under a flick, 2026-12-28); at the end it can.
     @State private var windowFloor: String?
     /// Every picture in the conversation, for the viewer's swipe.
     @State private var gallerySources: [ChatImageSource] = []
@@ -685,7 +682,7 @@ struct ChatView: View {
             .background(PrependKeeperProbe(keeper: prependKeeper))
         }
         .task {
-            prependKeeper.mayHold = { landed && !following }
+            prependKeeper.mayHold = { landed && (!following || scrollMetrics.fingerScrolling) }
             guard ScrollProbe.autoScroll else { return }
             try? await Task.sleep(for: .seconds(3))
             ScrollProbe.drive(prependKeeper, hidden: { window.hidden }, more: { showEarlier() })
@@ -743,7 +740,7 @@ struct ChatView: View {
             // banner) moves where the end is. Defer off this layout commit so
             // mutating ScrollPosition cannot re-enter the same AttributeGraph pass.
             if following, new.height != old.height, !chatFloats { scheduleScrollToEnd() }
-            if new.offsetY < 240 { loadEarlierIfAtTop() }
+            if new.offsetY < max(240, new.height) { loadEarlierIfAtTop() }
             // While `following` is true, `atEnd` flickers false for a frame whenever
             // arriving rows grow contentSize before the offset catches up. Updating
             // @State `atBottom` only while NOT following avoids redrawing the whole
@@ -794,6 +791,9 @@ struct ChatView: View {
                 .transition(.scale.combined(with: .opacity))
             }
         }
+        // Back at the end: what was loaded on the way up is let go again, so a long chat read to its
+        // beginning does not stay laid out whole.
+        .onChange(of: following) { _, now in if now { extraTurns = 0 } }
         // Your own message always brings you back to the end, wherever you
         // were reading.
         .onChange(of: transcript.outbox.count) { _, _ in
@@ -809,6 +809,8 @@ struct ChatView: View {
         // open following the messages it just loaded.
         .onScrollPhaseChange { oldPhase, newPhase in
             scrollMetrics.fingerScrolling = newPhase == .interacting || newPhase == .decelerating
+            // From the first touch, not from where the gesture rests: rows arrive during it too.
+            if newPhase == .interacting, windowFloor == nil { windowFloor = window.firstItemId }
             guard newPhase == .idle, oldPhase == .interacting || oldPhase == .decelerating else {
                 return
             }
@@ -2097,19 +2099,33 @@ struct ChatView: View {
     }
 
     /// Show the next batch of earlier messages — the button's and the scroll-to-top's one way in.
-    /// The place the reader was at is kept by `PrependKeeper`, in the same layout pass that adds
-    /// the rows (see there), so it must be armed BEFORE the rows are asked for.
+    /// `PrependKeeper` keeps the reader's place as the rows are added above it.
     private func showEarlier() {
         if ScrollProbe.on { ScrollProbe.mark = "load@\(Int(scrollMetrics.top)) hidden=\(window.hidden)" }
-        prependKeeper.arm()
+        // From the rows on screen up, not from the newest down: with enough new ones arrived since, a
+        // bigger budget from the end reached no further than what was already shown.
+        let first = window.firstItemId
+        // Asking for older ones is reading, wherever the page is: in a chat just opened too.
+        following = false
         extraTurns += Self.moreTurns
+        windowFloor = TurnWindow.earlier(turns, than: first, weight: safeMode ? 3_000 : 5_000)
     }
 
-    /// Scrolled up to the top by the reader (not by us): show the next batch of earlier messages.
+    /// Scrolled up to near the top by the reader (not by us): show the next batch of earlier messages,
+    /// a screen before they get there, and one batch at a time (the next only once this one is laid out).
     private func loadEarlierIfAtTop() {
+        #if DEBUG
+        // UI tests of the button: scrolling loads nothing, so the button can be reached.
+        if ProcessInfo.processInfo.arguments.contains("-earlierByTap") { return }
+        #endif
         let metrics = scrollMetrics
-        guard metrics.fingerScrolling, !prependKeeper.isArmed, window.hidden > 0, metrics.contentHeight > 0 else { return }
+        guard metrics.fingerScrolling, !metrics.earlierPending, window.hidden > 0, metrics.contentHeight > 0 else { return }
+        metrics.earlierPending = true
         showEarlier()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            metrics.earlierPending = false
+        }
     }
 
     /// Coalesced scroll-to-end off the current layout commit so geometry callbacks
@@ -2435,6 +2451,8 @@ private final class ScrollMetrics: @unchecked Sendable {
     var fingerScrolling = false
     var atBottom = true
     var scrollEndPending = false
+    /// Earlier rows were just asked for by scrolling and are being laid out.
+    var earlierPending = false
     /// Points between the view and the transcript's very end (negative: past it). Nil until the
     /// first layout.
     var gapToEnd: CGFloat?

@@ -78,6 +78,37 @@ struct TurnWindowTests {
         #expect(inside.hidden == plain.hidden)
     }
 
+    /// 2026-12-28: "when i scroll up it jumps for no reason".
+    @Test func aFewLongRepliesArrivingDoNotTakeTheReadersRowsAway() {
+        let before = TurnBuilder.build(events(turns: 1, repliesPerTurn: 20, chars: 2_000))
+        let floorId = TurnWindow.visible(before, maxTurns: 14, budget: 5_000, leastItems: 8).firstItemId
+        let after = TurnBuilder.build(events(turns: 1, repliesPerTurn: 30, chars: 2_000))
+        #expect(TurnWindow.visible(after, maxTurns: 14, budget: 5_000, leastItems: 8, floor: floorId).firstItemId == floorId)
+    }
+
+    @Test func theOldestRowLeavingThePhonesCopyKeepsTheRest() {
+        let all = events(turns: 1, repliesPerTurn: 12, chars: 2_000)
+        let floorId = all[1].id
+        let turns = TurnBuilder.build(Array(all.dropFirst(3)))
+        let w = TurnWindow.visible(turns, maxTurns: 14, budget: 5_000, leastItems: 4, floor: floorId)
+        #expect(w.hidden == 0, "everything the reader had loaded that is still there stays")
+    }
+
+    /// A group of steps is named after its first event: regrouped, the floor's name is gone but its place is not.
+    @Test func aFloorThatWasRegroupedKeepsItsPlace() {
+        let turns = TurnBuilder.build(events(turns: 1, repliesPerTurn: 20, chars: 2_000))
+        let w = TurnWindow.visible(turns, maxTurns: 14, budget: 5_000, leastItems: 4, floor: "g-c#8")
+        #expect(w.firstItemId == "c#8")
+    }
+
+    @Test func earlierGoesUpFromWhatIsShown() {
+        let turns = TurnBuilder.build(events(turns: 3, repliesPerTurn: 20, chars: 1_000))
+        let items = turns.flatMap(\.items)
+        let up = TurnWindow.earlier(turns, than: items[40].id, weight: 5_000)
+        #expect(items.firstIndex { $0.id == up }! == 34)
+        #expect(TurnWindow.earlier(turns, than: items[2].id, weight: 5_000) == items[0].id)
+    }
+
     @Test func moreBudgetShowsMore() {
         let turns = TurnBuilder.build(events(turns: 2, repliesPerTurn: 40, chars: 2_000))
         let a = TurnWindow.visible(turns, maxTurns: 30, budget: 8_000, leastItems: 8)
