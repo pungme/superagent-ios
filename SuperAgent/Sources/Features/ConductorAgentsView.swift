@@ -63,7 +63,7 @@ enum GroupNaming: Equatable {
 struct AgentCue: Equatable { var chatId: String; var token = UUID() }
 
 /// A project's Conductor as the Mac's Agents list shows it: one card per agent on a spine, a wire bending into each
-/// card's status dot, a filter row (Active / Needs you / Closed) instead of group headers. Tap a card to go inside it.
+/// card's status dot, a filter row (one per state) instead of group headers. Tap a card to go inside it.
 /// The routing switch and Main's memory sit on top.
 struct ConductorAgentsView: View {
     /// The Conductor's chat is on screen beside this list: its cards can be dragged onto it.
@@ -85,6 +85,12 @@ struct ConductorAgentsView: View {
     @State private var inspectedForTest = false
     @State private var showMemory = false
     @State private var showRules = false
+    @State private var showAutoAllow = false
+    @State private var showConnect = false
+    @State private var showMove = false
+    @State private var autoAllowAsk: SecureAsk?
+    @State private var autoAllowProblem: String?
+    @State private var moveNote: String?
     @State private var shownCommands: Set<String> = []
     @State private var lastNeeding = -1
     @State private var known: Set<String>?
@@ -129,8 +135,11 @@ struct ConductorAgentsView: View {
     private var stoppedFolded: Bool { layout.stoppedFolded }
     private var cards: [WireConductorSession] { layout.cards }
     /// Section labels show only while there are custom groups to set apart, and never in a search.
-    private var showSections: Bool { !groups.isEmpty && !searching && filter == .active }
-    private var closedCount: Int { sessions.filter { $0.status == "closed" }.count }
+    /// Held agents are a section of their own, so then the rest gets its label too.
+    private var showSections: Bool { (!groups.isEmpty || sessions.contains(where: \.isQueued)) && !searching && filter == .active }
+    /// What this package adds, only from a Mac that answers it.
+    private var full: Bool { connection.agentsLevel >= 1 }
+    private var stuck: [WireConductorSession] { full ? sessions.filter { $0.isOnUsedUpAccount() } : [] }
     /// Search shows up once the list is long enough to need it (the Mac's is the same).
     private var searchable: Bool { sessions.count > 8 || searching }
     private var liveCount: Int { sessions.filter { $0.status != "closed" }.count }
@@ -166,12 +175,14 @@ struct ConductorAgentsView: View {
             List {
                 if let state {
                     if sessions.isEmpty {
-                        agentsRoot(state).listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
+                        VStack(spacing: 0) { agentsRoot(state); notices(state) }
+                            .listRowBackground(Theme.content).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
                         emptySection
                     } else {
                         VStack(spacing: 0) {
                             agentsRoot(state)
-                            AgentFilterRow(filter: $filter, closed: closedCount, needs: needing)
+                            AgentFilterRow(filter: $filter, counts: AgentFilter.counts(sessions))
+                            notices(state)
                             if filter == .closed, let days = state.cleanupDays {
                                 // The Mac's rule for closed agents, as its Closed list says it.
                                 Text(ConductorCleanupWords.closedRuleLine(days: days, asks: state.cleanupAsks == true))
@@ -256,6 +267,19 @@ struct ConductorAgentsView: View {
             ConductorRulesSheet(connection: connection, workspaceId: workspace.id, projectName: workspace.name)
                 .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showAutoAllow, onDismiss: { Task { await load() } }) {
+            AutoAllowRulesSheet(connection: connection).presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showConnect) {
+            ConnectChatsSheet(connection: connection, workspaceId: workspace.id) { Task { await load() } }
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showMove) {
+            MoveAgentsSheet(connection: connection, workspaceId: workspace.id, stuck: stuck) { Task { await load() } }
+                .presentationDetents([.medium, .large])
+        }
+        .modifier(AutoAllowAsk(connection: connection, ask: $autoAllowAsk, problem: $autoAllowProblem) { _ in Task { await load() } })
+        .task { if full { await connection.loadAccounts() } }
         .sheet(item: $inspecting) { s in
             SessionInspectorSheet(connection: connection, session: s, workspaceId: workspace.id,
                                   open: { id in
@@ -263,7 +287,8 @@ struct ConductorAgentsView: View {
                                       if let chat = connection.chats.first(where: { $0.id == id }) { openChat(chat) } else { app.openChatId = id }
                                   },
                                   changed: { Task { await load() } })
-                .presentationDetents([.medium, .large])
+                // A report needs the room; the last messages alone start half way up.
+                .presentationDetents(full ? [.large] : [.medium, .large])
         }
         .task {
             while !Task.isCancelled {
@@ -311,6 +336,11 @@ struct ConductorAgentsView: View {
         // One at a time, the oldest first. The next waits until this one is off the screen: an alert
         // put up while another is leaving does not show.
         .approvalProblem($approvalProblem)
+        .background {
+            Color.clear.alert("The account was not changed", isPresented: Binding(get: { moveNote != nil }, set: { if !$0 { moveNote = nil } })) {
+                Button("OK") {}
+            } message: { Text(moveNote ?? "") }
+        }
         .task(id: [connection.failedReport?.id, shownReport?.id]) {
             guard shownReport == nil, connection.failedReport != nil else { return }
             try? await Task.sleep(for: .milliseconds(400))
@@ -369,8 +399,15 @@ struct ConductorAgentsView: View {
                     if aa.on {
                         Toggle("Keep on after restart", isOn: Binding(get: { aa.keep }, set: { setAutoAllow(true, keep: $0) }))
                     }
+                    if full { Button("All Auto-allow rules…") { showAutoAllow = true } }
                 } header: {
                     Text(aa.on ? "Auto-allow on · computer use, logins and the phone remote still ask" : "Auto-allow off")
+                }
+            }
+            if full {
+                Section {
+                    Button { showMove = true } label: { Label("Used-up account…", systemImage: "arrow.left.arrow.right") }
+                    Button { showConnect = true } label: { Label("Connect existing chats…", systemImage: "link.badge.plus") }
                 }
             }
         } label: {
@@ -385,7 +422,7 @@ struct ConductorAgentsView: View {
             .frame(minWidth: 36, minHeight: 32)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("Routing and Auto-allow")
+        .accessibilityLabel(full ? "Conductor settings" : "Routing and Auto-allow")
         .accessibilityIdentifier("conductor-settings-menu")
     }
 
@@ -424,6 +461,34 @@ struct ConductorAgentsView: View {
         .listRowBackground(Theme.content).listRowSeparator(.hidden)
     }
 
+    /// Under the filters: main is behind, and agents that stopped on a used-up account.
+    @ViewBuilder private func notices(_ state: WireConductorState) -> some View {
+        if full, state.mainBehind != nil || !stuck.isEmpty {
+            VStack(spacing: 8) {
+                if let b = state.mainBehind {
+                    MainBehindBar(connection: connection, workspaceId: workspace.id, behind: b) { await load() }
+                }
+                if !stuck.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "gauge.with.dots.needle.100percent").superFont(13).foregroundStyle(ConductorSidebarRow.amberEdge)
+                        Text(stuck.count == 1 ? "1 agent is on a used-up account." : "\(stuck.count) agents are on a used-up account.")
+                            .superFont(13).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button { showMove = true } label: {
+                            Text("Move…").superFont(13, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                                .padding(.horizontal, 12).frame(minHeight: 34).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("conductor-move-stuck")
+                    }
+                    .padding(.leading, 12).padding(.trailing, 2)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 10)
+            .background(alignment: .topLeading) { SpineLine().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5) }
+        }
+    }
+
     // MARK: The tree
 
     /// "AGENTS 14" on the root dot of the spine.
@@ -452,11 +517,7 @@ struct ConductorAgentsView: View {
 
     private var emptyLine: String {
         if searching { return "No agent matches “\(query)”." }
-        switch filter {
-        case .needs: return "Nothing needs you."
-        case .closed: return "No closed agents."
-        case .active: return "No active agents."
-        }
+        return filter.empty
     }
 
     /// Hold what changed section where it was, and wake up when the hold (or the arrival highlight) ends.
@@ -514,12 +575,13 @@ struct ConductorAgentsView: View {
             }
             .contextMenu {
                 Button { goInside(s) } label: { Label("Open", systemImage: "arrow.right") }
-                Button { inspecting = s } label: { Label("Quick look", systemImage: "text.alignleft") }
+                Button { inspecting = s } label: { Label(full ? "Report and steps" : "Quick look", systemImage: "text.alignleft") }
                 if s.status == "closed" {
                     Button { act(s, "reopen") } label: { Label("Reopen", systemImage: "arrow.uturn.backward") }
                 } else {
                     if s.group == .stopped { Button { askForReport(s) } label: { Label("Ask for a report", systemImage: "text.bubble") } }
                     if connection.conductorAgentActions { agentMenu(s) }
+                    AgentAccountMenu(connection: connection, session: s) { moveAccount(s, $0) }
                     if connection.conductorGroupsSupported { groupMenu(s) }
                     Button { act(s, "disconnect") } label: { Label("Disconnect from Main", systemImage: "link.badge.minus") }
                     Button(role: .destructive) { act(s, "close") } label: { Label("Close", systemImage: "xmark.circle") }
@@ -559,6 +621,15 @@ struct ConductorAgentsView: View {
         Haptics.tap()
         Task {
             try? await connection.conductorAgent(workspaceId: workspace.id, chatId: s.chatId, action: action, state: state, note: note, on: on)
+            await load()
+        }
+    }
+
+    private func moveAccount(_ s: WireConductorSession, _ id: String) {
+        Haptics.tap()
+        Task {
+            do { _ = try await connection.moveAgents(workspaceId: workspace.id, chatId: s.chatId, to: id) }
+            catch { moveNote = error.localizedDescription }
             await load()
         }
     }
@@ -665,6 +736,10 @@ struct ConductorAgentsView: View {
                         .accessibilityIdentifier("group-more-\(g.name)")
                     }
                 }
+            case .queued:
+                Text("QUEUED").superFont(10.5, weight: .semibold).tracking(0.6).foregroundStyle(Theme.textSecondary)
+                Text("\(n)").superFont(10.5).foregroundStyle(Theme.textTertiary)
+                Text("start by themselves when the Mac has room").superFont(11).foregroundStyle(Theme.textTertiary).lineLimit(1)
             case .rest:
                 Text("OTHER AGENTS").superFont(10.5, weight: .semibold).tracking(0.6).foregroundStyle(Theme.textTertiary)
                 Text("\(n)").superFont(10.5).foregroundStyle(Theme.textTertiary)
@@ -774,6 +849,16 @@ struct ConductorAgentsView: View {
 
     private func setAutoAllow(_ on: Bool, keep: Bool? = nil) {
         let was = state?.autoAllow?.keep ?? false
+        // More of it is signed first (AutoAllowAsk); an older Mac takes the switch as it always did.
+        if full {
+            Haptics.tap()
+            Task {
+                do { autoAllowAsk = try await connection.changeAutoAllow(workspaceId: workspace.id, on: on, keep: on && (keep ?? was)).ask }
+                catch { autoAllowProblem = error.localizedDescription }
+                await load()
+            }
+            return
+        }
         state?.autoAllow = WireAutoAllow(on: on, keep: on ? (keep ?? was) : false)
         Haptics.tap()
         Task {
@@ -845,39 +930,43 @@ struct ConductorAgentsView: View {
 
 // MARK: - Filter row
 
-/// Active / Needs you / Closed (N): the Mac's `.cd-seg` filter row, on the spine's root.
+/// All, Needs you, Working, Waiting … each with its count (the Mac's AgentFilters). One row that scrolls where
+/// they do not all fit; the chosen one goes to the middle, so its neighbours can be reached.
 struct AgentFilterRow: View {
     @Binding var filter: AgentFilter
-    let closed: Int
-    let needs: Int
+    let counts: [AgentFilter: Int]
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(AgentFilter.allCases, id: \.self) { f in
-                Button { withAnimation(.snappy(duration: 0.2)) { filter = f }; Haptics.tap() } label: {
-                    Text(label(f)).superFont(13, weight: filter == f ? .semibold : .regular)
-                        .foregroundStyle(filter == f ? Theme.textPrimary : Theme.textSecondary)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background { if filter == f { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.content)
-                            .shadow(color: .black.opacity(0.10), radius: 1.5, y: 0.5) } }
-                        .contentShape(Rectangle())
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(AgentFilter.allCases, id: \.self) { f in chip(f).id(f) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("conductor-filter-\(f.rawValue)")
-                .accessibilityAddTraits(filter == f ? .isSelected : [])
+                .padding(.leading, Spine.cardX).padding(.trailing, 14)
             }
+            .onChange(of: filter, initial: true) { _, f in withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(f, anchor: .center) } }
         }
-        .padding(2)
-        .background(Theme.hover, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 8)
+        .padding(.bottom, 8)
         .background(alignment: .topLeading) { SpineLine().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5) }
     }
-    private func label(_ f: AgentFilter) -> String {
-        switch f {
-        case .active: "Active"
-        case .needs: needs > 0 ? "Needs you \(needs)" : "Needs you"
-        case .closed: "Closed (\(closed))"
+
+    private func chip(_ f: AgentFilter) -> some View {
+        let n = counts[f] ?? 0, on = filter == f
+        return Button { withAnimation(.snappy(duration: 0.2)) { filter = f }; Haptics.tap() } label: {
+            HStack(spacing: 5) {
+                Text(f.label).superFont(13, weight: on ? .semibold : .regular)
+                if n > 0 { Text("\(n)").superFont(12).monospacedDigit().foregroundStyle(f == .needs ? CD.needsYou : Theme.textTertiary) }
+            }
+            .foregroundStyle(on ? Theme.textPrimary : Theme.textSecondary)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 12).frame(minHeight: 34)
+            .background(on ? Theme.hover : Theme.content, in: Capsule())
+            .overlay(Capsule().stroke(on ? Theme.borderStrong : Theme.border, lineWidth: 1))
+            .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(n > 0 ? "\(f.label), \(n)" : f.label)
+        .accessibilityIdentifier("conductor-filter-\(f.rawValue)")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -906,7 +995,7 @@ struct AgentCardTop: View {
 
     /// The progress the pill carries (desktop's `ProgressPill`): only while the agent works or needs you.
     private func meter(_ group: AgentGroup) -> WireProgress? {
-        guard group == .working || group == .needsYou else { return nil }
+        guard group == .working || group == .needsYou, !session.isQueued else { return nil }
         return session.progress
     }
 
@@ -915,7 +1004,7 @@ struct AgentCardTop: View {
         // A pill with a reason ("Ready to check · Not checked yet: …") is as wide as a sentence: beside
         // the title it squeezed the title to a letter a line, or (fixed size) made the card wider than
         // the screen. A long one gets the row under the title and shortens with an ellipsis there.
-        let long = StatusPill.isLong(group, session.stateWhy)
+        let long = !session.isQueued && StatusPill.isLong(group, session.stateWhy)
         return VStack(alignment: .leading, spacing: 6) {
             // Pill beside the title, or under it when the card is too narrow for both (TitlePillRow): decided in
             // the layout pass itself, so the list always measures the row's real height.
@@ -941,7 +1030,7 @@ struct AgentCardTop: View {
                             StatusPill(group: group, why: session.stateWhy, progress: p, compact: true)
                         }
                     } else {
-                        StatusPill(group: group, why: session.stateWhy)
+                        StatusPill(group: group, why: session.stateWhy, queued: session.isQueued)
                     }
                 }
             }
@@ -1174,7 +1263,7 @@ struct AgentRow: View {
             s.hand?.note.flatMap { n in n.isEmpty ? nil : (s.hand?.state == "later" ? "Later: \(n)" : s.hand?.state == "idle" ? "Not finished: \(n)" : n) }.map { ("hand.raised", $0, Theme.textSecondary) },
             open ? s.sentBackLine.map { (s.reviewCheck == nil ? "arrow.uturn.backward" : "text.magnifyingglass", $0, Theme.textSecondary) } : nil,
             open ? s.check.map { ("exclamationmark.circle", $0, ConductorSidebarRow.amberEdge) } : nil,
-            open && s.queued == true ? ("pause.circle", "Held: \(s.queuedShort ?? "the Mac is busy")", Theme.textSecondary) : nil,
+            open && s.queued == true ? ("pause.circle", "Held: \(s.queuedWhy ?? s.queuedShort ?? "the Mac is busy")", Theme.textSecondary) : nil,
             open && s.slot?.state == "waiting" ? ("hourglass", "Waiting for a \(s.slot?.kind ?? "build") slot", Theme.textSecondary) : nil
         ].compactMap { $0 }
         let chips: [String] = open ? [
@@ -1420,6 +1509,8 @@ struct StatusPill: View {
     var progress: WireProgress? = nil
     /// A narrow card (desktop's `.cr-meter` under 400 px): the progress pill keeps its number only, one width still.
     var compact = false
+    /// Held until the Mac has room: "Queued", whatever state it was in (as the Mac).
+    var queued = false
     /// The pill grows with its words (Larger Text); fixed, they were cut ("56…") or stood out over its edges.
     @ScaledMetric(relativeTo: .caption) private var unit: CGFloat = 1
     /// Too long to sit beside a title on a phone: its row goes under the title. A finished review's always does,
@@ -1443,10 +1534,10 @@ struct StatusPill: View {
     var body: some View {
         let found = group == .done ? ReviewOutcome(why: why) : nil
         let problems = found == .problems
-        let tint = problems ? CD.problems : found?.isQuiet == true ? CD.idle : CD.color(group)
-        let quiet = found?.isQuiet == true || group == .idle || group == .later || group == .stopped || group == .closed
+        let tint = queued ? CD.idle : problems ? CD.problems : found?.isQuiet == true ? CD.idle : CD.color(group)
+        let quiet = queued || found?.isQuiet == true || group == .idle || group == .later || group == .stopped || group == .closed
         let fg = quiet ? Theme.textSecondary : problems ? CD.problemsText : tint
-        let label = Self.words(group, why)
+        let label = queued ? "Queued" : Self.words(group, why)
         Group {
             if let progress {
                 let pct = CGFloat(min(100, max(0, progress.pct))) / 100
@@ -1773,6 +1864,9 @@ struct SessionInspectorSheet: View {
     /// Pictures picked for the next message (the Mac's card composer takes pasted pictures).
     @State private var pictures: [Attachment] = []
     @State private var pickerItems: [PhotosPickerItem] = []
+    /// What it did, or what was said: the first from a Mac that can tell.
+    @State private var showsReport = true
+    private var report: Bool { connection.agentsLevel >= 1 && showsReport }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1857,10 +1951,22 @@ struct SessionInspectorSheet: View {
             }
             .padding(.horizontal, 14).padding(.bottom, 10)
             .modifier(OwnMacAsk(connection: connection, ask: $macAsk, after: changed))
+            if connection.agentsLevel >= 1 {
+                Picker("Show", selection: $showsReport) {
+                    Text("Report").tag(true)
+                    Text("Messages").tag(false)
+                }
+                .pickerStyle(.segmented).padding(.horizontal, 14).padding(.bottom, 10)
+                .accessibilityIdentifier("inspector-show")
+            }
             Divider()
             ScrollView {
+                if report {
+                    AgentDetailsView(connection: connection, chatId: session.chatId, stamp: session.activityAt)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                }
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(messages) { m in
+                    ForEach(report ? [] : messages) { m in
                         Text(m.text)
                             .superFont(m.role == "tool" ? 12 : 14)
                             .foregroundStyle(m.failed == true ? CD.needsYou : m.role == "tool" ? Theme.textTertiary : Theme.textPrimary)
@@ -1876,7 +1982,7 @@ struct SessionInspectorSheet: View {
                                     retry: { connection.retry(chatId: session.chatId, id: m.id) },
                                     discard: { connection.discard(chatId: session.chatId, id: m.id) })
                     }
-                    if messages.isEmpty, unsent.isEmpty { Text("Nothing yet.").superFont(13).foregroundStyle(Theme.textTertiary) }
+                    if !report, messages.isEmpty, unsent.isEmpty { Text("Nothing yet.").superFont(13).foregroundStyle(Theme.textTertiary) }
                 }
                 .padding(14)
             }

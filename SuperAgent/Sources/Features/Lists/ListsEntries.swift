@@ -71,6 +71,7 @@ extension Connection {
             Task { do { try await interrupt(chatId: chat.id) } catch { listsState.error = error.localizedDescription } }
         case let .archiveChat(chat): archive(chat, true)
         case let .archiveProject(ws): archive(ws, true)
+        case let .startConductor(ws) where agentsLevel >= 1: agentsState.starting = ws
         case let .startConductor(ws):
             Task {
                 do {

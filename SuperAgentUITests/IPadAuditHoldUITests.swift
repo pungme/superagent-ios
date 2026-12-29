@@ -72,7 +72,7 @@ final class IPadAuditHoldUITests: XCTestCase {
         // Needs you filter, then the Stopped section.
         let needs = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Needs you'")).firstMatch
         if needs.waitForExistence(timeout: 3) { needs.tap(); sleep(1); shot("06-needs-you") }
-        let active = app.buttons["Active"].firstMatch
+        let active = app.buttons["conductor-filter-active"].firstMatch
         if active.exists { active.tap() }
         let stopped = app.descendants(matching: .any).matching(identifier: "conductor-stopped-toggle").firstMatch
         if app.reveal(stopped, swipes: 12).exists, stopped.isHittable { stopped.tap(); sleep(1); shot("07-stopped-open") }
