@@ -73,21 +73,92 @@ struct MacSettingsSections: View {
             } header: { Text("Update") }
             .listRowBackground(Theme.card)
             .task(id: live) { while live, state.restarting != nil, !Task.isCancelled { await connection.loadUpdate(); try? await Task.sleep(for: .seconds(4)) } }
-        } else if let u = state.update, let v = u.ready {
+        } else if connection.macSettingsLevel >= 2 {
+            let u = state.update
             Section {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Superagent \(v) is ready")
-                    Text("\(mac) has \(u.current) and installs it when it restarts.").font(.footnote).foregroundStyle(.secondary)
+                // A waiting update names the version the Mac has itself.
+                if u?.ready == nil || u?.busy == true {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Superagent \(u?.current ?? connection.info?.appVersion ?? "")")
+                        Text(u?.state == "upToDate" ? "Up to date on \(mac)." : "On \(mac).").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("update-current")
                 }
-                Button("Restart and update…") {
-                    // Who works now, not when Settings opened.
-                    Task { await connection.loadUpdate(); state.confirming = state.update?.ready == nil ? nil : state.update }
+                // Asking again is on the row that shows the wait: a task on the Section would run once per row.
+                if let u, u.busy || u.state == "failed" {
+                    updateProgress(u).task(id: "\(live) \(u.busy)") {
+                        while live, state.update?.busy == true, !Task.isCancelled {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            await connection.loadUpdate()
+                        }
+                    }
                 }
-                .disabled(!live)
-                .accessibilityIdentifier("update-install")
+                if let v = u?.ready { waiting(v) }
+                if u?.busy != true {
+                    Button("Check for updates") {
+                        Haptics.tap()
+                        Task { do { try await connection.checkForUpdate() } catch { state.error = error.plainWords } }
+                    }
+                    .disabled(!live)
+                    .accessibilityIdentifier("update-check")
+                }
             } header: { Text("Update") }
             .listRowBackground(Theme.card)
+            .id(Self.updateAnchor)
+        } else if let v = state.update?.ready {
+            Section { waiting(v) } header: { Text("Update") }
+            .listRowBackground(Theme.card)
+            .id(Self.updateAnchor)
         }
+    }
+
+    static let updateAnchor = "mac-update"
+
+    @ViewBuilder
+    private func updateProgress(_ u: WireUpdate) -> some View {
+        switch u.state {
+        case "checking":
+            HStack(spacing: 12) { ProgressView(); Text("Checking for updates…") }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("update-checking")
+        case "downloading":
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Downloading \(u.next ?? "the update")…")
+                    Spacer()
+                    if let p = u.percent { Text("\(Int(p))%").monospacedDigit().foregroundStyle(.secondary) }
+                }
+                ProgressView(value: min(max(u.percent ?? 0, 0), 100), total: 100).tint(Theme.accent)
+            }
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("update-downloading")
+        case "failed":
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.needsYou)
+                Text(u.problem ?? "The update did not work. Try again.")
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("update-failed")
+        default:
+            EmptyView()
+        }
+    }
+
+    /// A downloaded update: what it is, and the restart that installs it (asked about first).
+    @ViewBuilder
+    private func waiting(_ v: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Superagent \(v) is ready")
+            Text("\(mac) has \(state.update?.current ?? "an older one") and installs it when it restarts.").font(.footnote).foregroundStyle(.secondary)
+        }
+        Button("Restart and update…") {
+            // Who works now, not when Settings opened.
+            Task { await connection.loadUpdate(); state.confirming = state.update?.ready == nil ? nil : state.update }
+        }
+        .disabled(!live)
+        .accessibilityIdentifier("update-install")
     }
 }
 

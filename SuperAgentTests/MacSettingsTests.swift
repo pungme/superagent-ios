@@ -37,6 +37,28 @@ struct MacSettingsTests {
         #expect(!quiet.contains("routine") && !quiet.contains("incognito"))
     }
 
+    @Test func whereTheUpdateStandsIsReadAndAMacFromBeforeSaysNothingOfIt() throws {
+        let old: WireUpdate = try read(#"{"current":"2.1.38","ready":null,"working":0}"#)
+        #expect(old.state == nil && !old.busy)
+        let down: WireUpdate = try read(#"{"current":"2.1.38","ready":null,"state":"downloading","next":"2.1.39","percent":42,"working":0}"#)
+        #expect(down.busy && down.next == "2.1.39" && down.percent == 42)
+        let failed: WireUpdate = try read(#"{"current":"2.1.38","ready":null,"state":"failed","problem":"No.","working":0}"#)
+        #expect(!failed.busy && failed.problem == "No.")
+    }
+
+    @Test func checkingForAnUpdateWalksToTheWaitingOne() async throws {
+        let c = Connection.sidebarHarness()
+        c.info?.packages = WireMachine.Packages()
+        c.info?.packages?.macSettings = 2
+        c.macSettingsState.update = Connection.harnessUpdate("upToDate")
+        try await c.checkForUpdate()
+        #expect(c.macSettingsState.update?.state == "checking")
+        await c.loadUpdate()
+        #expect(c.macSettingsState.update?.state == "downloading")
+        await c.loadUpdate()
+        #expect(c.macSettingsState.update?.ready != nil)
+    }
+
     @Test func colourOfAnEventReadsAsCSSDoes() {
         #expect(EventColour.rgb("#22c55e") == 0x22c55e && EventColour.rgb("#f00") == 0xff0000 && EventColour.rgb("#ff000080") == 0xff0000)
         #expect(EventColour.rgb("red") == 0xff0000 && EventColour.rgb(" Tomato ") == 0xff6347 && EventColour.rgb("yellowgreen") == 0x9acd32)

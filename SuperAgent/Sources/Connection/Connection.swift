@@ -3588,6 +3588,8 @@ extension Connection {
         }
         if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
         #if DEBUG
+        // `-macUpdate ready`: a Mac whose Superagent update stands there (UpdateHarness).
+        defer { c.seedHarnessUpdate() }
         // `-macLists 1`: a Mac that answers package C (ListsHarness); without it, one from before.
         defer { if let n = arg("-macLists").flatMap(Int.init) { c.seedHarnessLists(level: n) } }
         // `-macPanels 1`: the same for package D (PanelsHarness).

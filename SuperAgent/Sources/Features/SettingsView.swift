@@ -184,6 +184,13 @@ struct SettingsView: View {
                 .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden)
+            // The sidebar's "update is ready" leads here: straight to it.
+            .task(id: app.connections[app.selectedMachineId ?? ""]?.macSettingsState.showUpdate == true) {
+                guard let s = app.connections[app.selectedMachineId ?? ""]?.macSettingsState, s.showUpdate else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+                withAnimation { proxy.scrollTo(MacSettingsSections.updateAnchor, anchor: .center) }
+                s.showUpdate = false
+            }
             #if DEBUG
             // `-scrollToRelay`: screenshots of the Relay section without swiping to it.
             .onAppear {

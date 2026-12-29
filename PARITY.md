@@ -180,7 +180,7 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 | Settings: appearance, advanced, about | 🟡 | the phone has its own |
 | Computer use, remote control, saved logins, keys, new accounts | ➖ | changed on the Mac only, on purpose |
 | Settings → Phone (pair, test notification, keep-awake) | ➖ | Mac-side by nature |
-| Install a waiting Mac update | ✅ | Settings → Update: asks first and says which agents restart (Mac at `machine.packages.macSettings` ≥ 1) |
+| Check for and install a Mac update | ✅ | Settings → Update: the Mac's version, Check for updates, the download's progress, why it failed (Mac at `machine.packages.macSettings` ≥ 2); a waiting one is installed after asking, with the agents it restarts, and the sidebar says it is ready (≥ 1) |
 | Onboarding / intro / hook consent | ➖ | |
 
 ## Phone-only

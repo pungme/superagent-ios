@@ -19,6 +19,8 @@ final class MacSettingsState {
     /// The update Settings asks about before it installs, and what to say when something there failed.
     var confirming: WireUpdate?
     var error: String?
+    /// The sidebar's notice was tapped: Settings scrolls to the update.
+    var showUpdate = false
 }
 
 extension Connection {
@@ -27,7 +29,10 @@ extension Connection {
     var macSettingsLevel: Int { info?.packages?.macSettings ?? 0 }
 
     private func mac<T: Decodable>(_ method: String, _ params: [String: JSONValue] = [:], as type: T.Type = JSONValue.self) async throws -> T {
-        try await rpc("mac." + method, .object(params), as: T.self)
+        #if DEBUG
+        if machine.id == "harness" { return try JSONDecoder().decode(T.self, from: try harnessUpdate("mac." + method)) }
+        #endif
+        return try await rpc("mac." + method, .object(params), as: T.self)
     }
 
     // MARK: Settings of the Mac
@@ -55,6 +60,11 @@ extension Connection {
     }
     func setLimits(_ change: [String: JSONValue]) async throws {
         macSettingsState.limits = try await mac("limits", change, as: WireLimits.self)
+    }
+
+    /// "Check for updates": the Mac starts looking and says where it stands (`macSettingsLevel` 2).
+    func checkForUpdate() async throws {
+        macSettingsState.update = try await mac("updateCheck", as: WireUpdate.self)
     }
 
     func loadUpdate() async {
