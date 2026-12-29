@@ -220,6 +220,8 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.hoverPlain)
                 .listRowBackground(rowBackground(false))
+                // The same column as the rows under it (see conductorEntryRow).
+                .listRowInsets(EdgeInsets(top: 2, leading: 26, bottom: 2, trailing: 12))
                 .accessibilityIdentifier("sidebar-update")
             }
         }
