@@ -201,6 +201,7 @@ final class HistoryUITests: XCTestCase {
         mine.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Pin to Top of Chat"].waitForExistence(timeout: 5))
         shot("message-menu")
+        sleep(1)
         app.buttons["Pin to Top of Chat"].tap()
         XCTAssertTrue(app.buttons["pin-strip"].waitForExistence(timeout: 5))
     }
@@ -210,6 +211,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(mine.waitForExistence(timeout: 5))
         mine.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Edit & Resend"].waitForExistence(timeout: 5))
+        sleep(1)
         app.buttons["Edit & Resend"].tap()
         XCTAssertTrue(app.staticTexts["edit-warning"].waitForExistence(timeout: 5))
     }
@@ -238,6 +240,9 @@ final class HistoryUITests: XCTestCase {
     func testEditWaitsForTheAgent() {
         open(["-macHistory", "1", "-longTranscript", "-historyWorking"])
         label("Round 395").press(forDuration: 1)
+        // The menu still springs open: a tap in that moment picks nothing.
+        XCTAssertTrue(app.buttons["Edit & Resend"].waitForExistence(timeout: 5))
+        sleep(1)
         app.buttons["Edit & Resend"].tap()
         XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS 'The agent is working'")).firstMatch.waitForExistence(timeout: 5))
         shot("edit-refused")
