@@ -60,7 +60,9 @@ final class HistoryUITests: XCTestCase {
         let trouble = app.buttons.containing(NSPredicate(format: "label CONTAINS 'did not load'")).firstMatch
         for _ in 0..<60 where !trouble.exists { fling() }
         XCTAssertTrue(trouble.exists)
-        for _ in 0..<10 where !trouble.isHittable { list.swipeDown() }
+        // Below the title bar, not only laid out: under it XCUITest calls the button hittable and taps the bar.
+        for _ in 0..<10 where trouble.frame.minY < 88 { list.swipeDown() }
+        XCTAssertGreaterThanOrEqual(trouble.frame.minY, 88)
         sleep(1)
         return trouble
     }
@@ -83,6 +85,7 @@ final class HistoryUITests: XCTestCase {
         // Until the Mac answers again. Nothing asks by itself meanwhile: the link never went.
         sleep(25)
         XCTAssertTrue(trouble.exists)
+        print("TROUBLE button at \(trouble.frame)")
         trouble.tap()
         XCTAssertTrue(trouble.waitForNonExistence(timeout: 8))
         sleep(2)
