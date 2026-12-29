@@ -102,7 +102,11 @@ asked what exists rather than the app trusting what it recorded).
 | Interrupt (Stop) | ✅ | |
 | Paste / attach images | ✅ | photos, browser capture |
 | `/` commands | ✅ | |
-| `@` file mentions in the composer | ❌ | needs `files.list` wired to the composer |
+| `@` file mentions in the composer | ✅ | the chat's own folder, a match in the file's name first, 30 at most (`history.files`; Mac at `machine.packages.history` ≥ 1). Folders, other projects and paths outside the project (`@~/…`) are the Mac's only |
+| The whole conversation, from its first message | ✅ | older pages come from the Mac as you scroll up (`history.before`, ≥ 1), kept while you read and let go of at the end; while far up, the newest rows are left out and come back on the way down. An older Mac: the newest few hundred steps, as before |
+| Pinned messages: pin, unpin, the strip on top that walks through them | ✅ | hold a message; the pins are the Mac's (`history.pins`, `history.pin`, ≥ 1). A tap goes to the message however far back it is |
+| Edit the last message and send it again | ✅ | hold it → Edit & Resend (`history.editResend`, ≥ 1). It says first that the message and all after it go, here and on the Mac; refused in words while the agent works; once however often the link drops. Pictures and a quote are not sent again, as on the Mac. 🟡 an Edit made in the Mac's own window still leaves the old messages on the phone |
+| "Until done" on any chat | ✅ | in the message box's settings, with the Mac's own words on its limits and why it waits (`history.untilDone`, ≥ 1) |
 | Tasks panel (TodoWrite / TaskCreate) | ✅ | shown when the agent uses them; a pending/in-progress task taps through to send it back as a prompt, matching desktop's click-to-prompt (added 19 Sep 2026) |
 | Message timestamps, iMessage-style clustering | ✅ | a burst of quick messages shows only the last one's time and sits closer together, same 5-minute threshold as desktop's message-time-groups.ts (added 19 Sep 2026) |
 | Unread marking | ✅ | opening a conversation reads it, and it keeps pace while you stay in it |
@@ -209,5 +213,4 @@ iOS repo (`agents-small-*`, `agents-many-*` (17 fixture), `conductor-chat-*`, `a
 1. Choosing a new chat's branch name from the phone (`worktree.create`).
 2. Group collapse shared with the Mac. (Unread landed 31 Aug, phone-side.)
 3. PDF in the viewer.
-4. `@` file mentions.
-5. The transcript of a routine's run; simulator mirror; background/ports strips.
+4. The transcript of a routine's run; simulator mirror; background/ports strips.

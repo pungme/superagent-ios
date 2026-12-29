@@ -172,6 +172,9 @@ enum WireEventData: Hashable, Sendable {
     case secureAsk(SecureAsk, text: String)
     /// `again`: nobody answered, and it can be shown once more.
     case approvalEnd(id: String, outcome: ApprovalOutcome, by: Origin, again: Bool = false)
+    /// The person edited their last message and sent it again: every event from `from` up to, not including, `to` is no longer
+    /// part of the conversation (Transcript.cut). One that came after those, while the Mac was cutting, stays.
+    case cut(from: Int, to: Int)
     /// A kind this build doesn't know. Kept so an old app never chokes on a new Mac.
     case unknown(kind: String)
 
@@ -189,6 +192,7 @@ enum WireEventData: Hashable, Sendable {
         case .file: "file"
         case .approval: "approval"
         case .approvalEnd: "approval_end"
+        case .cut: "cut"
         case .unknown(let k): k
         }
     }
@@ -196,7 +200,7 @@ enum WireEventData: Hashable, Sendable {
 
 extension WireEventData: Codable {
     private enum K: String, CodingKey {
-        case kind, id, text, images, from, source, via, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about, route
+        case kind, id, text, images, from, to, source, via, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about, route
         case subtype, costUsd, tokens, contextTokens, claudeSessionId, model, commands, models, toolName, preview, approvalKind, expiresAt, outcome, by, task, line, risk, ask, again
     }
 
@@ -283,6 +287,8 @@ extension WireEventData: Codable {
                 expiresAt: try c.decodeIfPresent(Double.self, forKey: .expiresAt) ?? 0,
                 line: try c.decodeIfPresent(String.self, forKey: .line),
                 risk: try c.decodeIfPresent(String.self, forKey: .risk))
+        case "cut":
+            self = .cut(from: try c.decode(Int.self, forKey: .from), to: try c.decode(Int.self, forKey: .to))
         case "approval_end":
             self = .approvalEnd(
                 id: try c.decode(String.self, forKey: .id),
@@ -344,6 +350,8 @@ extension WireEventData: Codable {
         case let .approvalEnd(id, outcome, by, again):
             if again { try c.encode(true, forKey: .again) }
             try c.encode(id, forKey: .id); try c.encode(outcome, forKey: .outcome); try c.encode(by, forKey: .by)
+        case let .cut(from, to):
+            try c.encode(from, forKey: .from); try c.encode(to, forKey: .to)
         case .unknown:
             break
         }
@@ -643,6 +651,8 @@ enum ServerFrame: Sendable {
     case battery(WireBattery?)
     /// Save for later: a chat's list, whenever it changes on the Mac or a phone.
     case saved(chatId: String, prompts: [WireSavedPrompt])
+    /// A chat's pins or its "Until done" changed, there or on another phone: ask again if it is on screen.
+    case history(chatId: String)
     /// The prompt library changed on the Mac (sent only to a phone whose hello caps say `prompts`).
     case prompts(rev: String)
     /// Remote control: a piece of the Mac's screen. Normally taken off the
@@ -698,6 +708,8 @@ extension ServerFrame: Decodable {
         case "saved":
             self = .saved(chatId: try c.decode(String.self, forKey: .chatId),
                           prompts: try c.decodeIfPresent([WireSavedPrompt].self, forKey: .prompts) ?? [])
+        case "history":
+            self = .history(chatId: try c.decode(String.self, forKey: .chatId))
         case "prompts":
             self = .prompts(rev: try c.decode(String.self, forKey: .rev))
         case "battery":

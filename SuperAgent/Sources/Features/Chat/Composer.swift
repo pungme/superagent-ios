@@ -77,6 +77,14 @@ struct Composer: View {
     /// nil everywhere else, and from a Mac too old to know it.
     var answers: Bool? = nil
     var onAnswers: (Bool) -> Void = { _ in }
+    /// "Until done" for this chat, as the Mac last said; nil from a Mac that cannot be asked.
+    var untilDone: WireUntilDone? = nil
+    var onUntilDone: (Bool) -> Void = { _ in }
+    /// The Mac's files for what follows an @; nil from a Mac that cannot be asked.
+    var findFiles: ((String) async -> [String])? = nil
+    /// The sent message being changed: its words are in the box, the draft waits beside it.
+    var editing: EditTarget? = nil
+    var onEditText: (String) -> Void = { _ in }
     /// The composer clears itself and hands the text up; ChatView does the rest
     /// (attachments, reply quote, delivery) and never touches the draft.
     let onSend: (String) -> Void
@@ -209,6 +217,65 @@ struct Composer: View {
     @State private var sendMenu = false
     /// Set by the long-press so the tap SwiftUI fires afterwards is swallowed.
     @State private var didLongPress = false
+
+    /// What was in the box when an edit began: back in it when that is sent or dropped.
+    @State private var beforeEdit = ""
+    /// The @ being written, and the files found for it.
+    @State private var asked: MentionRules.Asked?
+    @State private var found: [String] = []
+
+    /// An edit carries words only.
+    private var editBlocked: Bool { editing != nil && (!attachments.isEmpty || !files.isEmpty || !agents.wrappedValue.isEmpty || photosLoading > 0) }
+
+    private func noteMention() {
+        let next = findFiles == nil || !focused.wrappedValue ? nil
+            : MentionRules.asked(in: draft, caret: ReturnKey.offsets(of: selection, in: draft)?.upperBound)
+        if next != asked { asked = next }
+        if next == nil, !found.isEmpty { found = [] }
+    }
+
+    private func putMention(_ path: String) {
+        guard let asked else { return }
+        let put = MentionRules.put(path, for: asked, in: draft)
+        draft = put.text
+        selection = TextSelection(insertionPoint: put.text.index(put.text.startIndex, offsetBy: put.caret))
+        found = []
+        self.asked = nil
+        Haptics.tap()
+    }
+
+    /// The words of a sent message into the box, and the draft back when that is over.
+    private func editChanged(_ now: Bool) {
+        dictationSpent = true
+        if now, let editing {
+            beforeEdit = draft
+            draft = editing.text
+            selection = TextSelection(insertionPoint: draft.endIndex)
+        } else if !now {
+            draft = beforeEdit
+            beforeEdit = ""
+        }
+    }
+
+    private var untilDoneLabel: String {
+        guard let u = untilDone, u.on else { return "Off" }
+        return u.count > 0 ? "\(u.count) of \(u.max)" : "On"
+    }
+
+    /// The Mac's "Until done", with its words on what it does and why it waits.
+    @ViewBuilder
+    private var untilDoneChoices: some View {
+        if let u = untilDone {
+            Section(u.note ?? "") {
+                Button { onUntilDone(true) } label: {
+                    Label { Text("On"); Text(u.hint) } icon: { if u.on { Image(systemName: "checkmark") } }
+                }
+                Button { onUntilDone(false) } label: {
+                    Label { Text("Off"); Text("Stops when it stops") } icon: { if !u.on { Image(systemName: "checkmark") } }
+                }
+            }
+        }
+    }
 
     private static func draftKey(_ chatID: String) -> String { "draft:" + chatID }
 
@@ -431,6 +498,13 @@ struct Composer: View {
                 Text("Answers"); Text(answersLabel)
             }
         }
+        if untilDone != nil {
+            Menu {
+                untilDoneChoices
+            } label: {
+                Text("Until done"); Text(untilDoneLabel)
+            }
+        }
         if let b = browserChoices, b.browsers.count > 1 {
             Menu {
                 browserChoicesMenu(b)
@@ -508,6 +582,14 @@ struct Composer: View {
                     }
                     .accessibilityIdentifier("answers-pill")
                 }
+                if untilDone != nil {
+                    Menu {
+                        untilDoneChoices
+                    } label: {
+                        ControlPill { HStack(spacing: 4) { Text("Until done").foregroundStyle(Theme.textTertiary); Text(untilDoneLabel).monospacedDigit(); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                    }
+                    .accessibilityIdentifier("until-done-pill")
+                }
                 if let b = browserChoices, b.browsers.count > 1 {
                     Menu {
                         browserChoicesMenu(b)
@@ -544,9 +626,12 @@ struct Composer: View {
     private func loadDraft() {
         guard draft.isEmpty else { return }
         draft = UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? ""
+        if editing != nil { editChanged(true) }
     }
 
     private func saveDraft() {
+        // An edit is kept on its own (Connection.keepEdit); the draft is as it was.
+        guard editing == nil else { return }
         let key = Self.draftKey(chatID)
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             UserDefaults.standard.removeObject(forKey: key)
@@ -573,6 +658,13 @@ struct Composer: View {
     /// The Mac said what its composer holds.
     private func applyRemoteDraft(_ remote: Connection.RemoteDraft?) {
         guard let remote else { return }
+        if editing != nil {
+            if case .take(let text) = DraftSync.incoming(remote.text, local: beforeEdit, synced: DraftSync.synced(chatID)) {
+                DraftSync.setSynced(text, chatID: chatID)
+                beforeEdit = text
+            }
+            return
+        }
         switch DraftSync.incoming(remote.text, local: draft, synced: DraftSync.synced(chatID)) {
         case .agree:
             DraftSync.setSynced(remote.text, chatID: chatID)
@@ -609,6 +701,11 @@ struct Composer: View {
     /// assignment, so the words stayed while the message went. Guarded so it can
     /// never eat something typed in between.
     private func submit() {
+        if editing != nil {
+            // The box changes hands when the chat has taken it (`editChanged`); not taken, the words stay.
+            if canSend { dictationSpent = true; onSend(draft) }
+            return
+        }
         let text = takeAgents(draft)
         // With a hardware keyboard the cursor comes back whichever way the
         // message went — Return, or Send pressed with the trackpad, which took
@@ -966,7 +1063,8 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
-        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !files.isEmpty
+        if editing != nil { return hasText && !editBlocked }
+        return (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !files.isEmpty
             || !agents.wrappedValue.isEmpty)
     }
     private var slashQuery: String? {
@@ -1015,6 +1113,7 @@ struct Composer: View {
             if !saved.isEmpty { savedChip }
             if let savedTrouble { savedTroubleLine(savedTrouble) }
             if !blanks.isEmpty, case let left = PromptRules.standing(blanks, in: draft).count, left > 0 { blankBar(left) }
+            if !found.isEmpty { MentionList(files: found, pick: putMention) }
             if !matchingCommands.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -1248,7 +1347,7 @@ struct Composer: View {
                             }
                             // ⌘S sets what is written aside, as on the Mac.
                             .onKeyPress(characters: ["s"], phases: .down) { press in
-                                guard press.modifiers.contains(.command),
+                                guard press.modifiers.contains(.command), editing == nil,
                                       !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 else { return .ignored }
                                 setAside()
@@ -1278,7 +1377,7 @@ struct Composer: View {
                         // A frame with only a least height gives way down to that, whatever is in it: short of room (an
                         // open iPhone Duo with its keyboard up) the words ran out over the box. The messages give way.
                         .fixedSize(horizontal: false, vertical: true)
-                    if hasText && !saveStacked { saveForLaterButton }
+                    if hasText && !saveStacked && editing == nil { saveForLaterButton }
                     if showsBooks { booksButton }
                     Button {
                         // Tapping while the Mac tidies the words takes them as heard, now.
@@ -1306,7 +1405,7 @@ struct Composer: View {
                     .accessibilityIdentifier("dictation-mic")
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     // After the mic's own label and name, or they would be the bookmark's too.
-                    .overlay { if hasText && saveStacked { saveForLaterButton.offset(y: -well) } }
+                    .overlay { if hasText && saveStacked && editing == nil { saveForLaterButton.offset(y: -well) } }
                 }
                 .modifier(ComposerBox())
                 .animation(.easeOut(duration: 0.15), value: showsLogo)
@@ -1340,7 +1439,7 @@ struct Composer: View {
                 // running (see holdForLater).
                 .simultaneousGesture(
                     LongPressGesture(minimumDuration: 0.4).onEnded { _ in
-                        guard canSend else { return }
+                        guard canSend, editing == nil else { return }
                         didLongPress = true
                         sendMenu = true
                         Haptics.tap()
@@ -1417,7 +1516,13 @@ struct Composer: View {
             }
             draft = UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? ""
         }
+        .onChange(of: editing?.seq) { was, now in if (was == nil) != (now == nil) { editChanged(now != nil) } }
+        .modifier(MentionWatch(draft: draft, selection: selection, focused: focused.wrappedValue, asked: asked, note: noteMention) { q in
+            let files = await findFiles?(q) ?? []
+            if !Task.isCancelled { found = files }
+        })
         .onChange(of: draft) { _, _ in
+            if editing != nil { onEditText(draft); return }
             saveDraft()
             scheduleDraftPush()
             // Sent, set aside or cleared: its blanks went with it.
@@ -1838,5 +1943,29 @@ struct AgentAttachmentChip: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agent \(chip.ref) \(chip.title)")
         .accessibilityIdentifier("agent-attachment")
+    }
+}
+
+/// Follows the cursor for an @, and asks for its files once the typing pauses. Its own modifier: one more in the
+/// composer's body and the type checker gave up.
+private struct MentionWatch: ViewModifier {
+    let draft: String
+    let selection: TextSelection?
+    let focused: Bool
+    let asked: MentionRules.Asked?
+    let note: () -> Void
+    let find: (String) async -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: draft) { _, _ in note() }
+            .onChange(of: selection) { _, _ in note() }
+            .onChange(of: focused) { _, _ in note() }
+            .task(id: asked?.query) {
+                guard let q = asked?.query else { return }
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                await find(q)
+            }
     }
 }

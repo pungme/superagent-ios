@@ -47,7 +47,7 @@ extension Connection {
             k.tries = m.drops
             k.model = m.model; k.mode = m.mode; k.replyTo = m.replyTo
             k.images = m.images.map(\.mediaType)
-            k.triedAt = m.triedAt; k.route = m.route
+            k.triedAt = m.triedAt; k.route = m.route; k.edits = m.edits
             add(k, m.images.map(\.data))
         }
         for h in transcripts[chatId]?.heldSends ?? [] where h.phase != .held {
@@ -102,6 +102,7 @@ extension Connection {
                     m.drops = k.tries
                     m.triedAt = k.triedAt
                     m.route = k.route
+                    m.edits = k.edits
                     // The chat may not be on screen when it goes: the Mac's yes retires it then.
                     agentSends.insert(k.id)
                     t.outbox.append(m)

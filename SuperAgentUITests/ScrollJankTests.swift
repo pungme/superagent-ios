@@ -3,8 +3,8 @@ import XCTest
 /// A long conversation with pictures in it must scroll smoothly and keep the reader's place when
 /// older messages load. Measured inside the app (`-scrollProbe -autoScroll`, ChatView.swift
 /// `ScrollProbe`): it scrolls to the top at a steady speed, asks for earlier rows five times, and
-/// writes, per load, how far the page's distance from the END moved (rows added or resized above
-/// the reader must leave it at 0) and the longest frame, plus the frames missed while scrolling.
+/// writes, per load, how far the row on screen moved (rows added or resized above the reader must
+/// leave it at 0; one that vanishes counts as 9999) and the longest frame, plus the frames missed while scrolling.
 ///
 /// Before the row anchor and the reserved photo tiles (2026-12-13) this history moved the page
 /// 1351 and 1551 pt after two loads, stalled a frame for 436-602 ms and missed 17 frames in a
