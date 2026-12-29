@@ -72,6 +72,37 @@ final class UpdateUITests: XCTestCase {
         XCTAssertTrue(any("update-install").isHittable)
     }
 
+    func testTheRestartAsksAndThenWaits() {
+        launch("ready")
+        find("update-install").tap()
+        XCTAssertTrue(app.alerts.buttons["Restart and update"].waitForExistence(timeout: 5), "asks first")
+        shot("restart-ask")
+        app.alerts.buttons["Restart and update"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Restarting into'")).firstMatch.waitForExistence(timeout: 8))
+        shot("restarting")
+    }
+
+    func testAnUpdateThatDidNotInstallIsSaid() {
+        launch("notInstalled")
+        _ = find("update-not-installed")
+        _ = find("update-check")
+        shot("not-installed")
+    }
+
+    /// Settings left on one of its pages: the sidebar's row still shows the update, not that page.
+    func testTheSidebarRowLeavesAPageSettingsWasLeftOn() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad's Settings is a sheet, new each time")
+        launch("ready", settings: false)
+        app.tabBars.buttons["Settings"].tap()
+        find("settings-statistics").tap()
+        XCTAssertTrue(app.navigationBars["Statistics"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Projects"].tap()
+        any("sidebar-update").tap()
+        XCTAssertTrue(any("update-install").waitForExistence(timeout: 8), "the update itself")
+        XCTAssertTrue(any("update-install").isHittable)
+        XCTAssertFalse(app.navigationBars["Statistics"].exists)
+    }
+
     func testAMacFromBeforeOffersTheRestartAndNoCheck() {
         launch("old")
         _ = find("update-install")

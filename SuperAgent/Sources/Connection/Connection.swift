@@ -218,7 +218,11 @@ final class Connection {
     private(set) var state: State = .idle {
         // Into the freeze log: a screen that looks frozen is often one waiting
         // on a connection, with the main thread perfectly free.
-        didSet { Connection.trail?("connection \(state)") }
+        didSet {
+            Connection.trail?("connection \(state)")
+            // A restart for an update shows as the link going away (see `loadUpdate`).
+            if state != .connected { macSettingsState.restarting?.dropped = true }
+        }
     }
     var info: WireMachine?
     /// This link has reached the Mac at least once since the app started: a

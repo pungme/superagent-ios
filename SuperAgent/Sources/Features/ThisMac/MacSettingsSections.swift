@@ -85,6 +85,7 @@ struct MacSettingsSections: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("update-current")
                 }
+                notInstalledRow
                 // Asking again is on the row that shows the wait: a task on the Section would run once per row.
                 if let u, u.busy || u.state == "failed" {
                     updateProgress(u).task(id: "\(live) \(u.busy)") {
@@ -106,14 +107,29 @@ struct MacSettingsSections: View {
             } header: { Text("Update") }
             .listRowBackground(Theme.card)
             .id(Self.updateAnchor)
-        } else if let v = state.update?.ready {
-            Section { waiting(v) } header: { Text("Update") }
+        } else if state.update?.ready != nil || state.notInstalled != nil {
+            Section {
+                notInstalledRow
+                if let v = state.update?.ready { waiting(v) }
+            } header: { Text("Update") }
             .listRowBackground(Theme.card)
             .id(Self.updateAnchor)
         }
     }
 
     static let updateAnchor = "mac-update"
+
+    @ViewBuilder
+    private var notInstalledRow: some View {
+        if let v = state.notInstalled {
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.needsYou)
+                Text("The update did not install. \(mac) is still on \(v).")
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("update-not-installed")
+        }
+    }
 
     @ViewBuilder
     private func updateProgress(_ u: WireUpdate) -> some View {

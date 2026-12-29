@@ -59,6 +59,32 @@ struct MacSettingsTests {
         #expect(c.macSettingsState.update?.ready != nil)
     }
 
+    @Test func aMacBackOnTheOldVersionSaysTheUpdateDidNotInstall() async {
+        let c = Connection.sidebarHarness()
+        c.info?.packages = WireMachine.Packages()
+        c.info?.packages?.macSettings = 2
+        let s = c.macSettingsState
+        s.update = Connection.harnessUpdate("ready")
+        let old = s.update!.current
+        // Just asked: the Mac still answers with what it has while it saves.
+        s.restarting = ("2.1.38-beta.10", old, .now, false)
+        await c.loadUpdate()
+        #expect(s.restarting != nil && s.notInstalled == nil)
+        // It went away and came back as it was.
+        s.restarting = ("2.1.38-beta.10", old, .now - 30, true)
+        await c.loadUpdate()
+        #expect(s.restarting == nil && s.notInstalled == old)
+        // Never seen to go: the time a restart takes is up.
+        s.notInstalled = nil
+        s.restarting = ("2.1.38-beta.10", old, .now - 200, false)
+        await c.loadUpdate()
+        #expect(s.restarting == nil && s.notInstalled == old)
+        // Another version than before is an update, even a newer one than asked for.
+        s.restarting = ("2.1.38-beta.10", "2.1.37", .now, true)
+        await c.loadUpdate()
+        #expect(s.restarting == nil)
+    }
+
     @Test func colourOfAnEventReadsAsCSSDoes() {
         #expect(EventColour.rgb("#22c55e") == 0x22c55e && EventColour.rgb("#f00") == 0xff0000 && EventColour.rgb("#ff000080") == 0xff0000)
         #expect(EventColour.rgb("red") == 0xff0000 && EventColour.rgb(" Tomato ") == 0xff6347 && EventColour.rgb("yellowgreen") == 0x9acd32)

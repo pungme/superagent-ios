@@ -14,8 +14,10 @@ final class MacSettingsState {
     var limits: WireLimits?
     var update: WireUpdate?
     var order: WireAccountsOrder?
-    /// The version the Mac is restarting into, and since when.
-    var restarting: (version: String, since: Date)?
+    /// The version the Mac is restarting into, the one it had, since when, and whether it has gone quiet since.
+    var restarting: (version: String, from: String, since: Date, dropped: Bool)?
+    /// The Mac came back without the update: the version it still has.
+    var notInstalled: String?
     /// The update Settings asks about before it installs, and what to say when something there failed.
     var confirming: WireUpdate?
     var error: String?
@@ -64,20 +66,37 @@ extension Connection {
 
     /// "Check for updates": the Mac starts looking and says where it stands (`macSettingsLevel` 2).
     func checkForUpdate() async throws {
+        macSettingsState.notInstalled = nil
         macSettingsState.update = try await mac("updateCheck", as: WireUpdate.self)
     }
 
     func loadUpdate() async {
-        guard macSettingsLevel >= 1, let u = try? await mac("update", as: WireUpdate.self) else { return }
-        macSettingsState.update = u
-        if let r = macSettingsState.restarting, u.current == r.version { macSettingsState.restarting = nil }
+        guard macSettingsLevel >= 1 else { return }
+        guard let u = try? await mac("update", as: WireUpdate.self) else {
+            macSettingsState.restarting?.dropped = true
+            return
+        }
+        let s = macSettingsState
+        s.update = u
+        if let v = s.notInstalled, u.current != v { s.notInstalled = nil }
+        guard let r = s.restarting else { return }
+        // Back with the old version: at once when the Mac was gone in between, else after the time a restart takes.
+        let waited = Date.now.timeIntervalSince(r.since)
+        if u.current != r.from {
+            s.restarting = nil
+        } else if waited > 180 || (r.dropped && waited > 20) {
+            s.restarting = nil
+            s.notInstalled = u.current
+        }
     }
     /// `version`: the one the person was shown. The Mac refuses any other.
     func installUpdate(_ version: String) async throws {
+        let from = macSettingsState.update?.current ?? info?.appVersion ?? ""
+        macSettingsState.notInstalled = nil
         do { _ = try await mac("updateInstall", ["version": .string(version)]) }
         // The link may go before the answer does: the restart has begun.
         catch let e as RpcError where e.code == RpcError.dropped {}
-        macSettingsState.restarting = (version, .now)
+        macSettingsState.restarting = (version, from, .now, false)
     }
 
     func loadAccountsOrder() async throws {
