@@ -127,6 +127,7 @@ struct RootView: View {
                 NavigationStack { WelcomeView(onPair: { showPair = true }, onDemo: { app.useHarness() }).toolbar { settingsButton } }
             }
         }
+        .modifier(MotionPreferences())
         #if DEBUG
         .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-paletteScope")
             ? (UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? .dark : .light) : nil)
@@ -429,7 +430,7 @@ extension RootView {
         // -repeatConductorShowSidebar: the sidebar's button first, each time, so the row is there to tap.
         let showSidebar = args.contains("-repeatConductorShowSidebar")
         for _ in 0..<n {
-            if showSidebar { withAnimation(.snappy(duration: 0.25)) { columns = .all }; try? await Task.sleep(for: .milliseconds(gap)) }
+            if showSidebar { withAnimation(AppMotion.animation(.navigation)) { columns = .all }; try? await Task.sleep(for: .milliseconds(gap)) }
             if viaToday { openMain(main, c) } else { pickInSidebar(main) }
             try? await Task.sleep(for: .milliseconds(gap))
         }
@@ -474,7 +475,7 @@ extension RootView {
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else { return }
         }
-        withAnimation(.snappy(duration: 0.25)) { columns = want }
+        withAnimation(AppMotion.animation(.navigation)) { columns = want }
     }
 
     private struct ConductorSidebarKey: Equatable { let id: String?; let roomy: Bool; let picks: Int }
@@ -503,12 +504,12 @@ extension RootView {
                                 .onEnded { v in
                                     let reach = max(v.translation.width, v.predictedEndTranslation.width)
                                     if reach > max(width, 1) * 0.35 {
-                                        withAnimation(.snappy(duration: 0.2)) { dx = width } completion: {
+                                        withAnimation(AppMotion.animation(.change)) { dx = width } completion: {
                                             back()
                                             dx = 0
                                         }
                                     } else {
-                                        withAnimation(.snappy(duration: 0.2)) { dx = 0 }
+                                        withAnimation(AppMotion.animation(.change)) { dx = 0 }
                                     }
                                 })
                         .accessibilityIdentifier("agent-pane-edge")
@@ -570,7 +571,7 @@ extension RootView {
                     // Keyed by the project too: switching Conductor is a new list (its counts, filter, search,
                     // open card), never the last project's agents kept in its state.
                     ConductorAgentsView(connection: c, workspace: ws, cue: agentsCue) { chat in
-                        withAnimation(.snappy(duration: 0.25)) { agentChat = chat }
+                        withAnimation(AppMotion.animation(.navigation)) { agentChat = chat }
                     }
                         .id("\(ws.id)|\(agentsCue ?? "")"),
                     c, $agentsPath)
@@ -604,7 +605,7 @@ extension RootView {
         if let a = agentChat {
             ChatView(push: { agentsPath.append($0) }, openPanel: { agentsPath.append($0) },
                      connection: c, chat: a, workspace: workspace(c, for: a))
-                .environment(\.conductorPaneBack, { withAnimation(.snappy(duration: 0.25)) { agentChat = nil } })
+                .environment(\.conductorPaneBack, { withAnimation(AppMotion.animation(.navigation)) { agentChat = nil } })
                 .onAppear { lastOpened = a }
                 .id(a.id)
                 .background(Theme.panel)
@@ -1081,7 +1082,7 @@ extension RootView {
             "new-group": { Task { do { try await c.createGroup(name: "New group") } catch { c.listsState.error = error.localizedDescription } } }
         ]
         if width == .regular {
-            act["sidebar"] = { withAnimation(.snappy(duration: 0.25)) { columns = columns == .detailOnly ? .all : .detailOnly } }
+            act["sidebar"] = { withAnimation(AppMotion.animation(.navigation)) { columns = columns == .detailOnly ? .all : .detailOnly } }
         }
         if tiles.count >= 2 {
             act["next-tile"] = { focusedTile = (focusedTile + 1) % tiles.count }

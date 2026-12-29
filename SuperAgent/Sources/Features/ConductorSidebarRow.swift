@@ -366,13 +366,8 @@ private struct BusyDot: View {
     let face: Color
     let reduceMotion: Bool
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 1.6
-            let o = reduceMotion ? 1 : 1 - 0.65 * (t <= 1 ? t : 2 - t)
-            Circle().fill(Theme.textPrimary).opacity(o)
-                .frame(width: 7, height: 7)
-                .background(Circle().fill(face).padding(-1.5))
-        }
+        Circle().fill(Theme.textPrimary)
+            .background(Circle().fill(face).padding(-1.5))
         .frame(width: 7, height: 7)
         .accessibilityHidden(true)
     }

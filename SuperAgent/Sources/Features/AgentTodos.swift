@@ -11,7 +11,7 @@ struct AgentTodosChip: View {
             HStack(spacing: 6) {
                 Capsule().fill(Theme.border).frame(width: 28, height: 3)
                     .overlay(alignment: .leading) { Capsule().fill(Theme.accent).frame(width: 28 * min(1, frac), height: 3) }
-                Text(words).superFont(11.5).foregroundStyle(Theme.textSecondary)
+                Text(words).motionNumber(progress.done ?? 0).superFont(11.5).foregroundStyle(Theme.textSecondary)
             }
             .padding(.horizontal, 8).padding(.vertical, 2)
             .background(Theme.border.opacity(0.45), in: Capsule())
@@ -30,9 +30,9 @@ struct AgentTodosList: View {
     var body: some View {
         if let words = progress.todoWords {
             VStack(alignment: .leading, spacing: 6) {
-                Button { withAnimation(.easeOut(duration: 0.2)) { open.toggle() } } label: {
+                Button { open.toggle() } label: {
                     HStack(spacing: 6) {
-                        Text(words).superFont(13, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                        Text(words).motionNumber(progress.done ?? 0).superFont(13, weight: .semibold).foregroundStyle(Theme.textPrimary)
                         if !open, let now = progress.items?.first(where: { $0.status == "in_progress" }) {
                             Text("· now: \(now.text)").superFont(12.5).foregroundStyle(Theme.textSecondary).lineLimit(1)
                         }

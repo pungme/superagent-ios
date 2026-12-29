@@ -156,7 +156,7 @@ struct SidebarView: View {
             Task {
                 try? await Task.sleep(for: .milliseconds(450))
                 let next = await connection.conductorOverviewAll()
-                withAnimation(.snappy(duration: 0.25)) {
+                withAnimation(AppMotion.animation(.navigation)) {
                     conductors = next
                     removedToast = RemovedToast(workspaceId: p.workspaceId, text: text)
                 }
@@ -171,7 +171,7 @@ struct SidebarView: View {
             do {
                 let ok = try await connection.conductorRestore(workspaceId: t.workspaceId)
                 let next = await connection.conductorOverviewAll()
-                withAnimation(.snappy(duration: 0.25)) { conductors = next }
+                withAnimation(AppMotion.animation(.navigation)) { conductors = next }
                 if !ok { self.error = "The Conductor can no longer be put back. Start a new one from the project." }
             } catch { self.error = error.localizedDescription }
         }
@@ -294,7 +294,7 @@ struct SidebarView: View {
         // Headed exactly like the Mac's: the Conductor's mark, the title, the caret, the count when folded, and a
         // quiet amber "N need you" badge on the right either way.
         let needs = rows.reduce(0) { $0 + $1.needsYou }
-        Button { withAnimation(.snappy(duration: 0.2)) { conductorOpen.toggle() } } label: {
+        Button { withAnimation(AppMotion.animation(.change)) { conductorOpen.toggle() } } label: {
             ConductorHeaderLabel(rows: rows, open: conductorOpen)
             .background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
         }
@@ -921,7 +921,7 @@ struct SidebarView: View {
     private func toggleGroup(_ id: String) {
         var next = collapsed
         if next.contains(id) { next.remove(id) } else { next.insert(id) }
-        withAnimation(.easeOut(duration: 0.18)) { collapsedRaw = next.joined(separator: "\u{1}") }
+        withAnimation(AppMotion.animation(.change)) { collapsedRaw = next.joined(separator: "\u{1}") }
     }
 
     /// One branch of a project. The conversation is what you look for, so it
@@ -1450,13 +1450,13 @@ struct SidebarView: View {
     private func toggleFold(_ id: String) {
         var next = folded
         if next.contains(id) { next.remove(id) } else { next.insert(id) }
-        withAnimation(.easeOut(duration: 0.18)) { foldedRaw = next.joined(separator: "\u{1}") }
+        withAnimation(AppMotion.animation(.change)) { foldedRaw = next.joined(separator: "\u{1}") }
     }
 
     private func toggle(_ id: String) {
         var next = reposOpen
         if next.contains(id) { next.remove(id) } else { next.insert(id) }
-        withAnimation(.easeOut(duration: 0.18)) { reposOpenRaw = next.joined(separator: "\u{1}") }
+        withAnimation(AppMotion.animation(.change)) { reposOpenRaw = next.joined(separator: "\u{1}") }
     }
 
     private func loadRoutines() async {

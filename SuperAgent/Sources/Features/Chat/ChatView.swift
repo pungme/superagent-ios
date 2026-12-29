@@ -2177,7 +2177,7 @@ struct ChatView: View {
         highlightRequest = true
         Task {
             try? await Task.sleep(for: .seconds(4))
-            withAnimation(.easeOut(duration: 0.6)) { highlightRequest = false }
+            highlightRequest = false
         }
     }
 

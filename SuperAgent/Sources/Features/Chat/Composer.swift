@@ -608,6 +608,8 @@ struct Composer: View {
     /// still owns marked text at send and puts its buffer back over the first
     /// assignment, so the words stayed while the message went. Guarded so it can
     /// never eat something typed in between.
+    @State private var sentFeedback = 0
+
     private func submit() {
         let text = takeAgents(draft)
         // With a hardware keyboard the cursor comes back whichever way the
@@ -618,6 +620,7 @@ struct Composer: View {
         draft = ""
         saveDraft()
         onSend(text)
+        sentFeedback += 1
         // A hardware Return key resigns first responder as its own default
         // UIKit behavior on iPad, a run-loop turn after this closure returns —
         // after `.onKeyPress` already marked the key `.handled`, so it's not
@@ -856,7 +859,7 @@ struct Composer: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "bookmark").superFont(11, weight: .semibold)
-                    Text("\(saved.count) saved").superFont(12.5, weight: .medium)
+                    Text("\(saved.count) saved").motionNumber(saved.count).superFont(12.5, weight: .medium)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Theme.panel, in: Capsule())
@@ -956,7 +959,7 @@ struct Composer: View {
             HStack(spacing: 8) {
                 ForEach(agents.wrappedValue) { a in
                     AgentAttachmentChip(chip: a) {
-                        withAnimation(.easeOut(duration: 0.15)) { agents.wrappedValue.removeAll { $0.id == a.id } }
+                        agents.wrappedValue.removeAll { $0.id == a.id }
                     }
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
@@ -1171,7 +1174,7 @@ struct Composer: View {
                         .accessibilityIdentifier("composer-settings")
                     } else {
                         Button {
-                            withAnimation(.easeOut(duration: 0.18)) { settingsOpen.toggle() }
+                            settingsOpen.toggle()
                             Haptics.tap()
                         } label: {
                             logoMark(highlighted: settingsOpen)
@@ -1309,7 +1312,7 @@ struct Composer: View {
                     .overlay { if hasText && saveStacked { saveForLaterButton.offset(y: -well) } }
                 }
                 .modifier(ComposerBox())
-                .animation(.easeOut(duration: 0.15), value: showsLogo)
+                // Composer growth must not animate the transcript's viewport.
 
                 if showsStop {
                     Button(action: onStop) {
@@ -1328,6 +1331,7 @@ struct Composer: View {
                     submit()
                 } label: {
                     ComposerSendMark(ready: canSend, well: well)
+                        .motionAcknowledgement(sentFeedback)
                 }
                 .buttonStyle(.hoverPlain)
                 .disabled(!canSend)
@@ -1500,7 +1504,7 @@ private struct DictationRing: View {
             .stroke(cue == .stop ? Theme.textTertiary : Theme.danger, lineWidth: 2)
             .scaleEffect(grown ? 1.45 : 0.7)
             .opacity(grown ? 0 : 0.7)
-            .onAppear { withAnimation(.easeOut(duration: 0.45)) { grown = true } }
+            .onAppear { withAnimation(AppMotion.animation(.acknowledge)) { grown = true } }
             .accessibilityHidden(true)
     }
 }
