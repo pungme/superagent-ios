@@ -67,6 +67,42 @@ final class PrependKeeperGlideTests: XCTestCase {
         XCTAssertEqual(sv.hardWrites, 0)
     }
 
+    /// SwiftUI may move the page itself for a row above that grew (a picture's real height): not a second time then.
+    func testAPageSomebodyElseAlreadyMovedIsNotMovedTwice() {
+        for by: CGFloat in [120, 119.5, 90] {
+            let (sv, rows, keeper) = setUp(gliding: true)
+            sv.contentSize.height += 120
+            sv.contentOffset.y += by
+            // A row that did not move by itself says so in between.
+            rows[0].frame.origin.y += 1; rows[0].frame.origin.y -= 1
+            growAbove(rows, from: 10)
+            XCTAssertEqual(sv.contentOffset.y, 2050 + 120, accuracy: 0.5, "moved by \(by) before")
+            _ = keeper
+        }
+    }
+
+    /// The content gets shorter than the page is down: UIKit pulls the page back before the rows have moved.
+    func testAPagePulledBackForShorterContentIsNotMovedTwice() {
+        let (sv, rows, keeper) = setUp(gliding: false)
+        sv.contentSize.height -= 1000
+        sv.contentOffset.y -= 700
+        for v in rows[10...] { v.frame.origin.y -= 1000 }
+        XCTAssertEqual(sv.contentOffset.y, 2050 - 1000, accuracy: 0.5)
+        _ = keeper
+    }
+
+    /// The glide's own way between two looks at the same layout stands.
+    func testTheGlidesOwnWayInsideAPassStands() {
+        let (sv, rows, keeper) = setUp(gliding: true)
+        sv.contentSize.height += 120
+        rows[29].frame.origin.y += 1; rows[29].frame.origin.y -= 1
+        sv.contentOffset.y -= 15
+        rows[29].frame.origin.y += 1; rows[29].frame.origin.y -= 1
+        growAbove(rows, from: 10)
+        XCTAssertEqual(sv.contentOffset.y, 2050 - 15 + 120, accuracy: 0.5)
+        _ = keeper
+    }
+
     /// One older message can be many screens tall (a sent one is never folded): the place holds all the same.
     func testAVeryTallMessageAddedAboveMovesNobody() {
         for gliding in [false, true] {

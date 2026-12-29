@@ -28,6 +28,9 @@ final class PrependKeeper {
     /// The row this layout pass is measured by, and how far the page has already followed it.
     private var reference: Held?
     private var followed: CGFloat = 0
+    /// Where the page was when this pass began, less what the glide did since. Others move the page in the same pass: SwiftUI for a picture that got its real height, UIKit when the content got shorter than
+    /// the page is down. Added on top of that, the row went twice as far (394 pt under a flick, iPad, 2026-12-29).
+    private var start: CGFloat?
     private var capturePending = false
     /// Set by the chat: true while the reader's finger moves it, wherever that started.
     var mayHold: () -> Bool = { false }
@@ -59,7 +62,8 @@ final class PrependKeeper {
         let end = max(-sv.adjustedContentInset.top, sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height)
         let y = min(end, max(-sv.adjustedContentInset.top, row.y - sv.adjustedContentInset.top - room - 16))
         sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: y), animated: false)
-        captureSoon()
+        // The page is kept there from now on, also when a layout pass is still open.
+        capture()
         return true
     }
 
@@ -97,7 +101,10 @@ final class PrependKeeper {
     /// Something in the content changed place or size: keep the reader's row where it was on screen.
     private func laidOut() {
         captureSoon()
-        guard let sv = scrollView, shown, away || mayHold() else { return }
+        guard let sv = scrollView else { return }
+        let y = sv.contentOffset.y, from = start ?? y
+        start = from
+        guard shown, away || mayHold() else { return }
         if reference?.view?.window == nil { reference = pick(sv) }
         guard let r = reference, let v = r.view else { return }
         let moved = contentY(v, sv) - r.y
@@ -105,13 +112,18 @@ final class PrependKeeper {
         // However far: one older message can be taller than many screens. But only while the view still shows the
         // row it was measured as; one that shows another now says nothing about where the reader was.
         guard abs(d) > 0.5, names[ObjectIdentifier(v)] == r.name else { return }
+        // What moved the page since the last time: nearer to the row's own move than to none, it was made for the row;
+        // else it is the glide or the finger, and stands.
+        let since = y - (from + followed), glide = abs(since - d) < abs(since) ? 0 : since
+        start = from + glide
         followed = moved
-        sv.contentOffset.y += d
+        let to = from + glide + moved
+        if abs(to - y) > 0.5 { sv.contentOffset.y = to }
     }
 
     /// The topmost row on screen that is still there; with none, the nearest one above it.
     private func pick(_ sv: UIScrollView) -> Held? {
-        let top = sv.contentOffset.y - followed + sv.adjustedContentInset.top
+        let top = (start ?? sv.contentOffset.y) + sv.adjustedContentInset.top
         let there = held.filter { $0.view?.window != nil && $0.view?.isDescendant(of: sv) == true }
         return there.filter { $0.y + $0.height > top + 1 }.min { $0.y < $1.y } ?? there.max { $0.y < $1.y }
     }
@@ -127,6 +139,7 @@ final class PrependKeeper {
         capturePending = false
         reference = nil
         followed = 0
+        start = nil
         guard let sv = scrollView else { return }
         held = (rows.keyEnumerator().allObjects as? [UIView] ?? [])
             .filter { $0.window != nil && $0.bounds.height > 0 && $0.isDescendant(of: sv) }
