@@ -103,6 +103,20 @@ final class PrependKeeperGlideTests: XCTestCase {
         _ = keeper
     }
 
+    /// After a stall the glide goes far in one pass, while a row above changes a little: the glide stands whole.
+    func testALongGlideIsNotTakenBackForASmallRowChange() {
+        for (glide, row) in [(-355, -1), (-632, -23), (99, 20)] as [(CGFloat, CGFloat)] {
+            let (sv, rows, keeper) = setUp(gliding: true)
+            sv.contentSize.height += row
+            sv.contentOffset.y += glide
+            // All rows: the reader's is the topmost on screen before the glide.
+            for v in rows { v.frame.origin.y += row }
+            XCTAssertEqual(sv.contentOffset.y, 2050 + glide + row, accuracy: 0.5, "glide \(glide), row \(row)")
+            XCTAssertEqual(sv.hardWrites, 0)
+            _ = keeper
+        }
+    }
+
     /// One older message can be many screens tall (a sent one is never folded): the place holds all the same.
     func testAVeryTallMessageAddedAboveMovesNobody() {
         for gliding in [false, true] {

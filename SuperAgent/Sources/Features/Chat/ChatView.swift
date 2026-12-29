@@ -1312,7 +1312,9 @@ struct ChatView: View {
         } else if scrollMetrics.heldByTouch, !scrollMetrics.fingerScrolling {
             // It was a tap, or the drag came to rest and has decided itself.
             scrollMetrics.heldByTouch = false
-            if following { windowFloor = nil }
+            let next = ScrollFollowPolicy.onTouchRelease(following: following, floor: windowFloor, end: windowEnd)
+            windowFloor = next.floor
+            windowEnd = next.end
         }
         turns = d.turns
         if actions.lastOwn != d.lastOwn { actions.lastOwn = d.lastOwn }
@@ -2779,6 +2781,12 @@ enum ScrollFollowPolicy {
     static func alreadyAtEnd(gap: CGFloat?) -> Bool {
         guard let gap else { return false }
         return abs(gap) <= 1
+    }
+
+    /// A touch that held the window was let go without a drag. Following the end, both cuts go: with the lower one
+    /// left behind the chat takes itself for not at its end after the next drag.
+    static func onTouchRelease(following: Bool, floor: String?, end: String?) -> (floor: String?, end: String?) {
+        following ? (nil, nil) : (floor, end)
     }
 
     static func onFingerRest(atEnd: Bool, currentFloor: String?, firstVisibleId: String?) -> State {

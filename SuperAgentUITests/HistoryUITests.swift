@@ -85,13 +85,19 @@ final class HistoryUITests: XCTestCase {
         // Until the Mac answers again. Nothing asks by itself meanwhile: the link never went.
         sleep(25)
         XCTAssertTrue(trouble.exists)
-        print("TROUBLE button at \(trouble.frame)")
+        let tall = trouble.frame.height
         trouble.tap()
         XCTAssertTrue(trouble.waitForNonExistence(timeout: 8))
         sleep(2)
         shot("page-came")
-        // Less the line the button itself gave up when it went from "did not load…" to "Loading": at the very top the list cannot follow that.
-        XCTAssertEqual(row.frame.minY, y, accuracy: 22, "what was on screen stays there")
+        // Up by no more than the button itself got lower (its words go from two lines to one on a phone): at the very
+        // top the list cannot follow that. Never down.
+        let button = app.buttons["show-earlier"]
+        XCTAssertTrue(button.exists)
+        let lost = max(0, tall - button.frame.height), moved = row.frame.minY - y
+        print("TROUBLE button lost \(lost), row moved \(moved)")
+        XCTAssertLessThanOrEqual(moved, 2, "what was on screen stays there")
+        XCTAssertGreaterThanOrEqual(moved, -lost - 2, "what was on screen stays there")
         for _ in 0..<4 { fling() }
         XCTAssertFalse(trouble.exists, "and it goes on from there")
     }

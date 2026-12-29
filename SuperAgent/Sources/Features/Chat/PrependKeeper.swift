@@ -112,9 +112,10 @@ final class PrependKeeper {
         // However far: one older message can be taller than many screens. But only while the view still shows the
         // row it was measured as; one that shows another now says nothing about where the reader was.
         guard abs(d) > 0.5, names[ObjectIdentifier(v)] == r.name else { return }
-        // What moved the page since the last time: nearer to the row's own move than to none, it was made for the row;
-        // else it is the glide or the finger, and stands.
-        let since = y - (from + followed), glide = abs(since - d) < abs(since) ? 0 : since
+        // What moved the page since the last time: about as far as the row moved, it was made for the row; else it is
+        // the glide or the finger, and stands. "About" is measured by the row's move: after a stall the glide goes
+        // hundreds of points in one pass, and a row that changed by 1 must not take that back (355 pt).
+        let since = y - (from + followed), glide = abs(since - d) <= abs(d) / 2 ? 0 : since
         start = from + glide
         followed = moved
         let to = from + glide + moved
