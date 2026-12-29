@@ -1,0 +1,148 @@
+import Network
+import SwiftUI
+import WebKit
+
+/// One app's page in its lock (AppLock), on screen. It has the session's files to read and one thing to say: changed entries.
+/// Which app is speaking is known from the view we made, never from what the page says.
+@MainActor
+final class LockedPage: NSObject, AppSurface {
+    let session: AppSession
+    let view: WKWebView
+    private let own: String
+    private let bin: Bin
+
+    static func make(_ session: AppSession, proxyPort: NWEndpoint.Port = 9) async throws -> LockedPage {
+        try await AppLock.prove()
+        return LockedPage(session, try await AppLock.configuration(proxyPort: proxyPort))
+    }
+
+    private init(_ session: AppSession, _ c: WKWebViewConfiguration) {
+        self.session = session
+        own = AppLock.address(session.id)
+        bin = Bin()
+        c.setURLSchemeHandler(bin, forURLScheme: AppLock.scheme)
+        c.userContentController.add(bin, name: "saApp")
+        view = WKWebView(frame: .zero, configuration: c)
+        super.init()
+        bin.page = self
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        view.allowsLinkPreview = false
+        view.allowsBackForwardNavigationGestures = false
+        view.isFindInteractionEnabled = false
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.underPageBackgroundColor = UIColor(Theme.content)
+        view.accessibilityIdentifier = "your-app-page"
+        session.surface = self
+    }
+
+    func show() {
+        prepare()
+        view.load(URLRequest(url: URL(string: own + "index.html")!))
+    }
+    /// The entries as they are now, for the page about to load.
+    private func prepare() {
+        let c = view.configuration.userContentController
+        c.removeAllUserScripts()
+        c.addUserScript(WKUserScript(source: AppPageScripts.takeOut, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        c.addUserScript(WKUserScript(source: AppPageScripts.bridge(entries: session.entries), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    func handOver() async {
+        // A page that does not answer (a loop without an end) does not hold anything up.
+        await withLimit { [view] in _ = try? await view.evaluateJavaScript("window.__saHandOver && window.__saHandOver(); 0") }
+    }
+    func isTyping() async -> Bool {
+        var yes = false
+        await withLimit { [view] in yes = (try? await view.callAsyncJavaScript(AppPageScripts.typing, contentWorld: .defaultClient)) as? Bool ?? false }
+        return yes
+    }
+    private func withLimit(_ work: @escaping @MainActor () async -> Void) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            var open = true
+            func end() { if open { open = false; c.resume() } }
+            Task { await work(); end() }
+            Task { try? await Task.sleep(for: .seconds(2)); end() }
+        }
+    }
+
+    /// Off screen for good, with what it still held.
+    func close() async {
+        await handOver()
+        view.stopLoading()
+        let c = view.configuration.userContentController
+        c.removeAllScriptMessageHandlers()
+        c.removeAllUserScripts()
+        view.removeFromSuperview()
+        if session.surface === self { session.surface = nil }
+    }
+
+    fileprivate func said(_ m: WKScriptMessage) {
+        guard m.frameInfo.isMainFrame, m.webView === view, m.frameInfo.request.url?.absoluteString.hasPrefix(own) == true,
+              let text = m.body as? String, text.utf8.count <= AppLimits.dataBytes * 3,
+              let rows = try? JSONDecoder().decode([[String?]].self, from: Data(text.utf8)) else { return }
+        var changes: [(key: String, value: String?)] = []
+        for r in rows { guard r.count == 2, let k = r[0] else { return }; changes.append((k, r[1])) }
+        session.enter(changes)
+    }
+
+    fileprivate func answer(_ task: any WKURLSchemeTask) {
+        guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
+        let say = { (status: Int, type: String, body: Data) in
+            task.didReceive(HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: Self.headers(type, body.count))!)
+            task.didReceive(body)
+            task.didFinish()
+        }
+        guard url.absoluteString.hasPrefix(own), (task.request.httpMethod ?? "GET") == "GET", let path = url.path(percentEncoded: false).removingPrefix("/"),
+              let f = session.body(of: path.isEmpty ? "index.html" : path) else { return say(404, "text/plain", Data()) }
+        say(200, f.type, f.data)
+    }
+    private static func headers(_ type: String, _ length: Int) -> [String: String] {
+        ["content-type": type, "content-length": String(length), "content-security-policy": AppLock.policy, "x-content-type-options": "nosniff",
+         "access-control-allow-origin": "null", "x-dns-prefetch-control": "off", "referrer-policy": "no-referrer", "cache-control": "no-store"]
+    }
+}
+
+extension LockedPage: WKNavigationDelegate, WKUIDelegate {
+    func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, preferences p: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        p.isLockdownModeEnabled = true
+        // It stays at its own address, in its one frame. No link opens anything, here or in another app.
+        guard let to = a.request.url?.absoluteString, to.hasPrefix(own), a.targetFrame?.isMainFrame == true, !a.shouldPerformDownload else { return (.cancel, p) }
+        let here = w.url?.absoluteString.prefix { $0 != "#" } ?? ""
+        // Another page of its own: with the entries as they are by then.
+        if to.prefix(while: { $0 != "#" }) != here || a.navigationType == .reload { await handOver(); prepare() }
+        return (.allow, p)
+    }
+    func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        r.canShowMIMEType && r.response.url?.absoluteString.hasPrefix(own) == true ? .allow : .cancel
+    }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { show() }
+    func webView(_ w: WKWebView, decideMediaCapturePermissionsFor o: WKSecurityOrigin, initiatedBy f: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }
+    func webView(_ w: WKWebView, requestDeviceOrientationAndMotionPermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo) async -> WKPermissionDecision { .deny }
+    @available(iOS 27.0, *)
+    func webView(_ w: WKWebView, requestGeolocationPermissionFor o: WKSecurityOrigin, initiatedBy f: WKFrameInfo) async -> WKPermissionDecision { .deny }
+    /// A file input would offer the camera and the photos.
+    @available(iOS 18.4, *)
+    func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo) async -> [URL]? { nil }
+    func webView(_ w: WKWebView, contextMenuConfigurationFor e: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? { nil }
+}
+
+/// WebKit keeps its handlers for as long as the page's settings live: this one holds the page weakly.
+@MainActor
+private final class Bin: NSObject, WKURLSchemeHandler, WKScriptMessageHandler {
+    weak var page: LockedPage?
+    func webView(_ w: WKWebView, start t: any WKURLSchemeTask) { if let page { page.answer(t) } else { t.didFailWithError(URLError(.cancelled)) } }
+    func webView(_ w: WKWebView, stop t: any WKURLSchemeTask) {}
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { page?.said(m) }
+}
+
+private extension String {
+    func removingPrefix(_ p: String) -> String? { hasPrefix(p) ? String(dropFirst(p.count)) : nil }
+}
+
+struct LockedPageView: UIViewRepresentable {
+    let page: LockedPage
+    func makeUIView(context: Context) -> WKWebView { page.view }
+    func updateUIView(_ v: WKWebView, context: Context) {}
+}

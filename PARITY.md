@@ -34,6 +34,7 @@ asked what exists rather than the app trusting what it recorded).
 | Projects, chats, Pinned, Favorites, agents, search scoped to the workspace | ✅ | `Connection.visibleTree` / `visibleChats`; the Computer row's chats carry their own `spaceId` |
 | Move a project / chat to another workspace | ✅ | context menus; `spaces.assign`, `chat.moveSpace` (UI compiles; the hold-menu itself was not exercised on the simulator) |
 | Favorites section, star / unstar | ✅ | newest first, 8 then "Show all", pinned left to Pinned; `chat.favorite` |
+| Apps: open one of your own | ✅ | "Your apps" (`Features/YourApps/`, `apps.*` RPCs, `packages.apps`): list, open full screen, entries saved on the Mac, offline and "Not saved" said. Apps from other people, making, adding, sharing and Undo stay on the Mac. The lock (`AppLock.swift`) is not to be loosened without an independent security review (29 Dec 2026) |
 | Computer row | ✅ | opens the Computer chat; the desk view itself is ❌ (see Computer) |
 | Chats row (the Computer's conversations, plain) | ✅ | opens its own list — New chat, rename, delete, previews |
 | Browse group, `+` new tab, "Open a tab to browse" | ✅ | `workspace.createBrowser` |
