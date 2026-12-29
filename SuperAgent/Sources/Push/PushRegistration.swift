@@ -69,19 +69,27 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         log.error("apns registration failed: \(error.localizedDescription, privacy: .public)")
     }
 
+    // Keep explicit completion handlers here. The async Objective-C bridge can call
+    // UIKit's completion on a concurrency worker even when route() hops to MainActor.
+    // Build 415's device crash matches the return address of that generated call.
     // Foreground: show the banner anyway (the chat may not be the one on screen).
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+                                            willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        Task { @MainActor in completionHandler([.banner, .sound, .list]) }
     }
 
     // A tap or an action button. Runs in the background for actions.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         // Pull the Sendable bits out before hopping actors.
         let info = PushInfo(userInfo: response.notification.request.content.userInfo)
         let action = response.actionIdentifier
-        guard let info else { return }
-        await Self.route(info: info, action: action)
+        Task { @MainActor in
+            if let info { await Self.route(info: info, action: action) }
+            // Invalid/unrecognized payloads must finish too, exactly once.
+            completionHandler()
+        }
     }
 
     @MainActor
