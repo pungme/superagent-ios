@@ -82,7 +82,7 @@ struct CalendarView: View {
                     .accessibilityAddTraits(.isHeader).accessibilityIdentifier("calendar-month")
                 Spacer()
                 if !cal.isDate(day, inSameDayAs: today) || !cal.isDate(month, equalTo: today, toGranularity: .month) {
-                    Button("Today") { withAnimation(.snappy(duration: 0.2)) { go(to: today) } }.superFont(14).frame(minHeight: 44)
+                    Button("Today") { withAnimation(AppMotion.animation(.change)) { go(to: today) } }.superFont(14).frame(minHeight: 44)
                 }
                 step(-1, "chevron.left", "Previous month")
                 step(1, "chevron.right", "Next month")
@@ -108,7 +108,7 @@ struct CalendarView: View {
 
     private func turn(_ by: Int) {
         guard let first = cal.date(from: cal.dateComponents([.year, .month], from: month)), let m = cal.date(byAdding: .month, value: by, to: first) else { return }
-        withAnimation(.snappy(duration: 0.2)) { month = m }
+        withAnimation(AppMotion.animation(.change)) { month = m }
     }
 
     private func dayCell(_ d: Date, today: Date) -> some View {

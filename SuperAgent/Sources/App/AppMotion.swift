@@ -41,7 +41,7 @@ enum Haptics {
 }
 
 /// Re-evaluate the policy when a person changes accessibility or power settings with the app open.
-/// Disabling inherited transactions also covers existing custom transitions; system navigation keeps
+/// Clearing the inherited animation also covers existing custom transitions; system navigation keeps
 /// its own accessibility behavior. Do not animate this modifier or give a transcript an animation.
 struct MotionPreferences: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,10 +51,9 @@ struct MotionPreferences: ViewModifier {
         content
             .environment(\.motionPolicy, MotionPolicy(reduceMotion: reduceMotion, lowPower: lowPower, voiceOver: voiceOver))
             .transaction { transaction in
-                if reduceMotion || voiceOver || lowPower {
-                    transaction.animation = nil
-                    transaction.disablesAnimations = true
-                }
+                // Not `disablesAnimations`: that also cuts the system's own push short, and a chat opened at launch
+                // then grew out of the corner over a blank page.
+                if reduceMotion || voiceOver || lowPower { transaction.animation = nil }
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                 lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled

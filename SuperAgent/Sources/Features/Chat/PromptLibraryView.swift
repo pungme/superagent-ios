@@ -307,7 +307,7 @@ struct PromptLibrarySheet: View {
         Task {
             do {
                 try await library.remove(p)
-                withAnimation(.easeOut(duration: 0.2)) { undoShown = true }
+                withAnimation(AppMotion.animation(.change)) { undoShown = true }
             } catch {
                 if library.deleted.contains(where: { $0.id == p.id }) {
                     undoShown = true

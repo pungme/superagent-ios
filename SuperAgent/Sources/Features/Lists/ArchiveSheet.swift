@@ -45,7 +45,7 @@ struct ArchiveSheet: View {
                                            description: Text("Archive a chat or a project from its menu. It leaves the lists and keeps everything."))
                 }
             }
-            .animation(.snappy(duration: 0.25), value: projects.count + chats.count)
+            .animation(AppMotion.animation(.navigation), value: projects.count + chats.count)
             .navigationTitle("Archive")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

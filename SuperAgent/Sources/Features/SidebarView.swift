@@ -346,6 +346,9 @@ struct SidebarView: View {
             .listRowSeparator(asSidebar ? .hidden : .automatic)
             .listSectionSeparator(asSidebar ? .hidden : .automatic)
         }
+        // What is open is stored (@AppStorage), and a stored value drops the `withAnimation` it was changed in: the rows
+        // snapped. The list follows the stored value itself.
+        .animation(AppMotion.animation(.change), value: [String(conductorOpen), reposOpenRaw, foldedRaw, collapsedRaw])
         .listStyle(.plain)
         // The gap above each section header, tight and the same everywhere (the picker to Conductor was a hand's width).
         .listSectionSpacing(.compact)
@@ -376,7 +379,7 @@ struct SidebarView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: connection.state == .connected)
+        .animation(AppMotion.animation(.change), value: connection.state == .connected)
         // The workspace on screen, top left like a profile, as on the Mac: always in reach, never
         // scrolled away with the list.
         .safeAreaInset(edge: .top, spacing: 0) {

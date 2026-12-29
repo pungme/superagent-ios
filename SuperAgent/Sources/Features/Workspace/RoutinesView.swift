@@ -175,7 +175,7 @@ private struct RoutineSheet: View {
                     // A long one folded: its runs are under it.
                     Text(routine.prompt).lineLimit(wholePrompt ? nil : 6).textSelection(.enabled)
                     if routine.prompt.count > 240 || routine.prompt.split(separator: "\n").count > 6 {
-                        Button(wholePrompt ? "Show less" : "Show all") { withAnimation(.snappy(duration: 0.2)) { wholePrompt.toggle() } }.superFont(14)
+                        Button(wholePrompt ? "Show less" : "Show all") { withAnimation(AppMotion.animation(.change)) { wholePrompt.toggle() } }.superFont(14)
                     }
                 }
                     .listRowBackground(Theme.card)

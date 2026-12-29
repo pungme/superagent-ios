@@ -38,7 +38,7 @@ struct ListsLayer: ViewModifier {
                         }
                 }
             }
-            .animation(.snappy(duration: 0.25), value: state.note)
+            .animation(AppMotion.animation(.navigation), value: state.note)
             #if DEBUG
             // `-listsSheet archive|arrange|shortcuts|changes:<chat>|branch:<project>:<branch>`: open on it, to look at.
             .task(id: connection.machine.id) {

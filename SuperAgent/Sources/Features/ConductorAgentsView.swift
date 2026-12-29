@@ -853,7 +853,7 @@ struct AgentFilterRow: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(AgentFilter.allCases, id: \.self) { f in
-                Button { withAnimation(.snappy(duration: 0.2)) { filter = f }; Haptics.tap() } label: {
+                Button { withAnimation(AppMotion.animation(.change)) { filter = f }; Haptics.tap() } label: {
                     Text(label(f)).superFont(13, weight: filter == f ? .semibold : .regular)
                         .foregroundStyle(filter == f ? Theme.textPrimary : Theme.textSecondary)
                         .lineLimit(1).minimumScaleFactor(0.8)

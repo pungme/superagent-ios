@@ -45,7 +45,7 @@ struct CommandBox: View {
                     .accessibilityIdentifier("command-below")
             }
             if more, seen == nil || count <= Self.boxed {
-                Button { withAnimation(.snappy(duration: 0.2)) { open.toggle() } } label: {
+                Button { withAnimation(AppMotion.animation(.change)) { open.toggle() } } label: {
                     Label(open ? "Show less" : "Show all \(count) lines", systemImage: open ? "chevron.up" : "chevron.down")
                         .superFont(12.5, weight: .semibold).foregroundStyle(Theme.textPrimary)
                         .frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle())

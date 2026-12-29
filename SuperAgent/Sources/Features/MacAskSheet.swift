@@ -195,7 +195,7 @@ struct MacAskLayer: ViewModifier {
             if let ask = asks.first { bar(ask) }
             content
         }
-        .animation(.snappy(duration: 0.25), value: asks.first?.id)
+        .animation(AppMotion.animation(.navigation), value: asks.first?.id)
         // By what it is about, not by id: reworded on the Mac, the sheet shows it as it reads now.
         .sheet(isPresented: Binding(get: { shown != nil && asks.contains { $0.kind == shown } }, set: { if !$0 { shown = nil } })) {
             if let ask = asks.first(where: { $0.kind == shown }) {

@@ -235,7 +235,7 @@ struct BrowserMirror: View {
         HStack(spacing: 0) {
             ForEach(PageControlMode.allCases, id: \.self) { m in
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) { modeRaw = m.rawValue }
+                    withAnimation(AppMotion.animation(.press)) { modeRaw = m.rawValue }
                     Haptics.tap()
                 } label: {
                     Image(systemName: m == .touch ? "hand.point.up.left" : "cursorarrow")
@@ -861,16 +861,16 @@ struct MirrorPiP<Content: View>: View {
                             if pinching { return }
                             drag = g.translation
                             if !dragging, hypot(g.translation.width, g.translation.height) > 4 {
-                                withAnimation(.easeOut(duration: 0.12)) { dragging = true }
+                                withAnimation(AppMotion.animation(.press)) { dragging = true }
                             }
                         }
                         .onEnded { g in
                             if pinching {
-                                withAnimation(.easeOut(duration: 0.12)) { drag = .zero; dragging = false }
+                                withAnimation(AppMotion.animation(.press)) { drag = .zero; dragging = false }
                                 return
                             }
                             if hypot(g.translation.width, g.translation.height) < 6 {
-                                withAnimation(.easeOut(duration: 0.12)) { drag = .zero; dragging = false }
+                                withAnimation(AppMotion.animation(.press)) { drag = .zero; dragging = false }
                                 // A tap: on the × in the corner, or on the picture.
                                 let left = home.x - card.width / 2, top = home.y - card.height / 2
                                 let onClose = g.startLocation.x - left < 36 && g.startLocation.y - top < 36
@@ -1191,10 +1191,10 @@ struct PageSurface: View {
         lastClick = second || right ? nil : (f, .now)
         Haptics.tap()
         if let mark {
-            withAnimation(.easeOut(duration: 0.12)) { ripple = mark }
+            withAnimation(AppMotion.animation(.press)) { ripple = mark }
             Task {
                 try? await Task.sleep(for: .milliseconds(260))
-                withAnimation(.easeOut(duration: 0.2)) { ripple = nil }
+                withAnimation(AppMotion.animation(.change)) { ripple = nil }
             }
         }
     }
@@ -1288,7 +1288,7 @@ private struct PagePointer: View {
             .frame(width: 14, height: 21)
             .scaleEffect(pressed ? 0.85 : 1, anchor: .topLeading)
             .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
-            .animation(.easeOut(duration: 0.1), value: pressed)
+            .animation(AppMotion.animation(.press), value: pressed)
     }
 
     private struct ArrowShape: Shape {
