@@ -207,6 +207,7 @@ final class AppSession: Identifiable {
         do {
             if canShow, checked {
                 let s = try await link.apps("apps.state", ["id": .string(id)], as: WireAppState.self)
+                if case .gone = trouble { trouble = nil }
                 if s.page == pageRev, s.data == macRev { newer = nil; push(); return }
                 // What was entered here goes first: the Mac then says whether the two clash.
                 if isUnsaved { push(); return }

@@ -149,12 +149,17 @@ struct AppSessionTests {
     }
 
     @Test func deletedOnTheMac() async {
-        let s = await open()
+        let s = await open(), was = mac.kept
         mac.kept = []
         s.enter([("a", "2")])
         await s.settled()
         guard case .gone = s.trouble else { Issue.record("not said"); return }
         #expect(s.isUnsaved && s.unsavedText.contains("2"))
+        // It is back after all (its agent was in the middle of writing it).
+        mac.kept = was
+        await s.check()
+        await s.settled()
+        #expect(there["a"] == "2" && s.trouble == nil && !s.isUnsaved)
     }
 
     @Test func tooMuch() async {
