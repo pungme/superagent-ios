@@ -55,6 +55,9 @@ struct AppHostTests {
         page.view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
         w.rootViewController?.view.addSubview(page.view)
         page.show()
+        // As the screen does it (AppScreen, .task(id: session.showing)).
+        var showing = s.showing
+        func look() async { await s.check(); if s.showing != showing { showing = s.showing; page.show() } }
         func here(_ code: String) async -> String { (try? await page.view.evaluateJavaScript(code)).map { "\($0)" } ?? "" }
         try await until("open here") { await here("typeof window.set") == "function" }
 
@@ -67,7 +70,7 @@ struct AppHostTests {
 
         // Entered on the Mac: here.
         _ = try await host.onMac(id, "set('fromMac', 'bread')")
-        try await until("in the phone's page") { await s.check(); return await here("a.textContent").contains("fromMac=bread") }
+        try await until("in the phone's page") { await look(); return await here("a.textContent").contains("fromMac=bread") }
 
         // Too long for one answer or one save.
         _ = await here("set('long', 'ab😀é'.repeat(90000)); 0")

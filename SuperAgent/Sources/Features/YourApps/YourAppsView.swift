@@ -3,6 +3,7 @@ import SwiftUI
 /// The line in the sidebar's list, above Conductor as on the Mac. Nothing at all from a Mac that does not offer it.
 struct YourAppsRow: View {
     let connection: Connection
+    @Environment(\.inSidebar) private var inSidebar
     var body: some View {
         if YourApps.offered(connection) {
             Section {
@@ -19,7 +20,7 @@ struct YourAppsRow: View {
                     .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.hoverPlain)
-                .listRowBackground(Color.clear)
+                .listRowBackground(inSidebar ? Color.clear : Theme.card)
                 .listRowInsets(EdgeInsets(top: 2, leading: 26, bottom: 2, trailing: 12))
                 .accessibilityIdentifier("your-apps")
             }
@@ -42,6 +43,10 @@ struct YourAppsLayer: ViewModifier {
             }
     }
 }
+
+/// The app's amber is a dot's colour: as words on a light ground it cannot be read.
+private let unsavedColor = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.941, green: 0.706, blue: 0.161, alpha: 1)
+    : UIColor(red: 0.6, green: 0.35, blue: 0, alpha: 1) })
 
 @MainActor private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
@@ -91,7 +96,7 @@ struct YourAppsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(a.name).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(2)
                                 if apps.sessions[a.id]?.isUnsaved == true {
-                                    Text("Not saved on your Mac yet").superFont(12.5).foregroundStyle(Theme.needsYou)
+                                    Text("Not saved on your Mac yet").superFont(12.5).foregroundStyle(unsavedColor)
                                 }
                             }
                         }
@@ -180,7 +185,7 @@ struct AppScreen: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(app.name).superFont(16, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                    Text(status.words).superFont(11.5).foregroundStyle(status.bad ? Theme.needsYou : Theme.textSecondary)
+                    Text(status.words).superFont(11.5).foregroundStyle(status.bad ? unsavedColor : Theme.textSecondary)
                         .accessibilityIdentifier("your-app-status")
                 }
             }

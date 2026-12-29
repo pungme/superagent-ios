@@ -32,8 +32,8 @@ final class YourAppsUITests: XCTestCase {
     private func add(_ name: String) {
         let field = app.webViews.textFields.firstMatch
         field.tap()
-        field.typeText(name)
-        app.webViews.buttons["Add"].firstMatch.tap()
+        // The keyboard covers the page's own button: Return, as a finger would.
+        field.typeText(name + "\n")
         XCTAssertTrue(app.webViews.staticTexts[name].firstMatch.waitForExistence(timeout: 5))
     }
     private func shoot(_ name: String) {

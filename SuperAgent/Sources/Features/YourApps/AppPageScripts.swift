@@ -87,6 +87,17 @@ enum AppPageScripts {
     }))
     """
 
+    /// These pages are made for a Mac's window. As wide as this screen; no zoom when a finger goes into a field (iOS does that
+    /// under 16 px, and stays zoomed), pinching still works; and iOS's own date fields as wide as they are asked to be.
+    static let fit = """
+    const v = document.querySelector('meta[name=viewport]') || document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'viewport' }))
+    v.content = (v.content || 'width=device-width, initial-scale=1').replace(/,?\\s*(maximum-scale|user-scalable)\\s*=[^,]*/g, '') + ', maximum-scale=1'
+    const dates = ['date', 'time', 'month', 'week', 'datetime-local'].map((t) => 'input[type=' + t + ']').join()
+    document.head.prepend(Object.assign(document.createElement('style'), { textContent:
+      ':is(' + dates + '){-webkit-appearance:none;appearance:none;display:inline-flex!important;align-items:center;min-width:0;max-width:100%}' +
+      '::-webkit-date-and-time-value{text-align:start;margin:0}' }))
+    """
+
     /// Asked in a world of our own, so the page cannot answer for itself.
     static let typing = """
     const e = document.activeElement

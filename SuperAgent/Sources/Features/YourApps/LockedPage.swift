@@ -47,6 +47,7 @@ final class LockedPage: NSObject, AppSurface {
         c.removeAllUserScripts()
         c.addUserScript(WKUserScript(source: AppPageScripts.takeOut, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         c.addUserScript(WKUserScript(source: AppPageScripts.bridge(entries: session.entries), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        c.addUserScript(WKUserScript(source: AppPageScripts.fit, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
     }
 
     func handOver() async {
@@ -119,7 +120,9 @@ extension LockedPage: WKNavigationDelegate, WKUIDelegate {
     }
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { show() }
     func webView(_ w: WKWebView, decideMediaCapturePermissionsFor o: WKSecurityOrigin, initiatedBy f: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }
-    func webView(_ w: WKWebView, requestDeviceOrientationAndMotionPermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo) async -> WKPermissionDecision { .deny }
+    /// With its answer handed back: a near miss is never called, and iOS would ask the person (AppLockTests checks every one).
+    func webView(_ w: WKWebView, requestDeviceOrientationAndMotionPermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
     @available(iOS 27.0, *)
     func webView(_ w: WKWebView, requestGeolocationPermissionFor o: WKSecurityOrigin, initiatedBy f: WKFrameInfo) async -> WKPermissionDecision { .deny }
     /// A file input would offer the camera and the photos.
