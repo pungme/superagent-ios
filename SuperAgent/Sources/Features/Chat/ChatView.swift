@@ -854,6 +854,7 @@ struct ChatView: View {
             let next = ScrollFollowPolicy.onFingerRest(
                 atEnd: end, currentFloor: windowFloor, firstVisibleId: window.firstItemId
             )
+            scrollMetrics.heldByTouch = false
             if windowFloor != next.floor { windowFloor = next.floor }
             if atBottom != end { atBottom = end }
             if following != next.following { following = next.following }
@@ -1304,6 +1305,15 @@ struct ChatView: View {
         guard gate.generation == generation else { return }
         for (k, v) in d.stats { HangGuard.shared.note(k, v) }
         HangGuard.shared.mark("rebuilt: \(d.turns.count) turns")
+        // Nothing is let go of at the top from the moment a finger touches the chat: the drag is only known some frames
+        // later, and in between the rows went from under it (2135 pt for a frame, one touch in six, 2026-12-29).
+        if prependKeeper.scrollView?.isTracking == true {
+            if windowFloor == nil { windowFloor = window.firstItemId; scrollMetrics.heldByTouch = true }
+        } else if scrollMetrics.heldByTouch, !scrollMetrics.fingerScrolling {
+            // It was a tap, or the drag came to rest and has decided itself.
+            scrollMetrics.heldByTouch = false
+            if following { windowFloor = nil }
+        }
         turns = d.turns
         if actions.lastOwn != d.lastOwn { actions.lastOwn = d.lastOwn }
         // What arrives while someone reads further up is left out once the whole weighs too much.
@@ -2734,6 +2744,8 @@ private final class ScrollMetrics: @unchecked Sendable {
     var fingerScrolling = false
     var atBottom = true
     var scrollEndPending = false
+    /// The top of what is laid out was fixed by a touch that is not a drag yet.
+    var heldByTouch = false
     /// Earlier rows were just asked for by scrolling and are being laid out.
     var earlierPending = false
     /// The same for newer rows at the bottom.
