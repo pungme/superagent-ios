@@ -157,14 +157,14 @@ struct PinStrip: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(finding ? "Going back to it · tap to stop" : pins.count > 1 ? "Pinned \(at + 1) of \(pins.count)" : "Pinned")
                             .superFont(11, weight: .semibold).foregroundStyle(Theme.textSecondary)
-                        Text(pin.text.collapsingWhitespace).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        Text(Self.words(pin.text)).superFont(13).foregroundStyle(Theme.textPrimary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, 12).frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Pinned message: \(pin.text)")
+            .accessibilityLabel("Pinned message: \(Self.words(pin.text))")
             .accessibilityHint("Goes to it")
             .accessibilityIdentifier("pin-strip")
             Button { unpin(pin) } label: {
@@ -179,6 +179,11 @@ struct PinStrip: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.border))
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 10).padding(.top, 6)
+    }
+
+    /// Plain words, as the lines in the Chats list: no Markdown marks.
+    static func words(_ text: String) -> String {
+        ChatsListView.previewText(text) ?? (text.contains("![") ? "Picture" : text.collapsingWhitespace)
     }
 
     /// What it covers of the page, kept free above the first message.

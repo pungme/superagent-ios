@@ -180,6 +180,7 @@ final class HistoryUITests: XCTestCase {
         let strip = app.buttons["pin-strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 10))
         shot("pins")
+        XCTAssertFalse(strip.label.contains("**"), "plain words: \(strip.label)")
         let words = strip.label.replacingOccurrences(of: "Pinned message: ", with: "")
         let first = String(words.prefix(24))
         strip.tap()

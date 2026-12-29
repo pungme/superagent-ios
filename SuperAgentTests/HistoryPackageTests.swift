@@ -341,6 +341,14 @@ struct HistoryPackageTests {
         #expect(q("no at all") == nil)
     }
 
+    @Test func thePinnedStripSaysPlainWords() {
+        #expect(PinStrip.words("Done. Three things changed:\n- **Header**: the nav collapses at `640pt`\n- **Hero**: see [the page](https://a.b)")
+            == "Done. Three things changed: Header: the nav collapses at 640pt Hero: see the page")
+        #expect(PinStrip.words("```swift\nlet a = 1\n```") == "let a = 1")
+        #expect(PinStrip.words("Two lines,\n\nno marks: 2 - 1 = 1") == "Two lines, no marks: 2 - 1 = 1")
+        #expect(PinStrip.words("![](/tmp/shot.png)") == "Picture")
+    }
+
     @Test func aPickedFileTakesThePlaceOfWhatWasTyped() throws {
         let end = try #require(MentionRules.asked(in: "fix @he", caret: nil))
         #expect(MentionRules.put("src/Hero.tsx", for: end, in: "fix @he") == ("fix @src/Hero.tsx ", 18))
