@@ -103,3 +103,69 @@ final class PermissionWordsUITests: XCTestCase {
         }
     }
 }
+
+/// A tap answers the card drawn under the finger, or none. Real agent cards in the real list, made-up agents that
+/// trade places (`-agentsTrade`, TapWatch): while cards glided, Allow on one answered another (2026-12-30).
+@MainActor
+final class AnswerUnderTheFingerUITests: XCTestCase {
+    private struct Watch { var touches = 0; var moving = 0; var answers: [(drawn: String, answered: String, after: Int)] = [] }
+
+    private func open(_ more: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-withConductor", "-conductorPollFast",
+                               "-agentsTrade", "-openChat", "cm", "-tab", "projects"] + more
+        app.launch()
+        let allow = app.buttons.matching(identifier: "agent-approve").firstMatch
+        let line = app.descendants(matching: .any).matching(identifier: "conductor-needs-line").firstMatch
+        let end = Date().addingTimeInterval(20)
+        while Date() < end, !allow.exists, !line.exists { usleep(200_000) }
+        if !allow.exists { line.tap() }
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "the agents list shows its cards")
+        sleep(2)
+        return app
+    }
+
+    private func watch(_ app: XCUIApplication) -> Watch {
+        let label = app.descendants(matching: .any).matching(identifier: "tap-watch").firstMatch.label
+        var w = Watch()
+        for part in label.split(separator: " ") {
+            let p = part.split(separator: "=", maxSplits: 1).map(String.init)
+            guard p.count == 2 else { continue }
+            if p[0] == "touches" { w.touches = Int(p[1]) ?? 0 }
+            if p[0] == "moving" { w.moving = Int(p[1]) ?? 0 }
+            if p[0] == "answers" {
+                w.answers = p[1].split(separator: ",").map {
+                    let a = $0.split(whereSeparator: { ">@".contains($0) }).map(String.init)
+                    return (a[0], a[1], Int(a[2]) ?? -1)
+                }
+            }
+        }
+        add(XCTAttachment(string: label))
+        print("TAPWATCH", label)
+        return w
+    }
+
+    func testATapNeverAnswersAnotherCard() {
+        let app = open([])
+        // Many quick taps on one spot: the cards change places under it again and again.
+        for _ in 0..<16 {
+            app.buttons.matching(identifier: "agent-approve").element(boundBy: 1).tap(withNumberOfTaps: 10, numberOfTouches: 1)
+        }
+        let w = watch(app)
+        XCTAssertGreaterThan(w.touches, 100, "the taps arrived")
+        XCTAssertGreaterThan(w.answers.count, 20, "taps on cards that stand still answer")
+        for a in w.answers { XCTAssertEqual(a.answered, a.drawn, "answered the card drawn under the finger") }
+        XCTAssertEqual(w.moving, 0, "no card with a request is drawn away from its place")
+        XCTAssertTrue(w.answers.allSatisfy { $0.after >= 300 }, "a card that just came under the finger takes no answer: \(w.answers.map(\.after).sorted().prefix(5))")
+    }
+
+    func testANormalTapAnswersAtOnce() {
+        let app = open(["-agentsStay"])
+        for i in 0..<3 {
+            app.buttons.matching(identifier: "agent-approve").element(boundBy: i).tap()
+            XCTAssertEqual(watch(app).answers.count, i + 1, "one tap, one answer")
+        }
+        XCTAssertEqual(Set(watch(app).answers.map(\.answered)).count, 3)
+        for a in watch(app).answers { XCTAssertEqual(a.answered, a.drawn) }
+    }
+}

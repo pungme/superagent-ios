@@ -154,7 +154,7 @@ struct StepGroupRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
+            Button { AnswerRest.chatOpened = Date(); withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
                         .superFont(10, weight: .bold)
@@ -281,7 +281,7 @@ struct DiffCard: View {
         let added = hunks.reduce(0) { $0 + $1.added.count }
         let removed = hunks.reduce(0) { $0 + $1.removed.count }
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
+            Button { AnswerRest.chatOpened = Date(); withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.text").superFont(11).foregroundStyle(Theme.textTertiary).frame(width: 14)
                     Text(file).superFont(12.5, weight: .medium).foregroundStyle(Theme.textSecondary)

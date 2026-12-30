@@ -1767,6 +1767,7 @@ struct ChatView: View {
     }
 
     private func pick(_ p: ChoicePick) {
+        guard AnswerRest.chatStands else { return }
         // Claimed on the Mac first (AskLink): a relayed copy goes straight to its agent, and a copy
         // answered anywhere else sends nothing. Until it is through, the connection holds it.
         let took = connection.answerAsk(
@@ -2050,6 +2051,7 @@ struct ChatView: View {
     }
 
     private func answer(id: String, approve: Bool, turn: Bool) {
+        guard AnswerRest.chatStands else { return }
         Task {
             do { try await connection.answerApproval(id: id, approve: approve, trustRest: turn); Haptics.success() }
             catch { self.error = error.localizedDescription }
