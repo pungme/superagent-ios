@@ -345,6 +345,8 @@ struct SmallCapsHeader: View {
     /// How many are under it, quiet after the title; none for a list that does not count.
     var count = 0
     var tint: Color? = nil
+    /// Pulls the title up into the gap the system leaves above a List section. Outside a List there is no such gap: pass 0.
+    var tuck: CGFloat = SectionHeaderTuck.top
     var body: some View {
         HStack(spacing: 6) {
             Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
@@ -354,7 +356,7 @@ struct SmallCapsHeader: View {
             }
         }
             .frame(minHeight: 36, alignment: .leading)
-            .padding(.top, SectionHeaderTuck.top)
+            .padding(.top, tuck)
             .textCase(nil)
     }
 }

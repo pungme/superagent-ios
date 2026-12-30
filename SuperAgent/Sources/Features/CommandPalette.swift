@@ -70,7 +70,7 @@ struct CommandPalette: View {
                         }
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             if index == 0 || items[index - 1].section != item.section {
-                                SmallCapsHeader(title: item.section.rawValue)
+                                SmallCapsHeader(title: item.section.rawValue, tuck: 0)
                                     .padding(.horizontal, 16)
                             }
                             Button { run(item.action) } label: {
