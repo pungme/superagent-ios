@@ -9,7 +9,7 @@ struct RequestToAnswer: Identifiable, Hashable {
     var words: String = ""
     /// From a Conductor's page or list: everything that waits in that project, one after another, this one first.
     var project: WireWorkspace?
-    var sessions: [WireConductorSession] = []
+    var open: [Decision] = []
     var id: String { requestId }
 
     init(chatId: String, approval a: WireConductorSession.Approval) {
@@ -17,11 +17,13 @@ struct RequestToAnswer: Identifiable, Hashable {
     }
     /// `at`: the agent whose decision comes first; without one the first in order. nil when nothing waits.
     init?(in project: WireWorkspace, sessions: [WireConductorSession], at chatId: String? = nil) {
-        let open = Decision.open(sessions)
+        self.init(in: project, open: Decision.open(sessions), at: chatId)
+    }
+    init?(in project: WireWorkspace, open: [Decision], at chatId: String? = nil) {
         guard let first = open.first(where: { $0.session.chatId == chatId }) ?? open.first else { return nil }
         self.init(first)
         self.project = project
-        self.sessions = sessions
+        self.open = open
     }
     init(_ d: Decision) {
         let a = d.session.approval
@@ -106,7 +108,7 @@ struct RequestSheet: View {
     init(connection: Connection, request: RequestToAnswer) {
         self.connection = connection
         self.request = request
-        let open = request.project == nil ? [] : Decision.open(request.sessions)
+        let open = request.project == nil ? [] : request.open
         let first = open.first { $0.id == "a:" + request.requestId || $0.id == request.requestId }
         _walk = State(initialValue: DecisionWalk(open, at: first?.id))
     }
@@ -261,7 +263,7 @@ struct RequestSheet: View {
             .superFont(20, weight: .semibold).foregroundStyle(Theme.textPrimary)
             .accessibilityIdentifier("decision-end")
             if walk.answered > 0 {
-                Text(walk.answered == 1 ? "Your answer is with its agent." : "Your \(walk.answered) answers are with their agents.")
+                Text(sent)
                     .superFont(14).foregroundStyle(Theme.textSecondary)
             }
             ForEach(walk.open.compactMap { walk.items[$0] }) { d in
@@ -281,6 +283,13 @@ struct RequestSheet: View {
                 .accessibilityIdentifier("decision-close")
         }
         .padding(.top, 10)
+    }
+
+    private var sent: String {
+        let all = walk.done.filter(\.value.here).keys, own = all.filter { walk.items[$0]?.main == true }.count
+        if own == all.count { return own == 1 ? "Your answer is with the Conductor." : "Your \(own) answers are with the Conductor." }
+        if own > 0 { return "Your \(all.count) answers are with the agents and the Conductor." }
+        return all.count == 1 ? "Your answer is with its agent." : "Your \(all.count) answers are with their agents."
     }
 
     // MARK: On to the next
@@ -317,7 +326,7 @@ struct RequestSheet: View {
         while !Task.isCancelled {
             if let now = try? await connection.conductorState(workspaceId: project.id), !Task.isCancelled {
                 var next = walk
-                next.sync(Decision.open(now.sessions))
+                next.sync(Decision.open(now))
                 if next != walk { walk = next }
             }
             try? await Task.sleep(for: .seconds(2))
@@ -334,12 +343,13 @@ private struct PlainRequest: View {
     @State private var problem: String?
 
     var body: some View {
-        ApprovalCard(id: approval.requestId, toolName: approval.toolName ?? "", preview: HumanApproval.of(approval.preview).command ?? approval.preview,
-                     kind: approval.turnTrust == true ? "guardrail" : "permission", line: approval.words, risk: approval.risk, pending: !over,
+        ApprovalCard(id: approval.requestId, toolName: approval.toolName ?? "",
+                     preview: approval.kind == nil ? HumanApproval.of(approval.preview).command ?? approval.preview : approval.preview,
+                     kind: approval.kind ?? (approval.turnTrust == true ? "guardrail" : "permission"), line: approval.words, risk: approval.risk, pending: !over,
                      answer: { _, yes, turn in
                          Task {
                              if let why = await AgentApproval.answer(approval, approve: yes, turn: turn, on: connection, cancelled: { cancelled = true }) { problem = why }
-                             else if !cancelled { answered(!yes ? "Not allowed" : turn ? "Allowed for this turn" : "Allowed") }
+                             else if !cancelled { answered(approval.kind == "handoff" ? (yes ? "Done" : "Skipped") : !yes ? "Not allowed" : turn ? "Allowed for this turn" : "Allowed") }
                              cancelled = false
                          }
                      })

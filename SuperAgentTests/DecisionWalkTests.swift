@@ -76,4 +76,55 @@ struct DecisionWalkTests {
         #expect(r?.chatId == "c2" && r?.requestId.hasPrefix("q:c2@") == true)
         #expect(RequestToAnswer(in: WireWorkspace(id: "w", name: "shop", path: "/shop", kind: "local", status: .idle), sessions: []) == nil)
     }
+
+    // MARK: The Mac's own list (level 18)
+
+    private func item(_ id: String, _ chat: String, main: Bool? = nil, approval: String? = nil, ask: String? = nil, at: Double) -> WireDecisions.Item {
+        .init(id: id, chatId: chat, title: main == true ? "The Conductor" : chat, ticket: nil, main: main,
+              approval: approval.map { .init(requestId: $0, preview: "ls", toolName: "Bash") },
+              ask: ask.map { .init(question: $0, options: [.init(label: "Yes"), .init(label: "No")]) }, askAt: ask == nil ? nil : at, updatedAt: at)
+    }
+    private func state(_ sessions: [WireConductorSession], _ list: WireDecisions?) -> WireConductorState {
+        var st = WireConductorState(chatId: "main", routing: "auto", sessions: sessions)
+        st.decisions = list
+        return st
+    }
+
+    @Test func everyRequestOfAnAgentAndTheConductorsOwn() {
+        let sessions = [key(1), q(2)]
+        let st = state(sessions, .init(open: [item("a:g0", "c1", approval: "g0", at: 1), item("a:g1", "c1", approval: "g1", at: 2),
+                                              item("a:m", "main", main: true, approval: "m", at: 3), item("mac-2", "c2", ask: "Which colour for 2?", at: 4),
+                                              item("mac-3", "main", main: true, ask: "Start it?", at: 5)]))
+        let open = Decision.open(st)
+        #expect(open.map(\.id) == ["a:g0", "a:g1", "a:m", "mac-2", "mac-3"])
+        #expect(open.map(\.main) == [false, false, true, false, true])
+        // What the phone knows of the agent goes along; the request is the listed one, not the card's.
+        #expect(open[0].session.title == "Agent 1" && open[0].session.approval?.requestId == "g0")
+        #expect(open[4].session.chatId == "main" && open[4].session.title == "The Conductor")
+        #expect(RequestToAnswer(in: WireWorkspace(id: "w", name: "shop", path: "/shop", kind: "local", status: .idle), open: open, at: "c2")?.requestId == "mac-2")
+    }
+
+    @Test func aNewerRequestOfTheSameAgentDoesNotEndTheOneOnScreen() {
+        var w = DecisionWalk(Decision.open(state([key(1)], .init(open: [item("a:g1", "c1", approval: "g1", at: 1)]))))
+        w.sync(Decision.open(state([key(1)], .init(open: [item("a:g1", "c1", approval: "g1", at: 1), item("a:g2", "c1", approval: "g2", at: 2)]))))
+        #expect(w.cur == "a:g1" && w.done.isEmpty && w.round == ["a:g1", "a:g2"])
+    }
+
+    @Test func anAgentTheMacsListLeavesOutIsStillThere() {
+        #expect(Decision.open(state([key(1), q(2)], .init(open: [item("a:g1", "c1", approval: "g1", at: 1)]))).count == 2)
+    }
+
+    @Test func anOlderMacAndAListItCannotReadFallBackToTheCards() throws {
+        #expect(!state([key(1)], nil).oneByOne)
+        #expect(Decision.open(state([key(1), q(2)], nil)).map(\.session.ticket) == [1, 2])
+        for bad in [#"{"v":2,"open":[]}"#, #"{"v":1,"open":[{"id":4}]}"#, #"{"v":1}"#, "7", "[]"] {
+            let json = #"{"chatId":"main","routing":"auto","sessions":[{"chatId":"c1","title":"A","summary":"","status":"needs-you","updatedAt":1,"approval":{"requestId":"g","preview":"ls"}}],"decisions":"# + bad + "}"
+            let st = try JSONDecoder().decode(WireConductorState.self, from: Data(json.utf8))
+            #expect(!st.oneByOne, "\(bad)")
+            #expect(Decision.open(st).map(\.id) == ["a:g"])
+        }
+        let good = #"{"chatId":"main","routing":"auto","sessions":[],"decisions":{"v":1,"open":[{"id":"a:h","chatId":"main","title":"The Conductor","ticket":null,"main":true,"updatedAt":3,"approval":{"requestId":"h","preview":"Solve it","kind":"handoff"}}]}}"#
+        let st = try JSONDecoder().decode(WireConductorState.self, from: Data(good.utf8))
+        #expect(st.oneByOne && Decision.open(st).first?.session.approval?.kind == "handoff")
+    }
 }

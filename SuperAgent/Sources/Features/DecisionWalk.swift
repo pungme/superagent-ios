@@ -7,6 +7,8 @@ struct Decision: Identifiable, Hashable {
     let session: WireConductorSession
     let id: String
     let kind: Kind
+    /// The Conductor's own, not an agent's.
+    var main = false
 
     /// nil when nothing of this agent can be answered.
     init?(_ s: WireConductorSession) {
@@ -17,6 +19,20 @@ struct Decision: Identifiable, Hashable {
             id = "q:\(s.chatId)@\(Int64(s.askAt ?? 0))#\(c.question)|" + c.options.map(\.label).joined(separator: "|")
             kind = Self.letsOut(c) ? .go : .question
         } else { return nil }
+    }
+
+    /// One of the Mac's own list, with what the phone knows of its agent.
+    init?(_ x: WireDecisions.Item, in sessions: [WireConductorSession]) {
+        var s = sessions.first { $0.chatId == x.chatId }
+            ?? WireConductorSession(chatId: x.chatId, title: x.title, ticket: x.ticket, key: x.key, summary: "", status: "needs-you",
+                                    updatedAt: x.updatedAt, icon: x.main == true ? "chat" : x.icon)
+        (s.status, s.approval, s.ask, s.askImages, s.askAt, s.updatedAt) = ("needs-you", x.approval, x.ask, x.askImages, x.askAt, x.updatedAt)
+        session = s
+        id = x.id
+        main = x.main == true
+        if x.approval != nil { kind = .still }
+        else if let c = x.ask?.choices { kind = Self.letsOut(c) ? .go : .question }
+        else { return nil }
     }
 
     /// A question that lets something out or takes something away: last in line.
@@ -33,7 +49,14 @@ struct Decision: Identifiable, Hashable {
             return a != b ? a < b : $0.id < $1.id
         }
     }
-    static func open(_ sessions: [WireConductorSession]) -> [Decision] { inOrder(sessions.compactMap(Decision.init)) }
+    static func open(_ sessions: [WireConductorSession]) -> [Decision] { inOrder(sessions.compactMap { Decision($0) }) }
+    /// From the Mac's own list, and from the cards of agents it leaves out (a sign-in of their account). An older Mac
+    /// sends none: then it is one request for each agent, as its card has it.
+    static func open(_ state: WireConductorState) -> [Decision] {
+        guard let list = state.decisions, list.readable else { return open(state.sessions) }
+        let listed = Set(list.open.map(\.chatId))
+        return inOrder(list.open.compactMap { Decision($0, in: state.sessions) } + open(state.sessions.filter { !listed.contains($0.chatId) }))
+    }
 }
 
 /// Where the person is in them. Going on, going back, Later and closing answer nothing.

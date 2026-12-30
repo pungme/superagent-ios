@@ -15,6 +15,8 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var openOnly: Bool? = nil
         /// "Allow for this turn" is on offer. Newer Macs.
         var turnTrust: Bool? = nil
+        /// "handoff" (a step only a person can do) or "browser" (the person's own browser): no command. Newer Macs.
+        var kind: String? = nil
         /// What it wants in one line: the Mac's words, else made from the command.
         var words: String { line.flatMap { $0.isEmpty ? nil : $0 } ?? HumanApproval.of(preview).line }
     }
@@ -236,6 +238,44 @@ struct WireConductorState: Codable, Hashable, Sendable {
     var mainBehind: WireMainBehind? = nil
     /// The project's chats that are not connected to the Conductor.
     var unlinked: [WireLooseChat]? = nil
+    /// Everything that waits for the person here (Mac level 18). Without it the agents' own cards say what does.
+    var decisions: WireDecisions? = nil
+    /// The Mac sent the whole list: then it is answered in one place (RequestSheet), and the cards only point there.
+    var oneByOne: Bool { decisions?.readable == true }
+}
+
+/// `conductor.get {decisions: 1}` (the Mac's shared/decisions.ts phoneFeed): every open request of every agent, where a
+/// session carries only its newest, and the Conductor's own. A version this app does not know, or a list it cannot
+/// read, never costs the agents themselves: they load, and the phone goes by their cards.
+struct WireDecisions: Codable, Hashable, Sendable {
+    struct Item: Codable, Hashable, Sendable {
+        /// The Mac's own, the same for as long as it is open.
+        var id: String
+        var chatId: String
+        var title: String
+        var ticket: Int?
+        var key: String? = nil
+        var icon: String? = nil
+        /// The Conductor's own question or request, not an agent's.
+        var main: Bool? = nil
+        var approval: WireConductorSession.Approval? = nil
+        var ask: WireConductorSession.Ask? = nil
+        var askImages: [WireConductorSession.AskImage]? = nil
+        var askAt: Double? = nil
+        var updatedAt: Double
+    }
+    static let version = 1
+    var v: Int
+    var open: [Item]
+    var readable: Bool { v == Self.version }
+
+    init(open: [Item]) { v = Self.version; self.open = open }
+    init(from decoder: Decoder) throws {
+        let box = try? decoder.container(keyedBy: CodingKeys.self)
+        let items = try? box?.decode([Item].self, forKey: .open)
+        open = items ?? []
+        v = items == nil ? 0 : (try? box?.decode(Int.self, forKey: .v)) ?? 0
+    }
 }
 
 /// Auto-allow: every permission request of this Conductor's agents is allowed at once (not computer use,

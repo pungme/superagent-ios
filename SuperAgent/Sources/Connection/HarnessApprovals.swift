@@ -161,6 +161,32 @@ enum HarnessApprovals {
         }
     }
 
+    /// `-decisionFeed`: the whole list, as a Mac at level 18 sends it: the four, an older command of the second agent
+    /// that its card does not show, and the Conductor's own command and question.
+    static func addFeed(_ st: inout WireConductorState) {
+        guard decisions, ProcessInfo.processInfo.arguments.contains("-decisionFeed") else { return }
+        let at = began.timeIntervalSince1970 * 1000, main = st.chatId
+        func item(_ id: String, _ s: WireConductorSession) -> WireDecisions.Item {
+            .init(id: id, chatId: s.chatId, title: s.title, ticket: s.ticket, icon: s.icon, approval: s.approval, ask: s.ask,
+                  askImages: s.askImages, askAt: s.askAt, updatedAt: s.updatedAt)
+        }
+        var open = st.sessions.filter(\.hasRequest).map { s in item(s.approval.map { "a:" + $0.requestId } ?? "q:" + s.chatId, s) }
+        if var second = st.sessions.first(where: { $0.chatId == "d2" }) {
+            second.approval = .init(requestId: "gate-older", preview: "npm test -- --run src/checkout", line: "Wants to run: npm test -- --run src/checkout", toolName: "Bash")
+            second.updatedAt = at - 7 * 60_000
+            open.append(item("a:gate-older", second))
+        }
+        open.append(.init(id: "a:gate-main", chatId: main, title: "The Conductor", ticket: nil, main: true,
+                          approval: .init(requestId: "gate-main", preview: "git push origin main", line: "Wants to run: git push origin main", risk: "pushes", toolName: "Bash"),
+                          updatedAt: at - 3 * 60_000))
+        open.append(.init(id: "q:main", chatId: main, title: "The Conductor", ticket: nil, main: true,
+                          ask: .init(question: "Start the invoice export next?", multiple: false,
+                                     options: [.init(label: "Yes, start it", hint: "One agent, about an hour"), .init(label: "Not today", hint: nil)],
+                                     next: "I start one agent on it."),
+                          askAt: at - 2 * 60_000, updatedAt: at - 2 * 60_000))
+        st.decisions = WireDecisions(open: open.filter { !over.contains($0.approval?.requestId ?? $0.chatId) })
+    }
+
     /// The Mac's own copy: there for `-lostKey` (the phone's copy of the chat does not hold it), over for `-goneKey`.
     static func card(_ id: String) async throws -> SecureAsk {
         // `-lateCard`: the finger is already on its way when it comes.

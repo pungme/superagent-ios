@@ -8,13 +8,15 @@ final class DecisionsUITests: XCTestCase {
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     private var count: String { any("decision-count").label }
 
-    /// Pictures only when asked: `TEST_RUNNER_SHOTS_DIR=<folder>`; `TEST_RUNNER_SHOTS_NAME` goes before each name (dark: `simctl ui <udid> appearance dark`).
+    /// Pictures only of a newer Mac's list, and when asked: `TEST_RUNNER_SHOTS_DIR=<folder>`; `TEST_RUNNER_SHOTS_NAME` goes before each name (dark: `simctl ui <udid> appearance dark`).
     private func shot(_ name: String) {
-        guard let dir = env["SHOTS_DIR"] else { return }
+        guard pictures, let dir = env["SHOTS_DIR"] else { return }
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(env["SHOTS_NAME"] ?? "")\(name).png"))
     }
 
-    private func open(_ extra: [String] = []) {
+    private var pictures = false
+    private func open(_ extra: [String] = [], pictures wanted: Bool = false) {
+        pictures = wanted
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-macConductor", "17",
                                "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES", "-decisions", "-buriedKey"] + extra
         app.launch()
@@ -24,6 +26,7 @@ final class DecisionsUITests: XCTestCase {
         let line = any("conductor-needs-line"), card = app.buttons["decisions-one-by-one"].firstMatch
         let end = Date().addingTimeInterval(15)
         while Date() < end, !line.exists, !card.exists { usleep(200_000) }
+        if pictures { sleep(2) }
         shot("0-where-it-says-so")
         if line.exists { line.tap() } else { card.tap() }
         XCTAssertTrue(any("decision-count").waitForExistence(timeout: 10))
@@ -65,6 +68,7 @@ final class DecisionsUITests: XCTestCase {
         let own = any("decision-own")
         XCTAssertTrue(own.waitForExistence(timeout: 4))
         own.typeText("After lunch")
+        sleep(1) // the keyboard moved the card: for half a second it takes no answer
         app.buttons["decision-own-send"].firstMatch.tap()
 
         XCTAssertTrue(any("decision-end").waitForExistence(timeout: 8))
@@ -85,5 +89,46 @@ final class DecisionsUITests: XCTestCase {
         shot("6-elsewhere")
         app.buttons["decision-next"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 4))
+    }
+
+    /// A Mac that sends the whole list: the cards only lead to the sheet, which has every request of an agent and the
+    /// Conductor's own.
+    func testOnePlaceWithTheConductorsOwn() {
+        open(["-decisionFeed"], pictures: true)
+        for id in ["agent-approve", "agent-deny", "agent-turn", "agent-open-to-answer", "agent-ask", "conductor-escalation"] {
+            XCTAssertFalse(any(id).exists, "\(id) answers beside the sheet")
+        }
+        XCTAssertEqual(count, "Decision 1 of 7")
+        sleep(1)
+        shot("1-key")
+        app.buttons["secure-allow"].firstMatch.tap()
+        let allow = app.buttons["Allow"].firstMatch
+        // Two of the same agent, the older one first; then the Conductor's own.
+        for (n, words) in [(2, "npm test"), (3, "force-with-lease"), (4, "git push origin main")] {
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'approval-line' AND label CONTAINS %@", words)).firstMatch.waitForExistence(timeout: 8), words)
+            XCTAssertEqual(count, "Decision \(n) of 7")
+            sleep(1)
+            shot(["2-command", "3-careful-command", "4-conductors-own"][n - 2])
+            app.reveal(allow).tap()
+        }
+        XCTAssertTrue(app.staticTexts["Which header should the pricing page get?"].waitForExistence(timeout: 8))
+        sleep(2)
+        shot("5-question")
+        app.buttons["decision-later"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Start the invoice export next?"].waitForExistence(timeout: 5))
+        sleep(1)
+        shot("6-conductors-question")
+        app.reveal(app.buttons.matching(identifier: "ask-option").firstMatch).tap()
+        XCTAssertTrue(app.staticTexts["Merge the shorter checkout into main?"].waitForExistence(timeout: 8))
+        app.buttons["decision-later"].firstMatch.tap()
+        XCTAssertTrue(any("decision-end").waitForExistence(timeout: 8))
+        sleep(1)
+        shot("7-end")
+        app.buttons["decision-close"].firstMatch.tap()
+        // The way back in, on the page: words and no answer.
+        let line = any("conductor-needs-line"), card = any("agent-decide")
+        XCTAssertTrue(line.waitForExistence(timeout: 6) || card.exists)
+        XCTAssertFalse(app.buttons.matching(identifier: "ask-option").firstMatch.exists)
+        shot("8-what-is-left")
     }
 }

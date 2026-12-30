@@ -2718,6 +2718,7 @@ extension Connection {
             var st = try await harnessConductorState(workspaceId: workspaceId)
             #if DEBUG
             st = harnessBeside(st)
+            HarnessApprovals.addFeed(&st)
             #endif
             let groups = (harnessGroups[workspaceId] ?? []).filter { g in g.members.contains { m in st.sessions.contains { $0.chatId == m } } }
             st.groups = groups
@@ -2726,8 +2727,9 @@ extension Connection {
             noteAskCards(st.sessions)
             return st
         }
-        var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
+        var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId), "decisions": .number(Double(WireDecisions.version))]), as: WireConductorState.self)
         state.sessions = state.sessions.map { $0.normalized() }.filter { !bulkDelete.hiddenIds.contains($0.chatId) }
+        state.decisions?.open.removeAll { bulkDelete.hiddenIds.contains($0.chatId) }
         noteAnswers(workspaceId, state.selfAnswer)
         noteAskCards(state.sessions)
         return state
