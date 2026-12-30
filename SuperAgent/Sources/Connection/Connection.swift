@@ -2829,7 +2829,11 @@ extension Connection {
         let sessions = pool.map { s in
             var s = s
             if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
-            return HarnessApprovals.asks(harnessAgentEdit(s)).normalized()
+            s = harnessAgentEdit(s)
+            #if DEBUG
+            s = HarnessApprovals.asks(s)
+            #endif
+            return s.normalized()
         }
         #if DEBUG
         // `-conductorChurn`: what a busy real Conductor does between two loads: summaries grow and shrink
@@ -3005,7 +3009,13 @@ extension Connection {
     /// push is asked this, so a Mac from before never sees it. The level is not checked then: the
     /// app may not have heard the Mac's hello yet when iOS wakes it for a button.
     func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String, deliver: Bool = false, open: Bool = false) async throws -> String? {
-        if machine.id == "harness" { try await Self.harnessAskMac(); HarnessApprovals.over.insert(chatId); return nil }
+        if machine.id == "harness" {
+            try await Self.harnessAskMac()
+            #if DEBUG
+            HarnessApprovals.over.insert(chatId)
+            #endif
+            return nil
+        }
         guard deliver || conductorLevel >= 6 else { return nil }
         // No route: the Mac did something else with it (it opened a sign-in window) and has it.
         struct R: Decodable { var route: String? }

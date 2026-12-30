@@ -68,6 +68,7 @@ enum HarnessApprovals {
             put(.secureAsk(key(at: at, minutes: -1), text: "Use of a key: answer on your Mac"))
             put(.approvalEnd(id: "gate-key", outcome: .expired, by: .desktop, again: true))
         }
+        #if DEBUG
         if args.contains("-buriedKey") {
             var k = key(at: at, minutes: 11)
             if args.contains("-keyLong") { k.command = long }
@@ -79,10 +80,13 @@ enum HarnessApprovals {
                 put(.assistant(id: "bk6", text: "The invoices wait for the sign-in."))
             }
         }
+        #endif
         if args.contains("-keyBox") { put(.notice(text: "A key is needed: paste it on your Mac. Paste a key: storefront-prod.")) }
         c.transcripts["c1"] = t
     }
 
+    // Checks only: the demo in the Welcome screen (a Release build) has none of what follows.
+    #if DEBUG
     /// `-buriedKey`: what an agent does while its key card waits (the shape of a real one, 2026-12-30): the call
     /// returned, a long report, a new instruction, more steps.
     private static func goOn(_ put: (WireEventData) -> Void) {
@@ -114,11 +118,7 @@ enum HarnessApprovals {
     // MARK: `-decisions`: four things to decide, one after another
 
     static var decisions: Bool {
-        #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-decisions")
-        #else
-        false
-        #endif
     }
     /// Answered: request ids, and the agents whose question was.
     static var over = Set<String>()
@@ -170,9 +170,11 @@ enum HarnessApprovals {
         }
         return key(at: Date().timeIntervalSince1970 * 1000, minutes: 11)
     }
+    #endif
 }
 
 extension Connection {
+    #if DEBUG
     /// "Show again": the new card comes ahead of the reply, as from a real Mac.
     func harnessAgain() async throws {
         try? await Task.sleep(for: .seconds(2))
@@ -185,6 +187,7 @@ extension Connection {
         transcripts["c1"] = t
         try? await Task.sleep(for: .milliseconds(600))
     }
+    #endif
 
     /// The made-up Mac settles a question.
     func harnessEnd(_ id: String, _ outcome: ApprovalOutcome) {
@@ -193,6 +196,8 @@ extension Connection {
         t.events.append(WireEvent(chatId: "c1", seq: t.lastSeq, ts: Date().timeIntervalSince1970 * 1000,
                                   data: .approvalEnd(id: id, outcome: outcome, by: .ios)))
         transcripts["c1"] = t
+        #if DEBUG
         HarnessApprovals.settled = true
+        #endif
     }
 }
