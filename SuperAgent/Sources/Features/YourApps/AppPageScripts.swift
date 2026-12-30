@@ -22,10 +22,10 @@ enum AppPageScripts {
 
     /// In the page alone: `superagent.data`, the same four calls as on the Mac (preload/user-app.ts), counted the same way
     /// (shared/user-app-data.ts), and localStorage in the same store. All it can do is hand over changed entries.
-    static func bridge(entries: Entries) -> String {
+    static func bridge(entries: Entries, start number: Int) -> String {
         // JSON is a script's own notation; U+2028 and U+2029 are allowed in it since 2019.
         let start = (try? JSONEncoder().encode(entries.pairs)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-        return "(() => {\nconst start = \(start)\n\(body)\n})()"
+        return "(() => {\nconst start = \(start), number = \(number)\n\(body)\n})()"
     }
 
     private static let body = """
@@ -37,16 +37,16 @@ enum AppPageScripts {
     const whole = (s) => apply(toWhole, s, [])
     // dirty: a changed entry, and what was there when it was last handed over.
     const kept = new Map(start), dirty = new Map()
-    let bytes = 2, timer = null
+    let bytes = 2, timer = null, leaving = false
     for (const [k, v] of kept) bytes += size(k, v)
     const flush = () => {
       clearTimeout(timer); timer = null
       if (!dirty.size) return
       const out = [...dirty].map(([k, was]) => [k, kept.get(k) ?? null, was])
       dirty.clear()
-      post(toText(out))
+      post(toText({ start: number, rows: out }))
     }
-    const soon = (k, was) => { if (!dirty.has(k)) dirty.set(k, was ?? null); timer ??= setTimeout(flush, 200) }
+    const soon = (k, was) => { if (!dirty.has(k)) dirty.set(k, was ?? null); if (leaving) flush(); else timer ??= setTimeout(flush, 200) }
     const put = (name, text) => {
       const k = whole(name), v = whole(text)
       if (!k || k.length > LONG) throw new Error('A key is 1 to 300 characters')
@@ -62,7 +62,9 @@ enum AppPageScripts {
       if (old === undefined) return
       bytes -= size(k, old); kept.delete(k); soon(k, old)
     }
-    addEventListener('pagehide', flush)
+    // What the page itself still puts away as it goes is sent at once: there is no later.
+    post(toText({ start: number, opened: true, rows: [] }))
+    addEventListener('pagehide', (e) => { leaving ||= e.isTrusted; flush() })
     // Gone back to: WebKit shows the page as it was, with the entries it had then. It starts again from what there is now.
     addEventListener('pageshow', (e) => { if (e.isTrusted && e.persisted) location.reload() })
     document.addEventListener('visibilitychange', () => document.hidden && flush())

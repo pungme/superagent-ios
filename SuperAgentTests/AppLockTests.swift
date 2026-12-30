@@ -55,6 +55,30 @@ struct AppLockTests {
         #expect(c.defaultWebpagePreferences.isLockdownModeEnabled)
     }
 
+    /// Another app on this device could listen where the proxy should be: it hears that something knocks, never the name.
+    @Test func whoListensInTheProxysPlaceHearsNoName() async throws {
+        final class Heard: @unchecked Sendable { let lock = NSLock(); var data = Data(); func add(_ d: Data) { lock.withLock { data.append(d) } } }
+        let heard = Heard(), l = try NWListener(using: .tcp, on: .any)
+        l.newConnectionHandler = { c in
+            c.start(queue: .global())
+            c.receive(minimumIncompleteLength: 1, maximumLength: 8000) { d, _, _, _ in if let d { heard.add(d) } }
+        }
+        l.start(queue: .global())
+        while (l.port ?? 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        let w = window(), p = try await LockedPage.make(await session(mac("<p>x")), proxyPort: l.port!)
+        w.rootViewController?.view.addSubview(p.view)
+        p.show()
+        try await Task.sleep(for: .seconds(1))
+        for u in ["http", "https"] { _ = try? await p.view.evaluateJavaScript("{ const a = document.createElement('a'); a.href = '\(u)://secret-word.example/'; document.body.append(a); a.click() } 0") }
+        try await Task.sleep(for: .seconds(1.5))
+        await p.close()
+        l.cancel()
+        w.isHidden = true
+        let all = heard.lock.withLock { heard.data }
+        #expect(!all.isEmpty, "nobody knocked: this test hears nothing")
+        #expect(all.range(of: Data("secret-word".utf8)) == nil && all.range(of: Data("CONNECT".utf8)) == nil)
+    }
+
     /// A handler with a slightly wrong name compiles and is never called: WebKit would then ask the person instead.
     @Test func everyRefusalIsOneWebKitAsks() async throws {
         let page = try await LockedPage.make(await session(mac("<p>x")))
@@ -93,11 +117,11 @@ struct AppLockTests {
     }
 
     /// Its messages can name entries and nothing else. Too much or something odd changes nothing, and the person hears of it.
-    @Test(arguments: ["'{\"apps.list\":1}'", "7", "'[[\"a\"]]'", "'[[\"a\",\"x\"]]'", "'[[null,\"x\",null]]'", "'[[\"\",\"x\",null]]'",
-                      "'[[\"a\",\"\\\\ud83d\",null]]'", "JSON.stringify([['x'.repeat(301), 'x', null]])",
-                      "JSON.stringify([['big', 'x'.repeat(6 * 1024 * 1024), null]])"])
+    @Test(arguments: ["'{\"apps.list\":1}'", "7", "'[[\"a\",\"x\",null]]'", "rows([['a']])", "rows([['a', 'x']])", "rows([[null, 'x', null]])", "rows([['', 'x', null]])",
+                      "'{\"start\":2,\"rows\":[[\"a\",\"\\\\ud83d\",null]]}'", "rows([['x'.repeat(301), 'x', null]])",
+                      "rows([['big', 'x'.repeat(6 * 1024 * 1024), null]])"])
     func theOneThingItCanSay(_ odd: String) async throws {
-        let (kept, s) = try await told("webkit.messageHandlers.saApp.postMessage(\(odd)); say('good', 1)", seconds: 1)
+        let (kept, s) = try await told("const rows = (r) => JSON.stringify({ start: 2, rows: r }); webkit.messageHandlers.saApp.postMessage(\(odd)); say('good', 1)", seconds: 1)
         #expect(kept == ["d:good": "\"1\""] && s.somethingLost)
     }
 
@@ -133,6 +157,32 @@ struct AppLockTests {
             _ = await js("add('first'); mark = 1; \(how); 0")
             try await anew()
         }
+    }
+    /// The page goes in the very moment it saves: what it had last comes in after the next start was made ready.
+    @Test(arguments: ["navigation.navigate('index.html')", "location.assign('index.html')", "location.reload()"])
+    func goneInTheMomentOfASave(_ how: String) async throws {
+        for _ in 0..<6 {
+            try await twoAdds { js, anew in
+                _ = await js("mark = 1; add('first'); \(how); 0")
+                try await Task.sleep(for: .milliseconds(500))
+                try await anew()
+            }
+        }
+    }
+    /// What a page puts away as it goes is kept, and one that does so each time does not start for ever.
+    @Test func whatAPageSavesAsItGoes() async throws {
+        let m = mac("<!doctype html><p>x<script>const d = superagent.data; d.set('starts', d.get('starts', 0) + 1); addEventListener('pagehide', () => d.set('went', d.get('went', 0) + 1)); var mark</script>")
+        let s = await session(m), w = window(), p = try await LockedPage.make(s)
+        w.rootViewController?.view.addSubview(p.view)
+        p.show()
+        try await Task.sleep(for: .seconds(1))
+        _ = try? await p.view.evaluateJavaScript("location.assign('index.html'); 0")
+        try await Task.sleep(for: .seconds(1.5))
+        await p.close()
+        await s.settled()
+        w.isHidden = true
+        #expect(Int(m.kept[0].data["d:went"]?.text ?? "") ?? 0 >= 1)
+        #expect((2...3).contains(Int(m.kept[0].data["d:starts"]?.text ?? "") ?? 0), "\(m.kept[0].data)")
     }
     @Test func aJumpWithinThePageIsNoStart() async throws {
         try await twoAdds { js, _ in

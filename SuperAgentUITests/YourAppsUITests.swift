@@ -130,6 +130,66 @@ final class YourAppsUITests: XCTestCase {
     func testNotKeptIsSaidLight() throws { try lost(.light, "light") }
     func testNotKeptIsSaidDark() throws { try lost(.dark, "dark") }
 
+    private func stops(_ look: XCUIDevice.Appearance, _ word: String) {
+        launch(["-appsStops"], look: look)
+        openList()
+        app.staticTexts["Freezer"].firstMatch.tap()
+        XCTAssertTrue(says("This app keeps stopping", 20))
+        XCTAssertTrue(app.buttons["Try again"].exists)
+        shoot("stops-\(word)")
+    }
+    func testKeepsStoppingLight() { stops(.light, "light") }
+    func testKeepsStoppingDark() { stops(.dark, "dark") }
+
+    /// The way in the note to App Review, word for word: Try the demo, Your apps (iPhone: Projects tab; iPad: sidebar), Freezer.
+    func testTheWayForAppReview() {
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = .light
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Try the demo"].firstMatch.waitForExistence(timeout: 20))
+        shoot("review-1-first")
+        app.buttons["try-demo"].firstMatch.tap()
+        if app.frame.width <= 700 {
+            let tab = app.tabBars.buttons["Projects"]
+            XCTAssertTrue(tab.waitForExistence(timeout: 10))
+            tab.tap()
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        shoot("review-2-your-apps")
+        openList()
+        XCTAssertTrue(app.staticTexts["Habits"].firstMatch.waitForExistence(timeout: 5))
+        openFreezer()
+        add("Lentil soup")
+        XCTAssertTrue(status("Saved on your Mac"))
+        shoot("review-3-freezer")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        // Left as it was found: the first screen again.
+        if app.frame.width <= 700 { app.tabBars.buttons["Settings"].tap() } else { app.buttons["Settings"].firstMatch.tap() }
+        let leave = app.buttons["leave-demo"].firstMatch
+        if leave.waitForExistence(timeout: 5) { leave.tap() }
+    }
+
+    private func gone(_ look: XCUIDevice.Appearance, _ word: String) {
+        launch(["-appsGone"], look: look)
+        openList()
+        openFreezer()
+        add("Lentil soup")
+        XCTAssertTrue(status("Not saved") && says("not on your Mac any more"))
+        shoot("gone-\(word)")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Habits"].firstMatch.waitForExistence(timeout: 5))
+        app.swipeDown()
+        XCTAssertTrue(says("Only on this \(app.frame.width > 700 ? "iPad" : "iPhone")"))
+        shoot("only-here-\(word)")
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssertTrue(says("is deleted for good", 5))
+        shoot("only-here-remove-\(word)")
+    }
+    func testGoneOnTheMacLight() { gone(.light, "light") }
+    func testGoneOnTheMacDark() { gone(.dark, "dark") }
+
     func testNewerOnTheMacShowsByItself() {
         launch(["-appsNewer"])
         openList()

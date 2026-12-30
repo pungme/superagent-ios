@@ -11,6 +11,12 @@ final class LockedPage: NSObject, AppSurface {
     private let own: String
     private let bin: Bin
     private var ends: [Date] = []
+    /// Every start of the page has a number, and each page says as it opens which one it got: WebKit may open one before it
+    /// has the newest. What the last few were given is kept to see that.
+    private var ready = 0, given: [Int: Entries] = [:]
+    /// The start that is being replaced by another, and that this was done: a page that puts something away each time it
+    /// goes would start for ever.
+    private var replaced: Int?, startedOnceMore = false
 
     static func make(_ session: AppSession, proxyPort: NWEndpoint.Port = 9) async throws -> LockedPage {
         try await AppLock.prove()
@@ -44,10 +50,13 @@ final class LockedPage: NSObject, AppSurface {
     }
     /// The entries as they are now, for the page about to load.
     private func prepare() {
+        ready += 1
+        given[ready] = session.entries
+        given[ready - 4] = nil
         let c = view.configuration.userContentController
         c.removeAllUserScripts()
         c.addUserScript(WKUserScript(source: AppPageScripts.takeOut, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        c.addUserScript(WKUserScript(source: AppPageScripts.bridge(entries: session.entries), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        c.addUserScript(WKUserScript(source: AppPageScripts.bridge(entries: session.entries, start: ready), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         c.addUserScript(WKUserScript(source: AppPageScripts.fit, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
     }
 
@@ -85,10 +94,22 @@ final class LockedPage: NSObject, AppSurface {
               m.frameInfo.isMainFrame else { return }
         // Never in silence: the page shows it, so the person has to hear that it is not kept.
         guard let text = m.body as? String, text.utf8.count <= AppLimits.dataBytes * 6,
-              let rows = try? JSONDecoder().decode([[Raw?]].self, from: Data(text.utf8)) else { return session.lostSomething() }
+              let said = try? JSONDecoder().decode(Said.self, from: Data(text.utf8)) else { return session.lostSomething() }
         var changes: [AppSession.Entered] = []
-        for r in rows { guard r.count == 3, let k = r[0] else { return session.lostSomething() }; changes.append(.init(key: k, value: r[1], was: r[2])) }
+        for r in said.rows { guard r.count == 3, let k = r[0] else { return session.lostSomething() }; changes.append(.init(key: k, value: r[1], was: r[2])) }
+        // A page about to be replaced: what it made of older entries is made again by the next one.
+        if said.start == replaced { let now = session.entries; changes.removeAll { $0.was != now[$0.key] } }
         session.enter(changes)
+        if said.opened == true { opened(said.start) }
+    }
+    private struct Said: Decodable { var start: Int; var opened: Bool?; var rows: [[Raw?]] }
+    private func opened(_ start: Int) {
+        guard let g = given[start] else { return }
+        guard g != session.entries else { startedOnceMore = false; return }
+        guard !startedOnceMore else { return }
+        startedOnceMore = true
+        replaced = start
+        view.reload()
     }
 
     fileprivate func answer(_ task: any WKURLSchemeTask) {
@@ -117,12 +138,22 @@ extension LockedPage: WKNavigationDelegate, WKUIDelegate {
         // within the page is no start.
         let jump = to.contains("#") && to.prefix { $0 != "#" } == w.url?.absoluteString.prefix { $0 != "#" } && a.navigationType != .reload
             && a.navigationType != .backForward
-        if !jump { await handOver(); prepare() }
+        if !jump {
+            if a.navigationType != .reload { startedOnceMore = false }
+            await handOver()
+            prepare()
+        }
         return (.allow, p)
     }
     func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         r.canShowMIMEType && r.response.url?.absoluteString.hasPrefix(own) == true ? .allow : .cancel
     }
+    #if DEBUG
+    /// `-appsStops`: said to have ended each time it is there, as WebKit says it, to look at what the person is told.
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        if ProcessInfo.processInfo.arguments.contains("-appsStops") { webViewWebContentProcessDidTerminate(w) }
+    }
+    #endif
     /// Started again, but not for ever: one that ends three times within half a minute waits for the person.
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
         ends = ends.filter { $0.timeIntervalSinceNow > -30 } + [.now]

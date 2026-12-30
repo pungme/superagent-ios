@@ -39,6 +39,8 @@ final class DemoApps: AppsLink {
         if args.contains("-appsOffline") { after = { d, m in if m == "apps.open" { Task { try? await Task.sleep(for: .seconds(1)); d.appsReachable = false } } } }
         // The Mac's own page added something just before the phone's entry got there.
         if args.contains("-appsBoth") { before = { d, m in if m == "apps.save" { d.before = nil; d.kept[0].data = Self.freezer(4) } } }
+        // Deleted on the Mac just before the phone's entry got there.
+        if args.contains("-appsGone") { before = { d, m in if m == "apps.save", d.kept.count > 1 { d.kept.removeFirst() } } }
         if args.contains("-appsNewer") { after = { d, m in if m == "apps.state" { d.kept[0].data = Self.freezer(4) } } }
         #endif
     }

@@ -30,6 +30,8 @@ final class AppSession: Identifiable {
         /// These were changed on the Mac too.
         case both([Raw])
         case gone(String)
+        /// Shown as it was: what the Mac has now cannot be read here.
+        case unreadable(String)
         /// This phone could not keep it either.
         case phoneFull
     }
@@ -234,7 +236,7 @@ final class AppSession: Identifiable {
         do {
             if canShow, checked {
                 let s = try await link.apps("apps.state", ["id": .string(id)], as: WireAppState.self)
-                if case .gone = trouble { trouble = nil }
+                if s.page == pageRev, s.data == macRev { readAgain() } else if case .gone = trouble { trouble = nil }
                 if s.page == pageRev, s.data == macRev { newer = nil; push(); return }
                 // What was entered here goes first: the Mac then says whether the two clash.
                 if isUnsaved { push(); return }
@@ -242,18 +244,22 @@ final class AppSession: Identifiable {
             let f = try await fetch()
             checked = true
             cannotOpen = nil
-            if case .gone = trouble { trouble = nil }
+            readAgain()
             await show(f)
             push()
         } catch let e as RpcError where e != .notConnected && ["not-found", "unavailable"].contains(e.code) {
             if canShow { trouble = .gone(e.message) } else { cannotOpen = e.message }
         } catch let e as RpcError where e.code == Self.unreadable {
-            if canShow { trouble = .notSaved(e.message) } else { cannotOpen = e.message }
+            if canShow { trouble = .unreadable(e.message) } else { cannotOpen = e.message }
         } catch {
             if !canShow, link.appsReachable { cannotOpen = "Your Mac did not answer. Check that it is awake." }
         }
     }
 
+    /// The Mac answered with something that can be read: what was said about it before is over.
+    private func readAgain() {
+        switch trouble { case .gone, .unreadable: trouble = nil; default: break }
+    }
     private func show(_ f: Fetched) async {
         if f.page == pageRev, f.data == mac { macRev = f.rev; keepData(); return }
         if showing > 0, let surface {

@@ -237,6 +237,7 @@ struct AppScreen: View {
 
     private var status: (words: String, bad: Bool) {
         if session.somethingLost, session.trouble == nil { return ("Not saved", true) }
+        if case .unreadable = session.trouble, !session.isUnsaved { return ("Not up to date", true) }
         if session.trouble != nil { return (session.isUnsaved ? "Not saved" : "Not on your Mac", true) }
         if session.isUnsaved { return apps.reachable ? ("Saving…", false) : ("Not saved on your Mac yet", true) }
         if !apps.reachable { return ("Your Mac is offline", false) }
@@ -254,6 +255,7 @@ struct AppScreen: View {
         case .full: bar("Not saved. This app is full: it can keep 5 MB. Remove something in it first.") {}
         case .notSaved(let why): bar("Not saved on your Mac. It is kept on this \(device). \(why)") {}
         case .gone(let why): bar(session.isUnsaved ? "Not saved. \(why) What you added is kept on this \(device)." : why) {}
+        case .unreadable(let why): bar(why) {}
         case .phoneFull: bar("Not saved. This \(device) has no room left. Do not close the app, and free some space.") {}
         case nil:
             if session.somethingLost {

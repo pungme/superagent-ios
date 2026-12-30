@@ -3,7 +3,7 @@ import WebKit
 
 /// What shuts an app's page in. The page was written by an agent and is treated as a stranger's: it may reach nothing but its
 /// own files and its own entries. Every part is Apple's public interface. What each one holds, measured with a page that tries
-/// 43 ways out: `.superagent/apps-ios/PLAN.md` and AppLockTests. Loosen none of it without an independent security review.
+/// 49 ways out: `.superagent/apps-ios/PLAN.md` and AppLockTests. Loosen none of it without an independent security review.
 @MainActor
 enum AppLock {
     static let scheme = "sa-app"
@@ -42,9 +42,10 @@ enum AppLock {
     }
 
     /// A pressed link connects ahead without asking the rules (HTMLAnchorElement.cpp). It goes through the proxy, and this one
-    /// leads nowhere: the name is handed to it and never looked up. Nothing else may be tried when it fails.
+    /// leads nowhere: the name is handed to it and never looked up. Nothing else may be tried when it fails. It must prove itself
+    /// (TLS) before it is told the name: another app on this device could listen there, and hears a greeting without it.
     static func deadProxy(port: NWEndpoint.Port = 9) -> [ProxyConfiguration] {
-        var p = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: port))
+        var p = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: port), tlsOptions: NWProtocolTLS.Options())
         p.allowFailover = false
         return [p]
     }

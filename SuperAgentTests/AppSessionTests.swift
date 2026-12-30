@@ -231,6 +231,17 @@ struct AppSessionTests {
         #expect(!s.canShow && s.cannotOpen == "cannot be read")
     }
 
+    @Test func readableAgain() async {
+        let s = await open()
+        mac.kept[0].data["b"] = "9"
+        mac.after = { _, m in if m == "apps.open" { throw RpcError(code: "unreadable", message: "cannot be read") } }
+        await s.check()
+        #expect(s.trouble == .unreadable("cannot be read") && s.entries["b"] == "1")
+        mac.after = nil
+        await s.check()
+        #expect(s.trouble == nil && s.entries["b"] == "9")
+    }
+
     @Test func nobodysTypingIsTakenAway() async {
         let s = await open()
         let page = Typist()
