@@ -125,7 +125,8 @@ struct TurnView: View, Equatable {
                         StepGroupRow(connection: connection, group: g)
                     }
                 }
-                .background(RowAnchorProbe(keeper: rowAnchors))
+                .modifier(FoundGlow(name: item.id))
+                .background(RowAnchorProbe(keeper: rowAnchors, name: item.id))
                 .padding(.top, i == 0 ? 0 : topGap(before: turn.items[i - 1]))
             }
         }
@@ -434,6 +435,7 @@ struct EventRow: View {
                                     Button { reply(ReplyQuote(role: .user, text: mainText)) } label: {
                                         Label("Reply", systemImage: "arrowshape.turn.up.left")
                                     }
+                                    MessageMenuEntries(connection: connection, event: event, text: text)
                                 }
                                 .swipeToReply { reply(ReplyQuote(role: .user, text: mainText)) }
                         } else if !mainText.isEmpty, from == .conductor {
@@ -450,6 +452,7 @@ struct EventRow: View {
                                     Button { reply(ReplyQuote(role: .user, text: text)) } label: {
                                         Label("Reply", systemImage: "arrowshape.turn.up.left")
                                     }
+                                    MessageMenuEntries(connection: connection, event: event, text: text)
                                 }
                                 .swipeToReply { reply(ReplyQuote(role: .user, text: text)) }
                         } else if !mainText.isEmpty {
@@ -480,6 +483,7 @@ struct EventRow: View {
                                     Button { reply(ReplyQuote(role: .user, text: text)) } label: {
                                         Label("Reply", systemImage: "arrowshape.turn.up.left")
                                     }
+                                    MessageMenuEntries(connection: connection, event: event, text: text)
                                     saveAsPrompt(mainText)
                                 }
                                 .swipeToReply { reply(ReplyQuote(role: .user, text: text)) }
@@ -523,6 +527,7 @@ struct EventRow: View {
                             Button { reply(ReplyQuote(role: .assistant, text: body)) } label: {
                                 Label("Reply", systemImage: "arrowshape.turn.up.left")
                             }
+                            MessageMenuEntries(connection: connection, event: event, text: text)
                         }
                         .swipeToReply { reply(ReplyQuote(role: .assistant, text: body)) }
                     if showTime {
@@ -1010,6 +1015,8 @@ struct OutgoingRow: View {
     let message: Outgoing
     let retry: () -> Void
     let discard: () -> Void
+    /// An edit the Mac would not make: the same words as a message of their own.
+    var asNew: () -> Void = {}
 
     var body: some View {
         HStack {
@@ -1065,6 +1072,10 @@ struct OutgoingRow: View {
                         Text((message.unconfirmed ? "Not confirmed · " : "Not delivered · ") + why)
                             .lineLimit(3).multilineTextAlignment(.trailing)
                         Button("Retry", action: retry).foregroundStyle(Theme.textPrimary)
+                        if message.edits != nil {
+                            Button("Send as new", action: asNew).foregroundStyle(Theme.textPrimary)
+                                .accessibilityIdentifier("edit-as-new")
+                        }
                         Button("Discard", action: discard).foregroundStyle(Theme.textPrimary)
                     }
                 }

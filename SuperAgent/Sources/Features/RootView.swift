@@ -119,6 +119,7 @@ struct RootView: View {
                     .modifier(BulkDeleteLayer(connection: c))
                     .modifier(ListsLayer(connection: c) { go(to: $0) })
                     .modifier(PanelsLayer(connection: c))
+                    .modifier(AgentsLayer(connection: c) { openMain($0, c) })
                     .environment(\.openConductorAgent, { chat in
                         // An agent opens with its list under it, a Conductor's Main on its own view (chat + agents).
                         if chat.isConductorMain { openMain(chat, c) } else { openAgent(chat, c) }

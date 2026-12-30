@@ -150,4 +150,11 @@ struct TurnWindowTests {
         #expect(!ScrollFollowPolicy.alreadyAtEnd(gap: -257))
         #expect(!ScrollFollowPolicy.alreadyAtEnd(gap: nil), "no layout yet: ask")
     }
+
+    @Test func aTouchLetGoWhileFollowingLeavesNoCutBehind() {
+        let released = ScrollFollowPolicy.onTouchRelease(following: true, floor: "row-10", end: "row-40")
+        #expect(released.floor == nil && released.end == nil)
+        let reading = ScrollFollowPolicy.onTouchRelease(following: false, floor: "row-10", end: "row-40")
+        #expect(reading.floor == "row-10" && reading.end == "row-40")
+    }
 }

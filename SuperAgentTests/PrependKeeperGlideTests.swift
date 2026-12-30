@@ -27,7 +27,8 @@ final class PrependKeeperGlideTests: XCTestCase {
             sv.addSubview(v); rows.append(v)
         }
         let keeper = PrependKeeper()
-        keeper.mayHold = { true }
+        keeper.shown = true
+        keeper.away = true
         rows.forEach { keeper.register($0) }
         keeper.attach(sv)
         sv.contentOffset = CGPoint(x: 0, y: 2050) // reading in the middle: the anchor is captured
@@ -64,6 +65,84 @@ final class PrependKeeperGlideTests: XCTestCase {
         new.frame = CGRect(x: 0, y: 0, width: 400, height: 2000)
         XCTAssertEqual(sv.contentOffset.y, 2050 + 2000, accuracy: 0.5)
         XCTAssertEqual(sv.hardWrites, 0)
+    }
+
+    /// SwiftUI may move the page itself for a row above that grew (a picture's real height): not a second time then.
+    func testAPageSomebodyElseAlreadyMovedIsNotMovedTwice() {
+        for by: CGFloat in [120, 119.5, 90] {
+            let (sv, rows, keeper) = setUp(gliding: true)
+            sv.contentSize.height += 120
+            sv.contentOffset.y += by
+            // A row that did not move by itself says so in between.
+            rows[0].frame.origin.y += 1; rows[0].frame.origin.y -= 1
+            growAbove(rows, from: 10)
+            XCTAssertEqual(sv.contentOffset.y, 2050 + 120, accuracy: 0.5, "moved by \(by) before")
+            _ = keeper
+        }
+    }
+
+    /// The content gets shorter than the page is down: UIKit pulls the page back before the rows have moved.
+    func testAPagePulledBackForShorterContentIsNotMovedTwice() {
+        let (sv, rows, keeper) = setUp(gliding: false)
+        sv.contentSize.height -= 1000
+        sv.contentOffset.y -= 700
+        for v in rows[10...] { v.frame.origin.y -= 1000 }
+        XCTAssertEqual(sv.contentOffset.y, 2050 - 1000, accuracy: 0.5)
+        _ = keeper
+    }
+
+    /// The glide's own way between two looks at the same layout stands.
+    func testTheGlidesOwnWayInsideAPassStands() {
+        let (sv, rows, keeper) = setUp(gliding: true)
+        sv.contentSize.height += 120
+        rows[29].frame.origin.y += 1; rows[29].frame.origin.y -= 1
+        sv.contentOffset.y -= 15
+        rows[29].frame.origin.y += 1; rows[29].frame.origin.y -= 1
+        growAbove(rows, from: 10)
+        XCTAssertEqual(sv.contentOffset.y, 2050 - 15 + 120, accuracy: 0.5)
+        _ = keeper
+    }
+
+    /// After a stall the glide goes far in one pass, while a row above changes a little: the glide stands whole.
+    func testALongGlideIsNotTakenBackForASmallRowChange() {
+        for (glide, row) in [(-355, -1), (-632, -23), (99, 20)] as [(CGFloat, CGFloat)] {
+            let (sv, rows, keeper) = setUp(gliding: true)
+            sv.contentSize.height += row
+            sv.contentOffset.y += glide
+            // All rows: the reader's is the topmost on screen before the glide.
+            for v in rows { v.frame.origin.y += row }
+            XCTAssertEqual(sv.contentOffset.y, 2050 + glide + row, accuracy: 0.5, "glide \(glide), row \(row)")
+            XCTAssertEqual(sv.hardWrites, 0)
+            _ = keeper
+        }
+    }
+
+    /// One older message can be many screens tall (a sent one is never folded): the place holds all the same.
+    func testAVeryTallMessageAddedAboveMovesNobody() {
+        for gliding in [false, true] {
+            let (sv, rows, keeper) = setUp(gliding: gliding)
+            sv.contentSize.height += 90_000
+            for v in rows { v.frame.origin.y += 90_000 }
+            XCTAssertEqual(sv.contentOffset.y, 2050 + 90_000, accuracy: 0.5)
+            // Let go of again.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            for v in rows { v.frame.origin.y -= 90_000 }
+            XCTAssertEqual(sv.contentOffset.y, 2050, accuracy: 0.5)
+            XCTAssertEqual(sv.hardWrites, 0)
+            _ = keeper
+        }
+    }
+
+    /// A list made anew: the view now shows another row, and where that one sits is not the reader's place.
+    func testAViewThatShowsAnotherRowIsNotFollowed() {
+        let (sv, rows, keeper) = setUp(gliding: false)
+        for (i, v) in rows.enumerated() { keeper.register(v, name: "row \(i)") }
+        sv.contentOffset.y = 2051
+        sv.contentSize.height += 1
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        for (i, v) in rows.enumerated() { keeper.register(v, name: "other \(i)") }
+        for v in rows { v.frame.origin.y += 30_000 }
+        XCTAssertEqual(sv.contentOffset.y, 2051, accuracy: 0.5)
     }
 
     /// What arrives at the end moves nobody, right after older messages were loaded too (it did for up to 12 s).

@@ -90,6 +90,8 @@ struct ConductorRulesSheet: View {
     @State private var draft = ""
     @State private var draftScope = "project"
     @State private var failed: String?
+    /// The rule whose words are being changed.
+    @State private var editing: WireConductorRule?
     @Environment(\.dismiss) private var dismiss
 
     private func run(_ action: String? = nil, id: String? = nil, scope: String? = nil,
@@ -99,7 +101,8 @@ struct ConductorRulesSheet: View {
                 rules = try await connection.conductorRules(workspaceId: workspaceId, action: action, id: id,
                                                             scope: scope, text: text, enabled: enabled)
                 failed = nil
-            } catch { failed = "Could not reach the Mac's rules." }
+            } catch let e as RpcError where e.code == "bad-params" { failed = e.message }
+            catch { failed = "Could not reach the Mac's rules." }
             loaded = true
         }
     }
@@ -108,21 +111,30 @@ struct ConductorRulesSheet: View {
         let list = rules.filter { $0.scope == scope }
         Section {
             ForEach(list) { r in
-                Toggle(isOn: Binding(get: { r.enabled }, set: { v in
-                    if let i = rules.firstIndex(of: r) { rules[i].enabled = v }
-                    run("update", id: r.id, enabled: v)
-                })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(r.text).superFont(14).foregroundStyle(r.enabled ? Theme.textPrimary : Theme.textSecondary)
-                        if r.source == "conductor" {
-                            Text("Added in chat").superFont(11).foregroundStyle(Theme.textSecondary)
+                HStack(spacing: 10) {
+                    Button { editing = r } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(r.text).superFont(14).foregroundStyle(r.enabled ? Theme.textPrimary : Theme.textSecondary)
+                                .multilineTextAlignment(.leading)
+                            if r.source == "conductor" {
+                                Text("Added in chat").superFont(11).foregroundStyle(Theme.textSecondary)
+                            }
                         }
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain).accessibilityHint("Edits its words").accessibilityIdentifier("rule-\(r.id)")
+                    Toggle(r.text, isOn: Binding(get: { r.enabled }, set: { v in
+                        if let i = rules.firstIndex(of: r) { rules[i].enabled = v }
+                        run("update", id: r.id, enabled: v)
+                    }))
+                    .labelsHidden()
                 }
                 .swipeActions {
                     Button(role: .destructive) { run("remove", id: r.id) } label: { Label("Delete", systemImage: "trash") }
+                    Button { editing = r } label: { Label("Edit", systemImage: "pencil") }.tint(CD.working)
                 }
                 .contextMenu {
+                    Button { editing = r } label: { Label("Edit words", systemImage: "pencil") }
                     Button(role: .destructive) { run("remove", id: r.id) } label: { Label("Delete", systemImage: "trash") }
                 }
             }
@@ -163,6 +175,9 @@ struct ConductorRulesSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .task { run() }
+        .sheet(item: $editing) { r in
+            RuleWordsSheet(rule: r) { run("update", id: r.id, text: $0) }.presentationDetents([.medium, .large])
+        }
     }
 
     private func add() {
@@ -170,5 +185,35 @@ struct ConductorRulesSheet: View {
         guard !t.isEmpty else { return }
         draft = ""
         run("add", scope: draftScope, text: t)
+    }
+}
+
+/// The words of one Conductor rule.
+private struct RuleWordsSheet: View {
+    let rule: WireConductorRule
+    let save: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    private var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Rule", text: $text, axis: .vertical).lineLimit(3...12).focused($typing)
+                    .accessibilityIdentifier("rule-words")
+            }
+            .navigationTitle("Edit rule")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save(words); dismiss() }.disabled(words.isEmpty || words == rule.text)
+                        .accessibilityIdentifier("rule-save")
+                }
+            }
+        }
+        .onAppear { text = rule.text; typing = true }
     }
 }
