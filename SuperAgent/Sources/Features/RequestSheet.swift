@@ -209,7 +209,15 @@ struct RequestSheet: View {
         let over = walk.done[d.id]
         VStack(alignment: .leading, spacing: 12) {
             Group {
-                if let a = d.session.approval, AgentApproval.opensChat(a) {
+                if let over, !over.here {
+                    // Answered elsewhere, or over: what it was, and nothing left to tap.
+                    VStack(alignment: .leading, spacing: 10) {
+                        who(d)
+                        Text(d.session.approval?.words ?? d.session.ask?.choices?.question ?? "")
+                            .superFont(15).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 4)
+                } else if let a = d.session.approval, AgentApproval.opensChat(a) {
                     RequestCard(connection: connection, request: RequestToAnswer(d)) { settle(d, $0) }
                 } else if let a = d.session.approval {
                     VStack(alignment: .leading, spacing: 10) {
@@ -360,13 +368,8 @@ private struct QuestionStep<Who: View>: View {
             if let project, !s.localAskImages.isEmpty {
                 AskPictures(connection: connection, workspaceId: project.id, chatId: s.chatId, images: s.localAskImages)
             }
-            if over, hold == nil {
-                // Answered elsewhere, or over: the question, and nothing left to tap.
-                Text(choices.question).superFont(15).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                ChoicesView(choices: choices, shown: AskShown(hold: hold),
-                            retry: { connection.retryAsk(chatId: s.chatId, choices: choices) }, choose: send)
-            }
+            ChoicesView(choices: choices, shown: AskShown(hold: hold),
+                        retry: { connection.retryAsk(chatId: s.chatId, choices: choices) }, choose: send)
             if hold == nil, !over { other }
             if !over, let next = s.ask?.next, !next.isEmpty {
                 Text(next).superFont(12.5).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
