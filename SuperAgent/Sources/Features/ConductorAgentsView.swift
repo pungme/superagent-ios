@@ -106,7 +106,8 @@ struct ConductorAgentsView: View {
     @State private var linger = SectionLinger()
     @State private var lingerTimer: Task<Void, Never>?
     /// The list is moving under a finger or gliding: what a poll brings then is put in place without animation.
-    private final class Scrolling { var now = false }
+    /// News that only rewords cards waits until it stops: it makes the list measure dozens of rows again in one frame.
+    private final class Scrolling { var now = false; var held: WireConductorState? }
     @State private var scrolling = Scrolling()
     @State private var answerRest = AnswerRest()
     private var allCards: [WireConductorSession] {
@@ -320,6 +321,7 @@ struct ConductorAgentsView: View {
         #endif
         .onScrollPhaseChange { old, phase in
             scrolling.now = phase != .idle
+            if phase == .idle, let held = scrolling.held { scrolling.held = nil; state = held }
             answerRest.scrolling = phase == .interacting || phase == .decelerating
             #if DEBUG
             // UI tests (`-conductorPollFast`): how long each glide after the finger lifted lasted, in ms.
@@ -909,7 +911,9 @@ struct ConductorAgentsView: View {
             // animated update of the whole list draws every card again and again for a quarter of a second.
             func places(_ l: [WireConductorSession]) -> [String] { l.map { "\($0.chatId) \($0.status) \($0.group)" }.sorted() }
             let moves = places(next.sessions) != places(state?.sessions ?? [])
-            if next != state { withAnimation(scrolling.now || asking || !moves ? nil : AppMotion.animation(.navigation)) { state = next } }
+            let waits = scrolling.now && !moves && !asking && state != nil
+            scrolling.held = waits ? next : nil
+            if next != state, !waits { withAnimation(scrolling.now || asking || !moves ? nil : AppMotion.animation(.navigation)) { state = next } }
             error = nil
             // An agent that starts to need you taps the phone, as a chat that needs you does.
             let now = next.sessions.filter { $0.status == "needs-you" }.count
