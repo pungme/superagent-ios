@@ -22,7 +22,7 @@
 | Queue / Save for later | Native menus; stable composer insertion and removal. |
 | Attachments, agent chips, settings row | Shared change timing, as each goes in or out. |
 | Connection state | Brief opacity change using shared timing for the floating connection notice. |
-| Rows in Today, chats, the sidebar and agents | `motionRows`: arrivals, departures and moves glide. Never on first load, on another workspace, or while the list is being scrolled. |
+| Rows in Today, chats, the sidebar and agents | `motionRows`: arrivals, departures and moves glide. Never on first load, on another workspace, while the list is being scrolled, or within 0.8 s of its last change (a list that changes several times a second). |
 | Pull to refresh | Native refresh control; unchanged polling does not replay entrances. |
 | Empty states | Stable content; no first-load entrance. |
 | Counts / percentages | Native numericText in section counts, agent task counts and percentage pills. Progress fill uses change timing. |
