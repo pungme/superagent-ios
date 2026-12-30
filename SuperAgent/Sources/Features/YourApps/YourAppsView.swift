@@ -63,6 +63,8 @@ struct YourAppsView: View {
                 .background(Theme.panel)
                 .navigationTitle("Your apps")
                 .navigationBarTitleDisplayMode(.inline)
+                // Also on the way back from an app: it can be gone from the Mac by then.
+                .onAppear { Task { await apps.load() } }
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { apps.isOpen = false } } }
                 .navigationDestination(for: WireAppList.App.self) { AppScreen(app: $0, apps: apps, session: apps.session($0.id)) }
         }

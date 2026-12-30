@@ -145,9 +145,9 @@ final class YourAppsUITests: XCTestCase {
     func testTheWayForAppReview() {
         continueAfterFailure = false
         XCUIDevice.shared.appearance = .light
-        app.launchArguments = []
+        app.launchArguments = ["-firstScreenHarness"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["Try the demo"].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Try the demo"].firstMatch.waitForExistence(timeout: 20))
         shoot("review-1-first")
         app.buttons["try-demo"].firstMatch.tap()
         if app.frame.width <= 700 {
@@ -165,10 +165,7 @@ final class YourAppsUITests: XCTestCase {
         shoot("review-3-freezer")
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["Done"].firstMatch.tap()
-        // Left as it was found: the first screen again.
-        if app.frame.width <= 700 { app.tabBars.buttons["Settings"].tap() } else { app.buttons["Settings"].firstMatch.tap() }
-        let leave = app.buttons["leave-demo"].firstMatch
-        if leave.waitForExistence(timeout: 5) { leave.tap() }
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
     }
 
     private func gone(_ look: XCUIDevice.Appearance, _ word: String) {
@@ -180,7 +177,6 @@ final class YourAppsUITests: XCTestCase {
         shoot("gone-\(word)")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Habits"].firstMatch.waitForExistence(timeout: 5))
-        app.swipeDown()
         XCTAssertTrue(says("Only on this \(app.frame.width > 700 ? "iPad" : "iPhone")"))
         shoot("only-here-\(word)")
         app.buttons["Remove"].firstMatch.tap()

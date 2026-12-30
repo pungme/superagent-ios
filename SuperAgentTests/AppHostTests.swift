@@ -82,14 +82,20 @@ struct AppHostTests {
         #expect(fresh.entries == s.entries && (fresh.entries["d:long"]?.text.count ?? 0) > 300_000)
 
         // Half an emoji, and "é" written both ways, as a value and as names: all of it there, none of it one with another.
-        _ = await here("set('half', '😀'.slice(0, 1) + 'x'); set('caf\\u00e9', 'one'); set('cafe\\u0301', 'two'); 0")
+        _ = await here("set('half', '😀'.slice(0, 1) + 'x'); localStorage.half = '😀'.slice(0, 1) + 'x'; set('caf\\u00e9', 'one'); set('cafe\\u0301', 'two'); 0")
         await page.handOver()
         await s.settled()
         #expect(!s.isUnsaved && s.trouble == nil && !s.somethingLost)
         let third = AppSession(id: id, folder: folder.appendingPathExtension("3"), link: host)
         await third.check()
-        #expect(third.entries == s.entries && third.entries["d:half"] == "\"\u{fffd}x\"")
+        #expect(third.entries == s.entries && third.entries["l:half"] == "\u{fffd}x")
+        // JSON writes half a letter as signs of its own, so nothing is changed in what `set` was given.
+        #expect(third.entries["d:half"] == "\"\\ud83dx\"")
         #expect(third.entries[Raw("d:caf\u{e9}")] == "\"one\"" && third.entries[Raw("d:cafe\u{301}")] == "\"two\"")
+
+        _ = await here("set('half', undefined); localStorage.removeItem('half'); 0")
+        await page.handOver()
+        await s.settled()
 
         // The same entry on both, while this one is away.
         host.appsReachable = false

@@ -198,8 +198,11 @@ struct AppLockTests {
             w.rootViewController?.view.addSubview(p.view)
             p.view.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
             p.show()
-            try await Task.sleep(for: .milliseconds(400))
-            _ = try? await p.view.evaluateJavaScript("add('first'); navigation.navigate('index.html'); 0")
+            try await until(p, "typeof add == 'function'")
+            // Not in the page's own first moment, which is the next start's to show.
+            try await Task.sleep(for: .milliseconds(300))
+            let had = try await p.view.evaluateJavaScript("(() => { add('first'); const had = list.join(); navigation.navigate('index.html'); return had })()") as? String
+            #expect(had == "old,first")
             try await Task.sleep(for: .milliseconds(500))
             _ = try? await p.view.evaluateJavaScript("add('second'); 0")
             try await Task.sleep(for: .milliseconds(endless ? 3000 : 300))
@@ -211,14 +214,31 @@ struct AppLockTests {
             if !endless { #expect(!said, "asked or said, though a second start would have done: \(there)") }
         }
     }
+    private func until(_ p: LockedPage, _ js: String) async throws {
+        for _ in 0..<400 {
+            if (try? await p.view.evaluateJavaScript(js)) as? Bool == true { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("never: \(js)")
+    }
     @Test func whatAPageSavesAsTheAppIsClosed() async throws {
-        let (kept, s) = try await told("""
+        let m = mac("""
+        <!doctype html><p>x<script>
         const d = superagent.data
         addEventListener('pagehide', () => d.set('draft', 'words'))
         document.addEventListener('visibilitychange', () => { if (document.hidden) localStorage.hidden = 1 })
         addEventListener('unload', () => { d.set('unload', 1); throw new Error('x') })
-        """, seconds: 0.5)
-        #expect(kept == ["d:draft": "\"words\"", "l:hidden": "1", "d:unload": "1"] && !s.isUnsaved && !s.somethingLost)
+        window.up = true</script>
+        """)
+        let s = await session(m), w = window(), p = try await LockedPage.make(s)
+        w.rootViewController?.view.addSubview(p.view)
+        p.show()
+        try await until(p, "window.up === true")
+        await p.close()
+        await s.settled()
+        w.isHidden = true
+        let kept = m.kept[0].data
+        #expect(kept == ["d:draft": "\"words\"", "l:hidden": "1", "d:unload": "1"] && !s.isUnsaved && !s.somethingLost, "\(kept)")
     }
     @Test func aJumpWithinThePageIsNoStart() async throws {
         try await twoAdds { js, _ in
