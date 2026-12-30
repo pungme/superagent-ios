@@ -575,17 +575,17 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
 
     /// What each touch met, by when its finger came down.
     private var met: [(down: Date, drawn: String, stood: Int)] = []
-    private var passed: [String: [(drawn: String, stood: Int)]] = [:]
+    private var passed: [(key: String, drawn: String, stood: Int)] = []
     /// The guard let a tap through: note now which touch it was. The answer itself is sent by a task, and on a busy Mac the
     /// next tap has met another card by then (2026-12-30).
     func letThrough(_ key: String, down: Date?) {
-        guard let down, let m = met.min(by: { abs($0.down.timeIntervalSince(down)) < abs($1.down.timeIntervalSince(down)) }),
-              abs(m.down.timeIntervalSince(down)) < 0.01 else { return }
-        passed[key, default: []].append((m.drawn, m.stood))
+        let m = down.flatMap { down in met.min { abs($0.down.timeIntervalSince(down)) < abs($1.down.timeIntervalSince(down)) }.flatMap { abs($0.down.timeIntervalSince(down)) < 0.01 ? $0 : nil } }
+        // No touch found: said so, which fails the test. Never the latest one instead.
+        passed.append((key, m?.drawn ?? "unmatched", m?.stood ?? 0))
     }
     func answered(_ id: String) {
-        var m = (drawn: drawn, stood: stood)
-        if var q = passed[id], !q.isEmpty { m = q.removeFirst(); passed[id] = q }
+        // By its own name; an option or a question of the Mac's goes by another one there, and is answered at once.
+        let m = passed.isEmpty ? (key: id, drawn: "unmatched", stood: 0) : passed.remove(at: passed.firstIndex { $0.key == id } ?? passed.count - 1)
         answers.append("\(m.drawn)>\(id)@\(m.stood)")
         if drawn != m.drawn { overtaken += 1 }
         say()
