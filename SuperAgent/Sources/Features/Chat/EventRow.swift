@@ -702,7 +702,7 @@ struct AskParts: View {
                             choose: {
                                 guard rest?.takesAnswer(Self.key(i, c)) != false else { return }
                                 #if DEBUG
-                                if TapWatch.arrive != nil { return TapWatch.shared.answered(c.question) }
+                                if TapWatch.arrive != nil { return TapWatch.shared.answered(c.question, key: Self.key(i, c)) }
                                 #endif
                                 choose(c, $0)
                             })
