@@ -40,50 +40,101 @@ extension View {
 /// answer another: a list gives its rows their final place at once and only draws them gliding there).
 /// `StandsWhileAsking` takes the glide away; this takes care of the jump that is left: a request that came,
 /// or moved, less than `rest` ago takes no answer, because the finger was already on its way to something else.
+/// One per list and one per chat; a request is followed under the place it shows in (`key`).
 @MainActor
 final class AnswerRest {
-    static let rest: TimeInterval = 0.4
+    static let rest: TimeInterval = 0.5
     /// A finger is moving the list: that is no jump, and the tap after it answers at once.
     var scrolling = false
-    private struct Seen { var request: String; var top: CGFloat; var bottom: CGFloat; var since: Date }
+    private struct Seen { var request: String; var top: CGFloat; var bottom: CGFloat; var since: Date; var mark: DrawnMark? }
     private var seen: [String: Seen] = [:]
+    /// When each request was first on screen: one that scrolls back in is not new, one never seen before is.
+    private var known: [String: Date] = [:]
+    private var changedAt = Date.distantPast
 
-    func saw(_ chatId: String, request: String?, top: CGFloat, bottom: CGFloat, now: Date = Date()) {
-        guard let request else { seen[chatId] = nil; return }
-        let old = seen[chatId]
-        let same = old.map { $0.request == request && abs($0.top - top) < 2 && abs($0.bottom - bottom) < 2 } ?? false
+    func saw(_ key: String, request: String?, top: CGFloat, bottom: CGFloat, mark: DrawnMark? = nil, now: Date = Date()) {
+        guard let request else { seen[key] = nil; return }
+        let name = key + "|" + request, first = known[name] ?? now
+        known[name] = first
+        let old = seen[key]
         // Steps too small to count add up: they are measured from where it last came to rest.
-        if same { return }
+        if let old, old.request == request, abs(old.top - top) < 2, abs(old.bottom - bottom) < 2 {
+            seen[key]?.mark = mark
+            return
+        }
         let scrolled = scrolling && (old == nil || old?.request == request)
-        seen[chatId] = Seen(request: request, top: top, bottom: bottom, since: scrolled ? old?.since ?? .distantPast : now)
+        seen[key] = Seen(request: request, top: top, bottom: bottom, since: scrolled ? old?.since ?? first : now, mark: mark)
     }
 
-    /// A chat: steps opened or closed above a request make it glide. The next answer waits until it stands.
-    static var chatOpened = Date.distantPast
-    static var chatStands: Bool { Date().timeIntervalSince(chatOpened) >= rest }
+    /// What the list holds changed while a finger moves it: a card may have come or changed place under cover of the scroll.
+    func changed(now: Date = Date()) { if scrolling { changedAt = now } }
 
-    func forget(_ chatId: String) { seen[chatId] = nil }
+    /// Only by the view that is on screen now: the same question is drawn by another one once its message is finished.
+    func forget(_ key: String, mark: DrawnMark? = nil) { if seen[key]?.mark === mark { seen[key] = nil } }
 
-    func takesAnswer(_ chatId: String, now: Date = Date()) -> Bool {
-        guard let s = seen[chatId] else { return true }
-        return now.timeIntervalSince(s.since) >= Self.rest
+    func takesAnswer(_ key: String, now: Date = Date()) -> Bool {
+        guard let s = seen[key] else { return true }
+        guard now.timeIntervalSince(max(s.since, changedAt, settledAt)) >= Self.rest else { return false }
+        // Where the screen really has it. A chat that follows its end can be scrolled for SwiftUI and not on screen: a tap
+        // on the card you see then goes to the one below it (2026-12-30).
+        guard let mark = s.mark, let drawn = mark.top, let placed = mark.place, max(abs(drawn - s.top), abs(placed - s.top)) > 4 else { return true }
+        settledAt = now
+        settle?(placed - s.top)
+        #if DEBUG
+        TapWatch.shared.away += 1
+        #endif
+        return false
+    }
+    /// Puts the screen where SwiftUI has the page already, by so many points down.
+    var settle: ((CGFloat) -> Void)?
+    private var settledAt = Date.distantPast
+}
+
+extension EnvironmentValues {
+    /// The chat's own, for the requests and questions in it.
+    @Entry var answerRest: AnswerRest? = nil
+}
+
+/// An empty view behind a card, to ask the screen itself where the card is.
+@MainActor
+final class DrawnMark {
+    private weak var view: UIView?
+    /// As drawn at this moment, a glide halfway included.
+    var top: CGFloat? {
+        guard let view, let window = view.window, let l = view.layer.presentation(), let root = window.layer.presentation() else { return nil }
+        return l.convert(l.bounds, to: root).minY
+    }
+    var place: CGFloat? { view.flatMap { v in v.window.map { v.convert(v.bounds, to: $0).minY } } }
+
+    struct Spot: UIViewRepresentable {
+        let mark: DrawnMark
+        func makeUIView(context: Context) -> UIView {
+            let v = UIView()
+            v.isUserInteractionEnabled = false
+            v.isAccessibilityElement = false
+            return v
+        }
+        func updateUIView(_ view: UIView, context: Context) { mark.view = view }
     }
 }
 
 /// Tells `AnswerRest` where a card with a request is. A card without one is not followed.
 struct AnswerPlace: ViewModifier {
-    let rest: AnswerRest
-    let session: WireConductorSession
+    let rest: AnswerRest?
+    let key: String
+    let request: String?
+    @State private var mark = DrawnMark()
     private struct Place: Equatable { var request: String?; var top: CGFloat = 0; var bottom: CGFloat = 0 }
     func body(content: Content) -> some View {
-        let request = session.requestKey
+        let request = rest == nil ? nil : request
         content
             .onGeometryChange(for: Place.self) { proxy in
                 guard request != nil else { return Place() }
                 let f = proxy.frame(in: .global)
                 return Place(request: request, top: f.minY, bottom: f.maxY)
-            } action: { rest.saw(session.chatId, request: $0.request, top: $0.top, bottom: $0.bottom) }
-            .onDisappear { rest.forget(session.chatId) }
+            } action: { rest?.saw(key, request: $0.request, top: $0.top, bottom: $0.bottom, mark: mark) }
+            .background { if request != nil { DrawnMark.Spot(mark: mark) } }
+            .onDisappear { rest?.forget(key, mark: mark) }
     }
 }
 

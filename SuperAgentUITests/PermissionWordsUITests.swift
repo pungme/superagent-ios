@@ -148,8 +148,13 @@ final class AnswerUnderTheFingerUITests: XCTestCase {
     func testATapNeverAnswersAnotherCard() {
         let app = open([])
         // Many quick taps on one spot: the cards change places under it again and again.
-        for _ in 0..<16 {
-            app.buttons.matching(identifier: "agent-approve").element(boundBy: 1).tap(withNumberOfTaps: 10, numberOfTouches: 1)
+        let second = app.buttons.matching(identifier: "agent-approve").element(boundBy: 1)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // By place: on iPad XCTest finds no hit point for a button that is changing places.
+            let f = second.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+            for _ in 0..<60 { spot.doubleTap() }
+        } else {
+            for _ in 0..<16 { second.tap(withNumberOfTaps: 10, numberOfTouches: 1) }
         }
         let w = watch(app)
         XCTAssertGreaterThan(w.touches, 100, "the taps arrived")
@@ -158,6 +163,31 @@ final class AnswerUnderTheFingerUITests: XCTestCase {
         XCTAssertEqual(w.moving, 0, "no card with a request is drawn away from its place")
         XCTAssertTrue(w.answers.allSatisfy { $0.after >= 300 }, "a card that just came under the finger takes no answer: \(w.answers.map(\.after).sorted().prefix(5))")
     }
+
+    /// A request waits in a chat with the finger over its button; the next one arrives and takes that place. The tap
+    /// that was on its way must not answer it.
+    private func requestsArrive(_ kind: String, button: NSPredicate) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-openChat", "c1", "-tab", "projects", "-requestsArrive", kind]
+        app.launch()
+        let yes = app.buttons.matching(button).firstMatch
+        XCTAssertTrue(yes.waitForExistence(timeout: 20))
+        sleep(2)
+        let f = yes.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+        // Still standing there alone: a normal tap answers at once.
+        spot.tap()
+        XCTAssertEqual(watch(app).answers.count, 1, "one tap, one answer")
+        let end = Date().addingTimeInterval(24)
+        while Date() < end { spot.doubleTap() }
+        let w = watch(app)
+        XCTAssertGreaterThan(w.touches, 30, "the taps arrived")
+        XCTAssertGreaterThan(Set(w.answers.map(\.answered)).count, 3, "requests that stand still are answered")
+        for a in w.answers { XCTAssertEqual(a.answered, a.drawn, "answered the card drawn under the finger") }
+        XCTAssertTrue(w.answers.allSatisfy { $0.after >= 300 }, "a request that just came under the finger takes no answer: \(w.answers.map(\.after).sorted().prefix(5))")
+    }
+    func testALateRequestInAChatTakesNoAnswer() { requestsArrive("approval", button: NSPredicate(format: "label == 'Allow'")) }
+    func testALateQuestionInAChatTakesNoAnswer() { requestsArrive("ask", button: NSPredicate(format: "identifier == 'ask-option' AND label == 'Ship it'")) }
+    func testALateKeyRequestInAChatTakesNoAnswer() { requestsArrive("key", button: NSPredicate(format: "identifier == 'secure-allow'")) }
 
     func testANormalTapAnswersAtOnce() {
         let app = open(["-agentsStay"])

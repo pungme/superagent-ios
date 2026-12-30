@@ -240,6 +240,7 @@ struct ChatView: View {
     /// The agent's last finished message, so a stream it replaced is not shown twice.
     @State private var lastReply: String?
     @State private var approvals = ApprovalStates()
+    @State private var answerRest = AnswerRest()
     /// Working while the Mac says this chat's agent process is alive (`live`,
     /// pushed on start/exit), or while text is streaming / a send is in flight.
     /// The last event alone was wrong: a turn that ended without a turn_end
@@ -680,6 +681,7 @@ struct ChatView: View {
                 workingTail
                 Color.clear.frame(height: 8)
             }
+            .environment(\.answerRest, answerRest)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .wrapped(at: settledWidth)
@@ -814,8 +816,11 @@ struct ChatView: View {
         // says false whenever a batch of rows outruns the anchor. Requiring
         // the phase to have passed through an actual touch first keeps a cold
         // open following the messages it just loaded.
+        .onAppear { answerRest.settle = { [prependKeeper] in prependKeeper.scrollView?.contentOffset.y += $0 } }
+        .onChange(of: transcript.events.count) { _, _ in answerRest.changed() }
         .onScrollPhaseChange { oldPhase, newPhase in
             scrollMetrics.fingerScrolling = newPhase == .interacting || newPhase == .decelerating
+            answerRest.scrolling = scrollMetrics.fingerScrolling
             // From the first touch, not from where the gesture rests: rows arrive during it too.
             if newPhase == .interacting, windowFloor == nil { windowFloor = window.firstItemId }
             guard newPhase == .idle, oldPhase == .interacting || oldPhase == .decelerating else {
@@ -1767,7 +1772,6 @@ struct ChatView: View {
     }
 
     private func pick(_ p: ChoicePick) {
-        guard AnswerRest.chatStands else { return }
         // Claimed on the Mac first (AskLink): a relayed copy goes straight to its agent, and a copy
         // answered anywhere else sends nothing. Until it is through, the connection holds it.
         let took = connection.answerAsk(
@@ -2051,7 +2055,6 @@ struct ChatView: View {
     }
 
     private func answer(id: String, approve: Bool, turn: Bool) {
-        guard AnswerRest.chatStands else { return }
         Task {
             do { try await connection.answerApproval(id: id, approve: approve, trustRest: turn); Haptics.success() }
             catch { self.error = error.localizedDescription }

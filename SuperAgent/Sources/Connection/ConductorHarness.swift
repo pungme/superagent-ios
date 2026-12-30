@@ -434,6 +434,38 @@ import SwiftUI
 final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     static let shared = TapWatch()
     nonisolated static let on = ProcessInfo.processInfo.arguments.contains("-agentsTrade")
+    /// `-requestsArrive approval|ask|key`: a chat where requests of that kind keep coming, one every 1.5 seconds after the
+    /// first; nothing is settled by an answer, so each stays where it is until the next pushes it up.
+    nonisolated static let arrive: String? = {
+        let a = ProcessInfo.processInfo.arguments
+        return a.firstIndex(of: "-requestsArrive").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
+    }()
+    static func startArriving(_ c: Connection) {
+        guard let kind = arrive else { return }
+        func put(_ n: Int) {
+            guard var t = c.transcripts["c1"] else { return }
+            let at = Date().timeIntervalSince1970 * 1000
+            let data: WireEventData
+            switch kind {
+            case "ask":
+                data = .assistant(id: "late\(n)", text: "```ask\n{\"question\":\"Ship-part-\(n)?\",\"options\":[{\"label\":\"Ship it\"},{\"label\":\"Wait\"}]}\n```")
+            case "key":
+                var k = HarnessApprovals.login(at: at)
+                k.id = "late\(n)"; k.chat = "Invoices \(n)"
+                data = .secureAsk(k, text: "Sign-in approval: answer on your Mac")
+            default:
+                data = .approval(id: "late\(n)", toolName: "Bash", preview: "npm run part-\(n)", approvalKind: "permission", expiresAt: at + 600_000, line: nil, risk: nil)
+            }
+            t.lastSeq += 1
+            t.events.append(WireEvent(chatId: "c1", seq: t.lastSeq, ts: at, data: data))
+            c.transcripts["c1"] = t
+        }
+        put(0)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(9))
+            for n in 1...16 { put(n); try? await Task.sleep(for: .seconds(1.5)) }
+        }
+    }
     /// `-agentsStay`: the same cards, standing still.
     nonisolated static let stay = ProcessInfo.processInfo.arguments.contains("-agentsStay")
     private struct Weak { weak var view: UIView? }
@@ -443,6 +475,9 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     /// Touches that met a card drawn away from its place.
     private(set) var moving = 0
     private(set) var answers: [String] = []
+    private var reused = 0
+    /// Taps refused because the card was not where SwiftUI had it.
+    var away = 0
     private var drawn = "none"
     /// Where each card stands and since when; how long the touched one had stood there when the finger came down.
     private var stands: [String: (y: CGFloat, since: Date)] = [:]
@@ -460,6 +495,7 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     }
 
     func add(_ id: String, _ view: UIView) {
+        for (other, c) in cards where other != id && c.view === view { cards[other] = nil; stands[other] = nil; reused += 1 }
         cards[id] = Weak(view: view)
         guard window == nil, let w = view.window else { return }
         window = w
@@ -492,23 +528,32 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         touches += 1
         drawn = "none"
         look()
+        var under: [String] = []
         for (id, c) in cards {
-            guard let v = c.view, v.window != nil, let l = v.layer.presentation() else { continue }
+            guard let v = c.view, v.window != nil, let l = v.layer.presentation(), Self.visible(v) else { continue }
             let shown = l.convert(l.bounds, to: root), place = v.convert(v.bounds, to: window)
             guard shown.contains(point) else { continue }
-            drawn = id
+            under.append(id)
             stood = Int(min(9999, Date().timeIntervalSince(stands[id]?.since ?? .distantPast) * 1000))
             if abs(shown.minY - place.minY) > 2 { moving += 1 }
         }
+        // Two at once would be named together: nothing is picked quietly.
+        if !under.isEmpty { drawn = under.sorted().joined(separator: "+") }
         say()
         return false
+    }
+
+    private static func visible(_ view: UIView) -> Bool {
+        var v: UIView? = view
+        while let at = v { if at.isHidden || at.alpha < 0.01 { return false }; v = at.superview }
+        return true
     }
 
     func answered(_ id: String) {
         answers.append("\(drawn)>\(id)@\(stood)")
         say()
     }
-    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) answers=\(answers.joined(separator: ","))" }
+    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) reused=\(reused) away=\(away) answers=\(answers.joined(separator: ","))" }
 
     struct Mark: UIViewRepresentable {
         let id: String
