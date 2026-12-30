@@ -192,6 +192,17 @@ struct RootView: View {
         .sheet(isPresented: $showSettings) { SettingsView(onPair: { showSettings = false; showPair = true }) }
         // A tapped notification lands on its conversation.
         .onChange(of: app.openChatId, initial: true) { _, _ in openPending() }
+        .onChange(of: app.summaryOverviewOpens) { _, _ in
+            showSettings = false
+            tab = .activity
+            activityPath = NavigationPath()
+            path = NavigationPath()
+            shown = nil
+            lastOpened = nil
+            agentChat = nil
+            narrowAgent = nil
+            tiles = []
+        }
         .onChange(of: app.chatsVersion) { _, _ in openPending(); restore() }
         .onAppear { restore() }
         // The Mac can be chosen after the first frame: what was open waits for it.
@@ -229,7 +240,13 @@ struct RootView: View {
             agentChat = nil
             narrowAgent = nil
         }
+        .sheet(item: Binding(get: { app.summaryRequest }, set: { app.summaryRequest = $0 })) { request in
+            if let machine = app.selected {
+                RequestSheet(connection: app.connection(for: machine), request: request)
+            }
+        }
         .onOpenURL { url in
+            if app.openSummaryURL(url) { return }
             log.info("open url \(url.absoluteString.prefix(40), privacy: .public)")
             guard let payload = PairPayload.parse(url.absoluteString) else { log.error("pair link did not parse"); return }
             showSettings = false

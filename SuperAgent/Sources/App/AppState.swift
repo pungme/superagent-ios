@@ -103,6 +103,7 @@ final class AppState {
     // MARK: Foreground / background
 
     func becameActive() {
+        CompanionSummaryPublisher.shared.start(self)
         // Notifications only make sense once a Mac is paired — ask then, not on first launch.
         // Not for the harness: it is a made-up Mac, and the prompt lands over
         // whatever is being looked at.
@@ -120,6 +121,7 @@ final class AppState {
     }
 
     func wentToBackground() {
+        CompanionSummaryPublisher.shared.stop()
         for c in connections.values {
             c.lendList()
             c.reportPresence(active: false)
@@ -152,8 +154,10 @@ final class AppState {
         MachineStore.remove(id: machine.id)
         OfflineCache.remove(machine.id)
         ShareSnapshot.remove(machineId: machine.id)
+        CompanionSummaryPublisher.shared.remove(machineId: machine.id)
         machines = MachineStore.load()
         if selectedMachineId == machine.id { selectedMachineId = machines.first?.id }
+        if !machines.isEmpty { CompanionSummaryPublisher.shared.start(self) }
     }
 
     /// A notification was tapped: switch to that Mac and remember where to go.
@@ -161,6 +165,8 @@ final class AppState {
     /// An agent opened from its Needs you card: its conversation shows the open request (the
     /// question or the permission) at once, highlighted. Cleared by the chat once shown.
     var focusRequestChatId: String?
+    var summaryRequest: RequestToAnswer?
+    var summaryOverviewOpens = 0
     /// Bumped when a connection's chat list changes, so a pending push open can retry.
     var chatsVersion = 0
     func openFromPush(_ info: PushInfo) {

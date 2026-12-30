@@ -18,6 +18,13 @@ final class WatchStore: NSObject, WCSessionDelegate {
             WCSession.default.activate()
         }
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-watchJoinedSnapshot"),
+           let data = try? Data(contentsOf: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("watch-joined.json")),
+           let reply = try? JSONDecoder().decode(WatchReply.self, from: data) {
+            demo = true // The replay cannot dispatch any message.
+            phoneReachable = true
+            accept(reply)
+        }
         if let n = ProcessInfo.processInfo.arguments.firstIndex(of: "-watchFixture") {
             let args = ProcessInfo.processInfo.arguments
             useDemo(count: n + 1 < args.count ? Int(args[n + 1]) ?? 17 : 17)
@@ -28,7 +35,10 @@ final class WatchStore: NSObject, WCSessionDelegate {
     func refresh() async {
         guard !demo else { return }
         let reply = await exchange(.init(operation: .refresh, id: UUID(), createdAt: Date()))
-        if let value = reply?.summary?.validated() {
+        if let reply { accept(reply) }
+    }
+    func accept(_ reply: WatchReply) {
+        if let value = reply.summary?.validated() {
             summary = value
             WatchCountCache.write(value)
             WidgetCenter.shared.reloadAllTimelines()

@@ -50,19 +50,13 @@ final class WatchCompanion: NSObject, WCSessionDelegate {
         try? WCSession.default.updateApplicationContext(["summary": data])
     }
     /// Consumes #795's phone-produced snapshot; never invents a second collector.
-    private func refresh() async -> CompanionSummary {
+    func refresh() async -> CompanionSummary {
         guard let app else { return .empty }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         let privateText = (settings.showPreviewsSetting == .always || settings.showPreviewsSetting == .whenAuthenticated)
             && UIApplication.shared.isProtectedDataAvailable
         let paired = Set(app.machines.map(\.id))
-        let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.pungme.superagent.ios")?
-            .appendingPathComponent("companion-summary-v1.json")
-        var value = CompanionSummary.empty
-        if let url, let data = try? Data(contentsOf: url), data.count < 2_000_000,
-           let decoded = try? JSONDecoder().decode(CompanionSummary.self, from: data), let valid = decoded.validated() {
-            value = valid
-        }
+        var value = CompanionSummaryStore.load()
         value.machines.removeAll { !paired.contains($0.id) }
         // Request IDs and question text are never sent to Watch: every answer stays on iPhone.
         for m in value.machines.indices {
@@ -85,7 +79,7 @@ final class WatchCompanion: NSObject, WCSessionDelegate {
         }
     }
 
-    private func handle(_ request: WatchRequest) async -> WatchReply {
+    func handle(_ request: WatchRequest) async -> WatchReply {
         guard let app else { return .init(outcome: .notSent, note: "Open Superagent on iPhone.") }
         if request.operation == .refresh { return .init(outcome: .snapshot, summary: await refresh()) }
         guard let machine = app.machines.first(where: { $0.id == request.machineId }) else {
@@ -111,7 +105,7 @@ final class WatchCompanion: NSObject, WCSessionDelegate {
         inFlight.insert(request.id)
         defer { inFlight.remove(request.id) }
         let c = app.connection(for: machine)
-        c.connect()
+        if c.state != .connected { c.connect() }
         guard await c.waitUntilConnected() else { return .init(outcome: .notSent, note: "Cannot reach your Mac. Not sent.") }
         do {
             let state = try await c.conductorState(workspaceId: request.projectId!)

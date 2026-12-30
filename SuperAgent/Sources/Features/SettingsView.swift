@@ -25,6 +25,7 @@ struct SettingsView: View {
         NavigationStack {
             ScrollViewReader { proxy in
             List {
+                WidgetSettingsSection()
                 Section("Appearance") {
                     // The same seven as the desktop, so one product, one pink. The accent colours the app;
                     // the icon is a choice of its own below (2026-12-23), as on the Mac.
