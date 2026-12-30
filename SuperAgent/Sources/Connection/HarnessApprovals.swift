@@ -141,13 +141,13 @@ enum HarnessApprovals {
         command.approval = .init(requestId: "gate-command", preview: script, line: "Wants to run: git push --force-with-lease origin main",
                                  risk: "force push", toolName: "Bash", turnTrust: true)
         var look = one("d3", "Pricing page header", 218, ago: 12, icon: "design")
-        look.askAt = now - 12 * 60_000
+        look.askAt = began.timeIntervalSince1970 * 1000 - 12 * 60_000
         look.ask = .init(question: "Which header should the pricing page get?", multiple: false,
                          options: [O(label: "The short one", hint: "One line, no picture"), O(label: "The tall one", hint: "With the picture")],
                          next: "I build the one you pick.")
         look.askImages = [.init(src: "/harness/shot-1.png", alt: "Short"), .init(src: "/harness/shot-2.png", alt: "Tall")]
         var merge = one("d4", "Shorter checkout", 219, ago: 20, icon: "release")
-        merge.askAt = now - 20 * 60_000
+        merge.askAt = began.timeIntervalSince1970 * 1000 - 20 * 60_000
         merge.ask = .init(question: "Merge the shorter checkout into main?", multiple: false,
                           options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
         var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")

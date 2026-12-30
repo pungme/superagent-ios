@@ -351,10 +351,15 @@ private struct QuestionStep<Who: View>: View {
             if let project, !s.localAskImages.isEmpty {
                 AskPictures(connection: connection, workspaceId: project.id, chatId: s.chatId, images: s.localAskImages)
             }
-            ChoicesView(choices: choices, shown: AskShown(hold: hold),
-                        retry: { connection.retryAsk(chatId: s.chatId, choices: choices) }, choose: send)
+            if over, hold == nil {
+                // Answered elsewhere, or over: the question, and nothing left to tap.
+                Text(choices.question).superFont(15).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                ChoicesView(choices: choices, shown: AskShown(hold: hold),
+                            retry: { connection.retryAsk(chatId: s.chatId, choices: choices) }, choose: send)
+            }
             if hold == nil, !over { other }
-            if let next = s.ask?.next, !next.isEmpty {
+            if !over, let next = s.ask?.next, !next.isEmpty {
                 Text(next).superFont(12.5).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
         }

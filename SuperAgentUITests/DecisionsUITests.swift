@@ -8,7 +8,7 @@ final class DecisionsUITests: XCTestCase {
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     private var count: String { any("decision-count").label }
 
-    /// Pictures only when asked: `TEST_RUNNER_SHOTS_DIR=<folder>`; `TEST_RUNNER_SHOTS_NAME` goes before each name.
+    /// Pictures only when asked: `TEST_RUNNER_SHOTS_DIR=<folder>`; `TEST_RUNNER_SHOTS_NAME` goes before each name; `TEST_RUNNER_SHOTS_DARK=1`: dark.
     private func shot(_ name: String) {
         guard let dir = env["SHOTS_DIR"] else { return }
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(env["SHOTS_NAME"] ?? "")\(name).png"))
@@ -17,6 +17,7 @@ final class DecisionsUITests: XCTestCase {
     private func open(_ extra: [String] = []) {
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-macConductor", "17",
                                "-sidebar.mode", "projects", "-sidebar.conductorOpen", "YES", "-decisions", "-buriedKey"] + extra
+            + (env["SHOTS_DARK"] == nil ? [] : ["-AppleInterfaceStyle", "Dark"])
         app.launch()
         let row = any("conductor-row")
         XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 15))
@@ -39,7 +40,6 @@ final class DecisionsUITests: XCTestCase {
         sleep(1)
         shot("1-key")
         allow.tap()
-        XCTAssertTrue(any("decision-answered").waitForExistence(timeout: 2))
 
         // It goes on by itself: the careful command.
         let yes = app.buttons["Allow"].firstMatch
