@@ -113,7 +113,13 @@ enum HarnessApprovals {
 
     // MARK: `-decisions`: four things to decide, one after another
 
-    static var decisions: Bool { ProcessInfo.processInfo.arguments.contains("-decisions") }
+    static var decisions: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-decisions")
+        #else
+        false
+        #endif
+    }
     /// Answered: request ids, and the agents whose question was.
     static var over = Set<String>()
     private static let began = Date()

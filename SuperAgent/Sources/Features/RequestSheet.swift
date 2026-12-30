@@ -134,7 +134,8 @@ struct RequestSheet: View {
             // Nothing glides: what is drawn is where it can be tapped.
             .transaction { $0.animation = nil }
             .background(Theme.content)
-            .navigationTitle("Waiting for you")
+            // In the title, so nothing below it moves when the link drops.
+            .navigationTitle(connection.state == .connected ? "Waiting for you" : "Not connected to your Mac")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -342,7 +343,7 @@ private struct QuestionStep<Who: View>: View {
     @FocusState private var typing: Bool
 
     private var s: WireConductorSession { decision.session }
-    private var hold: AskHold? { connection.askCardHold(chatId: s.chatId, choices) }
+    private var hold: AskHold? { connection.askCardHold(chatId: s.chatId, choices, askedAt: s.askAt) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -22,7 +22,7 @@ struct Decision: Identifiable, Hashable {
     /// A question that lets something out or takes something away: last in line.
     static func letsOut(_ c: AskChoices) -> Bool {
         let words = (c.question + " " + (c.options.first?.label ?? "")).lowercased()
-        return words.range(of: #"\b(delete|remove|erase|wipe|drop|release|deploy|publish|ship|testflight|app store|go live|roll ?out|merge|land|push to main)\b"#,
+        return words.range(of: #"\b(delete|remove|erase|wipe|force[- ]?push|drop (the |this |that )?(\w+ )?(table|database|db|column|branch|stash|data)|release|deploy|publish|ship|testflight|app store|go live|push (it |this )?live|roll ?(out|back)|production|merge|land|push to main)\b"#,
                            options: .regularExpression) != nil
     }
 
