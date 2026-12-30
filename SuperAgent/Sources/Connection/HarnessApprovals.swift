@@ -123,11 +123,13 @@ enum HarnessApprovals {
     /// Answered: request ids, and the agents whose question was.
     static var over = Set<String>()
     private static let began = Date()
+    /// When the sheet came up: `-decisionLate` and `-decisionElsewhere` count from there, however slow the launch was.
+    static var opened: Date?
 
     /// A key (`c1`, its card far up in its chat), a careful command, a question with pictures and a merge. With `-decisionLate`
-    /// a second command comes after 16 s; with `-decisionElsewhere` the first is answered on the Mac after 16 s.
+    /// a second command comes 6 s after the sheet; with `-decisionElsewhere` the first is answered on the Mac 6 s after the sheet.
     static func waiting() -> [WireConductorSession] {
-        let now = Date().timeIntervalSince1970 * 1000, passed = Date().timeIntervalSince(began)
+        let now = Date().timeIntervalSince1970 * 1000, passed = opened.map { Date().timeIntervalSince($0) } ?? 0
         let args = ProcessInfo.processInfo.arguments
         func one(_ id: String, _ title: String, _ n: Int, ago: Double, icon: String) -> WireConductorSession {
             WireConductorSession(chatId: id, title: title, ticket: n, summary: "", status: "needs-you", updatedAt: now - ago * 60_000, icon: icon, messages: 14)
@@ -152,9 +154,9 @@ enum HarnessApprovals {
                           options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
         var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
         late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
-        let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 16 ? [late] : [])
+        let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 6 ? [late] : [])
         return all.filter { s in
-            if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 16 { return false }
+            if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 6 { return false }
             return !over.contains(s.approval?.requestId ?? s.chatId)
         }
     }

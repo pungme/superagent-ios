@@ -310,6 +310,9 @@ struct RequestSheet: View {
 
     /// What waits now, as the Mac has it.
     private func follow() async {
+        #if DEBUG
+        if HarnessApprovals.opened == nil { HarnessApprovals.opened = .now }
+        #endif
         guard let project = request.project else { return }
         while !Task.isCancelled {
             if let now = try? await connection.conductorState(workspaceId: project.id), !Task.isCancelled {
