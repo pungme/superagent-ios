@@ -167,8 +167,19 @@ final class YourAppsUITests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         // Left as it was found: the first screen again.
-        if app.frame.width <= 700 { app.tabBars.buttons["Settings"].tap() } else { app.buttons["Settings"].firstMatch.tap() }
+        if app.frame.width <= 700 { app.tabBars.buttons["Settings"].tap() } else {
+            // The keyboard shortcut has a button of that name too, with no size.
+            let gear = app.buttons.matching(NSPredicate(format: "label == 'Settings'")).allElementsBoundByIndex.first { $0.isHittable }
+            XCTAssertNotNil(gear)
+            gear?.tap()
+        }
         let leave = app.buttons["leave-demo"].firstMatch
+        // The iPad's Settings window is short: the button is below its edge until the list is scrolled.
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        for _ in 0..<4 where !(leave.exists && leave.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        }
         XCTAssertTrue(leave.waitForExistence(timeout: 5))
         leave.tap()
         XCTAssertTrue(app.buttons["Try the demo"].firstMatch.waitForExistence(timeout: 10))
