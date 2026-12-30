@@ -1865,6 +1865,9 @@ final class Connection {
     func noteFaceIdChecked(_ id: String) { faceIdChecked.insert(id) }
 
     func answerApproval(id: String, approve: Bool, trustRest: Bool = false) async throws {
+        #if DEBUG
+        if TapWatch.on || TapWatch.arrive != nil { return TapWatch.shared.answered(id) }
+        #endif
         var params: [String: JSONValue] = ["id": .string(id), "approve": .bool(approve), "trustRest": .bool(trustRest)]
         if approve, faceIdChecked.remove(id) != nil { params["faceId"] = .bool(true) }
         _ = try await rpc("approval.answer", .object(params))
@@ -2793,6 +2796,9 @@ extension Connection {
                                          summary: "", status: "idle", updatedAt: $0.updatedAt)
                 })
         }
+        #endif
+        #if DEBUG
+        if TapWatch.on { return WireConductorState(chatId: "cm", routing: "confirm", sessions: TapWatch.sessions) }
         #endif
         // `CONDUCTOR_STATES`: a JSON file of real agents per harness project ({"w-site": [...], "w-api": [...]}),
         // taken read-only from a Mac's store, so the page can be checked against real titles, counts and states.
@@ -4268,6 +4274,9 @@ extension Connection {
             c.transcripts["c1"] = t
         }
         HarnessApprovals.add(to: c)
+        #if DEBUG
+        TapWatch.startArriving(c)
+        #endif
         // What a Mac with Brave installed answers, so the pill has something to show.
         c.browserChoices["c1"] = BrowserChoices(current: "builtin", browsers: [
             .init(id: "builtin", name: "Superagent"), .init(id: "brave", name: "Brave"), .init(id: "chrome", name: "Chrome")
