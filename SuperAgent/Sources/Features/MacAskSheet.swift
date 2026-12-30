@@ -11,6 +11,8 @@ struct MacAskSheet: View {
     @State private var ticked: Set<String> = []
     @State private var sending: String?
     @State private var problem: String?
+    /// The Mac can put another question in this one's place with the finger already on its way down.
+    @State private var answerRest = AnswerRest()
 
     var body: some View {
         NavigationStack {
@@ -119,6 +121,10 @@ struct MacAskSheet: View {
         .frame(maxWidth: .infinity)
         .background(Theme.content)
         .disabled(sending != nil)
+        .modifier(AnswerPlace(rest: answerRest, key: ask.kind, request: ask.id))
+        #if DEBUG
+        .background { if TapWatch.arrive == "mac" { TapWatch.Mark(id: ask.id) } }
+        #endif
     }
 
     /// The app's red is for dark surfaces and marks: as words on a pale button it needs a darker one.
@@ -150,6 +156,7 @@ struct MacAskSheet: View {
     }
 
     private func send(_ id: String, proof: Bool = false) {
+        guard answerRest.takesAnswer(ask.kind) else { return }
         problem = nil
         sending = id
         Task {
@@ -199,7 +206,12 @@ struct MacAskLayer: ViewModifier {
         // By what it is about, not by id: reworded on the Mac, the sheet shows it as it reads now.
         .sheet(isPresented: Binding(get: { shown != nil && asks.contains { $0.kind == shown } }, set: { if !$0 { shown = nil } })) {
             if let ask = asks.first(where: { $0.kind == shown }) {
-                MacAskSheet(connection: connection, ask: ask) { _ in shown = nil }.id(ask.id)
+                MacAskSheet(connection: connection, ask: ask) { _ in
+                    #if DEBUG
+                    if TapWatch.arrive == "mac" { return }
+                    #endif
+                    shown = nil
+                }.id(ask.id)
             }
         }
         // Another Mac is on screen: its questions are its own.

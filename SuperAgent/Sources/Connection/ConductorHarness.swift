@@ -434,7 +434,7 @@ import SwiftUI
 final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     static let shared = TapWatch()
     nonisolated static let on = ProcessInfo.processInfo.arguments.contains("-agentsTrade")
-    /// `-requestsArrive approval|ask|key`: a chat where requests of that kind keep coming, one every 1.5 seconds after the
+    /// `-requestsArrive approval|ask|key|mac`: a chat where requests of that kind keep coming, one every 1.5 seconds after the
     /// first; nothing is settled by an answer, so each stays where it is until the next pushes it up.
     nonisolated static let arrive: String? = {
         let a = ProcessInfo.processInfo.arguments
@@ -442,6 +442,19 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     }()
     static func startArriving(_ c: Connection) {
         guard let kind = arrive else { return }
+        // One of the Mac's own questions takes the other's place in the open sheet, over and over.
+        if kind == "mac" {
+            func ask(_ n: Int) {
+                c.macAsks = [WireMacAsk(id: "mac\(n)", kind: "clean-up", title: "Question \(n)", text: "Made up.",
+                                        buttons: [.init(id: "go", label: "Clean up", look: "danger"), .init(id: "none", label: "Keep all", look: "plain")])]
+            }
+            ask(0)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(9))
+                for n in 1...16 { ask(n); try? await Task.sleep(for: .seconds(1.5)) }
+            }
+            return
+        }
         func put(_ n: Int) {
             guard var t = c.transcripts["c1"] else { return }
             let at = Date().timeIntervalSince1970 * 1000
@@ -474,6 +487,8 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     private(set) var touches = 0
     /// Touches that met a card drawn away from its place.
     private(set) var moving = 0
+    /// Touches in the very frame a card was put elsewhere: drawn in the old place, nothing glides.
+    private(set) var unsent = 0
     private(set) var answers: [String] = []
     private var reused = 0
     /// Taps refused because the card was not where SwiftUI had it.
@@ -536,7 +551,8 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
             guard shown.contains(point) else { continue }
             under.append(id)
             stood = Int(min(9999, Date().timeIntervalSince(stands[id]?.since ?? .distantPast) * 1000))
-            if abs(shown.minY - place.minY) > 2 { moving += 1 }
+            // Without an animation it is no glide: the list has just put it elsewhere and the frame is not sent yet.
+            if abs(shown.minY - place.minY) > 2 { if Self.glides(v) { moving += 1 } else { unsent += 1 } }
         }
         // Two at once would be named together: nothing is picked quietly.
         if !under.isEmpty { drawn = under.sorted().joined(separator: "+") }
@@ -544,6 +560,11 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         return false
     }
 
+    private static func glides(_ view: UIView) -> Bool {
+        var l: CALayer? = view.layer
+        while let at = l { if at.animationKeys()?.isEmpty == false { return true }; l = at.superlayer }
+        return false
+    }
     private static func visible(_ view: UIView) -> Bool {
         var v: UIView? = view
         while let at = v { if at.isHidden || at.alpha < 0.01 { return false }; v = at.superview }
@@ -554,7 +575,7 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         answers.append("\(drawn)>\(id)@\(stood)")
         say()
     }
-    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) reused=\(reused) away=\(away) answers=\(answers.joined(separator: ","))" }
+    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) unsent=\(unsent) reused=\(reused) away=\(away) answers=\(answers.joined(separator: ","))" }
 
     struct Mark: UIViewRepresentable {
         let id: String
