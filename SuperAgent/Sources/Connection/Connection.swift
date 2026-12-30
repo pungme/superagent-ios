@@ -1814,7 +1814,7 @@ final class Connection {
 
     func answerApproval(id: String, approve: Bool, trustRest: Bool = false) async throws {
         #if DEBUG
-        if TapWatch.on { return TapWatch.shared.answered(id) }
+        if TapWatch.on || TapWatch.arrive != nil { return TapWatch.shared.answered(id) }
         #endif
         var params: [String: JSONValue] = ["id": .string(id), "approve": .bool(approve), "trustRest": .bool(trustRest)]
         if approve, faceIdChecked.remove(id) != nil { params["faceId"] = .bool(true) }
@@ -4199,6 +4199,9 @@ extension Connection {
             c.transcripts["c1"] = t
         }
         HarnessApprovals.add(to: c)
+        #if DEBUG
+        TapWatch.startArriving(c)
+        #endif
         // What a Mac with Brave installed answers, so the pill has something to show.
         c.browserChoices["c1"] = BrowserChoices(current: "builtin", browsers: [
             .init(id: "builtin", name: "Superagent"), .init(id: "brave", name: "Brave"), .init(id: "chrome", name: "Chrome")

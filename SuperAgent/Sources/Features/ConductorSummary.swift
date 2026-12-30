@@ -87,7 +87,7 @@ struct ConductorSummary: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("conductor-needs-line")
                     .accessibilityHint("Opens the list of agents")
-                } else if !condensed { ForEach(asking.prefix(1)) { s in escalation(s).modifier(AnswerPlace(rest: answerRest, session: s)) } }
+                } else if !condensed { ForEach(asking.prefix(1)) { s in escalation(s).modifier(AnswerPlace(rest: answerRest, key: s.chatId, request: s.requestKey)) } }
                 if !condensed && showsCard && asking.count > 1 {
                     Button { showAgents(asking[1].chatId) } label: {
                         Text("\(asking.count - 1) more waiting for you").superFont(12, weight: .medium).foregroundStyle(CD.needsYou)

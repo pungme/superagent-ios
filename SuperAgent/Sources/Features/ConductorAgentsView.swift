@@ -472,6 +472,7 @@ struct ConductorAgentsView: View {
         lingerTimer = Task { @MainActor in
             try? await Task.sleep(for: .seconds(wait))
             if Task.isCancelled { return }
+            answerRest.changed()
             withAnimation(sessions.contains(where: \.hasRequest) ? nil : AppMotion.animation(.navigation)) { stepLinger(sessions) }
         }
     }
@@ -495,7 +496,7 @@ struct ConductorAgentsView: View {
             #if DEBUG
             .background { if TapWatch.on { TapWatch.Mark(id: s.chatId) } }
             #endif
-            .modifier(AnswerPlace(rest: answerRest, session: s))
+            .modifier(AnswerPlace(rest: answerRest, key: s.chatId, request: s.requestKey))
             .contentShape(Rectangle())
             // A pointer or trackpad over a card lights it, as the Mac's cards do under the mouse.
             .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 14, style: .continuous).inset(by: 4))
@@ -818,6 +819,7 @@ struct ConductorAgentsView: View {
             known = ids
             stepLinger(next.sessions, first: state == nil)
             let asking = sessions.contains(where: \.hasRequest) || next.sessions.contains(where: \.hasRequest)
+            if next != state { answerRest.changed() }
             if next != state { withAnimation(scrolling.now || asking ? nil : AppMotion.animation(.navigation)) { state = next } }
             error = nil
             // An agent that starts to need you taps the phone, as a chat that needs you does.
