@@ -76,7 +76,7 @@ final class PermissionWordsUITests: XCTestCase {
             let asking = app.descendants(matching: .any).matching(identifier: "agent-row")
                 .containing(NSPredicate(format: "label CONTAINS 'invoice rounding'")).firstMatch
             // On a small screen its row is not built until the list is scrolled to it.
-            for _ in 0..<8 where !asking.waitForExistence(timeout: 1.5) { app.swipeUp() }
+            for _ in 0..<8 where !asking.waitForExistence(timeout: 1.5) { app.scrollUp() }
             XCTAssertTrue(asking.exists, "the agent that asks is in the list")
             app.reveal(asking).tap()
             let openAllow = app.descendants(matching: .any).matching(identifier: "agent-open-approve").firstMatch

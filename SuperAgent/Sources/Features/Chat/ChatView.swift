@@ -238,6 +238,9 @@ struct ChatView: View {
     @State private var timeIds: Set<String> = []
     /// Opened from a Needs you card: the open request glows for a moment.
     @State private var highlightRequest = false
+    /// Came here for a request: until then its card is looked for as the chat's events arrive (showBuriedRequest).
+    @State private var requestWanted: (id: String?, until: Date)?
+    @State private var answering: RequestToAnswer?
     /// Which of the agent's questions have been answered, and with what.
     @State private var askAnswers: AskAnswers.Map = [:]
     /// The Mac's word on questions settled elsewhere (its card, Main's relayed copy, the agent's own
@@ -523,6 +526,7 @@ struct ChatView: View {
                 showRequestIfAsked()
             }
             .onChange(of: app.focusRequestChatId) { _, _ in showRequestIfAsked() }
+            .answersRequest($answering, on: connection)
             // Off screen is off the wire: see Connection.watching. Coming back
             // resubscribes from lastSeq and catches up on whatever it missed.
             .onDisappear {
@@ -1338,6 +1342,7 @@ struct ChatView: View {
         refreshMacAsks()
         if lastReply != d.lastReply { lastReply = d.lastReply }
         approvals = d.approvals
+        showBuriedRequest()
         // What is laid out right now, so a freeze report says what was on screen:
         // the two that froze builds 201 and 202 differed in size (54 turns, 5 turns)
         // and the report could not say which rows were being measured.
@@ -2431,7 +2436,9 @@ struct ChatView: View {
     /// it said, so go to the end and make it glow until it has been seen.
     private func showRequestIfAsked() {
         guard app.focusRequestChatId == chat.id else { return }
+        let named = app.focusRequestId
         app.focusRequestChatId = nil
+        app.focusRequestId = nil
         windowFloor = nil
         following = true
         atBottom = true
@@ -2441,6 +2448,22 @@ struct ChatView: View {
             try? await Task.sleep(for: .seconds(4))
             highlightRequest = false
         }
+        requestWanted = (named, Date().addingTimeInterval(10))
+        showBuriedRequest()
+    }
+
+    /// A key's or a login's card stays up while the agent goes on, so it can be far above the end: then it comes to
+    /// the person. Once per visit, and never when the card itself is what they see.
+    private func showBuriedRequest() {
+        guard let wanted = requestWanted else { return }
+        guard Date() < wanted.until else { requestWanted = nil; return }
+        guard connection.state == .connected else { return }
+        switch OpenRequest.show(wanted.id, in: transcript.events) {
+        case .wait: return
+        case .here: break
+        case let .sheet(ask): answering = RequestToAnswer(chatId: chat.id, ask: ask)
+        }
+        requestWanted = nil
     }
 
     /// The transcript is not drawn until a layout shows it at its end (see `landed`), and at most

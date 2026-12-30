@@ -441,7 +441,8 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         return a.firstIndex(of: "-requestsArrive").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
     }()
     static func startArriving(_ c: Connection) {
-        guard let kind = arrive else { return }
+        // `sheet`: the request sheet's own card is watched, nothing arrives in the chat.
+        guard let kind = arrive, kind != "sheet" else { return }
         // One of the Mac's own questions takes the other's place in the open sheet, over and over.
         if kind == "mac" {
             func ask(_ n: Int) {
@@ -486,11 +487,13 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     private var cards: [String: Weak] = [:]
     private weak var window: UIWindow?
     private(set) var touches = 0
-    /// Touches that met a card drawn away from its place.
+    /// Touches that met a card gliding: drawn away from its place by an animation.
     private(set) var moving = 0
-    /// Touches in the very frame a card was put elsewhere: drawn in the old place, nothing glides.
-    private(set) var unsent = 0
+    /// Touches in the frame between the list putting a card elsewhere and the screen showing it: nothing glides.
+    private var unsent = 0
     private(set) var answers: [String] = []
+    /// Touches on a card that had stood there for less than half a second.
+    private var early = 0
     private var reused = 0
     /// Taps refused because the card was not where SwiftUI had it.
     var away = 0
@@ -552,8 +555,8 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
             guard shown.contains(point) else { continue }
             under.append(id)
             stood = Int(min(9999, Date().timeIntervalSince(stands[id]?.since ?? .distantPast) * 1000))
-            // Without an animation it is no glide: the list has just put it elsewhere and the frame is not sent yet.
             if abs(shown.minY - place.minY) > 2 { if Self.glides(v) { moving += 1 } else { unsent += 1 } }
+            if stood < 500 { early += 1 }
         }
         // Two at once would be named together: nothing is picked quietly.
         if !under.isEmpty { drawn = under.sorted().joined(separator: "+") }
@@ -567,6 +570,7 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         while let at = l { if at.animationKeys()?.isEmpty == false { return true }; l = at.superlayer }
         return false
     }
+
     private static func visible(_ view: UIView) -> Bool {
         var v: UIView? = view
         while let at = v { if at.isHidden || at.alpha < 0.01 { return false }; v = at.superview }
@@ -575,24 +579,27 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
 
     /// What each touch met, by when its finger came down.
     private var met: [(down: Date, drawn: String, stood: Int)] = []
-    private var passed: [(key: String, drawn: String, stood: Int)] = []
-    /// The guard let a tap through: note now which touch it was. The answer itself is sent by a task, and on a busy Mac the
-    /// next tap has met another card by then (2026-12-30).
+    private var passed: [String: [(drawn: String, stood: Int)]] = [:]
+    /// The guard let a tap through: which touch it was is noted now. The answer is sent by a task, and on a busy Mac the
+    /// next touch has met another card by then (2026-12-30: "t2>t0@84"). A finger nobody saw come down is "unmatched",
+    /// never the latest touch: a test must not pass, or fail, on a guess.
     func letThrough(_ key: String, down: Date?) {
-        let m = down.flatMap { down in met.min { abs($0.down.timeIntervalSince(down)) < abs($1.down.timeIntervalSince(down)) }.flatMap { abs($0.down.timeIntervalSince(down)) < 0.01 ? $0 : nil } }
-        // No touch found: said so, which fails the test. Never the latest one instead.
-        passed.append((key, m?.drawn ?? "unmatched", m?.stood ?? 0))
+        let near = down.flatMap { d in met.min { abs($0.down.timeIntervalSince(d)) < abs($1.down.timeIntervalSince(d)) } }
+        let sure = near.flatMap { m in down.map { abs(m.down.timeIntervalSince($0)) < 0.01 } } == true
+        passed[key, default: []].append(sure ? (near!.drawn, near!.stood) : ("unmatched", 0))
     }
-    func answered(_ id: String) {
-        // By its own name; an option or a question of the Mac's goes by another one there, and is answered at once.
-        let m = passed.isEmpty ? (key: id, drawn: "unmatched", stood: 0) : passed.remove(at: passed.firstIndex { $0.key == id } ?? passed.count - 1)
-        answers.append("\(m.drawn)>\(id)@\(m.stood)")
-        if drawn != m.drawn { overtaken += 1 }
+    /// `key`: what the guard was asked with, where that is not the request's id.
+    func answered(_ id: String, key: String? = nil) {
+        let key = key ?? id
+        var by = (drawn: "unmatched", stood: 0)
+        if var q = passed[key], !q.isEmpty { by = q.removeFirst(); passed[key] = q }
+        answers.append("\(by.drawn)>\(id)@\(by.stood)")
+        // What the latest touch would have said, where that differs.
+        if drawn != by.drawn { latest.append("\(drawn)>\(id)@\(stood)") }
         say()
     }
-    /// Answers whose task ran only after the next touch had met another card.
-    private var overtaken = 0
-    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) unsent=\(unsent) overtaken=\(overtaken) reused=\(reused) away=\(away) answers=\(answers.joined(separator: ","))" }
+    private var latest: [String] = []
+    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) reused=\(reused) away=\(away) early=\(early) unsent=\(unsent) latest=\(latest.joined(separator: ",")) answers=\(answers.joined(separator: ","))" }
 
     struct Mark: UIViewRepresentable {
         let id: String

@@ -3,7 +3,7 @@ import SwiftUI
 /// Answering an agent's permission from a Conductor card: the same rules as in the agent's own chat.
 @MainActor
 enum AgentApproval {
-    /// Keys, logins and the key box are answered in the agent's chat, where the whole card is.
+    /// Keys, logins and the key box are answered on the whole card (RequestSheet), not on a Conductor's short one.
     nonisolated static func opensChat(_ a: WireConductorSession.Approval) -> Bool {
         a.openOnly == true || ["run_with_key", "sign_in", "ask_for_key"].contains { (a.toolName ?? "").hasSuffix("__\($0)") }
     }
