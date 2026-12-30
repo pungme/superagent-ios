@@ -1284,7 +1284,7 @@ struct WelcomeView: View {
             .buttonStyle(.hoverPlain)
             .padding(.horizontal, 24)
             .accessibilityIdentifier("try-demo")
-            Text("Sample data on this phone only. Nothing is sent anywhere.")
+            Text("Sample data on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "phone") only. Nothing is sent anywhere.")
                 .font(.caption)
                 .foregroundStyle(Theme.textTertiary)
                 .padding(.bottom, 24)

@@ -166,6 +166,13 @@ final class YourAppsUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+        // Left as it was found: the first screen again.
+        if app.frame.width <= 700 { app.tabBars.buttons["Settings"].tap() } else { app.buttons["Settings"].firstMatch.tap() }
+        let leave = app.buttons["leave-demo"].firstMatch
+        XCTAssertTrue(leave.waitForExistence(timeout: 5))
+        leave.tap()
+        XCTAssertTrue(app.buttons["Try the demo"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(says("Sample data on this \(app.frame.width > 700 ? "iPad" : "phone") only"))
     }
 
     private func gone(_ look: XCUIDevice.Appearance, _ word: String) {

@@ -16,10 +16,15 @@ final class LockedPage: NSObject, AppSurface {
     private var ready = 0, given: [Int: Entries] = [:]
     /// This was done: a page that puts something away each time it goes would start for ever.
     private var startedOnceMore = false
+    private(set) var onWhite = false
     /// A start with older entries, until another has opened in its place. What it makes of them is held here, not dropped: the
     /// page can keep the next one from coming (a jump, a link, window.stop()), and then it is what the person sees and uses.
     private struct Behind { var start: Int; var since = ContinuousClock.now; var tries = 0; var load: WKNavigation?; var held: [AppSession.Entered] = []; var late = false }
     private var behind: Behind?
+    /// What such a page held, once another has opened: most of it that one writes again by itself. What it does not was the
+    /// person's, or done once.
+    private struct Replaced { var by: Int; var held: [AppSession.Entered]; var wrote: Set<Raw> = [] }
+    private var replaced: Replaced?
 
     static func make(_ session: AppSession, proxyPort: NWEndpoint.Port = 9) async throws -> LockedPage {
         try await AppLock.prove()
@@ -67,6 +72,20 @@ final class LockedPage: NSObject, AppSurface {
         // A page that does not answer (a loop without an end) does not hold anything up.
         await withLimit { [view] in _ = try? await view.evaluateJavaScript("window.__saHandOver && window.__saHandOver(); 0") }
     }
+    /// iOS may end the app from here on: nothing is held in memory any more.
+    func putAway() async {
+        await handOver()
+        letGo()
+        // A start still on its way has what was there before this.
+        startedOnceMore = false
+    }
+    private func letGo() {
+        keepBehind()
+        let left = notWrittenAgain
+        replaced = nil
+        // Nobody sees a word said now: it is kept, and the person is asked about it.
+        session.enter(left)
+    }
     func isTyping() async -> Bool {
         var yes = false
         await withLimit { [view] in yes = (try? await view.callAsyncJavaScript(AppPageScripts.typing, contentWorld: .defaultClient)) as? Bool ?? false }
@@ -84,7 +103,7 @@ final class LockedPage: NSObject, AppSurface {
     /// Off screen for good, with what it still held and what it puts away as it goes.
     func close() async {
         await withLimit { [view] in _ = try? await view.evaluateJavaScript("window.__saLeave && window.__saLeave(); 0") }
-        keepBehind()
+        letGo()
         view.stopLoading()
         let c = view.configuration.userContentController
         c.removeAllScriptMessageHandlers()
@@ -101,6 +120,7 @@ final class LockedPage: NSObject, AppSurface {
               let said = try? JSONDecoder().decode(Said.self, from: Data(text.utf8)) else { return session.lostSomething() }
         var changes: [AppSession.Entered] = []
         for r in said.rows { guard r.count == 3, let k = r[0] else { return session.lostSomething() }; changes.append(.init(key: k, value: r[1], was: r[2])) }
+        if let r = replaced, said.start >= r.by { replaced?.wrote.formUnion(changes.map(\.key)) }
         if var b = behind, said.start == b.start {
             let now = session.entries, older = changes.filter { $0.was != now[$0.key] }
             changes.removeAll { $0.was != now[$0.key] }
@@ -116,14 +136,31 @@ final class LockedPage: NSObject, AppSurface {
         guard let g = given[start] else { return }
         if let b = behind, start > b.start {
             behind = nil
-            // In its first moment only the page itself wrote, and the next one does that again. Later it can have been the person.
-            if b.late { session.lostSomething() }
+            // In its first moment mostly the page itself wrote, and the next one does that again: looked at below. Later it can
+            // have been the person.
+            if b.late { session.lostSomething() } else if !b.held.isEmpty { look(b.held, by: start) }
         }
         guard g != session.entries else { startedOnceMore = false; return }
         guard !startedOnceMore else { return }
         startedOnceMore = true
         behind = Behind(start: start)
         startAgain()
+    }
+    private func look(_ held: [AppSession.Entered], by start: Int) {
+        replaced = Replaced(by: start, held: notWrittenAgain + held)
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            // Answered once the page is done with its own start.
+            await self?.handOver()
+            guard let self, replaced?.by == start else { return }
+            if !notWrittenAgain.isEmpty { session.lostSomething() }
+            replaced = nil
+        }
+    }
+    private var notWrittenAgain: [AppSession.Entered] {
+        guard let r = replaced else { return [] }
+        let now = session.entries, last = Dictionary(r.held.map { ($0.key, $0) }) { $1 }
+        return last.values.filter { !r.wrote.contains($0.key) && now[$0.key] != $0.value }
     }
     private func startAgain() {
         guard let b = behind else { return }
@@ -183,12 +220,20 @@ extension LockedPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: any Error) {
         if let n, n === behind?.load { startAgain() }
     }
-    #if DEBUG
-    /// `-appsStops`: said to have ended each time it is there, as WebKit says it, to look at what the person is told.
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
-        if ProcessInfo.processInfo.arguments.contains("-appsStops") { webViewWebContentProcessDidTerminate(w) }
+        #if DEBUG
+        // `-appsStops`: said to have ended each time it is there, as WebKit says it, to look at what the person is told.
+        if ProcessInfo.processInfo.arguments.contains("-appsStops") { return webViewWebContentProcessDidTerminate(w) }
+        #endif
+        Task { await setGround() }
     }
-    #endif
+    /// A page that does not say it is made for the dark has the engine's black words and nothing behind them: it is on white.
+    private func setGround() async {
+        guard let dark = (try? await view.callAsyncJavaScript(AppPageScripts.saysDark, contentWorld: .defaultClient)) as? Bool else { return }
+        onWhite = !dark
+        view.backgroundColor = dark ? .clear : .white
+        view.underPageBackgroundColor = dark ? UIColor(Theme.content) : .white
+    }
     /// Started again, but not for ever: one that ends three times within half a minute waits for the person.
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
         ends = ends.filter { $0.timeIntervalSinceNow > -30 } + [.now]

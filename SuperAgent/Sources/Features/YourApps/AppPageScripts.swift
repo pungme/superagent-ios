@@ -115,6 +115,12 @@ enum AppPageScripts {
       '::-webkit-date-and-time-value{text-align:start;margin:0}' }))
     """
 
+    /// Whether the page says it is made for the dark, as the Mac asks it (user-app-view.ts). In a world of our own.
+    static let saysDark = """
+    return /\\bdark\\b/.test(getComputedStyle(document.documentElement).colorScheme) ||
+      [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => /\\bdark\\b/i.test(m.content))
+    """
+
     /// Asked in a world of our own, so the page cannot answer for itself.
     static let typing = """
     const e = document.activeElement

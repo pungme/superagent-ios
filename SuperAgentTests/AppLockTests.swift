@@ -214,6 +214,74 @@ struct AppLockTests {
             if !endless { #expect(!said, "asked or said, though a second start would have done: \(there)") }
         }
     }
+    /// Done once, from the address, by a start that got older entries: the next one does not do it again.
+    @Test(arguments: [900, 150]) func doneOnceByAStartWithOlderEntries(_ ms: Int) async throws {
+        var older = 0
+        for _ in 0..<6 {
+            let m = mac("""
+            <!doctype html><meta charset=utf-8><body><p>list</p><script>
+            const d = superagent.data, list = d.get('list', []), add = (x) => { list.push(x); d.set('list', list) }
+            const more = new URLSearchParams(location.search).get('add')
+            if (more) { add(more); history.replaceState(null, '', 'index.html') }</script>
+            """, ["d:list": "[\"old\"]"])
+            let s = await session(m), w = window(), p = try await LockedPage.make(s)
+            w.rootViewController?.view.addSubview(p.view)
+            p.show()
+            try await until(p, "typeof add == 'function'")
+            try await Task.sleep(for: .milliseconds(300))
+            _ = try? await p.view.evaluateJavaScript("add('bread'); navigation.navigate('index.html?add=milk'); 0")
+            try await until(p, "list.includes('milk') || !location.search && !list.includes('bread') || list.length == 2 && !location.search")
+            try await Task.sleep(for: .milliseconds(ms))
+            await p.close()
+            await s.settled()
+            w.isHidden = true
+            let there = m.kept[0].data["d:list"]?.text ?? "", said = s.somethingLost || s.trouble != nil
+            #expect(there.contains("milk") || said, "lost in silence: \(there)")
+            #expect(there.contains("bread") || s.unsavedText.contains("bread"), "\(there)")
+            if said { older += 1 }
+        }
+        print("APPLOCK once \(ms): said \(older) of 6")
+    }
+    /// What waits for the next start of the page is on this phone's disk before iOS may end the app.
+    @Test func leftWhileAStartIsHeldUp() async throws {
+        // Not every start gets older entries: enough of them that some do.
+        for _ in 0..<10 {
+            let m = mac("""
+            <!doctype html><body><p>list</p><script>
+            setTimeout(() => { location.hash = 'list' }, 0); const d = superagent.data, list = d.get('list', []), add = (x) => { list.push(x); d.set('list', list) }</script>
+            """, ["d:list": "[\"old\"]"])
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let s = AppSession(id: m.kept[0].app.id, folder: folder, link: m)
+            await s.check()
+            let w = window(), p = try await LockedPage.make(s)
+            w.rootViewController?.view.addSubview(p.view)
+            p.show()
+            try await until(p, "typeof add == 'function'")
+            try await Task.sleep(for: .milliseconds(300))
+            _ = try? await p.view.evaluateJavaScript("window.was = 1; add('first'); navigation.navigate('index.html'); 0")
+            try await until(p, "window.was === undefined && typeof add == 'function'")
+            _ = try? await p.view.evaluateJavaScript("add('second'); 0")
+            await p.putAway()
+            // As after iOS ended it: only what is on the disk.
+            let again = AppSession(id: s.id, folder: folder, link: m), there = m.kept[0].data["d:list"]?.text ?? ""
+            #expect(again.unsavedText.contains("second") || there.contains("second"), "\(there) \(again.unsavedText)")
+            await p.close()
+            w.isHidden = true
+        }
+    }
+    @Test(arguments: [("<p>words", true), ("<style>body{background:#102030;color:#eee}</style><p>words", true), ("<meta name=color-scheme content='light dark'><p>words", false),
+                      ("<style>:root{color-scheme:light dark}</style><p>words", false), ("<style>html{color-scheme:dark}</style><p>words", false)])
+    func madeOnlyForLightItIsOnWhite(_ page: String, _ white: Bool) async throws {
+        let s = await session(mac("<!doctype html>" + page)), w = window(), p = try await LockedPage.make(s)
+        w.rootViewController?.view.addSubview(p.view)
+        p.show()
+        try await until(p, "document.readyState == 'complete' && !!document.querySelector('p')")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(p.onWhite == white)
+        await p.close()
+        w.isHidden = true
+    }
+
     private func until(_ p: LockedPage, _ js: String) async throws {
         for _ in 0..<400 {
             if (try? await p.view.evaluateJavaScript(js)) as? Bool == true { return }

@@ -124,3 +124,32 @@ struct AppHostTests {
         #expect(!s.canShow && s.cannotOpen == "Somebody else made this app. It opens only on your Mac.")
     }
 }
+
+/// The list of apps, with a stand-in Mac.
+@MainActor
+struct YourAppsListTests {
+    /// Closed and deleted on the Mac at the same time: the list has its answer before the page hands over its last entry.
+    @Test(arguments: [true, false]) func deletedOnTheMacWhileItCloses(_ entered: Bool) async {
+        let mac = DemoApps()
+        mac.kept[0].page = "<p>one"
+        let gone = mac.kept[0].app, name = "list-test-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(at: OfflineCache.folder(name)) }
+        let apps = YourApps(machineId: name, link: mac)
+        await apps.load()
+        let s = apps.session(gone.id)
+        apps.opened(gone.id)
+        await s.check()
+        mac.kept.removeFirst()
+        await apps.load()
+        #expect(apps.lost.isEmpty)
+        if entered { s.enter([.init(key: "d:last", value: "1", was: nil)]) }
+        await s.settled()
+        apps.left(gone.id)
+        #expect(apps.lost.map(\.id) == (entered ? [gone.id] : []))
+        await apps.load()
+        await apps.load()
+        #expect(apps.lost.map(\.id) == (entered ? [gone.id] : []) && apps.session(gone.id).isUnsaved == entered)
+        apps.discard(gone.id)
+        #expect(apps.lost.isEmpty)
+    }
+}

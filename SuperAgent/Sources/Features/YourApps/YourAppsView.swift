@@ -229,7 +229,7 @@ struct AppScreen: View {
         let end = { @MainActor in if task != .invalid { UIApplication.shared.endBackgroundTask(task); task = .invalid } }
         task = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(end) }
         Task {
-            await page?.handOver()
+            await page?.putAway()
             for _ in 0..<40 where session.isUnsaved && apps.reachable { try? await Task.sleep(for: .milliseconds(250)) }
             end()
         }

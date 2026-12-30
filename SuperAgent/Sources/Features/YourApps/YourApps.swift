@@ -19,18 +19,22 @@ final class YourApps {
     private(set) var list: WireAppList?
     /// Deleted on the Mac, with entries here that never got there: said in the list, not thrown away.
     private(set) var lost: [WireAppList.App] = []
+    /// Deleted on the Mac while still open here: what it has not handed over yet decides whether it is lost.
+    @ObservationIgnored private var closing: [WireAppList.App] = []
     private(set) var failed: String?
     private(set) var sessions: [String: AppSession] = [:]
     var isOpen = false
     @ObservationIgnored private var onScreen: [String: Int] = [:]
-    private struct KeptList: Codable, Sendable { var list: WireAppList; var lost: [WireAppList.App] }
+    private struct KeptList: Codable, Sendable { var list: WireAppList; var lost: [WireAppList.App]; var closing: [WireAppList.App]? }
 
     private init(_ c: Connection) {
         machineId = c.machine.id
         connection = c
         link = c.machine.id == "harness" ? DemoApps.shared : WeakLink(c)
-        if c.machine.id != "harness", let k = OfflineCache.load(machineId, "apps", as: KeptList.self) { list = k.list; lost = k.lost }
+        if c.machine.id != "harness", let k = OfflineCache.load(machineId, "apps", as: KeptList.self) { list = k.list; lost = k.lost; closing = k.closing ?? [] }
     }
+    /// Tests.
+    init(machineId: String, link: any AppsLink) { self.machineId = machineId; self.link = link }
 
     /// `machine.packages.apps`. 0 from a Mac from before: nothing of it shows, and nothing is asked.
     static func offered(_ c: Connection) -> Bool {
@@ -55,12 +59,14 @@ final class YourApps {
             let r = try await link.apps("apps.list", as: WireAppList.self)
             let ok = WireAppList(apps: r.apps.filter { AppLimits.goodId($0.id) }, others: r.others)
             failed = nil
-            let there = Set(ok.apps.map(\.id)), gone = (lost + (list?.apps ?? [])).filter { !there.contains($0.id) }
+            let there = Set(ok.apps.map(\.id)), gone = (lost + closing + (list?.apps ?? [])).filter { !there.contains($0.id) }
             forget(there)
             let stillLost = gone.filter { sessions[$0.id]?.isUnsaved == true }
-            guard list != ok || lost != stillLost else { return }
+            let stillOpen = gone.filter { sessions[$0.id]?.isUnsaved != true && onScreen[$0.id, default: 0] > 0 }
+            guard list != ok || lost != stillLost || closing != stillOpen else { return }
             list = ok
             lost = stillLost
+            closing = stillOpen
             keepList()
         } catch { if link.appsReachable { failed = "Your Mac did not answer." } }
     }
@@ -75,9 +81,14 @@ final class YourApps {
     /// The app went off screen. What still waits for the Mac keeps going there.
     func left(_ id: String) {
         onScreen[id, default: 1] -= 1
+        if onScreen[id] == 0, let a = closing.first(where: { $0.id == id }) {
+            closing.removeAll { $0.id == id }
+            if sessions[id]?.isUnsaved == true { lost.append(a) }
+            keepList()
+        }
         if onScreen[id] == 0, sessions[id]?.isUnsaved == false { sessions[id] = nil }
     }
-    private func keepList() { if machineId != "harness", let list { OfflineCache.save(machineId, "apps", KeptList(list: list, lost: lost)) } }
+    private func keepList() { if machineId != "harness", let list { OfflineCache.save(machineId, "apps", KeptList(list: list, lost: lost, closing: closing)) } }
 
     /// Entered before the app was closed or the Mac went away: sent as soon as the Mac is there, opened or not.
     func sendLeftOver() {
