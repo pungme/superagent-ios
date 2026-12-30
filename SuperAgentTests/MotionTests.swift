@@ -64,6 +64,11 @@ final class MotionTests: XCTestCase {
         rest.scrolling = false
         rest.changed(now: at(5.9))
         XCTAssertTrue(rest.takesAnswer("a", now: at(6.2)), "a change that moves nothing costs no tap")
+        // Judged at touch-down: a finger that rests on the button has read no more for it.
+        XCTAssertFalse(rest.takesAnswer("a", now: at(6.8), down: at(5.9)), "down 0.3 s after it came to stand there")
+        XCTAssertTrue(rest.takesAnswer("a", now: at(6.8), down: at(6.2)), "a slow press on a card that stood still")
+        rest.saw("a", request: "4", top: 140, bottom: 260, now: at(6.9))
+        XCTAssertFalse(rest.takesAnswer("a", now: at(7.8), down: at(6.8)), "another request came while the finger was down")
         // The same question drawn by another view: the old one leaving does not wipe it.
         let written = DrawnMark(), row = DrawnMark()
         rest.saw("q", request: "ask", top: 0, bottom: 50, mark: written, now: at(7))
