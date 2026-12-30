@@ -248,8 +248,8 @@ private struct WorkingLayer: UIViewRepresentable {
                 a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             }
             a.repeatCount = .infinity
-            // Calm: 30 frames a second is plenty for something this small.
-            a.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            // Calm: 20 frames a second is plenty for something this small, and each one costs the system a drawing.
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 20)
             mover.layer.add(a, forKey: "working")
         }
     }

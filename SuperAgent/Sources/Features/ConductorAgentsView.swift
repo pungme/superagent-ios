@@ -905,7 +905,11 @@ struct ConductorAgentsView: View {
             stepLinger(next.sessions, first: state == nil)
             let asking = sessions.contains(where: \.hasRequest) || next.sessions.contains(where: \.hasRequest)
             if next != state { answerRest.changed() }
-            if next != state { withAnimation(scrolling.now || asking ? nil : AppMotion.animation(.navigation)) { state = next } }
+            // Only for a card that came, left or changed section. Texts and percents change on nearly every poll, and an
+            // animated update of the whole list draws every card again and again for a quarter of a second.
+            func places(_ l: [WireConductorSession]) -> [String] { l.map { "\($0.chatId) \($0.status) \($0.group)" }.sorted() }
+            let moves = places(next.sessions) != places(state?.sessions ?? [])
+            if next != state { withAnimation(scrolling.now || asking || !moves ? nil : AppMotion.animation(.navigation)) { state = next } }
             error = nil
             // An agent that starts to need you taps the phone, as a chat that needs you does.
             let now = next.sessions.filter { $0.status == "needs-you" }.count
@@ -1529,7 +1533,7 @@ struct StatusPill: View {
                         Text(label).superFont(11.5, weight: .medium).lineLimit(1).minimumScaleFactor(0.85)
                         Spacer(minLength: 0)
                     }
-                    Text("\(Int(pct * 100))%").motionNumber(Int(pct * 100)).superFont(11.5, weight: approx ? .medium : .semibold).monospacedDigit().lineLimit(1)
+                    Text("\(Int(pct * 100))%").superFont(11.5, weight: approx ? .medium : .semibold).monospacedDigit().lineLimit(1)
                 }
                 .foregroundStyle(fg)
                 .padding(.horizontal, 8).frame(width: (compact ? 52 : 124) * unit, height: 22 * unit)
