@@ -159,13 +159,23 @@ struct SummaryWidgetView: View {
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
         }
     }
+    /// Small, medium, and large with accessibility text. Widget heights differ by device (141 to 170
+    /// points for the small one), so the detail line goes first and the title is cut last.
     private var home: some View {
-        VStack(alignment: .leading, spacing: family == .systemSmall ? 8 : 12) {
+        ViewThatFits(in: .vertical) {
+            homeLayout(.full)
+            homeLayout(.noDetail)
+            homeLayout(.oneLine)
+        }
+    }
+    private enum Room { case full, noDetail, oneLine }
+    private func homeLayout(_ room: Room) -> some View {
+        VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 3) {
             header
             if p.fresh {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(count)").font(.system(size: family == .systemSmall ? 38 : 42, weight: .semibold, design: .rounded)).minimumScaleFactor(0.65)
-                    Text(needs ? "at last sync" : "working").font(.subheadline).foregroundStyle(.secondary)
+                    Text("\(count)").font(.system(size: family == .systemLarge ? 42 : 32, weight: .semibold, design: .rounded))
+                    Text(needs ? "at last sync" : "working").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                     if family != .systemSmall {
                         Spacer()
                         Text(needs ? "\(p.count(.working)) working" : "\(p.count(.ready)) ready").font(.subheadline.weight(.medium))
@@ -175,13 +185,13 @@ struct SummaryWidgetView: View {
                 let others = p.titlesShown || needs || family != .systemSmall ? [] : p.groups(needs: false).filter { $0.item.state != .working }
                 if count > 0, !others.isEmpty {
                     // The number above already says how many work.
-                    ForEach(Array(others.enumerated()), id: \.offset) { _, group in
-                        Text(group.text).font(.caption.weight(.medium)).lineLimit(1)
+                    ForEach(Array(others.prefix(room == .oneLine ? 1 : 2).enumerated()), id: \.offset) { _, group in
+                        Text(group.text).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                     }
                 } else if !p.titlesShown, !p.groups(needs: needs).isEmpty {
                     ForEach(Array(shownGroups.enumerated()), id: \.offset) { _, group in
                         Link(destination: CompanionSummary.route(machineId: group.machine.id, item: group.item)) {
-                            groupView(group)
+                            groupView(group, room)
                         }.buttonStyle(.plain)
                     }
                 } else if rows.isEmpty {
@@ -189,22 +199,22 @@ struct SummaryWidgetView: View {
                 } else {
                     ForEach(Array(rows.prefix(1).enumerated()), id: \.offset) { _, row in
                         Link(destination: CompanionSummary.route(machineId: row.machine.id, item: row.item)) {
-                            rowView(row.machine, row.item)
+                            rowView(row.machine, row.item, room)
                         }.buttonStyle(.plain)
                     }
                 }
             } else {
                 if family == .systemLarge { Spacer(minLength: 0) }
                 Image(systemName: p.snapshot.machines.isEmpty ? "laptopcomputer" : "arrow.clockwise")
-                    .font(.title).foregroundStyle(.secondary)
-                Text(p.status).font(.headline)
-                if family != .systemSmall { Text("Open Superagent for the latest from your Mac.").font(.subheadline).foregroundStyle(.secondary) }
+                    .font(family == .systemLarge ? .title : .title3).foregroundStyle(.secondary)
+                Text(p.status).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                if family != .systemSmall, room == .full { Text("Open Superagent for the latest from your Mac.").font(.subheadline).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
             if p.observedAt != .distantPast {
                 Text("As of \(p.observedAt.formatted(date: p.fresh ? .omitted : .abbreviated, time: .shortened))")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            } else { Text("Open Superagent to connect").font(.caption2).foregroundStyle(.secondary) }
+            } else { Text("Open Superagent to connect").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8) }
         }
     }
     /// The small widget is one tap target, so its line is what that tap opens. The medium one
@@ -222,7 +232,7 @@ struct SummaryWidgetView: View {
         case .waiting: "clock"
         }
     }
-    private func groupView(_ group: SummaryPresentation.Group) -> some View {
+    private func groupView(_ group: SummaryPresentation.Group, _ room: Room) -> some View {
         HStack(spacing: 9) {
             if family != .systemSmall {
                 Image(systemName: symbol(group.item.state))
@@ -230,14 +240,16 @@ struct SummaryWidgetView: View {
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(group.text).font(.subheadline.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                if let detail = group.detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
+                Text(group.text).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
+                if family != .systemMedium, room == .full, let detail = group.detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
+            // The medium widget is wide, not high: its steps go beside the text.
+            if family == .systemMedium, let detail = group.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             if family != .systemSmall { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
         }
     }
-    private func rowView(_ machine: CompanionSummary.Machine, _ item: CompanionSummary.Item) -> some View {
+    private func rowView(_ machine: CompanionSummary.Machine, _ item: CompanionSummary.Item, _ room: Room) -> some View {
         let project = machine.projects.first { $0.id == item.projectId }
         return HStack(alignment: .top, spacing: 9) {
             if family != .systemSmall {
@@ -246,9 +258,11 @@ struct SummaryWidgetView: View {
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(family == .systemSmall ? 2 : 1).fixedSize(horizontal: false, vertical: true).privacySensitive()
-                Text(item.state == .done ? "Finished · \(item.updatedAt.formatted(date: .omitted, time: .shortened))" : (project?.name ?? "Project"))
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
+                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(family == .systemSmall && room != .oneLine ? 2 : 1).fixedSize(horizontal: false, vertical: true).privacySensitive()
+                if room == .full {
+                    Text(item.state == .done ? "Finished · \(item.updatedAt.formatted(date: .omitted, time: .shortened))" : (project?.name ?? "Project"))
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
+                }
             }
             Spacer(minLength: 0)
             if family != .systemSmall { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }

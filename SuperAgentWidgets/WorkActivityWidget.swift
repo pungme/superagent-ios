@@ -9,12 +9,12 @@ struct WorkActivityWidget: Widget {
                 .padding(16).widgetURL(context.state.route)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Label("Superagent", systemImage: "sparkles").font(.headline)
+                DynamicIslandExpandedRegion(.leading, priority: 1) {
+                    Label("Superagent", systemImage: "sparkles").font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if !context.isStale && !context.state.ended {
-                        Text(context.attributes.startedAt, style: .timer).monospacedDigit().font(.caption)
+                        Text(context.attributes.startedAt, style: .timer).monospacedDigit().multilineTextAlignment(.trailing).font(.caption).frame(maxWidth: 64, alignment: .trailing)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -41,7 +41,11 @@ struct WorkActivityView: View {
             HStack {
                 if !compact { Label("Superagent", systemImage: "sparkles").font(.subheadline.weight(.semibold)) }
                 Spacer()
-                if !compact && !stale && !state.ended { HStack(spacing: 4) { Text("Tracking"); Text(startedAt, style: .timer).monospacedDigit() }.font(.caption) }
+                if !compact && !stale && !state.ended { HStack(spacing: 4) {
+                    Text("Tracking")
+                    // A timer text claims all the width it can get, which pushed it to the middle.
+                    Text(startedAt, style: .timer).monospacedDigit().multilineTextAlignment(.trailing).frame(maxWidth: 56, alignment: .trailing)
+                }.font(.caption) }
             }
             Text(state.ended ? "Work settled" : stale ? "Open to refresh" : state.needsYou > 0 ? "\(state.needsYou) \(state.needsYou == 1 ? "needs" : "need") you" : "\(state.working) working")
                 .font(.headline)
