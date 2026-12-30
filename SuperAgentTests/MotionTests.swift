@@ -43,7 +43,8 @@ final class MotionTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: GlidingRowsView(model: model))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        try await Task.sleep(for: .milliseconds(600))
+        // Longer than the pause a list needs between two glides.
+        try await Task.sleep(for: .seconds(1))
         func button(_ tag: Int) throws -> UIView { try XCTUnwrap(window.viewWithTag(tag)) }
         func center(_ v: UIView) -> CGPoint { v.convert(CGPoint(x: v.bounds.midX, y: v.bounds.midY), to: window) }
         /// Where it is drawn now, every layer above it included.

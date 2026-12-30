@@ -221,19 +221,21 @@ struct TodayTab: View {
     var body: some View {
         let now = Date()
         let nowMin = Calendar.current.component(.hour, from: now) * 60 + Calendar.current.component(.minute, from: now)
+        // Built once: the sections and the row motion read the same lists.
+        let t = agents, working = working, recent = recent
         Group {
             if twoColumns {
                 // A wide pane: the agents on the left, the day on the right, each its own scroll.
                 HStack(alignment: .top, spacing: 0) {
-                    page { agentSections }
+                    page(agentIds(t, working)) { agentSections(t, working: working) }
                     Divider()
-                    page { daySections(nowMin: nowMin) }
+                    page(dayIds(recent)) { daySections(nowMin: nowMin, recent: recent) }
                         .frame(width: 380)
                 }
             } else {
-                page {
-                    agentSections
-                    daySections(nowMin: nowMin)
+                page(agentIds(t, working) + dayIds(recent)) {
+                    agentSections(t, working: working)
+                    daySections(nowMin: nowMin, recent: recent)
                 }
             }
         }
@@ -282,16 +284,17 @@ struct TodayTab: View {
         }
     }
 
-    /// What the page lists, section by section, in order.
-    private var rowIds: [String] {
-        let t = agents
-        return t.needsYou.map { "n" + $0.id } + t.ready.map { "r" + $0.id } + t.moving.map { "m" + $0.id } + t.landed.map { "l" + $0.id }
-            + working.map { "w" + $0.id } + (today?.events ?? []).map { "e\($0.id)" } + (today?.cards ?? []).map { "c\($0.id)" }
-            + recent.map { "h" + $0.id }
+    /// The rows on the page, section by section, in order. Not those behind "Show all": they move nothing you see.
+    private func agentIds(_ t: TodayAgents, _ working: [WireChat]) -> [String] {
+        t.needsYou.map { "n" + $0.id } + t.ready.map { "r" + $0.id } + t.moving.prefix(allMoving ? .max : Self.few).map { "m" + $0.id }
+            + working.map { "w" + $0.id } + t.landed.prefix(allLanded ? .max : Self.few).map { "l" + $0.id }
+    }
+    private func dayIds(_ recent: [WireChat]) -> [String] {
+        (today?.events ?? []).map { "e\($0.id)" } + (today?.cards ?? []).map { "c\($0.id)" } + recent.map { "h" + $0.id }
     }
 
     /// A list as Projects and Chats have it: rows on the panel, quiet rules, small headings close to what they head.
-    private func page(@ViewBuilder _ rows: () -> some View) -> some View {
+    private func page(_ rowIds: [String], @ViewBuilder _ rows: () -> some View) -> some View {
         List { rows().listRowSeparatorTint(Theme.border) }
             .listStyle(.plain)
             // Agents and chats that arrive, land or move to another section. Loading, and another workspace, are not that.
@@ -343,8 +346,7 @@ struct TodayTab: View {
     /// Needs you, Ready to check, Moving, Landed today, from every project's Conductor; a strip of the
     /// Conductors opens Main, every row opens that agent.
     @ViewBuilder
-    private var agentSections: some View {
-        let t = agents
+    private func agentSections(_ t: TodayAgents, working: [WireChat]) -> some View {
         let strip = TodayAgents.perProject(t.needsYou), ready = TodayAgents.perProject(t.ready), moving = TodayAgents.perProject(t.moving)
         let active = projects.filter { (strip[$0.workspaceId] ?? 0) + (ready[$0.workspaceId] ?? 0) + (moving[$0.workspaceId] ?? 0) > 0 }
         if !t.headline.isEmpty || !active.isEmpty {
@@ -512,7 +514,7 @@ struct TodayTab: View {
     }
 
     @ViewBuilder
-    private func daySections(nowMin: Int) -> some View {
+    private func daySections(nowMin: Int, recent: [WireChat]) -> some View {
             Section {
                 if let events = today?.events, !events.isEmpty {
                     ForEach(events) { e in

@@ -121,18 +121,19 @@ private struct MotionArrival: ViewModifier {
 
 /// Rows of a list arrive, leave and change place with a glide. Not the first time the list fills, not when it shows
 /// something else altogether (`scope`: another workspace), and never while it is being scrolled:
-/// a row batch under a flick is what used to cost the flick its glide.
+/// a row batch under a flick is what used to cost the flick its glide. A list that changes several times a second
+/// does not glide either: nobody follows that, and the next touch would find it still moving.
 private struct MotionRows<ID: Hashable>: ViewModifier {
-    final class Memory { var filled = false; var scope = ""; var scrolling = false }
+    final class Memory { var filled = false; var scope = ""; var scrolling = false; var changed = Date.distantPast }
     let ids: [ID]
     let scope: String
     @State private var memory = Memory()
     func body(content: Content) -> some View {
-        let glides = memory.filled && memory.scope == scope && !memory.scrolling
+        let glides = memory.filled && memory.scope == scope && !memory.scrolling && memory.changed.timeIntervalSinceNow < -0.8
         content
             .animation(glides ? AppMotion.animation(.navigation) : nil, value: ids)
             .onScrollPhaseChange { _, phase in memory.scrolling = phase != .idle }
-            .onChange(of: ids, initial: true) { _, now in memory.filled = !now.isEmpty }
+            .onChange(of: ids, initial: true) { _, now in memory.filled = !now.isEmpty; memory.changed = Date() }
             .onChange(of: scope, initial: true) { _, now in memory.scope = now }
     }
 }
