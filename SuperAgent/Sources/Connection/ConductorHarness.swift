@@ -441,7 +441,8 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         return a.firstIndex(of: "-requestsArrive").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
     }()
     static func startArriving(_ c: Connection) {
-        guard let kind = arrive else { return }
+        // `sheet`: the request sheet's own card is watched, nothing arrives in the chat.
+        guard let kind = arrive, kind != "sheet" else { return }
         func put(_ n: Int) {
             guard var t = c.transcripts["c1"] else { return }
             let at = Date().timeIntervalSince1970 * 1000
@@ -475,6 +476,8 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     /// Touches that met a card drawn away from its place.
     private(set) var moving = 0
     private(set) var answers: [String] = []
+    /// Touches on a card that had stood there for less than half a second.
+    private var early = 0
     private var reused = 0
     /// Taps refused because the card was not where SwiftUI had it.
     var away = 0
@@ -537,6 +540,7 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
             under.append(id)
             stood = Int(min(9999, Date().timeIntervalSince(stands[id]?.since ?? .distantPast) * 1000))
             if abs(shown.minY - place.minY) > 2 { moving += 1 }
+            if stood < 500 { early += 1 }
         }
         // Two at once would be named together: nothing is picked quietly.
         if !under.isEmpty { drawn = under.sorted().joined(separator: "+") }
@@ -554,7 +558,7 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         answers.append("\(drawn)>\(id)@\(stood)")
         say()
     }
-    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) reused=\(reused) away=\(away) answers=\(answers.joined(separator: ","))" }
+    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) reused=\(reused) away=\(away) early=\(early) answers=\(answers.joined(separator: ","))" }
 
     struct Mark: UIViewRepresentable {
         let id: String

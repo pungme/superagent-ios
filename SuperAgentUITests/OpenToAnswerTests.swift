@@ -49,6 +49,8 @@ final class OpenToAnswerTests: XCTestCase {
         XCTAssertTrue(allow.isEnabled)
         XCTAssertTrue(app.buttons["secure-deny"].firstMatch.isHittable, "Don’t allow is on screen")
         XCTAssertTrue(app.staticTexts["command-text"].firstMatch.label.contains("get secrets -o name"), "the whole command")
+        // Read, then answered: a tap in its first half second is refused (below).
+        sleep(1)
         allow.tap()
         XCTAssertTrue(app.buttons["agent-open-to-answer"].waitForNonExistence(timeout: 10), "answered, so the agent asks no more")
     }
@@ -59,6 +61,7 @@ final class OpenToAnswerTests: XCTestCase {
         tapOpenToAnswer()
         XCTAssertTrue(app.buttons["secure-allow"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["secure-allow"].firstMatch.isHittable)
+        sleep(1)
         app.buttons["secure-deny"].firstMatch.tap()
         XCTAssertTrue(any("request-sheet").waitForNonExistence(timeout: 6))
     }
@@ -112,5 +115,63 @@ final class OpenToAnswerTests: XCTestCase {
         XCTAssertTrue(allow.isEnabled, below.label)
         XCTAssertTrue(app.reveal(allow).isHittable)
         shot("6-long-read")
+    }
+
+    /// Two wait: the notification's own is shown, not the newest.
+    func testANotificationOpensTheRequestItNamed() {
+        app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "projects", "-buriedKey", "-twoKeys",
+                               "-tapNotification", "c1", "-tapNamed", "gate-key"]
+        app.launch()
+        let sheet = any("request-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 15))
+        XCTAssertTrue(sheet.staticTexts["command-text"].firstMatch.label.contains("auth can-i --list"))
+    }
+
+    // MARK: A tap that was on its way (review, 2026-12-30)
+
+    private func watched() -> (early: Int, after: [Int]) {
+        let label = any("tap-watch").label
+        print("TAPWATCH", label)
+        var early = 0, after: [Int] = []
+        for part in label.split(separator: " ") {
+            if part.hasPrefix("early=") { early = Int(part.dropFirst(6)) ?? 0 }
+            if part.hasPrefix("answers=") { after = part.dropFirst(8).split(separator: ",").compactMap { $0.split(separator: "@").last.flatMap { Int($0) } } }
+        }
+        return (early, after)
+    }
+
+    /// Learn where Allow stands, then tap there before the card is up and go on as it comes.
+    private func tapsOnItsWay(_ flags: [String], bringUp: () -> Void) {
+        openList(flags + ["-requestsArrive", "sheet"])
+        let allow = app.buttons["secure-allow"].firstMatch
+        tapOpenToAnswer()
+        bringUp()
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        sleep(1)
+        let f = allow.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+        app.buttons["request-close"].firstMatch.tap()
+        var w = watched()
+        for _ in 0..<4 where w.early == 0 {
+            tapOpenToAnswer()
+            bringUp()
+            let end = Date().addingTimeInterval(6)
+            while Date() < end { spot.doubleTap() }
+            app.buttons["request-close"].firstMatch.tap()
+            XCTAssertTrue(any("request-sheet").waitForNonExistence(timeout: 6))
+            w = watched()
+        }
+        XCTAssertGreaterThan(w.early, 0, "a tap met the card in its first half second")
+        XCTAssertFalse(w.after.isEmpty, "a tap on a card that stands answers")
+        XCTAssertTrue(w.after.allSatisfy { $0 >= 500 }, "a card that only just came takes no answer: \(w.after.sorted().prefix(5))")
+    }
+
+    func testATapOnItsWayDoesNotAnswerACardThatJustCame() { tapsOnItsWay(["-lostKey", "-lateCard"]) {} }
+
+    func testATapOnItsWayDoesNotAnswerACardShownAgain() {
+        tapsOnItsWay(["-expiredKey"]) {
+            let again = app.buttons["approval-again"].firstMatch
+            XCTAssertTrue(again.waitForExistence(timeout: 8))
+            again.tap()
+        }
     }
 }

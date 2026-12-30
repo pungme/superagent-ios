@@ -44,6 +44,24 @@ enum OpenRequest {
         return nil
     }
 
+    enum Show: Equatable {
+        /// Not in what this phone holds of the chat (yet).
+        case wait
+        /// The end of the chat, as it opens, is the place.
+        case here
+        case sheet(SecureAsk)
+    }
+
+    /// What a chat shows that was opened for a request. `id`: the one that was named (a notification, an agent's card):
+    /// that one and no other, also when it is over (its card says so). Without a name (an older Mac): the newest waiting.
+    static func show(_ id: String?, in events: [WireEvent], now: Date = .now) -> Show {
+        let newest = waiting(in: events, now: now)
+        guard let id else { return newest.map { $0.buried ? .sheet($0.ask) : .here } ?? .wait }
+        if let ask = card(id, in: events) { return newest?.ask.id == id && newest?.buried == false ? .here : .sheet(ask) }
+        let ordinary = events.contains { if case let .approval(a, _, _, _, _, _, _) = $0.data { a == id } else { false } }
+        return ordinary ? .here : .wait
+    }
+
     /// The card that "Show again" put up in place of `old`: the same question under a new id.
     static func again(_ old: SecureAsk, in events: [WireEvent]) -> SecureAsk? {
         guard let w = waiting(in: events)?.ask, w.id != old.id, w.what == old.what, w.command == old.command else { return nil }
@@ -69,6 +87,8 @@ struct RequestSheet: View {
     @State private var problem: String?
     /// "Show again" was tapped: the new card takes this one's place when it comes.
     @State private var shownAgain = false
+    /// A tap that was on its way when the card came, or when another took its place, answers nothing.
+    @State private var answerRest = AnswerRest()
 
     private var linked: Bool { connection.state == .connected }
     private var events: [WireEvent] { connection.transcripts[request.chatId]?.events ?? [] }
@@ -80,7 +100,11 @@ struct RequestSheet: View {
                     if let ask {
                         SecureAskCard(ask: ask, states: states,
                                       answer: { try await connection.answerSecure(ask, approve: $0); dismiss() },
-                                      again: { try await connection.askAgain(id: ask.id); shownAgain = true })
+                                      again: {
+                                          // Before the call: the Mac sends the new card ahead of its reply.
+                                          shownAgain = true
+                                          do { try await connection.askAgain(id: ask.id) } catch { shownAgain = false; throw error }
+                                      })
                             .id(ask.id)
                         if let line = Self.settled(states.ended[ask.id]) { said(line) }
                     } else {
@@ -103,6 +127,10 @@ struct RequestSheet: View {
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // On the content itself: what a sheet shows gets nothing from the chat's or the list's own guard.
+            .environment(\.answerRest, answerRest)
+            .onScrollPhaseChange { _, phase in answerRest.scrolling = phase == .interacting || phase == .decelerating }
+            .onChange(of: ask?.id) { answerRest.changed() }
             .background(Theme.content)
             .navigationTitle("Waiting for you")
             .navigationBarTitleDisplayMode(.inline)

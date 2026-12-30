@@ -43,6 +43,24 @@ struct OpenRequestTests {
         #expect(OpenRequest.again(old, in: events([.secureAsk(old, text: "")])) == nil)
     }
 
+    @Test func theOneThatWasNamedAndNoOther() {
+        let a = ask("g1"), b = ask("g2")
+        let two = events([.secureAsk(a, text: ""), words, .secureAsk(b, text: "")])
+        #expect(OpenRequest.show("g1", in: two) == .sheet(a))
+        #expect(OpenRequest.show("g2", in: two) == .here)
+        // Over: its own card says so, instead of another request.
+        #expect(OpenRequest.show("g1", in: two + events([.approvalEnd(id: "g1", outcome: .denied, by: .desktop)])) == .sheet(a))
+        // An ordinary permission above or below a key's card: the chat, as before.
+        let plain = WireEventData.approval(id: "p1", toolName: "Bash", preview: "ls", approvalKind: "permission", expiresAt: 0, line: nil, risk: nil)
+        #expect(OpenRequest.show("p1", in: events([.secureAsk(a, text: ""), words, plain])) == .here)
+        // Not here yet: waited for, nothing else shown meanwhile.
+        #expect(OpenRequest.show("g3", in: two) == .wait)
+        // An older Mac names none.
+        #expect(OpenRequest.show(nil, in: two) == .here)
+        #expect(OpenRequest.show(nil, in: events([.secureAsk(a, text: ""), words])) == .sheet(a))
+        #expect(OpenRequest.show(nil, in: events([words])) == .wait)
+    }
+
     @Test func whyItCannotBeAnswered() {
         #expect(RequestSheet.settled(nil) == nil)
         #expect(RequestSheet.settled(.init(outcome: .approved, again: false)) == "Already answered: allowed.")

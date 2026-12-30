@@ -239,7 +239,7 @@ struct ChatView: View {
     /// Opened from a Needs you card: the open request glows for a moment.
     @State private var highlightRequest = false
     /// Came here for a request: until then its card is looked for as the chat's events arrive (showBuriedRequest).
-    @State private var requestWanted: Date?
+    @State private var requestWanted: (id: String?, until: Date)?
     @State private var answering: RequestToAnswer?
     /// Which of the agent's questions have been answered, and with what.
     @State private var askAnswers: AskAnswers.Map = [:]
@@ -2433,7 +2433,9 @@ struct ChatView: View {
     /// it said, so go to the end and make it glow until it has been seen.
     private func showRequestIfAsked() {
         guard app.focusRequestChatId == chat.id else { return }
+        let named = app.focusRequestId
         app.focusRequestChatId = nil
+        app.focusRequestId = nil
         windowFloor = nil
         following = true
         atBottom = true
@@ -2443,18 +2445,22 @@ struct ChatView: View {
             try? await Task.sleep(for: .seconds(4))
             withAnimation(.easeOut(duration: 0.6)) { highlightRequest = false }
         }
-        requestWanted = Date().addingTimeInterval(10)
+        requestWanted = (named, Date().addingTimeInterval(10))
         showBuriedRequest()
     }
 
     /// A key's or a login's card stays up while the agent goes on, so it can be far above the end: then it comes to
     /// the person. Once per visit, and never when the card itself is what they see.
     private func showBuriedRequest() {
-        guard let until = requestWanted else { return }
-        guard Date() < until else { requestWanted = nil; return }
-        guard connection.state == .connected, let waiting = OpenRequest.waiting(in: transcript.events) else { return }
+        guard let wanted = requestWanted else { return }
+        guard Date() < wanted.until else { requestWanted = nil; return }
+        guard connection.state == .connected else { return }
+        switch OpenRequest.show(wanted.id, in: transcript.events) {
+        case .wait: return
+        case .here: break
+        case let .sheet(ask): answering = RequestToAnswer(chatId: chat.id, ask: ask)
+        }
         requestWanted = nil
-        if waiting.buried { answering = RequestToAnswer(chatId: chat.id, ask: waiting.ask) }
     }
 
     /// The transcript is not drawn until a layout shows it at its end (see `landed`), and at most

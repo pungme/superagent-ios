@@ -1905,7 +1905,7 @@ final class Connection {
     /// The card that waits, from the Mac itself (`approvals` 2). Throws what to say when it is no longer waiting.
     func secureCard(id: String) async throws -> SecureAsk {
         #if DEBUG
-        if machine.id == "harness" { return try HarnessApprovals.card(id) }
+        if machine.id == "harness" { return try await HarnessApprovals.card(id) }
         #endif
         struct Card: Decodable { var ask: SecureAsk }
         let card = try await rpc("approval.card", .object(["id": .string(id)]), as: Card.self)
@@ -1915,6 +1915,9 @@ final class Connection {
 
     /// A question nobody answered in time, put up once more.
     func askAgain(id: String) async throws {
+        #if DEBUG
+        if machine.id == "harness" { return try await harnessAgain() }
+        #endif
         _ = try await rpc("approval.again", .object(["id": .string(id)]))
     }
 

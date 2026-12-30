@@ -64,7 +64,7 @@ enum HarnessApprovals {
             put(.secureAsk(k, text: "Use of a key: answer on your Mac"))
         }
         if args.contains("-loginAsk") { put(.secureAsk(login(at: at), text: "Sign-in approval: answer on your Mac")) }
-        if args.contains("-keyExpired") {
+        if args.contains("-keyExpired") || args.contains("-expiredKey") {
             put(.secureAsk(key(at: at, minutes: -1), text: "Use of a key: answer on your Mac"))
             put(.approvalEnd(id: "gate-key", outcome: .expired, by: .desktop, again: true))
         }
@@ -73,6 +73,11 @@ enum HarnessApprovals {
             if args.contains("-keyLong") { k.command = long }
             put(.secureAsk(k, text: "Use of a key: answer on your Mac"))
             goOn(put)
+            // `-twoKeys`: a second request, newer, for something else.
+            if args.contains("-twoKeys") {
+                put(.secureAsk(login(at: at), text: "Sign-in approval: answer on your Mac"))
+                put(.assistant(id: "bk6", text: "The invoices wait for the sign-in."))
+            }
         }
         if args.contains("-keyBox") { put(.notice(text: "A key is needed: paste it on your Mac. Paste a key: storefront-prod.")) }
         c.transcripts["c1"] = t
@@ -95,7 +100,7 @@ enum HarnessApprovals {
     /// `-buriedKey` and its kin: the agent whose conversation is `c1` asks for a key in the Conductor's list.
     static func asks(_ s: WireConductorSession) -> WireConductorSession {
         let args = ProcessInfo.processInfo.arguments
-        guard s.chatId == "c1", !settled, args.contains("-buriedKey") || args.contains("-lostKey") || args.contains("-goneKey") || args.contains("-boxKey") else { return s }
+        guard s.chatId == "c1", !settled, args.contains("-buriedKey") || args.contains("-lostKey") || args.contains("-goneKey") || args.contains("-boxKey") || args.contains("-expiredKey") else { return s }
         var s = s
         let box = args.contains("-boxKey")
         s.approval = .init(requestId: box ? "key-box" : "gate-key", preview: "Use the key “storefront-prod” in:\nkubectl auth can-i --list",
@@ -107,7 +112,9 @@ enum HarnessApprovals {
     static var settled = false
 
     /// The Mac's own copy: there for `-lostKey` (the phone's copy of the chat does not hold it), over for `-goneKey`.
-    static func card(_ id: String) throws -> SecureAsk {
+    static func card(_ id: String) async throws -> SecureAsk {
+        // `-lateCard`: the finger is already on its way when it comes.
+        if ProcessInfo.processInfo.arguments.contains("-lateCard") { try? await Task.sleep(for: .seconds(3)) }
         guard ProcessInfo.processInfo.arguments.contains("-lostKey") else {
             throw RpcError(code: "gone", message: "This request is no longer waiting: it was answered, or its time ran out.")
         }
@@ -116,6 +123,19 @@ enum HarnessApprovals {
 }
 
 extension Connection {
+    /// "Show again": the new card comes ahead of the reply, as from a real Mac.
+    func harnessAgain() async throws {
+        try? await Task.sleep(for: .seconds(2))
+        guard var t = transcripts["c1"] else { return }
+        let at = Date().timeIntervalSince1970 * 1000
+        var k = HarnessApprovals.key(at: at, minutes: 14)
+        t.lastSeq += 1
+        k.id = "gate-key-\(t.lastSeq)"
+        t.events.append(WireEvent(chatId: "c1", seq: t.lastSeq, ts: at, data: .secureAsk(k, text: "Use of a key: answer on your Mac")))
+        transcripts["c1"] = t
+        try? await Task.sleep(for: .milliseconds(600))
+    }
+
     /// The made-up Mac settles a question.
     func harnessEnd(_ id: String, _ outcome: ApprovalOutcome) {
         guard var t = transcripts["c1"] else { return }

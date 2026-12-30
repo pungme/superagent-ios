@@ -800,7 +800,7 @@ struct ConductorAgentsView: View {
     /// Inside the agent: its own conversation. A closed one is not in the chat list, so it gets the quick look.
     private func goInside(_ s: WireConductorSession) {
         // Opened for what it wants: its conversation shows the request at once, highlighted.
-        if s.hasRequest { app.focusRequestChatId = s.chatId }
+        if s.hasRequest { app.focusRequestId = s.approval?.requestId; app.focusRequestChatId = s.chatId }
         if let chat = connection.chats.first(where: { $0.id == s.chatId }) { openChat(chat) } else { inspecting = s }
     }
 
