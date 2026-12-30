@@ -52,8 +52,9 @@ struct SummaryWidgetView: View {
             }.widgetAccentable()
         } else {
             VStack(alignment: .leading, spacing: 2) {
-                Label(p.fresh ? "\(count) \(count == 1 ? "needs" : "need") you" : p.status, systemImage: "hand.raised").font(.headline)
-                Text(p.fresh ? "Tap to review in Superagent" : "Tap to reconnect").font(.caption)
+                Label(p.fresh ? (count == 0 ? "All clear" : "\(count) \(count == 1 ? "needs" : "need") you") : p.status,
+                      systemImage: !p.fresh ? "arrow.clockwise" : count == 0 ? "checkmark" : "hand.raised").font(.headline).lineLimit(1)
+                Text(p.fresh ? "\(p.count(.working)) working · \(p.count(.ready)) ready" : "Tap to reconnect").font(.caption)
                 if p.observedAt != .distantPast { Text("As of \(p.observedAt.formatted(date: p.fresh ? .omitted : .abbreviated, time: .shortened))").font(.caption2) }
             }
         }
@@ -170,7 +171,7 @@ struct SummaryWidgetView: View {
     }
     private enum Room { case full, noDetail, oneLine }
     private func homeLayout(_ room: Room) -> some View {
-        VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 3) {
+        VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : family == .systemSmall ? 0 : 3) {
             header
             if p.fresh {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -239,8 +240,8 @@ struct SummaryWidgetView: View {
                     .font(.subheadline).frame(width: 28, height: 28)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(group.text).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
+            VStack(alignment: .leading, spacing: family == .systemSmall ? 0 : 2) {
+                Text(group.text).font((family == .systemSmall ? Font.footnote : .subheadline).weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
                 if family != .systemMedium, room == .full, let detail = group.detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
@@ -257,8 +258,8 @@ struct SummaryWidgetView: View {
                     .font(.subheadline).frame(width: 28, height: 28)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(family == .systemSmall && room != .oneLine ? 2 : 1).fixedSize(horizontal: false, vertical: true).privacySensitive()
+            VStack(alignment: .leading, spacing: family == .systemSmall ? 0 : 2) {
+                Text(item.title).font((family == .systemSmall ? Font.footnote : .subheadline).weight(.medium)).lineLimit(family == .systemSmall && room != .oneLine ? 2 : 1).fixedSize(horizontal: false, vertical: true).privacySensitive()
                 if room == .full {
                     Text(item.state == .done ? "Finished · \(item.updatedAt.formatted(date: .omitted, time: .shortened))" : (project?.name ?? "Project"))
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
