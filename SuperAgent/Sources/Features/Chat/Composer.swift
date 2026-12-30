@@ -1177,7 +1177,7 @@ struct Composer: View {
                         .accessibilityIdentifier("composer-settings")
                     } else {
                         Button {
-                            withAnimation(AppMotion.animation(.change)) { settingsOpen.toggle() }
+                            settingsOpen.toggle()
                             Haptics.tap()
                         } label: {
                             logoMark(highlighted: settingsOpen)
@@ -1373,7 +1373,7 @@ struct Composer: View {
             // Every pill belongs to the same strip. Memory used to sit outside
             // this ScrollView and stay pinned over Model/Mode on narrow phones.
             // Mini: never a row of pills under the box; they are in the logo's menu.
-            if settingsOpen && !mini { pillRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
+            if settingsOpen && !mini { pillRow.transition(.opacity) }
             if let e = dictation.error { Text(e).superFont(11).foregroundStyle(Theme.danger).lineLimit(1) }
             if let u = dictation.undo, !dictationSpent, !dictation.listening { cleanedLine(u) }
             // UI tests read what cues fired from here (a launch with a test recording or scripted words only).
@@ -1383,6 +1383,10 @@ struct Composer: View {
                     .accessibilityIdentifier("dictation-cues")
             }
         }
+        // The settings row fades in and out. On the stored value: @AppStorage drops `withAnimation`. As one group: the box
+        // takes its new place in one piece (the logo used to come after it alone), and the chat above is not animated.
+        .animation(AppMotion.animation(.change), value: settingsOpen)
+        .geometryGroup()
         .padding(.top, 8).padding(.bottom, 8)
         .background(Theme.content)
         // Only an iPad folds to mini by width.

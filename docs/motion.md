@@ -20,7 +20,8 @@
 | Tool steps / diffs / to-dos | Open and close with the shared change timing, content fading. |
 | Ask / approval answer | Existing answer and Face ID logic unchanged. The request highlight fades in and out and does not move the buttons. |
 | Queue / Save for later | Native menus; stable composer insertion and removal. |
-| Attachments, agent chips, settings row | Shared change timing, as each goes in or out. |
+| Attachments, agent chips | Shared change timing, as each goes in or out. |
+| Settings row under the message box | The row fades in and out; the box and the chat take their new place at once. |
 | Connection state | Brief opacity change using shared timing for the floating connection notice. |
 | Rows in Today, chats, the sidebar and agents | `motionRows`: arrivals, departures and moves glide. Never on first load, on another workspace, while the list is being scrolled, or within 0.8 s of its last change (a list that changes several times a second). |
 | Pull to refresh | Native refresh control; unchanged polling does not replay entrances. |
