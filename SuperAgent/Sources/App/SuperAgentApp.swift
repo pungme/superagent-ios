@@ -86,6 +86,7 @@ struct AppSceneRoot: View {
             #endif
         }
             .forcedWidthForChecks()
+            .background(FingerDown.Watch())
             .id(accent)
             .environment(app)
             // App Store renewals reach the relay from here, so Plus doesn't lapse at the end of a period.

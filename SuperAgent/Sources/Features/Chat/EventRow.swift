@@ -686,6 +686,10 @@ struct AskParts: View {
     var askedAt: Double? = nil
     var retry: (AskChoices) -> Void = { _ in }
     let choose: (AskChoices, [String]) -> Void
+    @Environment(\.answerRest) private var rest
+
+    /// The same words at the same spot are the same question, being written or finished.
+    private static func key(_ i: Int, _ c: AskChoices) -> String { "ask \(i) \(c.question) \(c.options.count)" }
 
     var body: some View {
         let asks = AskBlock.asks(parts)
@@ -694,7 +698,18 @@ struct AskParts: View {
             case let .ask(c):
                 ChoicesView(choices: c, shown: AskShown(said: said[i], mac: answered[i], note: notes[i],
                                                         hold: holds.hold(c, askedAt: askedAt)),
-                            retry: { retry(c) }, choose: { choose(c, $0) })
+                            retry: { if rest?.takesAnswer(Self.key(i, c)) != false { retry(c) } },
+                            choose: {
+                                guard rest?.takesAnswer(Self.key(i, c)) != false else { return }
+                                #if DEBUG
+                                if TapWatch.arrive != nil { return TapWatch.shared.answered(c.question) }
+                                #endif
+                                choose(c, $0)
+                            })
+                    .modifier(AnswerPlace(rest: rest, key: Self.key(i, c), request: "ask"))
+                    #if DEBUG
+                    .background { if TapWatch.arrive != nil { TapWatch.Mark(id: c.question) } }
+                    #endif
             case .pending:
                 AskPlaceholder(text: "Writing a question…")
             case .unreadable:
@@ -881,9 +896,19 @@ struct ApprovalCard: View {
     var verify: () async -> Bool = { true }
 
     @Environment(\.highlightRequest) private var highlight
+    @Environment(\.answerRest) private var rest
+
+    /// Not while the card only just came, or moved, under the finger.
+    private func decide(_ approve: Bool, turn: Bool = false) {
+        if rest?.takesAnswer(id) != false { answer(id, approve, turn) }
+    }
 
     var body: some View {
         Group { if kind == "handoff" { handoff } else { approval } }
+            .modifier(AnswerPlace(rest: rest, key: id, request: waiting ? id : nil))
+            #if DEBUG
+            .background { if TapWatch.arrive != nil { TapWatch.Mark(id: id) } }
+            #endif
             .modifier(RequestGlow(on: highlight && waiting))
             .modifier(RequestClock(until: expiresAt > 0 ? Date(timeIntervalSince1970: expiresAt / 1000) : .distantFuture, over: $over))
     }
@@ -906,9 +931,9 @@ struct ApprovalCard: View {
             Text(preview).superFont(14).foregroundStyle(Theme.textPrimary)
             if waiting {
                 HStack(spacing: 8) {
-                    Button { answer(id, false, false) } label: { Text("Skip").frame(maxWidth: .infinity) }
+                    Button { decide(false) } label: { Text("Skip").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered)
-                    Button { answer(id, true, false) } label: { Text("Done").frame(maxWidth: .infinity) }
+                    Button { decide(true) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                 }
             }
@@ -932,6 +957,7 @@ struct ApprovalCard: View {
                 // Allow first, then Deny: the Mac's words and order wherever a permission shows.
                 HStack(spacing: 8) {
                     Button {
+                        guard rest?.takesAnswer(id) != false else { return }
                         Task {
                             if Self.isMacOnly(toolName) { guard await verify() else { return } }
                             answer(id, true, false)
@@ -941,11 +967,11 @@ struct ApprovalCard: View {
                             .labelStyle(.titleOnly).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
-                    Button { answer(id, false, false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+                    Button { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).tint(Theme.danger)
                 }
                 if Self.offersTurn(kind: kind, toolName: toolName) {
-                    Button { answer(id, true, true) } label: {
+                    Button { decide(true, turn: true) } label: {
                         Text("Allow for this turn").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
                             .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
                     }

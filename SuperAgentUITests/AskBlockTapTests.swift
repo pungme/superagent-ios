@@ -10,6 +10,16 @@ final class AskBlockTapTests: XCTestCase {
         add(a)
     }
 
+    /// The agents list: behind the title on an iPhone, already beside the chat on an iPad.
+    private func openAgents(_ app: XCUIApplication) {
+        let summary = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
+        let row = app.descendants(matching: .any).matching(identifier: "agent-row").firstMatch
+        let end = Date().addingTimeInterval(20)
+        while Date() < end, !summary.exists, !row.exists { usleep(200_000) }
+        XCTAssertTrue(summary.exists || row.exists, "the Conductor's agents, or the way to them")
+        if !row.exists { summary.tap() }
+    }
+
     func testTappingAnOptionSendsItAndMarksTheBlockAnswered() {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withAsk", "-openChat", "c1", "-tab", "projects"]
@@ -78,9 +88,7 @@ final class AskBlockTapTests: XCTestCase {
 
                 app.launchArguments = ["-sidebarHarness", "-withConductor", "-askMac", mac, "-openChat", "cm", "-tab", "projects"]
                 app.launch()
-                let summary = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
-                XCTAssertTrue(summary.waitForExistence(timeout: 20))
-                summary.tap()
+                openAgents(app)
                 let yes = app.reveal(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Yes, run it'")).firstMatch)
                 XCTAssertTrue(yes.waitForExistence(timeout: 20))
                 yes.tap()
@@ -134,9 +142,7 @@ final class AskBlockTapTests: XCTestCase {
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-openChat", "cm", "-tab", "projects"]
         app.launch()
         // The project and its agents in the title open the Agents list, where each agent that needs you carries its request.
-        let summary = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch
-        XCTAssertTrue(summary.waitForExistence(timeout: 20))
-        summary.tap()
+        openAgents(app)
         // An option with a hint is read "label, hint" (VoiceOver), so match on how the label begins.
         let yes = app.reveal(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Yes, run it'")).firstMatch)
         XCTAssertTrue(yes.waitForExistence(timeout: 20), "the question's options are on the card")

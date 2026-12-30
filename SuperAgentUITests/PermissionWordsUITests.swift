@@ -75,8 +75,10 @@ final class PermissionWordsUITests: XCTestCase {
             // 3. That agent opened.
             let asking = app.descendants(matching: .any).matching(identifier: "agent-row")
                 .containing(NSPredicate(format: "label CONTAINS 'invoice rounding'")).firstMatch
-            let target = asking.exists ? asking : app.descendants(matching: .any).matching(identifier: "agent-row").firstMatch
-            app.reveal(target).tap()
+            // On a small screen its row is not built until the list is scrolled to it.
+            for _ in 0..<8 where !asking.waitForExistence(timeout: 1.5) { app.scrollUp() }
+            XCTAssertTrue(asking.exists, "the agent that asks is in the list")
+            app.reveal(asking).tap()
             let openAllow = app.descendants(matching: .any).matching(identifier: "agent-open-approve").firstMatch
             if openAllow.waitForExistence(timeout: 6) {
                 XCTAssertEqual(openAllow.label, "Allow")
@@ -101,5 +103,178 @@ final class PermissionWordsUITests: XCTestCase {
             shot(chat, "perm-chat-\(tag)")
             chat.terminate()
         }
+    }
+}
+
+/// A tap answers the card drawn under the finger, or none. Real agent cards in the real list, made-up agents that
+/// trade places (`-agentsTrade`, TapWatch): while cards glided, Allow on one answered another (2026-12-30).
+@MainActor
+final class AnswerUnderTheFingerUITests: XCTestCase {
+    private struct Watch { var touches = 0; var moving = 0; var answers: [(drawn: String, answered: String, after: Int)] = [] }
+
+    private func open(_ more: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-withConductor", "-conductorPollFast",
+                               "-agentsTrade", "-openChat", "cm", "-tab", "projects"] + more
+        app.launch()
+        let allow = app.buttons.matching(identifier: "agent-approve").firstMatch
+        let line = app.descendants(matching: .any).matching(identifier: "conductor-needs-line").firstMatch
+        let end = Date().addingTimeInterval(20)
+        while Date() < end, !allow.exists, !line.exists { usleep(200_000) }
+        if !allow.exists { line.tap() }
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "the agents list shows its cards")
+        sleep(2)
+        return app
+    }
+
+    private func watch(_ app: XCUIApplication) -> Watch {
+        let label = app.descendants(matching: .any).matching(identifier: "tap-watch").firstMatch.label
+        var w = Watch()
+        for part in label.split(separator: " ") {
+            let p = part.split(separator: "=", maxSplits: 1).map(String.init)
+            guard p.count == 2 else { continue }
+            if p[0] == "touches" { w.touches = Int(p[1]) ?? 0 }
+            if p[0] == "moving" { w.moving = Int(p[1]) ?? 0 }
+            if p[0] == "answers" {
+                w.answers = p[1].split(separator: ",").map {
+                    let a = $0.split(whereSeparator: { ">@".contains($0) }).map(String.init)
+                    return (a[0], a[1], Int(a[2]) ?? -1)
+                }
+            }
+        }
+        add(XCTAttachment(string: label))
+        print("TAPWATCH", label)
+        return w
+    }
+
+    func testATapNeverAnswersAnotherCard() {
+        let app = open([])
+        // Many quick taps on one spot: the cards change places under it again and again.
+        let second = app.buttons.matching(identifier: "agent-approve").element(boundBy: 1)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // By place: on iPad XCTest finds no hit point for a button that is changing places.
+            let f = second.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+            for _ in 0..<60 { spot.doubleTap() }
+        } else {
+            for _ in 0..<16 { second.tap(withNumberOfTaps: 10, numberOfTouches: 1) }
+        }
+        let w = watch(app)
+        XCTAssertGreaterThan(w.touches, 100, "the taps arrived")
+        XCTAssertGreaterThan(w.answers.count, 20, "taps on cards that stand still answer")
+        for a in w.answers { XCTAssertEqual(a.answered, a.drawn, "answered the card drawn under the finger") }
+        XCTAssertEqual(w.moving, 0, "no card with a request is drawn away from its place")
+        XCTAssertTrue(w.answers.allSatisfy { $0.after >= 300 }, "a card that just came under the finger takes no answer: \(w.answers.map(\.after).sorted().prefix(5))")
+    }
+
+    /// A request waits in a chat with the finger over its button; the next one arrives and takes that place. The tap
+    /// that was on its way must not answer it.
+    private func requestsArrive(_ kind: String, button: NSPredicate) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-openChat", "c1", "-tab", "projects", "-requestsArrive", kind]
+        app.launch()
+        let yes = app.buttons.matching(button).firstMatch
+        XCTAssertTrue(yes.waitForExistence(timeout: 20))
+        sleep(2)
+        let f = yes.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+        // Still standing there alone: a normal tap answers at once.
+        spot.tap()
+        XCTAssertEqual(watch(app).answers.count, 1, "one tap, one answer")
+        let end = Date().addingTimeInterval(24)
+        while Date() < end { spot.doubleTap() }
+        let w = watch(app)
+        XCTAssertGreaterThan(w.touches, 30, "the taps arrived")
+        XCTAssertGreaterThan(Set(w.answers.map(\.answered)).count, 3, "requests that stand still are answered")
+        for a in w.answers { XCTAssertEqual(a.answered, a.drawn, "answered the card drawn under the finger") }
+        XCTAssertTrue(w.answers.allSatisfy { $0.after >= 300 }, "a request that just came under the finger takes no answer: \(w.answers.map(\.after).sorted().prefix(5))")
+    }
+    func testALateRequestInAChatTakesNoAnswer() { requestsArrive("approval", button: NSPredicate(format: "label == 'Allow'")) }
+    func testALateQuestionInAChatTakesNoAnswer() { requestsArrive("ask", button: NSPredicate(format: "identifier == 'ask-option' AND label == 'Ship it'")) }
+    func testALateKeyRequestInAChatTakesNoAnswer() { requestsArrive("key", button: NSPredicate(format: "identifier == 'secure-allow'")) }
+
+    /// The finger comes down just after another request took the place, too soon to have read it, and rests there.
+    /// However long it rests, that request is not answered; one that stood there already is.
+    private func pressesSlowly(_ app: XCUIApplication, _ button: XCUIElement, press: Double = 0.7, for seconds: Double = 26) {
+        let f = button.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { spot.press(forDuration: press) }
+        let w = watch(app)
+        XCTAssertGreaterThan(w.touches, 8, "the presses arrived")
+        XCTAssertGreaterThan(w.answers.count, 1, "requests that stand still are answered")
+        for a in w.answers { XCTAssertEqual(a.answered, a.drawn, "answered the card drawn under the finger") }
+        XCTAssertTrue(w.answers.allSatisfy { $0.after >= 400 }, "a request that had just come when the finger came down takes no answer: \(w.answers.map(\.after).sorted().prefix(5))")
+    }
+    private func slowPressInAChat(_ kind: String, button: NSPredicate) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-openChat", "c1", "-tab", "projects", "-requestsArrive", kind]
+        app.launch()
+        let yes = app.buttons.matching(button).firstMatch
+        XCTAssertTrue(yes.waitForExistence(timeout: 20))
+        sleep(2)
+        yes.press(forDuration: 0.7)
+        XCTAssertEqual(watch(app).answers.count, 1, "a slow press on a request that stands still answers")
+        pressesSlowly(app, yes)
+    }
+    func testASlowPressOnALateRequestTakesNoAnswer() { slowPressInAChat("approval", button: NSPredicate(format: "label == 'Allow'")) }
+    func testASlowPressOnALateQuestionTakesNoAnswer() { slowPressInAChat("ask", button: NSPredicate(format: "identifier == 'ask-option' AND label == 'Ship it'")) }
+    func testASlowPressOnALateKeyRequestTakesNoAnswer() { slowPressInAChat("key", button: NSPredicate(format: "identifier == 'secure-allow'")) }
+    /// 0.3 s: held longer, a card in the list opens its menu or is picked up, and answers nothing.
+    func testASlowPressInTheAgentsListTakesNoLateAnswer() {
+        let app = open([])
+        pressesSlowly(app, app.buttons.matching(identifier: "agent-approve").element(boundBy: 1), press: 0.3)
+    }
+
+    /// A Conductor in a split tile shows the first request itself.
+    private func split(_ more: [String]) -> (XCUIApplication, XCUIElement) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-withConductor", "-agentsTrade",
+                               "-split", "cm,c2", "-splitLate", "-openChat", "c2", "-tab", "projects"] + more
+        app.launch()
+        let allow = app.descendants(matching: .any).matching(identifier: "conductor-escalation").firstMatch.buttons["Allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), "the split tile shows the card")
+        sleep(2)
+        return (app, allow)
+    }
+    func testASlowPressOnTheSplitCardTakesNoLateAnswer() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "splits are the iPad's")
+        let (app, allow) = split([])
+        // Shorter: the first request changes every 1.2 seconds, and one that stands still has to be answered too.
+        pressesSlowly(app, allow, press: 0.4)
+    }
+    func testASlowPressOnTheSplitCardAnswersWhenItStands() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "splits are the iPad's")
+        let (app, allow) = split(["-agentsStay"])
+        allow.press(forDuration: 0.7)
+        XCTAssertEqual(watch(app).answers.count, 1)
+    }
+
+    func testASlowPressOnACardThatStandsAnswers() {
+        let app = open(["-agentsStay"])
+        for i in 0..<3 {
+            app.buttons.matching(identifier: "agent-approve").element(boundBy: i).press(forDuration: 0.3)
+            XCTAssertEqual(watch(app).answers.count, i + 1, "one slow press, one answer")
+        }
+    }
+
+    /// The agent opened by itself.
+    func testTheOpenedAgentTakesATapAndASlowPress() {
+        let app = open(["-agentsStay"])
+        app.descendants(matching: .any).matching(identifier: "agent-row").firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.15)).tap()
+        let allow = app.buttons.matching(identifier: "agent-open-approve").firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        sleep(2)
+        allow.tap()
+        XCTAssertEqual(watch(app).answers.count, 1)
+        allow.press(forDuration: 0.7)
+        XCTAssertEqual(watch(app).answers.count, 2)
+    }
+
+    func testANormalTapAnswersAtOnce() {
+        let app = open(["-agentsStay"])
+        for i in 0..<3 {
+            app.buttons.matching(identifier: "agent-approve").element(boundBy: i).tap()
+            XCTAssertEqual(watch(app).answers.count, i + 1, "one tap, one answer")
+        }
+        XCTAssertEqual(Set(watch(app).answers.map(\.answered)).count, 3)
+        for a in watch(app).answers { XCTAssertEqual(a.answered, a.drawn) }
     }
 }
