@@ -507,6 +507,16 @@ struct ConductorAgentsView: View {
                 .fixedSize()
             Spacer(minLength: 4)
             if searchable { searchField }
+            // In this row, so no card moves when a second one waits.
+            if Decision.open(sessions).count > 1 {
+                Button { Haptics.tap(); answering = RequestToAnswer(in: workspace, sessions: sessions) } label: {
+                    Text("One by one").superFont(13, weight: .semibold).foregroundStyle(CD.needsYou)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).fixedSize()
+                .accessibilityHint("Goes through everything that waits for you, one after another")
+                .accessibilityIdentifier("decisions-one-by-one")
+            }
             settingsMenu(state)
         }
         .padding(.leading, Spine.cardX).padding(.trailing, 8).frame(height: 44)

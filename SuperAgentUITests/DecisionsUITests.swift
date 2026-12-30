@@ -22,7 +22,7 @@ final class DecisionsUITests: XCTestCase {
         let row = any("conductor-row")
         XCTAssertTrue(app.reveal(row).waitForExistence(timeout: 15))
         row.tapConductorRow()
-        let line = any("conductor-needs-line"), card = app.buttons["agent-open-to-answer"].firstMatch
+        let line = any("conductor-needs-line"), card = app.buttons["decisions-one-by-one"].firstMatch
         let end = Date().addingTimeInterval(15)
         while Date() < end, !line.exists, !card.exists { usleep(200_000) }
         shot("0-where-it-says-so")
@@ -79,7 +79,7 @@ final class DecisionsUITests: XCTestCase {
     func testNothingTakesThePlaceOfTheOneOnScreen() {
         open(["-decisionLate", "-decisionElsewhere"])
         let gone = any("decision-answered")
-        XCTAssertTrue(gone.waitForExistence(timeout: 15))
+        XCTAssertTrue(gone.waitForExistence(timeout: 25))
         XCTAssertTrue(gone.label.contains("somewhere else"), gone.label)
         XCTAssertEqual(count, "Decision 1 of 5")
         shot("6-elsewhere")

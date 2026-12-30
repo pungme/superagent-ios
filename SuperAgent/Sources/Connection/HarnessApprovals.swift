@@ -125,7 +125,7 @@ enum HarnessApprovals {
     private static let began = Date()
 
     /// A key (`c1`, its card far up in its chat), a careful command, a question with pictures and a merge. With `-decisionLate`
-    /// a second command comes after 8 s; with `-decisionElsewhere` the first is answered on the Mac after 8 s.
+    /// a second command comes after 16 s; with `-decisionElsewhere` the first is answered on the Mac after 16 s.
     static func waiting() -> [WireConductorSession] {
         let now = Date().timeIntervalSince1970 * 1000, passed = Date().timeIntervalSince(began)
         let args = ProcessInfo.processInfo.arguments
@@ -152,9 +152,9 @@ enum HarnessApprovals {
                           options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
         var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
         late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
-        let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 8 ? [late] : [])
+        let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 16 ? [late] : [])
         return all.filter { s in
-            if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 8 { return false }
+            if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 16 { return false }
             return !over.contains(s.approval?.requestId ?? s.chatId)
         }
     }
