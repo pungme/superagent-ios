@@ -13,7 +13,7 @@ final class OpenToAnswerTests: XCTestCase {
     private func shot(_ name: String) {
         guard let dir = env["SHOTS_DIR"] else { return }
         sleep(1)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(env["SHOTS_NAME"] ?? "")\(name).png"))
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(env["SHOTS_NAME"] ?? "")\(name).png"))
     }
 
     private func openList(_ extra: [String]) {
