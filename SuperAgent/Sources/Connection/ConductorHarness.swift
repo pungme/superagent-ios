@@ -481,8 +481,10 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     private var cards: [String: Weak] = [:]
     private weak var window: UIWindow?
     private(set) var touches = 0
-    /// Touches that met a card drawn away from its place.
+    /// Touches that met a card gliding: drawn away from its place by an animation.
     private(set) var moving = 0
+    /// Touches in the frame between the list putting a card elsewhere and the screen showing it: nothing glides.
+    private var unsent = 0
     private(set) var answers: [String] = []
     /// Touches on a card that had stood there for less than half a second.
     private var early = 0
@@ -547,12 +549,19 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
             guard shown.contains(point) else { continue }
             under.append(id)
             stood = Int(min(9999, Date().timeIntervalSince(stands[id]?.since ?? .distantPast) * 1000))
-            if abs(shown.minY - place.minY) > 2 { moving += 1 }
+            if abs(shown.minY - place.minY) > 2 { if Self.glides(v) { moving += 1 } else { unsent += 1 } }
             if stood < 500 { early += 1 }
         }
         // Two at once would be named together: nothing is picked quietly.
         if !under.isEmpty { drawn = under.sorted().joined(separator: "+") }
+        met = met.suffix(40) + [(Date(timeIntervalSinceNow: touch.timestamp - ProcessInfo.processInfo.systemUptime), drawn, stood)]
         say()
+        return false
+    }
+
+    private static func glides(_ view: UIView) -> Bool {
+        var l: CALayer? = view.layer
+        while let at = l { if at.animationKeys()?.isEmpty == false { return true }; l = at.superlayer }
         return false
     }
 
@@ -562,11 +571,29 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         return true
     }
 
-    func answered(_ id: String) {
-        answers.append("\(drawn)>\(id)@\(stood)")
+    /// What each touch met, by when its finger came down.
+    private var met: [(down: Date, drawn: String, stood: Int)] = []
+    private var passed: [String: [(drawn: String, stood: Int)]] = [:]
+    /// The guard let a tap through: which touch it was is noted now. The answer is sent by a task, and on a busy Mac the
+    /// next touch has met another card by then (2026-12-30: "t2>t0@84"). A finger nobody saw come down is "unmatched",
+    /// never the latest touch: a test must not pass, or fail, on a guess.
+    func letThrough(_ key: String, down: Date?) {
+        let near = down.flatMap { d in met.min { abs($0.down.timeIntervalSince(d)) < abs($1.down.timeIntervalSince(d)) } }
+        let sure = near.flatMap { m in down.map { abs(m.down.timeIntervalSince($0)) < 0.01 } } == true
+        passed[key, default: []].append(sure ? (near!.drawn, near!.stood) : ("unmatched", 0))
+    }
+    /// `key`: what the guard was asked with, where that is not the request's id.
+    func answered(_ id: String, key: String? = nil) {
+        let key = key ?? id
+        var by = (drawn: "unmatched", stood: 0)
+        if var q = passed[key], !q.isEmpty { by = q.removeFirst(); passed[key] = q }
+        answers.append("\(by.drawn)>\(id)@\(by.stood)")
+        // What the latest touch would have said, where that differs.
+        if drawn != by.drawn { latest.append("\(drawn)>\(id)@\(stood)") }
         say()
     }
-    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) reused=\(reused) away=\(away) early=\(early) answers=\(answers.joined(separator: ","))" }
+    private var latest: [String] = []
+    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) reused=\(reused) away=\(away) early=\(early) unsent=\(unsent) latest=\(latest.joined(separator: ",")) answers=\(answers.joined(separator: ","))" }
 
     struct Mark: UIViewRepresentable {
         let id: String

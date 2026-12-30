@@ -108,6 +108,13 @@ final class AnswerRest {
     /// `down`: when the finger that is answering came down; nil for VoiceOver, a keyboard or a switch, which have none.
     /// Whatever came or moved after that is younger still, so it is refused too.
     func takesAnswer(_ key: String, now: Date = Date(), down: Date? = FingerDown.answering) -> Bool {
+        let yes = decides(key, now: now, down: down)
+        #if DEBUG
+        if yes, TapWatch.on || TapWatch.arrive != nil { TapWatch.shared.letThrough(key, down: down) }
+        #endif
+        return yes
+    }
+    private func decides(_ key: String, now: Date, down: Date?) -> Bool {
         guard let s = seen[key] else { return true }
         if s.mark != nil, unshown[key] != nil || unshown[Self.all] != nil { return false }
         guard min(now, down ?? now).timeIntervalSince(max(s.since, changedAt, settledAt)) >= Self.rest else { return false }
