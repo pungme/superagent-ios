@@ -84,7 +84,7 @@ extension Connection {
         let waited = Date.now.timeIntervalSince(r.since)
         if u.current != r.from {
             s.restarting = nil
-        } else if waited > 180 || (r.dropped && waited > 20) {
+        } else if waited > 180 || (r.dropped && waited > 45) {
             s.restarting = nil
             s.notInstalled = u.current
         }

@@ -70,8 +70,12 @@ struct MacSettingsTests {
         s.restarting = ("2.1.38-beta.10", old, .now, false)
         await c.loadUpdate()
         #expect(s.restarting != nil && s.notInstalled == nil)
-        // It went away and came back as it was.
+        // A link that drops while the Mac is still closing is no answer yet.
         s.restarting = ("2.1.38-beta.10", old, .now - 30, true)
+        await c.loadUpdate()
+        #expect(s.restarting != nil && s.notInstalled == nil)
+        // It went away and came back as it was.
+        s.restarting = ("2.1.38-beta.10", old, .now - 60, true)
         await c.loadUpdate()
         #expect(s.restarting == nil && s.notInstalled == old)
         // Never seen to go: the time a restart takes is up.
