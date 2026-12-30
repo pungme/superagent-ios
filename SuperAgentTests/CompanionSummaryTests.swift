@@ -112,6 +112,33 @@ final class CompanionSummaryTests: XCTestCase {
         XCTAssertTrue(SummaryPresentation(snapshot: s, date: now.addingTimeInterval(121)).groups(needs: true).isEmpty)
     }
 
+    func testLargeRowsKeepEveryStateAndCountTheRest() {
+        var s = sample().titled(false)
+        let first = s.machines[0].items[0]
+        for i in 0..<16 {
+            var a = first; a.id = "a\(i)"; a.requestId = nil; a.state = i < 12 ? .working : .ready
+            a.updatedAt = now.addingTimeInterval(Double(-i)); s.machines[0].items.append(a)
+        }
+        let p = SummaryPresentation(snapshot: s, date: now)
+        let needs = p.agentRows(needs: true, limit: 5)
+        XCTAssertEqual(needs.map(\.item.state), [.needsYou, .working, .working, .working, .ready])
+        XCTAssertEqual(p.more(than: needs), "9 more working · 3 more ready")
+        let agents = p.agentRows(needs: false, limit: 3)
+        XCTAssertEqual(agents.map(\.item.state), [.working, .ready, .needsYou])
+        XCTAssertTrue(SummaryPresentation(snapshot: s, date: now.addingTimeInterval(121)).agentRows(needs: true, limit: 5).isEmpty)
+    }
+    func testFinishedAgentsOnlyFillFreeRows() {
+        var s = sample()
+        var done = s.machines[0].items[0]; done.id = "done"; done.state = .done; done.requestId = nil
+        done.updatedAt = now.addingTimeInterval(-3 * 86400)
+        s.machines[0].items.append(done)
+        let p = SummaryPresentation(snapshot: s, date: now)
+        XCTAssertEqual(p.agentRows(needs: true, limit: 1).map(\.item.id), ["chat/&?"])
+        XCTAssertEqual(p.agentRows(needs: true, limit: 5).map(\.item.id), ["chat/&?", "done"])
+        XCTAssertNil(p.more(than: p.agentRows(needs: true, limit: 5)))
+        XCTAssertNotEqual(p.detail(done), "Finished \(done.updatedAt.formatted(date: .omitted, time: .shortened))", "an old finish names its day")
+    }
+
     // MARK: What stays on disk, and for how long
 
     private func temporaryFile() -> URL {

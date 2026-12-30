@@ -61,7 +61,7 @@ struct SummaryPresentation {
     /// The first group is always the one the whole widget opens (`route`).
     func groups(needs: Bool) -> [Group] {
         guard fresh else { return [] }
-        let order: [CompanionSummary.WorkState] = needs ? [.needsYou, .working, .ready] : [.working, .ready, .needsYou]
+        let order = stateOrder(needs: needs)
         let all = items
         let found = order.compactMap { state -> Group? in
             let of = all.filter { $0.item.state == state }
@@ -69,6 +69,42 @@ struct SummaryPresentation {
         }
         guard found.isEmpty, let last = all.first(where: { $0.item.state == .done }) else { return found }
         return [Group(count: 1, machine: last.machine, item: last.item)]
+    }
+    func stateOrder(needs: Bool) -> [CompanionSummary.WorkState] {
+        needs ? [.needsYou, .working, .ready] : [.working, .ready, .needsYou]
+    }
+    typealias Row = (machine: CompanionSummary.Machine, item: CompanionSummary.Item)
+    /// One row per agent for the large widget. Every state gets a row before any gets a second,
+    /// so twelve working agents never push out the one that needs the person. Finished ones only fill up.
+    func agentRows(needs: Bool, limit: Int) -> [Row] {
+        guard fresh, limit > 0 else { return [] }
+        let all = items
+        let lists = (stateOrder(needs: needs) + [.done]).map { state in all.filter { $0.item.state == state } }
+        var take = lists.map { _ in 0 }
+        var left = limit
+        for i in lists.indices.dropLast() where left > 0 && !lists[i].isEmpty { take[i] = 1; left -= 1 }
+        for i in lists.indices {
+            let extra = min(left, lists[i].count - take[i])
+            take[i] += extra; left -= extra
+        }
+        return zip(lists, take).flatMap { $0.prefix($1) }
+    }
+    /// Agents that got no row, by state: "10 more working · 3 more ready".
+    func more(than rows: [Row]) -> String? {
+        let words: [(CompanionSummary.WorkState, String)] = [(.needsYou, "need you"), (.working, "working"), (.ready, "ready")]
+        let parts = words.compactMap { state, word -> String? in
+            let hidden = count(state) - rows.filter { $0.item.state == state }.count
+            return hidden > 0 ? "\(hidden) more \(word)" : nil
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    /// State only: steps and when it was last active. The day is named when it is not today.
+    func detail(_ item: CompanionSummary.Item) -> String {
+        let today = Calendar.current.isDate(item.updatedAt, inSameDayAs: date)
+        let time = item.updatedAt.formatted(date: today ? .omitted : .abbreviated, time: .shortened)
+        if item.state == .done { return "Finished \(time)" }
+        guard let done = item.completedSteps, let total = item.totalSteps else { return "Active \(time)" }
+        return "\(done) of \(total) steps · active \(time)"
     }
     func route(needs: Bool) -> URL {
         if !titlesShown, let first = groups(needs: needs).first {

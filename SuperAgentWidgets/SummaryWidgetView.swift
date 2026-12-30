@@ -23,7 +23,8 @@ struct SummaryWidgetView: View {
         Color(nsColor: .windowBackgroundColor)
         #endif
     }
-    private var accent: Color { needs ? (colorScheme == .dark ? .orange : Color(red: 0.62, green: 0.28, blue: 0.03)) : .blue }
+    private var accentNeeds: Color { colorScheme == .dark ? .orange : Color(red: 0.62, green: 0.28, blue: 0.03) }
+    private var accent: Color { needs ? accentNeeds : .blue }
     private var isAccessory: Bool {
         #if os(iOS)
         [.accessoryCircular, .accessoryRectangular, .accessoryInline].contains(family)
@@ -34,7 +35,7 @@ struct SummaryWidgetView: View {
     private var count: Int { p.count(needs ? .needsYou : .working) }
     var body: some View {
         Group {
-            if isAccessory { accessory } else { home }
+            if isAccessory { accessory } else if family == .systemLarge && p.fresh && !textSize.isAccessibilitySize { large } else { home }
         }
         .containerBackground(for: .widget) { widgetBackground }
         .widgetURL(p.route(needs: needs))
@@ -60,14 +61,107 @@ struct SummaryWidgetView: View {
         EmptyView()
         #endif
     }
+    private var header: some View {
+        HStack {
+            Label(needs ? "Needs you" : "Agents", systemImage: needs ? "hand.raised.fill" : "sparkles")
+                .font(.caption.weight(.semibold)).foregroundStyle(accent).widgetAccentable()
+            Spacer(minLength: 0)
+            if family != .systemSmall { Text("SUPERAGENT").font(.system(size: 9, weight: .semibold, design: .rounded)).foregroundStyle(.secondary) }
+        }
+    }
+    /// The large widget: how many of each, then one row per agent. The number of rows follows the
+    /// height, which differs by device; what does not fit is counted at the bottom.
+    private var large: some View {
+        ViewThatFits(in: .vertical) {
+            largeLayout(5)
+            largeLayout(4)
+            largeLayout(3)
+            largeLayout(2)
+        }
+    }
+    private func largeLayout(_ limit: Int) -> some View {
+        let rows = p.agentRows(needs: needs, limit: limit)
+        let more = p.more(than: rows)
+        return VStack(alignment: .leading, spacing: 10) {
+            header
+            HStack(spacing: 8) {
+                ForEach(p.stateOrder(needs: needs), id: \.self) { tile($0) }
+            }
+            .frame(height: 58)
+            // With few agents each gets a card that shares the free height, so nothing looks unfinished.
+            let cards = rows.count < 3
+            if rows.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "moon.zzz").font(.title2)
+                    Text("Nothing running right now").font(.subheadline)
+                }
+                .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            VStack(spacing: cards ? 8 : 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    Link(destination: CompanionSummary.route(machineId: row.machine.id, item: row.item)) {
+                        if cards { agentCard(row.machine, row.item) }
+                        else { agentRow(row.machine, row.item).frame(minHeight: 40, maxHeight: .infinity) }
+                    }.buttonStyle(.plain)
+                }
+            }
+            HStack {
+                Text("As of \(p.observedAt.formatted(date: .omitted, time: .shortened))")
+                Spacer(minLength: 8)
+                if let more { Text(more) }
+            }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+    @ViewBuilder private func tile(_ state: CompanionSummary.WorkState) -> some View {
+        let number = p.count(state)
+        let content = VStack(alignment: .leading, spacing: 0) {
+            Text("\(number)").font(.system(size: 28, weight: .semibold, design: .rounded))
+                .foregroundStyle(number == 0 ? .secondary : .primary)
+            Text(state == .needsYou ? (number == 1 ? "needs you" : "need you") : state == .working ? "working" : "ready")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+        if let first = p.items.first(where: { $0.item.state == state }) {
+            Link(destination: CompanionSummary.route(machineId: first.machine.id, item: first.item)) { content }.buttonStyle(.plain)
+        } else { content }
+    }
+    private func agentCard(_ machine: CompanionSummary.Machine, _ item: CompanionSummary.Item) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            agentRow(machine, item)
+            if item.state != .done, let done = item.completedSteps, let total = item.totalSteps, total > 0 {
+                HStack(spacing: 4) {
+                    ForEach(0..<min(total, 20), id: \.self) { i in
+                        Capsule().fill(Double(i) < Double(done) / Double(total) * Double(min(total, 20)) ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary))
+                            .frame(height: 5)
+                    }
+                }.accessibilityHidden(true)
+            }
+        }
+        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
+    }
+    private func agentRow(_ machine: CompanionSummary.Machine, _ item: CompanionSummary.Item) -> some View {
+        let project = machine.projects.first { $0.id == item.projectId }
+        let detail = [p.titlesShown ? project?.name : nil, p.detail(item)].compactMap { $0 }.joined(separator: " · ")
+        return HStack(spacing: 9) {
+            Image(systemName: symbol(item.state))
+                .font(.subheadline).frame(width: 28, height: 28)
+                .foregroundStyle(item.state == .needsYou ? accentNeeds : .primary)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
+            VStack(alignment: .leading, spacing: 1) {
+                // Already a generic sentence unless the person chose titles.
+                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1).privacySensitive(p.titlesShown)
+                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1).privacySensitive(p.titlesShown)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+        }
+    }
     private var home: some View {
         VStack(alignment: .leading, spacing: family == .systemSmall ? 8 : 12) {
-            HStack {
-                Label(needs ? "Needs you" : "Agents", systemImage: needs ? "hand.raised.fill" : "sparkles")
-                    .font(.caption.weight(.semibold)).foregroundStyle(accent).widgetAccentable()
-                Spacer(minLength: 0)
-                if family != .systemSmall { Text("SUPERAGENT").font(.system(size: 9, weight: .semibold, design: .rounded)).foregroundStyle(.secondary) }
-            }
+            header
             if p.fresh {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("\(count)").font(.system(size: family == .systemSmall ? 38 : 42, weight: .semibold, design: .rounded)).minimumScaleFactor(0.65)
@@ -93,24 +187,14 @@ struct SummaryWidgetView: View {
                 } else if rows.isEmpty {
                     Text("Nothing running right now").font(.caption).foregroundStyle(.secondary)
                 } else {
-                    ForEach(Array(rows.prefix(family == .systemLarge && !textSize.isAccessibilitySize ? 4 : 1).enumerated()), id: \.offset) { _, row in
+                    ForEach(Array(rows.prefix(1).enumerated()), id: \.offset) { _, row in
                         Link(destination: CompanionSummary.route(machineId: row.machine.id, item: row.item)) {
                             rowView(row.machine, row.item)
                         }.buttonStyle(.plain)
                     }
                 }
-                if p.titlesShown && needs && family == .systemLarge && rows.count < 3 && !textSize.isAccessibilitySize {
-                    let working = p.items.filter { candidate in candidate.item.state == .working && !rows.contains(where: { $0.machine.id == candidate.machine.id && $0.item.id == candidate.item.id }) }
-                    if !working.isEmpty {
-                        Text("WORKING NOW").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
-                        ForEach(Array(working.prefix(3 - min(3, rows.count)).enumerated()), id: \.offset) { _, row in
-                            Link(destination: CompanionSummary.route(machineId: row.machine.id, item: row.item)) {
-                                rowView(row.machine, row.item)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
             } else {
+                if family == .systemLarge { Spacer(minLength: 0) }
                 Image(systemName: p.snapshot.machines.isEmpty ? "laptopcomputer" : "arrow.clockwise")
                     .font(.title).foregroundStyle(.secondary)
                 Text(p.status).font(.headline)
@@ -127,7 +211,6 @@ struct SummaryWidgetView: View {
     /// has room for one line too: the one its header does not already count.
     private var shownGroups: [SummaryPresentation.Group] {
         let groups = p.groups(needs: needs)
-        if family == .systemLarge && !textSize.isAccessibilitySize { return groups }
         if !needs, family == .systemMedium, let waiting = groups.first(where: { $0.item.state == .needsYou }) { return [waiting] }
         return Array(groups.prefix(1))
     }
@@ -163,7 +246,7 @@ struct SummaryWidgetView: View {
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(family == .systemSmall || family == .systemLarge ? 2 : 1).fixedSize(horizontal: false, vertical: true).privacySensitive()
+                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(family == .systemSmall ? 2 : 1).fixedSize(horizontal: false, vertical: true).privacySensitive()
                 Text(item.state == .done ? "Finished · \(item.updatedAt.formatted(date: .omitted, time: .shortened))" : (project?.name ?? "Project"))
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
             }
