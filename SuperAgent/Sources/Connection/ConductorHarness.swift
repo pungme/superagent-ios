@@ -449,6 +449,7 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
                                         buttons: [.init(id: "go", label: "Clean up", look: "danger"), .init(id: "none", label: "Keep all", look: "plain")])]
             }
             ask(0)
+            if stay { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(9))
                 for n in 1...16 { ask(n); try? await Task.sleep(for: .seconds(1.5)) }

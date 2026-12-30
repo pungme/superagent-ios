@@ -218,10 +218,10 @@ final class AnswerUnderTheFingerUITests: XCTestCase {
     func testASlowPressOnALateQuestionTakesNoAnswer() { slowPressInAChat("ask", button: NSPredicate(format: "identifier == 'ask-option' AND label == 'Ship it'")) }
     func testASlowPressOnALateKeyRequestTakesNoAnswer() { slowPressInAChat("key", button: NSPredicate(format: "identifier == 'secure-allow'")) }
     /// The Mac's own question in the open sheet makes way for the next one, with the same buttons.
-    private func macQuestion() -> (XCUIApplication, XCUIElement) {
+    private func macQuestion(_ more: [String] = []) -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-openChat", "c1", "-tab", "projects",
-                               "-requestsArrive", "mac", "-macAskSheet"]
+                               "-requestsArrive", "mac", "-macAskSheet"] + more
         app.launch()
         let yes = app.buttons["mac-ask-go"]
         XCTAssertTrue(yes.waitForExistence(timeout: 20), "the sheet with the Mac's question")
@@ -242,7 +242,7 @@ final class AnswerUnderTheFingerUITests: XCTestCase {
     }
     /// The sheet drawn up to its full height, and down again: its buttons are where they are drawn, and answer.
     func testTheMacsQuestionAnswersAfterItsSheetWasDragged() {
-        let (app, yes) = macQuestion()
+        let (app, yes) = macQuestion(["-agentsStay"])
         func drag(_ from: CGFloat, _ to: CGFloat) {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
             usleep(1_200_000)
