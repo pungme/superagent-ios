@@ -557,6 +557,7 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         }
         // Two at once would be named together: nothing is picked quietly.
         if !under.isEmpty { drawn = under.sorted().joined(separator: "+") }
+        met = met.suffix(40) + [(Date(timeIntervalSinceNow: touch.timestamp - ProcessInfo.processInfo.systemUptime), drawn, stood)]
         say()
         return false
     }
@@ -572,11 +573,26 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
         return true
     }
 
+    /// What each touch met, by when its finger came down.
+    private var met: [(down: Date, drawn: String, stood: Int)] = []
+    private var passed: [String: [(drawn: String, stood: Int)]] = [:]
+    /// The guard let a tap through: note now which touch it was. The answer itself is sent by a task, and on a busy Mac the
+    /// next tap has met another card by then (2026-12-30).
+    func letThrough(_ key: String, down: Date?) {
+        guard let down, let m = met.min(by: { abs($0.down.timeIntervalSince(down)) < abs($1.down.timeIntervalSince(down)) }),
+              abs(m.down.timeIntervalSince(down)) < 0.01 else { return }
+        passed[key, default: []].append((m.drawn, m.stood))
+    }
     func answered(_ id: String) {
-        answers.append("\(drawn)>\(id)@\(stood)")
+        var m = (drawn: drawn, stood: stood)
+        if var q = passed[id], !q.isEmpty { m = q.removeFirst(); passed[id] = q }
+        answers.append("\(m.drawn)>\(id)@\(m.stood)")
+        if drawn != m.drawn { overtaken += 1 }
         say()
     }
-    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) unsent=\(unsent) reused=\(reused) away=\(away) answers=\(answers.joined(separator: ","))" }
+    /// Answers whose task ran only after the next touch had met another card.
+    private var overtaken = 0
+    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) unsent=\(unsent) overtaken=\(overtaken) reused=\(reused) away=\(away) answers=\(answers.joined(separator: ","))" }
 
     struct Mark: UIViewRepresentable {
         let id: String
