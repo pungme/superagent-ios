@@ -77,6 +77,16 @@ enum AppPageScripts {
       keys: () => names('d:')
     }) }))
     fixed(window, '__saHandOver', flush)
+    // The app is closed: this view ends without the browser's own goodbye, so the page is told here, while it is still heard.
+    fixed(window, '__saLeave', () => {
+      try {
+        leaving = true
+        dispatchEvent(new PageTransitionEvent('pagehide'))
+        for (const [k, value] of [['hidden', true], ['visibilityState', 'hidden']]) Object.defineProperty(document, k, { value, configurable: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        dispatchEvent(new Event('unload'))
+      } finally { flush() }
+    })
     const read = (k) => kept.get(whole('l:' + k)) ?? null
     const api = {
       getItem: (k) => read(String(k)), setItem: (k, v) => put('l:' + String(k), String(v)), removeItem: (k) => drop('l:' + String(k)),

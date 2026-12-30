@@ -14,9 +14,12 @@ final class LockedPage: NSObject, AppSurface {
     /// Every start of the page has a number, and each page says as it opens which one it got: WebKit may open one before it
     /// has the newest. What the last few were given is kept to see that.
     private var ready = 0, given: [Int: Entries] = [:]
-    /// The start that is being replaced by another, and that this was done: a page that puts something away each time it
-    /// goes would start for ever.
-    private var replaced: Int?, startedOnceMore = false
+    /// This was done: a page that puts something away each time it goes would start for ever.
+    private var startedOnceMore = false
+    /// A start with older entries, until another has opened in its place. What it makes of them is held here, not dropped: the
+    /// page can keep the next one from coming (a jump, a link, window.stop()), and then it is what the person sees and uses.
+    private struct Behind { var start: Int; var since = ContinuousClock.now; var tries = 0; var load: WKNavigation?; var held: [AppSession.Entered] = []; var late = false }
+    private var behind: Behind?
 
     static func make(_ session: AppSession, proxyPort: NWEndpoint.Port = 9) async throws -> LockedPage {
         try await AppLock.prove()
@@ -78,9 +81,10 @@ final class LockedPage: NSObject, AppSurface {
         }
     }
 
-    /// Off screen for good, with what it still held.
+    /// Off screen for good, with what it still held and what it puts away as it goes.
     func close() async {
-        await handOver()
+        await withLimit { [view] in _ = try? await view.evaluateJavaScript("window.__saLeave && window.__saLeave(); 0") }
+        keepBehind()
         view.stopLoading()
         let c = view.configuration.userContentController
         c.removeAllScriptMessageHandlers()
@@ -97,19 +101,47 @@ final class LockedPage: NSObject, AppSurface {
               let said = try? JSONDecoder().decode(Said.self, from: Data(text.utf8)) else { return session.lostSomething() }
         var changes: [AppSession.Entered] = []
         for r in said.rows { guard r.count == 3, let k = r[0] else { return session.lostSomething() }; changes.append(.init(key: k, value: r[1], was: r[2])) }
-        // A page about to be replaced: what it made of older entries is made again by the next one.
-        if said.start == replaced { let now = session.entries; changes.removeAll { $0.was != now[$0.key] } }
+        if var b = behind, said.start == b.start {
+            let now = session.entries, older = changes.filter { $0.was != now[$0.key] }
+            changes.removeAll { $0.was != now[$0.key] }
+            b.held += older
+            if !older.isEmpty, .now - b.since > .milliseconds(500) { b.late = true }
+            behind = b
+        }
         session.enter(changes)
         if said.opened == true { opened(said.start) }
     }
     private struct Said: Decodable { var start: Int; var opened: Bool?; var rows: [[Raw?]] }
     private func opened(_ start: Int) {
         guard let g = given[start] else { return }
+        if let b = behind, start > b.start {
+            behind = nil
+            // In its first moment only the page itself wrote, and the next one does that again. Later it can have been the person.
+            if b.late { session.lostSomething() }
+        }
         guard g != session.entries else { startedOnceMore = false; return }
         guard !startedOnceMore else { return }
         startedOnceMore = true
-        replaced = start
-        view.reload()
+        behind = Behind(start: start)
+        startAgain()
+    }
+    private func startAgain() {
+        guard let b = behind else { return }
+        guard b.tries < 5 else { return keepBehind() }
+        behind?.tries += 1
+        behind?.load = view.reload()
+        // Longer each time: a slow phone gets there too.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400 * (b.tries + 1)))
+            guard let self, behind?.start == b.start, behind?.tries == b.tries + 1 else { return }
+            startAgain()
+        }
+    }
+    /// No other came: this page stays, and what it held goes the way of everything from an older page: asked about, or said.
+    private func keepBehind() {
+        guard let b = behind else { return }
+        behind = nil
+        session.enter(b.held)
     }
 
     fileprivate func answer(_ task: any WKURLSchemeTask) {
@@ -148,6 +180,9 @@ extension LockedPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         r.canShowMIMEType && r.response.url?.absoluteString.hasPrefix(own) == true ? .allow : .cancel
     }
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: any Error) {
+        if let n, n === behind?.load { startAgain() }
+    }
     #if DEBUG
     /// `-appsStops`: said to have ended each time it is there, as WebKit says it, to look at what the person is told.
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
@@ -157,7 +192,7 @@ extension LockedPage: WKNavigationDelegate, WKUIDelegate {
     /// Started again, but not for ever: one that ends three times within half a minute waits for the person.
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
         ends = ends.filter { $0.timeIntervalSinceNow > -30 } + [.now]
-        if ends.count >= 3 { ends = []; session.stopped = true } else { show() }
+        if ends.count >= 3 { ends = []; keepBehind(); session.stopped = true } else { show() }
     }
     func webView(_ w: WKWebView, decideMediaCapturePermissionsFor o: WKSecurityOrigin, initiatedBy f: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }
     /// With its answer handed back: a near miss is never called, and iOS would ask the person (AppLockTests checks every one).

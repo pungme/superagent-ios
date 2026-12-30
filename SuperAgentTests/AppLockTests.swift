@@ -184,6 +184,42 @@ struct AppLockTests {
         #expect(Int(m.kept[0].data["d:went"]?.text ?? "") ?? 0 >= 1)
         #expect((2...3).contains(Int(m.kept[0].data["d:starts"]?.text ?? "") ?? 0), "\(m.kept[0].data)")
     }
+    /// It starts with older entries and at once does something that keeps the next start from coming.
+    @Test(arguments: ["setTimeout(() => { location.hash = 'list' }, 0)", "setTimeout(() => { location.href = 'mailto:a@b.example' }, 0)", "setTimeout(() => window.stop(), 0)",
+                      "window.stop()", "addEventListener('load', () => { location.hash = 'list' })", "setInterval(() => window.stop(), 20)"])
+    func heldUpAsItStarts(_ first: String) async throws {
+        let endless = first.contains("setInterval")
+        for _ in 0..<(endless ? 1 : 5) {
+            let m = mac("""
+            <!doctype html><meta charset=utf-8><body><p>list</p><script>
+            \(first); const d = superagent.data, list = d.get('list', []), add = (x) => { list.push(x); d.set('list', list) }</script>
+            """, ["d:list": "[\"old\"]"])
+            let s = await session(m), w = window(), p = try await LockedPage.make(s)
+            w.rootViewController?.view.addSubview(p.view)
+            p.view.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+            p.show()
+            try await Task.sleep(for: .milliseconds(400))
+            _ = try? await p.view.evaluateJavaScript("add('first'); navigation.navigate('index.html'); 0")
+            try await Task.sleep(for: .milliseconds(500))
+            _ = try? await p.view.evaluateJavaScript("add('second'); 0")
+            try await Task.sleep(for: .milliseconds(endless ? 3000 : 300))
+            await p.close()
+            await s.settled()
+            w.isHidden = true
+            let there = m.kept[0].data["d:list"]?.text ?? "", said = s.somethingLost || s.trouble != nil
+            #expect(there == "[\"old\",\"first\",\"second\"]" || said, "lost in silence: \(there)")
+            if !endless { #expect(!said, "asked or said, though a second start would have done: \(there)") }
+        }
+    }
+    @Test func whatAPageSavesAsTheAppIsClosed() async throws {
+        let (kept, s) = try await told("""
+        const d = superagent.data
+        addEventListener('pagehide', () => d.set('draft', 'words'))
+        document.addEventListener('visibilitychange', () => { if (document.hidden) localStorage.hidden = 1 })
+        addEventListener('unload', () => { d.set('unload', 1); throw new Error('x') })
+        """, seconds: 0.5)
+        #expect(kept == ["d:draft": "\"words\"", "l:hidden": "1", "d:unload": "1"] && !s.isUnsaved && !s.somethingLost)
+    }
     @Test func aJumpWithinThePageIsNoStart() async throws {
         try await twoAdds { js, _ in
             _ = await js("add('first'); mark = 1; location.href = '#x'; 0")
