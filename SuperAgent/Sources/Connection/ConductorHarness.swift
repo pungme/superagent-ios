@@ -404,7 +404,7 @@ final class ConductorHarnessMac {
                 ? ["kind": "user", "id": "u\(i)", "text": "[Superagent] \"Fix header wrap\" (#10\(i % 7)) just finished a turn.", "source": "superagent", "from": "desktop"]
                 : ["kind": "user", "id": "u\(i)", "text": "Request \(i): how are the agents doing?", "from": "ios"])
             put(["kind": "session", "claudeSessionId": "s", "commands": []])
-            put(["kind": "tool", "id": "t\(i)", "name": "mcp__cove-browser__conductor_send_to_session", "detail": "From the user: request \(i)", "route": ["ticket": 101 + i % 7, "title": "Fix header wrap"]])
+            put(["kind": "tool", "id": "t\(i)", "name": "mcp__cove-browser__conductor_send_to_session", "detail": "From the user: request \(i)", "route": ["ticket": 101 + i % 7, "chatId": "m\(i % 7)", "title": "Fix header wrap"]])
             put(["kind": "tool_result", "toolId": "t\(i)", "ok": true, "summary": "Sent to #\(101 + i % 7)."])
             if i == 25 || i == 37 {
                 put(["kind": "assistant", "text": "Cleaned up the folders of \(i / 5) finished agents. They keep their chats; a new message gives them a fresh folder from main."])

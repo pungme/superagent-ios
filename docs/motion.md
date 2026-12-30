@@ -12,7 +12,7 @@
 | Workspace switch | Instant data replacement; never animate an old workspace into a new one. |
 | Sheets, menus, attachments picker, share/file viewer | Native presentations and dismissals, with system accessibility behavior. |
 | Agent inserted | Fades in and settles 6 pt into place; initial history is not fresh. |
-| Agent status/section/close | The dot turns to its new colour with one beat, and the card gets a short wash. A card that changes section waits a second, dimmed, then glides there and its edge lights up. |
+| Agent status/section/close | The dot turns to its new colour with one beat. A card that changes section waits a second, dimmed, then glides there and its edge lights up. While it glides a tap already lands on the card that belongs there (`MotionTests`). |
 | Tapped receipt | The list scrolls to the agent, then its card stays lit for two seconds. |
 | Agent at work | A turning ring or a breathing dot (`WorkingSign`), run by Core Animation: no work per frame in the app. Quiet policy: a full, still dot. Not in the transcript. |
 | Message sent | The bubble rises 14 pt and fades in, in drawing only; a finite wash on the send mark. |

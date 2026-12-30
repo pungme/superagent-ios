@@ -2765,6 +2765,7 @@ extension Connection {
             for i in churned.indices where churned[i].status != "closed" {
                 let words = (n + i) % 3 == 0 ? "Short." : String(repeating: "Checked the build and the screenshots again. ", count: 1 + (n + i) % 4)
                 churned[i].summary = words
+                if let p = churned[i].progress { churned[i].progress = WireProgress(pct: min(100, p.pct + n * 3), approx: p.approx, source: p.source, detail: p.detail) }
                 if i % 4 == n % 4, churned[i].approval == nil, churned[i].ask == nil {
                     churned[i].status = churned[i].status == "working" ? "idle" : "working"
                     churned[i].state = churned[i].status == "working" ? "working" : "waiting"

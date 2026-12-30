@@ -166,6 +166,8 @@ struct WorkingSign: View {
             if policy == .full { WorkingLayer(look: look, color: UIColor(color)) } else { Circle().fill(color) }
         }
         .frame(width: size, height: size)
+        // Beside text it stands on the line, as a Circle does; a UIView's own first baseline is its top.
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

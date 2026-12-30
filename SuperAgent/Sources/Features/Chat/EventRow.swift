@@ -147,6 +147,12 @@ struct TurnView: View, Equatable {
 
 }
 
+private extension View {
+    /// Something that opens in the transcript shows only inside its own growing box: its lines never lie over the
+    /// message below while that still moves out of the way. The chevron may lean out at the sides.
+    func opensInside() -> some View { padding(.horizontal, 8).clipped().padding(.horizontal, -8) }
+}
+
 struct StepGroupRow: View {
     let connection: Connection
     let group: StepGroup
@@ -182,6 +188,7 @@ struct StepGroupRow: View {
                 .transition(.opacity)
             }
         }
+        .opensInside()
     }
 
     private var headline: String {
@@ -308,6 +315,7 @@ struct DiffCard: View {
                 .transition(.opacity)
             }
         }
+        .opensInside()
     }
 }
 

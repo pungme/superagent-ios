@@ -1036,7 +1036,6 @@ struct AgentRow: View {
         .shadow(color: .black.opacity(closed ? 0 : 0.10), radius: 7, y: 4)
         .opacity(closed ? 0.8 : lingerTo != nil ? 0.62 : 1)
         .animation(AppMotion.animation(.change), value: lingerTo)
-        .motionAcknowledgement(session.status, radius: Spine.radius)
         // It landed in its new section, or the tapped receipt named it.
         .overlay { edge(CD.working.opacity(0.55), fill: 0, on: arrived) }
         .overlay { edge(CD.cue, fill: 0.14, on: lit) }
