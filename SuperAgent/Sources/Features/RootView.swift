@@ -420,6 +420,8 @@ extension RootView {
     /// (the unfolded iPhone Duo's inner screen).
     private func repeatConductorPicks(_ c: Connection) async {
         let args = ProcessInfo.processInfo.arguments
+        // `-splitLate`: `-split` again once `-openChat` has landed, which closes any split.
+        if args.contains("-splitLate") { try? await Task.sleep(for: .seconds(3)); restoreTiles(currentConnection ?? c) }
         func value(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
         guard args.contains("-sidebarHarness"), let n = value("-repeatConductorPicks").flatMap(Int.init), n > 0 else { return }
         let gap = value("-repeatConductorGapMs").flatMap(Int.init) ?? 120

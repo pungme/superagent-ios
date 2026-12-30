@@ -513,7 +513,8 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func look() {
         for (id, c) in cards {
-            guard let v = c.view, let w = v.window else { continue }
+            // Gone from the screen: when it comes back it has only just come.
+            guard let v = c.view, let w = v.window else { stands[id] = nil; continue }
             let y = v.convert(v.bounds, to: w).minY
             if let s = stands[id], abs(s.y - y) < 2 { continue }
             stands[id] = (y, Date())

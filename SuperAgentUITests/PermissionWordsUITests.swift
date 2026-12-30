@@ -75,8 +75,10 @@ final class PermissionWordsUITests: XCTestCase {
             // 3. That agent opened.
             let asking = app.descendants(matching: .any).matching(identifier: "agent-row")
                 .containing(NSPredicate(format: "label CONTAINS 'invoice rounding'")).firstMatch
-            let target = asking.exists ? asking : app.descendants(matching: .any).matching(identifier: "agent-row").firstMatch
-            app.reveal(target).tap()
+            // On a small screen its row is not built until the list is scrolled to it.
+            for _ in 0..<8 where !asking.waitForExistence(timeout: 1.5) { app.swipeUp() }
+            XCTAssertTrue(asking.exists, "the agent that asks is in the list")
+            app.reveal(asking).tap()
             let openAllow = app.descendants(matching: .any).matching(identifier: "agent-open-approve").firstMatch
             if openAllow.waitForExistence(timeout: 6) {
                 XCTAssertEqual(openAllow.label, "Allow")
@@ -188,6 +190,83 @@ final class AnswerUnderTheFingerUITests: XCTestCase {
     func testALateRequestInAChatTakesNoAnswer() { requestsArrive("approval", button: NSPredicate(format: "label == 'Allow'")) }
     func testALateQuestionInAChatTakesNoAnswer() { requestsArrive("ask", button: NSPredicate(format: "identifier == 'ask-option' AND label == 'Ship it'")) }
     func testALateKeyRequestInAChatTakesNoAnswer() { requestsArrive("key", button: NSPredicate(format: "identifier == 'secure-allow'")) }
+
+    /// The finger comes down just after another request took the place, too soon to have read it, and rests there.
+    /// However long it rests, that request is not answered; one that stood there already is.
+    private func pressesSlowly(_ app: XCUIApplication, _ button: XCUIElement, press: Double = 0.7, for seconds: Double = 26) {
+        let f = button.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { spot.press(forDuration: press) }
+        let w = watch(app)
+        XCTAssertGreaterThan(w.touches, 8, "the presses arrived")
+        XCTAssertGreaterThan(w.answers.count, 1, "requests that stand still are answered")
+        for a in w.answers { XCTAssertEqual(a.answered, a.drawn, "answered the card drawn under the finger") }
+        XCTAssertTrue(w.answers.allSatisfy { $0.after >= 400 }, "a request that had just come when the finger came down takes no answer: \(w.answers.map(\.after).sorted().prefix(5))")
+    }
+    private func slowPressInAChat(_ kind: String, button: NSPredicate) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-openChat", "c1", "-tab", "projects", "-requestsArrive", kind]
+        app.launch()
+        let yes = app.buttons.matching(button).firstMatch
+        XCTAssertTrue(yes.waitForExistence(timeout: 20))
+        sleep(2)
+        yes.press(forDuration: 0.7)
+        XCTAssertEqual(watch(app).answers.count, 1, "a slow press on a request that stands still answers")
+        pressesSlowly(app, yes)
+    }
+    func testASlowPressOnALateRequestTakesNoAnswer() { slowPressInAChat("approval", button: NSPredicate(format: "label == 'Allow'")) }
+    func testASlowPressOnALateQuestionTakesNoAnswer() { slowPressInAChat("ask", button: NSPredicate(format: "identifier == 'ask-option' AND label == 'Ship it'")) }
+    func testASlowPressOnALateKeyRequestTakesNoAnswer() { slowPressInAChat("key", button: NSPredicate(format: "identifier == 'secure-allow'")) }
+    /// 0.3 s: held longer, a card in the list opens its menu or is picked up, and answers nothing.
+    func testASlowPressInTheAgentsListTakesNoLateAnswer() {
+        let app = open([])
+        pressesSlowly(app, app.buttons.matching(identifier: "agent-approve").element(boundBy: 1), press: 0.3)
+    }
+
+    /// A Conductor in a split tile shows the first request itself.
+    private func split(_ more: [String]) -> (XCUIApplication, XCUIElement) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-withConductor", "-agentsTrade",
+                               "-split", "cm,c2", "-splitLate", "-openChat", "c2", "-tab", "projects"] + more
+        app.launch()
+        let allow = app.descendants(matching: .any).matching(identifier: "conductor-escalation").firstMatch.buttons["Allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), "the split tile shows the card")
+        sleep(2)
+        return (app, allow)
+    }
+    func testASlowPressOnTheSplitCardTakesNoLateAnswer() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "splits are the iPad's")
+        let (app, allow) = split([])
+        // Shorter: the first request changes every 1.2 seconds, and one that stands still has to be answered too.
+        pressesSlowly(app, allow, press: 0.4)
+    }
+    func testASlowPressOnTheSplitCardAnswersWhenItStands() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "splits are the iPad's")
+        let (app, allow) = split(["-agentsStay"])
+        allow.press(forDuration: 0.7)
+        XCTAssertEqual(watch(app).answers.count, 1)
+    }
+
+    func testASlowPressOnACardThatStandsAnswers() {
+        let app = open(["-agentsStay"])
+        for i in 0..<3 {
+            app.buttons.matching(identifier: "agent-approve").element(boundBy: i).press(forDuration: 0.3)
+            XCTAssertEqual(watch(app).answers.count, i + 1, "one slow press, one answer")
+        }
+    }
+
+    /// The agent opened by itself.
+    func testTheOpenedAgentTakesATapAndASlowPress() {
+        let app = open(["-agentsStay"])
+        app.descendants(matching: .any).matching(identifier: "agent-row").firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.15)).tap()
+        let allow = app.buttons.matching(identifier: "agent-open-approve").firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        sleep(2)
+        allow.tap()
+        XCTAssertEqual(watch(app).answers.count, 1)
+        allow.press(forDuration: 0.7)
+        XCTAssertEqual(watch(app).answers.count, 2)
+    }
 
     func testANormalTapAnswersAtOnce() {
         let app = open(["-agentsStay"])

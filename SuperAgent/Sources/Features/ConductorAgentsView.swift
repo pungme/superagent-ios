@@ -1771,6 +1771,7 @@ struct SessionInspectorSheet: View {
     var changed: () -> Void = {}
     @State private var macAsk: WireMacAsk?
     @State private var messages: [Connection.ConductorMessage] = []
+    @State private var answerRest = AnswerRest()
     @State private var text = ""
     @State private var selection: TextSelection?
     @FocusState private var typing: Bool
@@ -1835,6 +1836,8 @@ struct SessionInspectorSheet: View {
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(CD.needsYou.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                // The same agent's next request takes the place of the last.
+                .modifier(AnswerPlace(rest: answerRest, key: session.chatId, request: a.requestId))
                 .padding(.horizontal, 14).padding(.bottom, 10)
             }
             if session.status != "closed", let p = session.progress, p.todoWords != nil {
@@ -1993,7 +1996,7 @@ struct SessionInspectorSheet: View {
     }
 
     private func answer(_ approve: Bool) {
-        guard let a = session.approval else { return }
+        guard let a = session.approval, answerRest.takesAnswer(session.chatId) else { return }
         Haptics.tap()
         Task { approvalProblem = await AgentApproval.answer(a, approve: approve, on: connection); changed() }
     }

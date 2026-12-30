@@ -61,9 +61,16 @@ struct ConductorSummary: View {
             let id = workspace.id
             while !Task.isCancelled {
                 if let next = try? await connection.conductorState(workspaceId: id), !Task.isCancelled, next != state { state = next; onState(next) }
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: Self.poll)
             }
         }
+    }
+
+    private static var poll: Duration {
+        #if DEBUG
+        if TapWatch.on { return .milliseconds(300) }
+        #endif
+        return .seconds(3)
     }
 
     private var stack: some View {
@@ -87,7 +94,12 @@ struct ConductorSummary: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("conductor-needs-line")
                     .accessibilityHint("Opens the list of agents")
-                } else if !condensed { ForEach(asking.prefix(1)) { s in escalation(s).modifier(AnswerPlace(rest: answerRest, key: s.chatId, request: s.requestKey)) } }
+                } else if !condensed { ForEach(asking.prefix(1)) { s in
+                    escalation(s).modifier(AnswerPlace(rest: answerRest, key: s.chatId, request: s.requestKey))
+                    #if DEBUG
+                    .background { if TapWatch.on { TapWatch.Mark(id: s.chatId) } }
+                    #endif
+                } }
                 if !condensed && showsCard && asking.count > 1 {
                     Button { showAgents(asking[1].chatId) } label: {
                         Text("\(asking.count - 1) more waiting for you").superFont(12, weight: .medium).foregroundStyle(CD.needsYou)
