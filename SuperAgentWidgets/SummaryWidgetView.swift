@@ -77,8 +77,20 @@ struct SummaryWidgetView: View {
                         Text(needs ? "\(p.count(.working)) working" : "\(p.count(.ready)) ready").font(.subheadline.weight(.medium))
                     }
                 }
-                let rows = p.rows(needs: needs)
-                if rows.isEmpty {
+                let rows = p.titlesShown ? p.rows(needs: needs) : []
+                let others = p.titlesShown || needs || family != .systemSmall ? [] : p.groups(needs: false).filter { $0.item.state != .working }
+                if count > 0, !others.isEmpty {
+                    // The number above already says how many work.
+                    ForEach(Array(others.enumerated()), id: \.offset) { _, group in
+                        Text(group.text).font(.caption.weight(.medium)).lineLimit(1)
+                    }
+                } else if !p.titlesShown, !p.groups(needs: needs).isEmpty {
+                    ForEach(Array(shownGroups.enumerated()), id: \.offset) { _, group in
+                        Link(destination: CompanionSummary.route(machineId: group.machine.id, item: group.item)) {
+                            groupView(group)
+                        }.buttonStyle(.plain)
+                    }
+                } else if rows.isEmpty {
                     Text("Nothing running right now").font(.caption).foregroundStyle(.secondary)
                 } else {
                     ForEach(Array(rows.prefix(family == .systemLarge && !textSize.isAccessibilitySize ? 4 : 1).enumerated()), id: \.offset) { _, row in
@@ -87,7 +99,7 @@ struct SummaryWidgetView: View {
                         }.buttonStyle(.plain)
                     }
                 }
-                if needs && family == .systemLarge && rows.count < 3 && !textSize.isAccessibilitySize {
+                if p.titlesShown && needs && family == .systemLarge && rows.count < 3 && !textSize.isAccessibilitySize {
                     let working = p.items.filter { candidate in candidate.item.state == .working && !rows.contains(where: { $0.machine.id == candidate.machine.id && $0.item.id == candidate.item.id }) }
                     if !working.isEmpty {
                         Text("WORKING NOW").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
@@ -109,6 +121,37 @@ struct SummaryWidgetView: View {
                 Text("As of \(p.observedAt.formatted(date: p.fresh ? .omitted : .abbreviated, time: .shortened))")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             } else { Text("Open Superagent to connect").font(.caption2).foregroundStyle(.secondary) }
+        }
+    }
+    /// The small widget is one tap target, so its line is what that tap opens. The medium one
+    /// has room for one line too: the one its header does not already count.
+    private var shownGroups: [SummaryPresentation.Group] {
+        let groups = p.groups(needs: needs)
+        if family == .systemLarge && !textSize.isAccessibilitySize { return groups }
+        if !needs, family == .systemMedium, let waiting = groups.first(where: { $0.item.state == .needsYou }) { return [waiting] }
+        return Array(groups.prefix(1))
+    }
+    private func symbol(_ state: CompanionSummary.WorkState) -> String {
+        switch state {
+        case .needsYou: "hand.raised"
+        case .working: "sparkles"
+        case .ready, .done: "checkmark"
+        case .waiting: "clock"
+        }
+    }
+    private func groupView(_ group: SummaryPresentation.Group) -> some View {
+        HStack(spacing: 9) {
+            if family != .systemSmall {
+                Image(systemName: symbol(group.item.state))
+                    .font(.subheadline).frame(width: 28, height: 28)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(group.text).font(.subheadline.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                if let detail = group.detail { Text(detail).font(.caption2).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            if family != .systemSmall { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
         }
     }
     private func rowView(_ machine: CompanionSummary.Machine, _ item: CompanionSummary.Item) -> some View {

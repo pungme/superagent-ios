@@ -10,7 +10,10 @@ struct SummaryProject: AppEntity {
 }
 struct SummaryProjectQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [SummaryProject] {
-        try await suggestedEntities().filter { identifiers.contains($0.id) }
+        // A project whose name was dropped with age stays chosen. Without this the widget would
+        // fall back to all projects.
+        let known = Dictionary(try await suggestedEntities().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return identifiers.map { known[$0] ?? SummaryProject(id: $0, name: "Project") }
     }
     func suggestedEntities() async throws -> [SummaryProject] {
         CompanionSummaryStore.load().machines.flatMap { m in

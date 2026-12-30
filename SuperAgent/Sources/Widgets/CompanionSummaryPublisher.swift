@@ -1,6 +1,7 @@
 import ActivityKit
 import Foundation
 import UIKit
+import UserNotifications
 import WidgetKit
 
 @MainActor
@@ -10,14 +11,22 @@ final class CompanionSummaryPublisher {
     private var generation = 0
     private var lastPayload: CompanionSummary?
     private var lastReload = Date.distantPast
+    private weak var app: AppState?
     private let runKey = "widgets.lastAutomaticRun"
     static let activityKey = "widgets.liveActivityEnabled"
     static var activityEnabled: Bool {
         UserDefaults.standard.object(forKey: activityKey) as? Bool ?? true
     }
 
+    static let titlesKey = "widgets.showTitles"
+    /// Titles only when the person turned them on here and iOS may show previews at all.
+    static func showsTitles(chosen: Bool, previews: UNShowPreviewsSetting) -> Bool { chosen && previews != .never }
+    /// The demo's made-up Mac is never published: a widget must not show it as a real one.
+    static func published(_ machines: [PairedMachine]) -> [PairedMachine] { machines.filter { $0.id != "harness" } }
+
     func start(_ app: AppState) {
         stop()
+        self.app = app
         let current = generation
         polling = Task { [weak app] in
             while !Task.isCancelled, let app {
@@ -42,10 +51,26 @@ final class CompanionSummaryPublisher {
     }
 
     private func refresh(_ app: AppState, generation expected: Int) async {
-        var snapshot = CompanionSummaryStore.load()
-        let paired = Set(app.machines.map(\.id))
+        let previews = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting
+        let titles = Self.showsTitles(chosen: UserDefaults.standard.bool(forKey: Self.titlesKey), previews: previews)
+        guard !Task.isCancelled, generation == expected else { return }
+        let saved = CompanionSummaryStore.load()
+        var snapshot = saved.titled(titles)
+        let machines = Self.published(app.machines)
+        let paired = Set(machines.map(\.id))
         snapshot.machines.removeAll { !paired.contains($0.id) }
-        for machine in app.machines {
+        // What may no longer be shown goes at once, without waiting for a Mac to answer.
+        if snapshot != saved, !(snapshot.machines.isEmpty && saved.machines.isEmpty) {
+            try? CompanionSummaryStore.save(snapshot)
+            NotificationCenter.default.post(name: CompanionSummary.didChange, object: snapshot)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        guard !machines.isEmpty else {
+            lastPayload = nil
+            await endActivities(immediate: true)
+            return
+        }
+        for machine in machines {
             let c = app.connection(for: machine)
             let previous = snapshot.machines.first { $0.id == machine.id }
             var slice = previous ?? .init(id: machine.id, observedAt: .distantPast, connection: .unknown, projects: [], items: [])
@@ -53,9 +78,7 @@ final class CompanionSummaryPublisher {
                 // Unlike the UI's optimistic fallback, a snapshot must know the RPC succeeded.
                 do {
                     struct Overview: Decodable { var projects: [WireConductorOverview] }
-                    let rows: [WireConductorOverview]
-                    if machine.id == "harness" { rows = await c.conductorOverviewAll() }
-                    else { rows = try await c.rpc("conductor.overview", as: Overview.self).projects }
+                    let rows = try await c.rpc("conductor.overview", as: Overview.self).projects
                     var projects: [CompanionSummary.Project] = []
                     var items: [CompanionSummary.Item] = []
                     for row in rows {
@@ -72,6 +95,8 @@ final class CompanionSummaryPublisher {
             snapshot.machines.append(slice)
         }
         guard !Task.isCancelled, generation == expected else { return }
+        // The choice may have changed while the Macs were answering.
+        snapshot = snapshot.titled(titles && UserDefaults.standard.bool(forKey: Self.titlesKey))
         snapshot.generatedAt = Date()
         do { try CompanionSummaryStore.save(snapshot) } catch { return }
         // Foreground writes refresh the file; reload requests are throttled to the polling cadence.
@@ -85,6 +110,12 @@ final class CompanionSummaryPublisher {
         await updateActivity(snapshot)
     }
 
+    /// Off takes the titles away at once; on reads them again from the Mac.
+    func titlesChanged() {
+        lastPayload = nil
+        lastReload = .distantPast
+        if let app { start(app) }
+    }
     func settingsChanged() async {
         if !Self.activityEnabled { await endActivities(immediate: true) }
         else if let lastPayload { UserDefaults.standard.removeObject(forKey: runKey); await updateActivity(lastPayload) }

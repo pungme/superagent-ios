@@ -87,9 +87,11 @@ final class AppState {
     /// Back to the Welcome screen: the demo's made-up Mac goes, nothing was saved for it.
     func leaveDemo(_ machine: PairedMachine) {
         guard machine.id == "harness" else { return }
+        CompanionSummaryPublisher.shared.remove(machineId: machine.id)
         connections[machine.id] = nil
         machines.removeAll { $0.id == machine.id }
         selectedMachineId = machines.first?.id
+        if !machines.isEmpty { CompanionSummaryPublisher.shared.start(self) }
     }
 
     func connection(for machine: PairedMachine) -> Connection {
