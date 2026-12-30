@@ -1899,6 +1899,17 @@ final class Connection {
         _ = try await rpc("approval.secure", .object(params))
     }
 
+    /// The card that waits, from the Mac itself (`approvals` 2). Throws what to say when it is no longer waiting.
+    func secureCard(id: String) async throws -> SecureAsk {
+        #if DEBUG
+        if machine.id == "harness" { return try HarnessApprovals.card(id) }
+        #endif
+        struct Card: Decodable { var ask: SecureAsk }
+        let card = try await rpc("approval.card", .object(["id": .string(id)]), as: Card.self)
+        guard card.ask.id == id else { throw RpcError(code: "gone", message: "This request is no longer waiting.") }
+        return card.ask
+    }
+
     /// A question nobody answered in time, put up once more.
     func askAgain(id: String) async throws {
         _ = try await rpc("approval.again", .object(["id": .string(id)]))
@@ -2808,7 +2819,7 @@ extension Connection {
         let sessions = pool.map { s in
             var s = s
             if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
-            return harnessAgentEdit(s).normalized()
+            return HarnessApprovals.asks(harnessAgentEdit(s)).normalized()
         }
         #if DEBUG
         // `-conductorChurn`: what a busy real Conductor does between two loads: summaries grow and shrink
@@ -3672,6 +3683,7 @@ extension Connection {
         #endif
         c.info = WireMachine(name: "MacBook Pro", appVersion: arg("-macVersion") ?? "2.1.3-beta.79", protocolVersion: 1,
                              conductor: arg("-macConductor").flatMap(Int.init) ?? (arg("-macVersion") == nil ? 3 : nil))
+        c.info?.approvals = 2
         #if !SHARE_EXTENSION
         // `-withPrompts`: a Mac with a prompt library (PromptHarnessMac); without it, a Mac from before.
         if args.contains("-withPrompts") {

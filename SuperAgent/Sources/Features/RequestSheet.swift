@@ -1,0 +1,166 @@
+import SwiftUI
+
+/// A key's or a login's request to put before the person, wherever they are.
+struct RequestToAnswer: Identifiable, Hashable {
+    let chatId: String
+    let requestId: String
+    var toolName: String?
+    /// What the card that led here said, until the request itself is there.
+    var words: String = ""
+    var id: String { requestId }
+
+    init(chatId: String, approval a: WireConductorSession.Approval) {
+        (self.chatId, requestId, toolName, words) = (chatId, a.requestId, a.toolName, a.words)
+    }
+    init(chatId: String, ask: SecureAsk) {
+        (self.chatId, requestId, toolName, words) = (chatId, ask.id, nil, ask.title)
+    }
+
+    /// The key box: a key is pasted on the Mac only.
+    var isKeyBox: Bool { (toolName ?? "").hasSuffix("__ask_for_key") || requestId.hasPrefix("key-") }
+}
+
+/// Where a request is among a conversation's events.
+enum OpenRequest {
+    static func card(_ id: String, in events: [WireEvent]) -> SecureAsk? {
+        for e in events.reversed() { if case let .secureAsk(ask, _) = e.data, ask.id == id { return ask } }
+        return nil
+    }
+
+    /// The newest request still waiting, and whether the agent went on under it: the card outlives the call that
+    /// asked (15 minutes), so it is often not the last thing in its chat (2026-12-30).
+    static func waiting(in events: [WireEvent], now: Date = .now) -> (ask: SecureAsk, buried: Bool)? {
+        var ended = Set<String>(), after = false
+        for e in events.reversed() {
+            switch e.data {
+            case let .approvalEnd(id, _, _, _): ended.insert(id)
+            case let .secureAsk(ask, _):
+                if !ended.contains(ask.id), ask.expires > now { return (ask, after) }
+                after = true
+            case .assistant, .user, .notice, .file, .approval: after = true
+            default: break
+            }
+        }
+        return nil
+    }
+
+    /// The card that "Show again" put up in place of `old`: the same question under a new id.
+    static func again(_ old: SecureAsk, in events: [WireEvent]) -> SecureAsk? {
+        guard let w = waiting(in: events)?.ask, w.id != old.id, w.what == old.what, w.command == old.command else { return nil }
+        return w
+    }
+}
+
+extension View {
+    /// "Open to answer": the request itself over whatever is on screen. `done` when it goes.
+    func answersRequest(_ request: Binding<RequestToAnswer?>, on connection: Connection, done: @escaping () -> Void = {}) -> some View {
+        sheet(item: request, onDismiss: done) { RequestSheet(connection: connection, request: $0).presentationDetents([.large]) }
+    }
+}
+
+/// The whole request with its answers, or one line that says why it cannot be answered here. It used to be left to
+/// the agent's chat, which opens at its end: nothing there once the agent had gone on (2026-12-30).
+struct RequestSheet: View {
+    let connection: Connection
+    let request: RequestToAnswer
+    @Environment(\.dismiss) private var dismiss
+    @State private var ask: SecureAsk?
+    @State private var states = ApprovalStates()
+    @State private var problem: String?
+    /// "Show again" was tapped: the new card takes this one's place when it comes.
+    @State private var shownAgain = false
+
+    private var linked: Bool { connection.state == .connected }
+    private var events: [WireEvent] { connection.transcripts[request.chatId]?.events ?? [] }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let ask {
+                        SecureAskCard(ask: ask, states: states,
+                                      answer: { try await connection.answerSecure(ask, approve: $0); dismiss() },
+                                      again: { try await connection.askAgain(id: ask.id); shownAgain = true })
+                            .id(ask.id)
+                        if let line = Self.settled(states.ended[ask.id]) { said(line) }
+                    } else {
+                        if !request.words.isEmpty {
+                            Text(request.words).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let problem {
+                            said(problem)
+                        } else {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text(linked ? "Getting the request from your Mac…" : "Not connected to your Mac. The request shows here once it is back.")
+                                    .superFont(14).foregroundStyle(Theme.textSecondary)
+                            }
+                            .accessibilityIdentifier("request-loading")
+                        }
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Theme.content)
+            .navigationTitle("Waiting for you")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Close").accessibilityIdentifier("request-close")
+                }
+            }
+        }
+        .accessibilityIdentifier("request-sheet")
+        // Its end, answered on the Mac or out of time, comes with the chat's events.
+        .onAppear { connection.subscribe(chatId: request.chatId) }
+        .onDisappear { connection.unsubscribe(chatId: request.chatId) }
+        .onChange(of: events.last?.seq, initial: true) { look() }
+        .task(id: linked) { await fetch() }
+    }
+
+    private func said(_ line: String) -> some View {
+        Text(line).superFont(14).foregroundStyle(Theme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("request-line")
+    }
+
+    /// What became of it while it was on screen. Out of time is said on the card.
+    static func settled(_ end: ApprovalStates.End?) -> String? {
+        switch end?.outcome {
+        case .approved: "Already answered: allowed."
+        case .denied: "Already answered: not allowed."
+        default: nil
+        }
+    }
+
+    private func look() {
+        states = ApprovalStates(events)
+        if let old = ask {
+            if shownAgain, let new = OpenRequest.again(old, in: events) { ask = new; shownAgain = false }
+        } else if let found = OpenRequest.card(request.requestId, in: events) {
+            ask = found
+            problem = nil
+        }
+    }
+
+    /// Not in what this phone holds of the chat: the Mac's own copy by its id, or, from an older Mac, what still
+    /// arrives with the chat.
+    private func fetch() async {
+        if request.isKeyBox {
+            problem = "A key can only be pasted on your Mac: the box is open there, in this agent's chat."
+            return
+        }
+        guard ask == nil, linked else { return }
+        if (connection.info?.approvals ?? 0) >= 2 {
+            do { let got = try await connection.secureCard(id: request.requestId); if ask == nil { ask = got } }
+            catch let e as RpcError where e.code == "gone" || (e.code == "unavailable" && e != .notConnected) { if ask == nil { problem = e.message } }
+            catch { if linked, ask == nil { problem = "The request did not come through. Close this and try again, or answer it on your Mac." } }
+            return
+        }
+        try? await Task.sleep(for: .seconds(8))
+        if !Task.isCancelled, linked, ask == nil { problem = "This request is no longer in the chat on this device. Answer it on your Mac." }
+    }
+}

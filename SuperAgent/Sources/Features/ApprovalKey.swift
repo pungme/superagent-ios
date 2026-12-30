@@ -69,8 +69,11 @@ enum ApprovalKey {
             }
             let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: ctx)
             return try key.signature(for: bytes).derRepresentation.base64EncodedString()
-        } catch let e as LAError where [.userCancel, .systemCancel, .appCancel].contains(e.code) {
+        } catch let e as LAError where e.code == .userCancel {
             throw Problem.cancelled
+        } catch let e as LAError where [.systemCancel, .appCancel].contains(e.code) {
+            // Not the person's doing (a call came in, the screen changed): said, or the button seems to do nothing.
+            throw Problem.unavailable("The check was interrupted, so nothing was allowed. Try again.")
         }
     }
 

@@ -23,6 +23,7 @@ struct ConductorSummary: View {
     @State private var contentHeight: CGFloat = 0
     /// Agents whose question is opened out; the rest show a one-line row so the chat keeps the room.
     @State private var approvalProblem: String?
+    @State private var answering: RequestToAnswer?
     @State private var openedAsk: Set<String> = []
     /// A column narrower than the composer's `tightWidth` (a folded iPhone Duo's outer screen, an iPhone mini):
     /// smaller margins, the counts and the agent's title wrap instead of cutting off, Answer goes under the question.
@@ -50,6 +51,7 @@ struct ConductorSummary: View {
     /// cuts the card off or hides the ✕.
     var body: some View {
         stack
+        .answersRequest($answering, on: connection)
         .animation(.snappy(duration: 0.25), value: live.map(\.chatId))
         // Per project: a reused view that is handed another Conductor forgets the last one's agents at once.
         .task(id: workspace.id) {
@@ -311,7 +313,7 @@ struct ConductorSummary: View {
                 }
                 if !tight { Spacer(minLength: 4) }
                 if let a = s.approval, AgentApproval.opensChat(a) {
-                    Button { showAgents(s.chatId) } label: {
+                    Button { Haptics.tap(); answering = RequestToAnswer(chatId: s.chatId, approval: a) } label: {
                         Text("Open to answer").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
                             .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
                     }

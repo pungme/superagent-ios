@@ -82,6 +82,7 @@ struct ConductorAgentsView: View {
     @State private var query = ""
     @State private var filter: AgentFilter = .active
     @State private var inspecting: WireConductorSession?
+    @State private var answering: RequestToAnswer?
     @State private var inspectedForTest = false
     @State private var showMemory = false
     @State private var showRules = false
@@ -280,6 +281,7 @@ struct ConductorAgentsView: View {
         }
         .modifier(AutoAllowAsk(connection: connection, ask: $autoAllowAsk, problem: $autoAllowProblem) { _ in Task { await load() } })
         .task { if full { await connection.loadAccounts() } }
+        .answersRequest($answering, on: connection) { Task { await load() } }
         .sheet(item: $inspecting) { s in
             SessionInspectorSheet(connection: connection, session: s, workspaceId: workspace.id,
                                   open: { id in
@@ -542,6 +544,7 @@ struct ConductorAgentsView: View {
                  answer: { approve, turn in answer(s, approve, turn: turn) },
                  answerAsk: { c, picked in answerAsk(s, c, picked) },
                  replyToAsk: { goInside(s) },
+                 openRequest: { if let a = s.approval { Haptics.tap(); answering = RequestToAnswer(chatId: s.chatId, approval: a) } },
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
                  shiftFrom: shifted[s.chatId],
@@ -1058,6 +1061,7 @@ struct AgentRow: View {
     var answerAsk: (AskChoices, [String]) -> Void = { _, _ in }
     /// It asked in plain words: open it to write an answer of your own.
     var replyToAsk: () -> Void = {}
+    var openRequest: () -> Void = {}
     /// Pulse this card (the baton lands: a wire pulse, then a bloom).
     var cue: AgentCue? = nil
     /// Just started: the wire draws itself in and the card grows out of it.
@@ -1336,7 +1340,7 @@ struct AgentRow: View {
 
     @ViewBuilder private func approvalButtons(_ a: WireConductorSession.Approval) -> some View {
         if AgentApproval.opensChat(a) {
-            Button(action: replyToAsk) {
+            Button(action: openRequest) {
                 Text("Open to answer").superFont(13, weight: .semibold).foregroundStyle(CD.accentText).lineLimit(1).fixedSize()
                     .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
             }
@@ -1860,6 +1864,7 @@ struct SessionInspectorSheet: View {
     @State private var merging = false
     @State private var confirmMerge = false
     @State private var showCommand = false
+    @State private var answering: RequestToAnswer?
     @State private var watchingChat = false
     /// Pictures picked for the next message (the Mac's card composer takes pasted pictures).
     @State private var pictures: [Attachment] = []
@@ -1896,7 +1901,7 @@ struct SessionInspectorSheet: View {
                     }
                     // Allow first, then Deny: the Mac's order and words everywhere a permission shows.
                     if AgentApproval.opensChat(a) {
-                        Button { open(session.chatId) } label: {
+                        Button { answering = RequestToAnswer(chatId: session.chatId, approval: a) } label: {
                             Text("Open to answer").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
                                 .background(CD.accent, in: Capsule())
                         }
@@ -1951,6 +1956,7 @@ struct SessionInspectorSheet: View {
             }
             .padding(.horizontal, 14).padding(.bottom, 10)
             .modifier(OwnMacAsk(connection: connection, ask: $macAsk, after: changed))
+            .answersRequest($answering, on: connection, done: changed)
             if connection.agentsLevel >= 1 {
                 Picker("Show", selection: $showsReport) {
                     Text("Report").tag(true)

@@ -77,7 +77,7 @@ final class AppState {
             let chatId = args[i + 1]
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(3))
-                if let info = PushInfo(userInfo: ["sa": ["kind": "done", "chatId": chatId]]) {
+                if let info = PushInfo(userInfo: ["sa": ["kind": args.contains("-buriedKey") ? "approval" : "done", "chatId": chatId]]) {
                     self?.openFromPush(info)
                 }
             }
@@ -168,6 +168,8 @@ final class AppState {
         } else if let ws = info.workspaceId, let m = machines.first(where: { connections[$0.id]?.tree.flatMap(\.workspaces).contains { $0.id == ws } ?? false }) {
             selectedMachineId = m.id
         }
+        // An agent that asks: its chat shows the request, wherever it stands in it.
+        if info.kind == "approval" { focusRequestChatId = info.chatId }
         openChatId = info.chatId
     }
 
