@@ -55,7 +55,8 @@ struct MotionPreferences: ViewModifier {
                 // then grew out of the corner over a blank page.
                 if reduceMotion || voiceOver || lowPower { transaction.animation = nil }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            // iOS reports it on a background thread.
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
                 lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
     }
