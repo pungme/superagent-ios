@@ -124,6 +124,7 @@ struct SecureAskCard: View {
     let again: () async throws -> Void
 
     @Environment(\.highlightRequest) private var highlight
+    @Environment(\.answerRest) private var rest
     @State private var over = false
     /// The command was on screen to its last line.
     @State private var read = false
@@ -186,6 +187,7 @@ struct SecureAskCard: View {
         .background(Theme.needsYou.opacity(pending ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(pending ? 0.5 : 0.15)))
         .modifier(RequestGlow(on: highlight && pending))
+        .modifier(AnswerPlace(rest: rest, key: ask.id, request: pending ? ask.id : nil))
         .modifier(RequestClock(until: ask.expires, over: $over))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("secure-ask")
@@ -194,6 +196,8 @@ struct SecureAskCard: View {
     private var check: String { ApprovalKey.check }
 
     private func send(_ approve: Bool) {
+        // Not while the card only just came, or moved, under the finger. Face ID and the rest follow as before.
+        guard rest?.takesAnswer(ask.id) != false else { return }
         busy = true
         problem = nil
         Task {
