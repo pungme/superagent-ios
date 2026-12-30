@@ -5,15 +5,6 @@ import UIKit
 struct SuperAgentApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
     @State private var app = AppState()
-    @Environment(\.scenePhase) private var scenePhase
-    /// The chosen accent. Theme reads UserDefaults at render time; this is what
-    /// makes a change render NOW — the root re-identifies and everything below
-    /// re-evaluates with the new colour.
-    @AppStorage("accent") private var accent = ""
-    /// Something was shared into the inbox; ask where it should go.
-    @State private var shareInboxShown = false
-    /// After a crash or a long freeze (TestFlight builds): what to say, and Copy Report.
-    @State private var crashNote: String?
 
     init() {
         // Straight to the Mac on the same Wi-Fi. Set here and not in the share sheet.
@@ -25,6 +16,34 @@ struct SuperAgentApp: App {
         if let i = args.firstIndex(of: "-hangChat"), i + 1 < args.count { HangGuard.markForTesting(args[i + 1]) }
         #endif
     }
+
+
+    var body: some Scene {
+        WindowGroup(makeContent: Self.sceneContent(app: app))
+    }
+
+    static func sceneContent(app: AppState) -> @Sendable () -> AppSceneRoot {
+        // WindowGroup retains its builder in SwiftUI's LazyView, which can run
+        // on AsyncRenderer. Construct the view here on the main actor; the
+        // sendable builder must only return that value, never read app state.
+        let root = AppSceneRoot(app: app)
+        return { root }
+    }
+}
+
+/// Lifecycle and presentation state belong to a View, so SwiftUI schedules
+/// their evaluation through its normal dynamic-property / View body machinery.
+struct AppSceneRoot: View {
+    let app: AppState
+    @Environment(\.scenePhase) private var scenePhase
+    /// The chosen accent. Theme reads UserDefaults at render time; this is what
+    /// makes a change render NOW — the root re-identifies and everything below
+    /// re-evaluates with the new colour.
+    @AppStorage("accent") private var accent = ""
+    /// Something was shared into the inbox; ask where it should go.
+    @State private var shareInboxShown = false
+    /// After a crash or a long freeze (TestFlight builds): what to say, and Copy Report.
+    @State private var crashNote: String?
 
 
     /// Shares the sheet aimed but could not deliver (Mac unreachable at the
@@ -47,99 +66,97 @@ struct SuperAgentApp: App {
         }
     }
 
-    var body: some Scene {
-        WindowGroup {
-            Group {
-                #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("-scrollHarness") {
-                    NavigationStack { ChatHarness() }
-                } else if ProcessInfo.processInfo.arguments.contains("-remoteHarness") {
-                    // Control this Mac, with a made-up Mac behind it.
-                    RemoteHarness()
-                } else if ProcessInfo.processInfo.arguments.contains("-sidebarHarness") {
-                    // The real RootView, with a made-up Mac behind it: the point
-                    // is to look at the actual layout, not a copy of it.
-                    RootView().onAppear { app.useHarness(); TouchProbe.start(); GlideProbe.watchList() }
-                } else {
-                    RootView()
-                }
-                #else
+    var body: some View {
+        Group {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-scrollHarness") {
+                NavigationStack { ChatHarness() }
+            } else if ProcessInfo.processInfo.arguments.contains("-remoteHarness") {
+                // Control this Mac, with a made-up Mac behind it.
+                RemoteHarness()
+            } else if ProcessInfo.processInfo.arguments.contains("-sidebarHarness") {
+                // The real RootView, with a made-up Mac behind it: the point
+                // is to look at the actual layout, not a copy of it.
+                RootView().onAppear { app.useHarness(); TouchProbe.start(); GlideProbe.watchList() }
+            } else {
                 RootView()
+            }
+            #else
+            RootView()
+            #endif
+        }
+            .forcedWidthForChecks()
+            .id(accent)
+            .environment(app)
+            // App Store renewals reach the relay from here, so Plus doesn't lapse at the end of a period.
+            .task { await PlusStore.forwardRenewals { app.machines.map(\.id) } }
+            .onAppear {
+                PushDelegate.app = app
+                _ = AppIcon.shared   // tells the share sheet which icon this phone wears
+                HangGuard.shared.start()
+                // Asked a little after launch: MetricKit hands over its
+                // reports shortly after the app starts.
+                if PhoneDiagnostics.asksAfterCrash {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                        let since = UserDefaults.standard.double(forKey: "diagnostics.askedAt")
+                        if let note = PhoneDiagnostics.worthAsking(since: since) { crashNote = note }
+                    }
+                }
+                #if DEBUG
+                // `-freezeOnce`: hold the main thread 1.5 s, to see the freeze log write it down.
+                if ProcessInfo.processInfo.arguments.contains("-freezeOnce") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Thread.sleep(forTimeInterval: 1.5) }
+                }
+                // `-freezeLong`: a stall long enough for the stack samples (HangGuard) to be taken.
+                if ProcessInfo.processInfo.arguments.contains("-freezeLong") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        let until = Date().addingTimeInterval(7)
+                        var n = 0.0
+                        while Date() < until { n += sin(n) + 1 }   // busy, not asleep: a stack worth reading
+                    }
+                }
                 #endif
             }
-                .forcedWidthForChecks()
-                .id(accent)
-                .environment(app)
-                // App Store renewals reach the relay from here, so Plus doesn't lapse at the end of a period.
-                .task { await PlusStore.forwardRenewals { app.machines.map(\.id) } }
-                .onAppear {
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                switch phase {
+                case .active:
                     PushDelegate.app = app
-                    _ = AppIcon.shared   // tells the share sheet which icon this phone wears
-                    HangGuard.shared.start()
-                    // Asked a little after launch: MetricKit hands over its
-                    // reports shortly after the app starts.
-                    if PhoneDiagnostics.asksAfterCrash {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    app.becameActive()
+                    // Back after a freeze that iOS did not end: ask now, not
+                    // only on the next fresh start (which may be days away).
+                    if PhoneDiagnostics.asksAfterCrash, crashNote == nil {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                             let since = UserDefaults.standard.double(forKey: "diagnostics.askedAt")
-                            if let note = PhoneDiagnostics.worthAsking(since: since) { crashNote = note }
+                            if crashNote == nil, let note = PhoneDiagnostics.worthAsking(since: since) { crashNote = note }
                         }
                     }
-                    #if DEBUG
-                    // `-freezeOnce`: hold the main thread 1.5 s, to see the freeze log write it down.
-                    if ProcessInfo.processInfo.arguments.contains("-freezeOnce") {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Thread.sleep(forTimeInterval: 1.5) }
+                    deliverQueuedShares()
+                    // Only undecided items ask; anything the share sheet
+                    // already aimed goes out above without a question.
+                    if app.selected != nil && ShareInbox.items().contains(where: { $0.workspaceId == nil }) {
+                        shareInboxShown = true
                     }
-                    // `-freezeLong`: a stall long enough for the stack samples (HangGuard) to be taken.
-                    if ProcessInfo.processInfo.arguments.contains("-freezeLong") {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                            let until = Date().addingTimeInterval(7)
-                            var n = 0.0
-                            while Date() < until { n += sin(n) + 1 }   // busy, not asleep: a stack worth reading
-                        }
-                    }
-                    #endif
+                case .background: app.wentToBackground()
+                default: break
                 }
-                .onChange(of: scenePhase, initial: true) { _, phase in
-                    switch phase {
-                    case .active:
-                        PushDelegate.app = app
-                        app.becameActive()
-                        // Back after a freeze that iOS did not end: ask now, not
-                        // only on the next fresh start (which may be days away).
-                        if PhoneDiagnostics.asksAfterCrash, crashNote == nil {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                                let since = UserDefaults.standard.double(forKey: "diagnostics.askedAt")
-                                if crashNote == nil, let note = PhoneDiagnostics.worthAsking(since: since) { crashNote = note }
-                            }
-                        }
-                        deliverQueuedShares()
-                        // Only undecided items ask; anything the share sheet
-                        // already aimed goes out above without a question.
-                        if app.selected != nil && ShareInbox.items().contains(where: { $0.workspaceId == nil }) {
-                            shareInboxShown = true
-                        }
-                    case .background: app.wentToBackground()
-                    default: break
-                    }
+            }
+            .alert("Something went wrong", isPresented: Binding(get: { crashNote != nil }, set: { if !$0 { crashNote = nil } })) {
+                Button("Copy Report") {
+                    let since = UserDefaults.standard.double(forKey: "diagnostics.askedAt")
+                    UIPasteboard.general.string = PhoneDiagnostics.report(since: since)
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "diagnostics.askedAt")
                 }
-                .alert("Something went wrong", isPresented: Binding(get: { crashNote != nil }, set: { if !$0 { crashNote = nil } })) {
-                    Button("Copy Report") {
-                        let since = UserDefaults.standard.double(forKey: "diagnostics.askedAt")
-                        UIPasteboard.general.string = PhoneDiagnostics.report(since: since)
-                        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "diagnostics.askedAt")
-                    }
-                    Button("Not Now", role: .cancel) {
-                        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "diagnostics.askedAt")
-                    }
-                } message: {
-                    Text((crashNote ?? "") + " Copy the report to send it along. It says what was on screen and where the app was stuck, not what your chats say.")
+                Button("Not Now", role: .cancel) {
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "diagnostics.askedAt")
                 }
-                .sheet(isPresented: $shareInboxShown) {
-                    if let machine = app.selected {
-                        ShareInboxSheet(connection: app.connection(for: machine))
-                    }
+            } message: {
+                Text((crashNote ?? "") + " Copy the report to send it along. It says what was on screen and where the app was stuck, not what your chats say.")
+            }
+            .sheet(isPresented: $shareInboxShown) {
+                if let machine = app.selected {
+                    ShareInboxSheet(connection: app.connection(for: machine))
                 }
-        }
+            }
     }
 }
 
