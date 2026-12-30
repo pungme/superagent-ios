@@ -101,7 +101,6 @@ struct TurnView: View, Equatable {
     let choose: (ChoicePick) -> Void
     /// Hold a message to answer that one specifically.
     let reply: (ReplyQuote) -> Void
-    @Environment(\.rowAnchors) private var rowAnchors
 
     nonisolated static func == (lhs: TurnView, rhs: TurnView) -> Bool {
         lhs.turn == rhs.turn && lhs.approvals == rhs.approvals && lhs.timeIds == rhs.timeIds
@@ -112,22 +111,11 @@ struct TurnView: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(turn.items.enumerated()), id: \.element.id) { i, item in
-                Group {
-                    switch item {
-                    case .event(let e):
-                        EventRow(connection: connection, event: e,
-                                 approvals: approvals,
-                                 showTime: timeIds.contains(e.id),
-                                 answered: askAnswers,
-                                 notes: askNotes, said: askSaid, holds: askHolds,
-                                 answer: answer, choose: choose, reply: reply)
-                    case .steps(let g):
-                        StepGroupRow(connection: connection, group: g)
-                    }
-                }
-                .modifier(FoundGlow(name: item.id))
-                .background(RowAnchorProbe(keeper: rowAnchors, name: item.id))
-                .padding(.top, i == 0 ? 0 : topGap(before: turn.items[i - 1]))
+                TurnItemRow(connection: connection, item: item, approvals: approvals,
+                            showTime: timeIds.contains(item.id), gap: i == 0 ? 0 : topGap(before: turn.items[i - 1]),
+                            askAnswers: askAnswers, askNotes: askNotes, askSaid: askSaid, askHolds: askHolds,
+                            answer: answer, choose: choose, reply: reply)
+                    .equatable()
             }
         }
     }
@@ -146,6 +134,46 @@ struct TurnView: View, Equatable {
         }
     }
 
+}
+
+/// One row of a turn, drawn again only when something about it changed. One turn can be most of a conversation, and
+/// each line the agent added at its end drew all of its rows anew, under whoever was scrolling through them.
+private struct TurnItemRow: View, Equatable {
+    let connection: Connection
+    let item: TurnItem
+    let approvals: ApprovalStates
+    let showTime: Bool
+    let gap: CGFloat
+    let askAnswers: AskAnswers.Map
+    let askNotes: AskLink.Notes
+    let askSaid: AskAnswers.Map
+    let askHolds: AskHolds
+    let answer: (String, Bool, Bool) -> Void
+    let choose: (ChoicePick) -> Void
+    let reply: (ReplyQuote) -> Void
+    @Environment(\.rowAnchors) private var rowAnchors
+
+    nonisolated static func == (lhs: TurnItemRow, rhs: TurnItemRow) -> Bool {
+        lhs.item == rhs.item && lhs.showTime == rhs.showTime && lhs.gap == rhs.gap && lhs.approvals == rhs.approvals
+            && lhs.askAnswers == rhs.askAnswers && lhs.askNotes == rhs.askNotes
+            && lhs.askSaid == rhs.askSaid && lhs.askHolds == rhs.askHolds
+    }
+
+    var body: some View {
+        Group {
+            switch item {
+            case .event(let e):
+                EventRow(connection: connection, event: e, approvals: approvals, showTime: showTime,
+                         answered: askAnswers, notes: askNotes, said: askSaid, holds: askHolds,
+                         answer: answer, choose: choose, reply: reply)
+            case .steps(let g):
+                StepGroupRow(connection: connection, group: g)
+            }
+        }
+        .modifier(FoundGlow(name: item.id))
+        .background(RowAnchorProbe(keeper: rowAnchors, name: item.id))
+        .padding(.top, gap)
+    }
 }
 
 struct StepGroupRow: View {

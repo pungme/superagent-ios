@@ -13,10 +13,18 @@ enum ChatImageSource: Hashable, Sendable {
 
 /// Every picture in the conversation, in order, and what it takes to load one
 /// that has not been scrolled to. The full-screen viewer swipes through these.
-struct ChatGallery {
+struct ChatGallery: Equatable {
     let connection: Connection
+    /// The conversation `markdownLoader` fetches for.
+    var chatId = ""
     let sources: [ChatImageSource]
     let markdownLoader: (@Sendable (String) async -> Data?)?
+
+    /// The same chat with the same pictures is the same gallery, whatever loader came with it: it is in the environment
+    /// of every row, and one that is never equal made each redraw of the chat look all of them over again.
+    static func == (a: ChatGallery, b: ChatGallery) -> Bool {
+        a.connection === b.connection && a.chatId == b.chatId && a.sources == b.sources && (a.markdownLoader == nil) == (b.markdownLoader == nil)
+    }
 
     static func sources(in events: [WireEvent]) -> [ChatImageSource] {
         var out: [ChatImageSource] = []

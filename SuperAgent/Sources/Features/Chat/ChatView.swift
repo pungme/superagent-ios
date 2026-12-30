@@ -174,6 +174,7 @@ struct ChatView: View {
     /// The last row laid out while reading further up; nil when that is the newest (TurnWindow.between).
     @State private var windowEnd: String?
     @State private var actions = MessageActions()
+    @State private var agentOpener = AgentOpener()
     /// A pin was tapped and the pages up to it are on their way.
     @State private var finding = false
     @State private var foundRow: String?
@@ -229,7 +230,7 @@ struct ChatView: View {
     private var chatGallery: ChatGallery {
         let c = connection
         let id = chat.id
-        return ChatGallery(connection: c, sources: gallerySources,
+        return ChatGallery(connection: c, chatId: id, sources: gallerySources,
                            markdownLoader: { path in await ChatGallery.fetchMarkdownFile(c, chatId: id, path: path) })
     }
     @State private var tasks: [TaskItem] = []
@@ -466,7 +467,7 @@ struct ChatView: View {
 
     private func sheets(_ view: some View) -> some View {
         view
-            .environment(\.openAgent, { id in openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: id)) })
+            .environment(\.openAgent, agentOpener.open { id in openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: id)) })
             .sheet(isPresented: $showBranches) { BranchSheet(connection: connection, workspace: workspace) }
             .sheet(isPresented: $showBrowserSheet) {
                 BrowserSheet(connection: connection, chat: chat) { data in
@@ -774,7 +775,8 @@ struct ChatView: View {
             // banner) moves where the end is. Defer off this layout commit so
             // mutating ScrollPosition cannot re-enter the same AttributeGraph pass.
             if following, new.height != old.height, !chatFloats { scheduleScrollToEnd() }
-            if new.offsetY < max(240, new.height) { loadEarlierIfAtTop() }
+            // Early enough that the rows are there before the reader, a few at a time (addEarlier).
+            if new.offsetY < max(240, 1.5 * new.height) { loadEarlierIfAtTop() }
             // While `following` is true, `atEnd` flickers false for a frame whenever
             // arriving rows grow contentSize before the offset catches up. Updating
             // @State `atBottom` only while NOT following avoids redrawing the whole
@@ -2191,7 +2193,9 @@ struct ChatView: View {
 
     /// Show the next batch of earlier messages — the button's and the scroll-to-top's one way in.
     /// `PrependKeeper` keeps the reader's place as the rows are added above it.
-    private func showEarlier() {
+    private func showEarlier() { showEarlier(weight: textBudget) }
+
+    private func showEarlier(weight: Int) {
         if ScrollProbe.on { ScrollProbe.mark = "load@\(Int(scrollMetrics.top)) hidden=\(window.hidden)" }
         // Asking for older ones is reading, wherever the page is: in a chat just opened too.
         following = false
@@ -2204,7 +2208,7 @@ struct ChatView: View {
         }
         // From the rows on screen up, not from the newest down: with enough new ones arrived since, a
         // bigger budget from the end reached no further than what was already shown.
-        let floor = TurnWindow.earlier(turns, than: first, weight: textBudget)
+        let floor = TurnWindow.earlier(turns, than: first, weight: weight)
         windowFloor = floor
         if let floor { windowEnd = TurnWindow.end(turns, from: floor, keep: prependKeeper.onScreen.last, cap: readingCap) }
         // The next page is asked for before the reader gets to the last rows held here.
@@ -2241,7 +2245,9 @@ struct ChatView: View {
     /// Rows the reader waited for at the top are here. A page can hold none that shows (hidden wake-ups): the next one then.
     private func earlierArrived() {
         guard reading != nil else { scrollMetrics.wantsEarlier = false; return }
-        if window.hidden > 0 { scrollMetrics.wantsEarlier = false; showEarlier() }
+        // Still adding the last batch: that takes these too, or asks here again when it is through.
+        guard !scrollMetrics.earlierPending else { return }
+        if window.hidden > 0 { scrollMetrics.wantsEarlier = false; addEarlier() }
         else if !connection.historyState.loading.contains(chat.id), connection.historyState.trouble[chat.id] == nil { moreFromTheMac() }
     }
 
@@ -2376,7 +2382,7 @@ struct ChatView: View {
     }
 
     /// Scrolled up to near the top by the reader (not by us): show the next batch of earlier messages,
-    /// a screen before they get there, and one batch at a time (the next only once this one is laid out).
+    /// a screen and a half before they get there, and one batch at a time (the next only once this one is laid out).
     private func loadEarlierIfAtTop() {
         #if DEBUG
         // UI tests of the button: scrolling loads nothing, so the button can be reached.
@@ -2386,13 +2392,29 @@ struct ChatView: View {
         guard metrics.fingerScrolling, !metrics.earlierPending, metrics.contentHeight > 0 else { return }
         // Nothing held is left: the Mac's next page, once, and not again by itself after it said no.
         guard window.hidden > 0 || (!metrics.wantsEarlier && connection.canReadBack(chat.id) && connection.historyState.trouble[chat.id] == nil) else { return }
+        addEarlier()
+    }
+
+    /// One batch under a moving page, a few rows at a time: all of it in one frame held the page for 50 to 80 ms, and
+    /// then it caught up in one step (measured 2026-12-30).
+    private func addEarlier() {
+        let metrics = scrollMetrics
+        guard !metrics.earlierPending else { return }
         metrics.earlierPending = true
-        showEarlier()
+        showEarlier(weight: textBudget / Self.earlierSteps)
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
+            for _ in 1..<Self.earlierSteps {
+                try? await Task.sleep(for: .milliseconds(34))
+                // Back at the end, on the way to a pin, or cleared meanwhile: whoever did that set the rows.
+                guard reading != nil, !following, !finding, window.hidden > 0 else { break }
+                showEarlier(weight: textBudget / Self.earlierSteps)
+            }
+            try? await Task.sleep(for: .milliseconds(34))
             metrics.earlierPending = false
+            if metrics.wantsEarlier, window.hidden > 0 { earlierArrived() }
         }
     }
+    private static let earlierSteps = 2
 
     /// Coalesced scroll-to-end off the current layout commit so geometry callbacks
     /// never mutate `ScrollPosition` synchronously inside `CA::Transaction::commit`.

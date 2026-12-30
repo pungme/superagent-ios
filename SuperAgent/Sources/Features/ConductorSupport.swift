@@ -217,3 +217,21 @@ private struct RuleWordsSheet: View {
         .onAppear { text = rule.text; typing = true }
     }
 }
+
+/// One lasting `openAgent` for a chat. A closure made anew in each redraw never compares equal, so all the rows under it
+/// were told their environment had changed and had their text worked out again: some 30 ms each time older rows came in.
+@MainActor final class AgentOpener {
+    private var go: (String) -> Void = { _ in }
+    private var lasting: (@Sendable (String) -> Void)?
+
+    /// The same closure every time; it does what was last asked for here.
+    func open(_ go: @escaping (String) -> Void) -> @Sendable (String) -> Void {
+        self.go = go
+        if let lasting { return lasting }
+        let made: @Sendable (String) -> Void = { [weak self] id in
+            MainActor.assumeIsolated { self?.go(id) }
+        }
+        lasting = made
+        return made
+    }
+}
