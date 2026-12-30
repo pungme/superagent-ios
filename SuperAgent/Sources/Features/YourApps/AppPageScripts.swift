@@ -115,11 +115,20 @@ enum AppPageScripts {
       '::-webkit-date-and-time-value{text-align:start;margin:0}' }))
     """
 
-    /// Whether the page says it is made for the dark, as the Mac asks it (user-app-view.ts). In a world of our own.
-    static let saysDark = """
-    return /\\bdark\\b/.test(getComputedStyle(document.documentElement).colorScheme) ||
-      [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => /\\bdark\\b/i.test(m.content))
-    """
+    /// Whether the page is made for the dark, as the Mac asks it (user-app-view.ts): it says so, has rules for it, or its words
+    /// are light. If not known, its style files, which a page without an origin cannot read itself. In a world of our own.
+    static let saysDark = #"""
+    const says = (t) => /\bdark\b/i.test(t), query = (t) => /prefers-color-scheme\s*:\s*dark/i.test(t ?? '')
+    const has = (rules) => [...rules].some((r) => query(r.media?.mediaText) || (r.cssRules && has(r.cssRules)) || (r.styleSheet && within(r.styleSheet)))
+    const files = [...document.querySelectorAll('link[rel~="stylesheet" i]')].map((l) => l.href)
+    const within = (sheet) => { try { return query(sheet.media.mediaText) || has(sheet.cssRules) } catch { files.push(sheet.href); return false } }
+    const c = document.body && getComputedStyle(document.body).color.match(/^rgba?\((\d+), (\d+), (\d+)/)
+    return says(getComputedStyle(document.documentElement).colorScheme) ||
+      [...document.querySelectorAll('meta[name="color-scheme" i]')].some((m) => says(m.content)) ||
+      [...document.styleSheets, ...document.adoptedStyleSheets].some(within) ||
+      !!c && 0.3 * c[1] + 0.6 * c[2] + 0.1 * c[3] > 140 || files.slice(0, 50).map(String)
+    """#
+    static func hasDarkRule(_ css: String) -> Bool { css.range(of: #"prefers-color-scheme\s*:\s*dark"#, options: [.regularExpression, .caseInsensitive]) != nil }
 
     /// Asked in a world of our own, so the page cannot answer for itself.
     static let typing = """

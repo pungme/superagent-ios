@@ -23,7 +23,7 @@ final class LockedPage: NSObject, AppSurface {
     private var behind: Behind?
     /// What such a page held, once another has opened: most of it that one writes again by itself. What it does not was the
     /// person's, or done once.
-    private struct Replaced { var by: Int; var held: [AppSession.Entered]; var wrote: Set<Raw> = [] }
+    private struct Replaced { var by: Int; var held: [AppSession.Entered] }
     private var replaced: Replaced?
 
     static func make(_ session: AppSession, proxyPort: NWEndpoint.Port = 9) async throws -> LockedPage {
@@ -120,7 +120,6 @@ final class LockedPage: NSObject, AppSurface {
               let said = try? JSONDecoder().decode(Said.self, from: Data(text.utf8)) else { return session.lostSomething() }
         var changes: [AppSession.Entered] = []
         for r in said.rows { guard r.count == 3, let k = r[0] else { return session.lostSomething() }; changes.append(.init(key: k, value: r[1], was: r[2])) }
-        if let r = replaced, said.start >= r.by { replaced?.wrote.formUnion(changes.map(\.key)) }
         if var b = behind, said.start == b.start {
             let now = session.entries, older = changes.filter { $0.was != now[$0.key] }
             changes.removeAll { $0.was != now[$0.key] }
@@ -157,10 +156,12 @@ final class LockedPage: NSObject, AppSurface {
             replaced = nil
         }
     }
+    /// By its value: an app that keeps all in one entry, and counts its starts in it, writes that entry each time without what
+    /// was held. So this can say too much, never too little.
     private var notWrittenAgain: [AppSession.Entered] {
         guard let r = replaced else { return [] }
         let now = session.entries, last = Dictionary(r.held.map { ($0.key, $0) }) { $1 }
-        return last.values.filter { !r.wrote.contains($0.key) && now[$0.key] != $0.value }
+        return last.values.filter { now[$0.key] != $0.value }
     }
     private func startAgain() {
         guard let b = behind else { return }
@@ -188,9 +189,13 @@ final class LockedPage: NSObject, AppSurface {
             task.didReceive(body)
             task.didFinish()
         }
-        guard url.absoluteString.hasPrefix(own), (task.request.httpMethod ?? "GET") == "GET", let path = url.path(percentEncoded: false).removingPrefix("/"),
-              let f = session.body(of: path.isEmpty ? "index.html" : path) else { return say(404, "text/plain", Data()) }
+        guard (task.request.httpMethod ?? "GET") == "GET", let f = file(at: url) else { return say(404, "text/plain", Data()) }
         say(200, f.type, f.data)
+    }
+    /// One of the app's own files, or nothing.
+    private func file(at url: URL?) -> (type: String, data: Data)? {
+        guard let url, url.absoluteString.hasPrefix(own), let path = url.path(percentEncoded: false).removingPrefix("/") else { return nil }
+        return session.body(of: path.isEmpty ? "index.html" : path)
     }
     private static func headers(_ type: String, _ length: Int) -> [String: String] {
         ["content-type": type, "content-length": String(length), "content-security-policy": AppLock.policy, "x-content-type-options": "nosniff",
@@ -229,7 +234,9 @@ extension LockedPage: WKNavigationDelegate, WKUIDelegate {
     }
     /// A page that does not say it is made for the dark has the engine's black words and nothing behind them: it is on white.
     private func setGround() async {
-        guard let dark = (try? await view.callAsyncJavaScript(AppPageScripts.saysDark, contentWorld: .defaultClient)) as? Bool else { return }
+        guard let r = try? await view.callAsyncJavaScript(AppPageScripts.saysDark, contentWorld: .defaultClient) else { return }
+        let dark = (r as? [String]).map { $0.contains { u in file(at: URL(string: u)).map { AppPageScripts.hasDarkRule(String(decoding: $0.data, as: UTF8.self)) } ?? false } }
+            ?? (r as? Bool ?? false)
         onWhite = !dark
         view.backgroundColor = dark ? .clear : .white
         view.underPageBackgroundColor = dark ? UIColor(Theme.content) : .white

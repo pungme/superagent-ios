@@ -242,6 +242,32 @@ struct AppLockTests {
         }
         print("APPLOCK once \(ms): said \(older) of 6")
     }
+    /// The same for an app that keeps all in one entry and writes that at each start too: its name says nothing about what is in it.
+    @Test(arguments: ["", "count()", "all.at = Date.now(); keep()", "setTimeout(count, 200)"]) func doneOnceInAnEntryWrittenAtEachStart(_ start: String) async throws {
+        for _ in 0..<8 {
+            let m = mac("""
+            <!doctype html><meta charset=utf-8><body><p>list</p><script>
+            const all = superagent.data.get('all', { items: ['old'], n: 0 }), keep = () => superagent.data.set('all', all)
+            const add = (x) => { all.items.push(x); keep() }, count = () => { all.n++; keep() }
+            const more = new URLSearchParams(location.search).get('add')
+            if (more) { add(more); history.replaceState(null, '', 'index.html') }
+            \(start)</script>
+            """)
+            let s = await session(m), w = window(), p = try await LockedPage.make(s)
+            w.rootViewController?.view.addSubview(p.view)
+            p.show()
+            try await until(p, "typeof add == 'function'")
+            try await Task.sleep(for: .milliseconds(400))
+            _ = try? await p.view.evaluateJavaScript("window.was = 1; add('bread'); navigation.navigate('index.html?add=milk'); 0")
+            try await until(p, "window.was === undefined && typeof add == 'function'")
+            try await Task.sleep(for: .milliseconds(1200))
+            await p.close()
+            await s.settled()
+            w.isHidden = true
+            let there = m.kept[0].data["d:all"]?.text ?? ""
+            #expect(there.contains("milk") || s.somethingLost || s.trouble != nil, "lost in silence: \(there)")
+        }
+    }
     /// What waits for the next start of the page is on this phone's disk before iOS may end the app.
     @Test func leftWhileAStartIsHeldUp() async throws {
         // Not every start gets older entries: enough of them that some do.
@@ -269,10 +295,16 @@ struct AppLockTests {
             w.isHidden = true
         }
     }
-    @Test(arguments: [("<p>words", true), ("<style>body{background:#102030;color:#eee}</style><p>words", true), ("<meta name=color-scheme content='light dark'><p>words", false),
-                      ("<style>:root{color-scheme:light dark}</style><p>words", false), ("<style>html{color-scheme:dark}</style><p>words", false)])
+    @Test(arguments: [("<p>words", true), ("<style>body{background:#fff0e0;color:#333}</style><p>words", true), ("<meta name=color-scheme content='light dark'><p>words", false),
+                      ("<style>:root{color-scheme:light dark}</style><p>words", false), ("<style>html{color-scheme:dark}</style><p>words", false),
+                      // Its dark look is only in a rule for it, here and in a file, or in the words themselves.
+                      ("<style>@media (prefers-color-scheme: dark){body{color:#ccc}}</style><p>words", false),
+                      ("<link rel=stylesheet href=more.css><p>words", false), ("<style>body{color:#ddd}</style><p>words", false)])
     func madeOnlyForLightItIsOnWhite(_ page: String, _ white: Bool) async throws {
-        let s = await session(mac("<!doctype html>" + page)), w = window(), p = try await LockedPage.make(s)
+        let link = WithStyles(mac("<!doctype html>" + page))
+        let s = AppSession(id: link.mac.kept[0].app.id, folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), link: link)
+        await s.check()
+        let w = window(), p = try await LockedPage.make(s)
         w.rootViewController?.view.addSubview(p.view)
         p.show()
         try await until(p, "document.readyState == 'complete' && !!document.querySelector('p')")
@@ -467,4 +499,20 @@ struct AppLockTests {
         ("spec","document.head.insertAdjacentHTML('beforeend','<scr'+'ipt type=speculationrules>{}</scr'+'ipt>');var s=document.createElement('script');s.type='speculationrules';s.textContent='{\"prefetch\":[{\"urls\":[\"https://%D/\"],\"eagerness\":\"immediate\"}]}';document.head.append(s)"),
     ]
     // swiftlint:enable line_length
+}
+
+/// A Mac whose app has a style file beside its page.
+@MainActor
+private final class WithStyles: AppsLink {
+    let mac: DemoApps
+    init(_ m: DemoApps) { mac = m }
+    var appsReachable: Bool { true }
+    func apps(_ method: String, _ p: [String: JSONValue]) async throws -> Data {
+        let d = try await mac.apps(method, p)
+        guard method == "apps.open" else { return d }
+        var o = try JSONDecoder().decode(WireAppOpen.self, from: d)
+        let css = Data("@media (prefers-color-scheme:dark){p{color:#ccc}}".utf8)
+        o.files.append(WireAppFile(path: "more.css", type: "text/css; charset=utf-8", size: css.count, hash: appHash(css), body: css.base64EncodedString()))
+        return try JSONEncoder().encode(o)
+    }
 }
