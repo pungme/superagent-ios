@@ -675,7 +675,10 @@ struct ChatView: View {
                     OutgoingRow(message: msg,
                                 retry: { connection.retry(chatId: chat.id, id: msg.id) },
                                 discard: { connection.discard(chatId: chat.id, id: msg.id) })
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        // It rises into its place, in drawing only. When the Mac's own copy takes over, it is
+                        // simply that one: no fade out over the same words.
+                        .motionArrival(rise: 14)
+                        .transition(.identity)
                 }
                 workingTail
                 Color.clear.frame(height: 8)
@@ -2644,6 +2647,8 @@ private struct StreamingReply: View {
             if !stale {
                 if !body.isEmpty || parts.count == 1 {
                     AssistantBubble(text: body, streaming: true, arriving: !reduceMotion)
+                        // The bubble once, as it appears; never the words written into it.
+                        .motionArrival()
                 }
                 AskParts(parts: parts, holds: holds(), retry: retry) { c, picked in
                     choose(ChoicePick(picked: picked, messageId: "",

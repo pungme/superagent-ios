@@ -504,7 +504,8 @@ extension RootView {
                                 .onEnded { v in
                                     let reach = max(v.translation.width, v.predictedEndTranslation.width)
                                     if reach > max(width, 1) * 0.35 {
-                                        withAnimation(AppMotion.animation(.change)) { dx = width } completion: {
+                                        guard let slide = AppMotion.animation(.change) else { back(); dx = 0; return }
+                                        withAnimation(slide) { dx = width } completion: {
                                             back()
                                             dx = 0
                                         }

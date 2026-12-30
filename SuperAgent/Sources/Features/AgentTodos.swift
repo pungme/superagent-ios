@@ -10,7 +10,8 @@ struct AgentTodosChip: View {
             let frac = CGFloat(progress.done ?? 0) / CGFloat(max(1, progress.total ?? 1))
             HStack(spacing: 6) {
                 Capsule().fill(Theme.border).frame(width: 28, height: 3)
-                    .overlay(alignment: .leading) { Capsule().fill(Theme.accent).frame(width: 28 * min(1, frac), height: 3) }
+                    .overlay(alignment: .leading) { Capsule().fill(Theme.accent).frame(width: 28 * min(1, frac), height: 3)
+                            .animation(AppMotion.animation(.change), value: frac) }
                 Text(words).motionNumber(progress.done ?? 0).superFont(11.5).foregroundStyle(Theme.textSecondary)
             }
             .padding(.horizontal, 8).padding(.vertical, 2)
@@ -30,7 +31,7 @@ struct AgentTodosList: View {
     var body: some View {
         if let words = progress.todoWords {
             VStack(alignment: .leading, spacing: 6) {
-                Button { open.toggle() } label: {
+                Button { withAnimation(AppMotion.animation(.change)) { open.toggle() } } label: {
                     HStack(spacing: 6) {
                         Text(words).motionNumber(progress.done ?? 0).superFont(13, weight: .semibold).foregroundStyle(Theme.textPrimary)
                         if !open, let now = progress.items?.first(where: { $0.status == "in_progress" }) {
@@ -60,6 +61,7 @@ struct AgentTodosList: View {
                             }
                         }
                     }
+                    .transition(.opacity)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("agent-todos-list")
                 }

@@ -282,10 +282,20 @@ struct TodayTab: View {
         }
     }
 
+    /// What the page lists, section by section, in order.
+    private var rowIds: [String] {
+        let t = agents
+        return t.needsYou.map { "n" + $0.id } + t.ready.map { "r" + $0.id } + t.moving.map { "m" + $0.id } + t.landed.map { "l" + $0.id }
+            + working.map { "w" + $0.id } + (today?.events ?? []).map { "e\($0.id)" } + (today?.cards ?? []).map { "c\($0.id)" }
+            + recent.map { "h" + $0.id }
+    }
+
     /// A list as Projects and Chats have it: rows on the panel, quiet rules, small headings close to what they head.
     private func page(@ViewBuilder _ rows: () -> some View) -> some View {
         List { rows().listRowSeparatorTint(Theme.border) }
             .listStyle(.plain)
+            // Agents and chats that arrive, land or move to another section. Loading, and another workspace, are not that.
+            .motionRows(rowIds, scope: "\(connection.currentSpaceId ?? "")|\(today != nil)|\(projects.isEmpty)")
             .listSectionSpacing(.compact)
             .environment(\.defaultMinListHeaderHeight, 0)
             .environment(\.defaultMinListRowHeight, 0)

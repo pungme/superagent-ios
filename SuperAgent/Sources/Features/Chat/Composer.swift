@@ -603,13 +603,14 @@ struct Composer: View {
         Haptics.tap()
     }
 
+    /// Counts what was sent, for the send mark's acknowledgement.
+    @State private var sentFeedback = 0
+
     /// Send from the composer: clear here, hand the text up. The second clear a
     /// run-loop turn later is for an uncommitted autocorrect suggestion — UIKit
     /// still owns marked text at send and puts its buffer back over the first
     /// assignment, so the words stayed while the message went. Guarded so it can
     /// never eat something typed in between.
-    @State private var sentFeedback = 0
-
     private func submit() {
         let text = takeAgents(draft)
         // With a hardware keyboard the cursor comes back whichever way the
@@ -959,7 +960,7 @@ struct Composer: View {
             HStack(spacing: 8) {
                 ForEach(agents.wrappedValue) { a in
                     AgentAttachmentChip(chip: a) {
-                        agents.wrappedValue.removeAll { $0.id == a.id }
+                        withAnimation(AppMotion.animation(.change)) { agents.wrappedValue.removeAll { $0.id == a.id } }
                     }
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
@@ -1093,7 +1094,7 @@ struct Composer: View {
                             ZStack(alignment: .topTrailing) {
                                 Image(uiImage: a.thumbnail).resizable().scaledToFill()
                                     .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                Button { attachments.removeAll { $0.id == a.id } } label: {
+                                Button { withAnimation(AppMotion.animation(.change)) { attachments.removeAll { $0.id == a.id } } } label: {
                                     // The badge on the tile's corner as before, in a 44 pt target that reaches into
                                     // the picture (it was the 16 pt glyph alone).
                                     Image(systemName: "xmark.circle.fill").superFont(16)
@@ -1105,6 +1106,8 @@ struct Composer: View {
                                 .accessibilityLabel("Remove photo")
                                 .offset(x: 5, y: -5)
                             }
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                            .motionArrival()
                         }
                     }
                     .padding(.horizontal, 12)
@@ -1174,7 +1177,7 @@ struct Composer: View {
                         .accessibilityIdentifier("composer-settings")
                     } else {
                         Button {
-                            settingsOpen.toggle()
+                            withAnimation(AppMotion.animation(.change)) { settingsOpen.toggle() }
                             Haptics.tap()
                         } label: {
                             logoMark(highlighted: settingsOpen)
@@ -1312,7 +1315,7 @@ struct Composer: View {
                     .overlay { if hasText && saveStacked { saveForLaterButton.offset(y: -well) } }
                 }
                 .modifier(ComposerBox())
-                // Composer growth must not animate the transcript's viewport.
+                .animation(AppMotion.animation(.press), value: showsLogo)
 
                 if showsStop {
                     Button(action: onStop) {
@@ -1331,7 +1334,7 @@ struct Composer: View {
                     submit()
                 } label: {
                     ComposerSendMark(ready: canSend, well: well)
-                        .motionAcknowledgement(sentFeedback)
+                        .motionAcknowledgement(sentFeedback, radius: well / 2)
                 }
                 .buttonStyle(.hoverPlain)
                 .disabled(!canSend)

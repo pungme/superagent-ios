@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Motion is feedback, never a clock driving the page. Keep transactions off transcript layout.
+/// Motion is feedback, never a clock driving the page. Keep transactions off streaming text.
 enum MotionPolicy: Equatable {
     case full, quiet
 
@@ -65,14 +65,15 @@ extension EnvironmentValues {
     @Entry var motionPolicy: MotionPolicy = .quiet
 }
 
-/// Only the glyphs change, not the row, its height, or the scroll view. No initial appearance effect.
+/// The digits roll when the number changes, never on first appearance. The animation follows the value itself: the
+/// data behind these numbers is mostly replaced by a poll, with no animation of its own.
 private struct MotionNumber: ViewModifier {
     let value: Double
     @Environment(\.motionPolicy) private var policy
     func body(content: Content) -> some View {
-        content.animation(policy == .full ? AppMotion.animation(.change) : nil) { text in
-            text.contentTransition(policy == .full ? .numericText(value: value) : .identity)
-        }
+        content
+            .contentTransition(policy == .full ? .numericText(value: value) : .identity)
+            .animation(AppMotion.animation(.change), value: value)
     }
 }
 
@@ -80,13 +81,14 @@ private struct MotionNumber: ViewModifier {
 /// when a lazy row returns to the screen. The first value is a baseline, including loaded history.
 private struct MotionAcknowledgement<Value: Equatable>: ViewModifier {
     let value: Value
+    let radius: CGFloat
     @Environment(\.motionPolicy) private var policy
     @State private var previous: Value?
     @State private var pulse = 0
     func body(content: Content) -> some View {
         content
             .overlay {
-                RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Theme.accent.opacity(0.10))
                     .phaseAnimator([false, true, false], trigger: pulse) { wash, active in
                         wash.opacity(active && policy == .full ? 1 : 0)
@@ -102,11 +104,150 @@ private struct MotionAcknowledgement<Value: Equatable>: ViewModifier {
     }
 }
 
+/// Something new on screen fades in, and may rise a little. Drawing only: its place and height are final from the
+/// first frame, so nothing that follows the layout (a transcript's scroll position) sees it, and the animation is
+/// scoped so it reaches nothing else that changes in the same update.
+private struct MotionArrival: ViewModifier {
+    let rise: CGFloat
+    @Environment(\.motionPolicy) private var policy
+    @State private var here = false
+    func body(content: Content) -> some View {
+        let shown = here || policy == .quiet
+        content
+            .animation(AppMotion.animation(.change)) { $0.opacity(shown ? 1 : 0).offset(y: shown ? 0 : rise) }
+            .onAppear { here = true }
+    }
+}
+
+/// Rows of a list arrive, leave and change place with a glide. Not the first time the list fills, not when it shows
+/// something else altogether (`scope`: another workspace), and never while it is being scrolled:
+/// a row batch under a flick is what used to cost the flick its glide.
+private struct MotionRows<ID: Hashable>: ViewModifier {
+    final class Memory { var filled = false; var scope = ""; var scrolling = false }
+    let ids: [ID]
+    let scope: String
+    @State private var memory = Memory()
+    func body(content: Content) -> some View {
+        let glides = memory.filled && memory.scope == scope && !memory.scrolling
+        content
+            .animation(glides ? AppMotion.animation(.navigation) : nil, value: ids)
+            .onScrollPhaseChange { _, phase in memory.scrolling = phase != .idle }
+            .onChange(of: ids, initial: true) { _, now in memory.filled = !now.isEmpty }
+            .onChange(of: scope, initial: true) { _, now in memory.scope = now }
+    }
+}
+
 extension View {
     func motionNumber(_ value: some BinaryInteger) -> some View {
         modifier(MotionNumber(value: Double(value)))
     }
-    func motionAcknowledgement<Value: Equatable>(_ value: Value) -> some View {
-        modifier(MotionAcknowledgement(value: value))
+    func motionAcknowledgement<Value: Equatable>(_ value: Value, radius: CGFloat = Theme.bubbleRadius) -> some View {
+        modifier(MotionAcknowledgement(value: value, radius: radius))
+    }
+    func motionArrival(rise: CGFloat = 0) -> some View {
+        modifier(MotionArrival(rise: rise))
+    }
+    func motionRows<ID: Hashable>(_ ids: [ID], scope: String = "") -> some View {
+        modifier(MotionRows(ids: ids, scope: scope))
+    }
+}
+
+/// An agent at work: a turning ring, or a dot that breathes. Core Animation runs it in the system's own process, so
+/// it costs the app no work per frame, whatever the list around it does. Not for the transcript.
+/// Under the quiet policy both are a plain full dot: a ring that stands still reads as something that hangs.
+struct WorkingSign: View {
+    enum Look { case ring, dot }
+    let look: Look
+    let color: Color
+    let size: CGFloat
+    @Environment(\.motionPolicy) private var policy
+    var body: some View {
+        Group {
+            if policy == .full { WorkingLayer(look: look, color: UIColor(color)) } else { Circle().fill(color) }
+        }
+        .frame(width: size, height: size)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct WorkingLayer: UIViewRepresentable {
+    let look: WorkingSign.Look
+    let color: UIColor
+
+    func makeUIView(context: Context) -> Sign { Sign(look: look, color: color) }
+    func updateUIView(_ view: Sign, context: Context) { view.tint(color) }
+
+    final class Sign: UIView {
+        private let look: WorkingSign.Look
+        /// The part that moves, filled with the colour itself: a view's own colour follows light and dark.
+        private let mover = UIView()
+        private let track = UIView()
+        private static let line: CGFloat = 1.4
+
+        init(look: WorkingSign.Look, color: UIColor) {
+            self.look = look
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            if look == .ring { addSubview(track) }
+            addSubview(mover)
+            tint(color)
+            // iOS drops running animations from an app in the background.
+            NotificationCenter.default.addObserver(self, selector: #selector(run), name: UIApplication.willEnterForegroundNotification, object: nil)
+        }
+        required init?(coder: NSCoder) { nil }
+
+        func tint(_ color: UIColor) {
+            mover.backgroundColor = color
+            track.backgroundColor = color.withAlphaComponent(0.25)
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            // By bounds and centre: `frame` of a view that is being turned means nothing.
+            for v in [track, mover] { v.bounds = bounds; v.center = CGPoint(x: bounds.midX, y: bounds.midY) }
+            guard look == .ring else { mover.layer.cornerRadius = bounds.width / 2; return }
+            track.layer.mask = arc(1)
+            mover.layer.mask = arc(0.7)
+        }
+
+        private func arc(_ part: CGFloat) -> CAShapeLayer {
+            let l = CAShapeLayer()
+            l.frame = bounds
+            l.path = UIBezierPath(ovalIn: bounds.insetBy(dx: Self.line / 2, dy: Self.line / 2)).cgPath
+            l.fillColor = nil
+            l.strokeColor = UIColor.black.cgColor
+            l.lineWidth = Self.line
+            l.lineCap = .round
+            l.strokeEnd = part
+            return l
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            run()
+        }
+
+        @objc private func run() {
+            mover.layer.removeAnimation(forKey: "working")
+            guard window != nil else { return }
+            let a: CABasicAnimation
+            switch look {
+            case .ring:
+                a = CABasicAnimation(keyPath: "transform.rotation.z")
+                a.fromValue = 0; a.toValue = 2 * Double.pi
+                a.duration = 1.1
+            case .dot:
+                a = CABasicAnimation(keyPath: "opacity")
+                a.fromValue = 1; a.toValue = 0.35
+                a.duration = 0.9
+                a.autoreverses = true
+                a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            }
+            a.repeatCount = .infinity
+            // Calm: 30 frames a second is plenty for something this small.
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            mover.layer.add(a, forKey: "working")
+        }
     }
 }

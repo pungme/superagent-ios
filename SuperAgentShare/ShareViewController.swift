@@ -18,7 +18,7 @@ final class ShareViewController: UIViewController {
         let model = ShareModel(items: items) { [weak self] in
             self?.extensionContext?.completeRequest(returningItems: nil)
         }
-        let host = UIHostingController(rootView: ShareSheet(model: model))
+        let host = UIHostingController(rootView: ShareSheet(model: model).modifier(MotionPreferences()))
         addChild(host)
         view.addSubview(host.view)
         host.view.frame = view.bounds
@@ -539,7 +539,7 @@ struct LinkStatus: View {
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
-        .animation(.easeInOut(duration: 0.2), value: state)
+        .animation(AppMotion.animation(.change), value: state)
         .accessibilityIdentifier("share-link-status")
     }
     private var color: Color {
@@ -760,7 +760,7 @@ struct ResultOverlay: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: look?.title)
+        .animation(AppMotion.animation(.change), value: look?.title)
         .task(id: model.phase) {
             guard model.phase == .sending else { return }
             try? await Task.sleep(for: .seconds(0.8))

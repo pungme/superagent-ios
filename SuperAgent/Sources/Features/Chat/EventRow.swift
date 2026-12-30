@@ -154,12 +154,11 @@ struct StepGroupRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { open.toggle() } label: {
+            Button { withAnimation(AppMotion.animation(.change)) { open.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
                         .superFont(10, weight: .bold)
                         .rotationEffect(.degrees(open ? 90 : 0))
-                        .animation(AppMotion.animation(.change), value: open)
                         .foregroundStyle(Theme.textTertiary)
                     Text(headline).superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
                     if !group.summary.isEmpty {
@@ -180,6 +179,7 @@ struct StepGroupRow: View {
                     }
                 }
                 .padding(.leading, 16)
+                .transition(.opacity)
             }
         }
     }
@@ -282,15 +282,14 @@ struct DiffCard: View {
         let added = hunks.reduce(0) { $0 + $1.added.count }
         let removed = hunks.reduce(0) { $0 + $1.removed.count }
         VStack(alignment: .leading, spacing: 0) {
-            Button { open.toggle() } label: {
+            Button { withAnimation(AppMotion.animation(.change)) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.text").superFont(11).foregroundStyle(Theme.textTertiary).frame(width: 14)
                     Text(file).superFont(12.5, weight: .medium).foregroundStyle(Theme.textSecondary)
                     Text("+\(added)").superFont(11.5, design: .monospaced).foregroundStyle(Theme.added)
                     Text("−\(removed)").superFont(11.5, design: .monospaced).foregroundStyle(Theme.removed)
                     Spacer()
-                    Image(systemName: "chevron.right").superFont(10, weight: .bold).rotationEffect(.degrees(open ? 90 : 0))
-                        .animation(AppMotion.animation(.change), value: open).foregroundStyle(Theme.textTertiary)
+                    Image(systemName: "chevron.right").superFont(10, weight: .bold).rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Theme.textTertiary)
                 }
                 .contentShape(Rectangle())
             }
@@ -306,6 +305,7 @@ struct DiffCard: View {
                     }
                 }
                 .padding(.top, 6)
+                .transition(.opacity)
             }
         }
     }
@@ -606,9 +606,11 @@ struct AssistantBubble: View {
                 MarkdownView(text: view.text)
                     .superFont(15.5)
                     .foregroundStyle(Theme.textPrimary)
-                    // Streaming text changes layout: keep inherited animations off it too.
+                    // Text being written changes layout with every word: no animation reaches it. As one group, so
+                    // it still travels with its bubble when a step opened above moves both.
                     .contentTransition(.identity)
-                    .transaction { $0.animation = nil }
+                    .transaction { if streaming { $0.animation = nil } }
+                    .geometryGroup()
                 if view.hidden > 0 {
                     Button { showAll = true } label: {
                         Text("Show the rest · \(view.hidden.formatted()) more characters")

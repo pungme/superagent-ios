@@ -348,7 +348,9 @@ struct SidebarView: View {
         }
         // What is open is stored (@AppStorage), and a stored value drops the `withAnimation` it was changed in: the rows
         // snapped. The list follows the stored value itself.
-        .animation(AppMotion.animation(.change), value: [String(conductorOpen), reposOpenRaw, foldedRaw, collapsedRaw])
+        .animation(AppMotion.animation(.change), value: [String(conductorOpen), String(chatsCollapsed), reposOpenRaw, foldedRaw, collapsedRaw])
+        .motionRows(conductors.map(\.workspaceId) + connection.visibleChats.map { "\($0.id)\($0.isPinned)" },
+                    scope: connection.currentSpaceId ?? "")
         .listStyle(.plain)
         // The gap above each section header, tight and the same everywhere (the picker to Conductor was a hand's width).
         .listSectionSpacing(.compact)

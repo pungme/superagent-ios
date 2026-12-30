@@ -89,6 +89,8 @@ struct PlacePicker: View {
             .listRowSeparator(asSidebar ? .hidden : .automatic)
             .listSectionSeparator(asSidebar ? .hidden : .automatic)
         }
+        // The folds are stored values, which drop `withAnimation` (as in the app's sidebar).
+        .animation(AppMotion.animation(.change), value: [String(conductorOpen), String(chatsCollapsed), foldedRaw, collapsedRaw])
         .listStyle(.plain)
         .listSectionSpacing(.compact)
         // Under a search field the system leaves a hand's width above the first heading; the app's list has none.
@@ -161,7 +163,7 @@ struct PlacePicker: View {
                     }
                 }
             } header: {
-                Button { withAnimation(.snappy(duration: 0.2)) { conductorOpen.toggle() } } label: { ConductorHeaderLabel(rows: rows, open: conductorOpen) }
+                Button { withAnimation(AppMotion.animation(.change)) { conductorOpen.toggle() } } label: { ConductorHeaderLabel(rows: rows, open: conductorOpen) }
                     .buttonStyle(.plain).textCase(nil)
                     .padding(.top, SectionHeaderTuck.top)
                     .accessibilityIdentifier("conductor-header")
@@ -253,7 +255,7 @@ struct PlacePicker: View {
             Section {
                 if !shut { ForEach(g.workspaces) { ws in project(connection, ws) } }
             } header: {
-                Button { withAnimation(.easeOut(duration: 0.18)) { collapsedRaw = Self.toggled(collapsedRaw, g.id) } } label: {
+                Button { withAnimation(AppMotion.animation(.change)) { collapsedRaw = Self.toggled(collapsedRaw, g.id) } } label: {
                     GroupHeaderLabel(title: g.name, collapsed: shut)
                 }
                 .buttonStyle(.hoverPlain).textCase(nil)
@@ -281,7 +283,7 @@ struct PlacePicker: View {
                 .accessibilityIdentifier("share-project-\(ws.name)")
             NewChatButton(name: ws.name) { choose(connection.newChatPlace(in: ws)) }
             if hasTree {
-                Button { withAnimation(.easeOut(duration: 0.18)) { foldedRaw = Self.toggled(foldedRaw, ws.id) } } label: { FoldCaret(folded: folded) }
+                Button { withAnimation(AppMotion.animation(.change)) { foldedRaw = Self.toggled(foldedRaw, ws.id) } } label: { FoldCaret(folded: folded) }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(folded ? "Expand \(ws.name)" : "Collapse \(ws.name)")
             } else {
