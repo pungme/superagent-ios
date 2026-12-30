@@ -350,7 +350,7 @@ struct SmallCapsHeader: View {
             Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
                 .foregroundStyle(tint ?? Theme.textSecondary)
             if count > 0 {
-                Text("\(count)").motionNumber(count).font(.footnote).monospacedDigit().foregroundStyle(tint?.opacity(0.8) ?? Theme.textTertiary)
+                Text("\(count)").font(.footnote).monospacedDigit().foregroundStyle(tint?.opacity(0.8) ?? Theme.textTertiary)
             }
         }
             .frame(minHeight: 36, alignment: .leading)

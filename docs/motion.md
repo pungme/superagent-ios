@@ -27,7 +27,7 @@
 | New data in the agents list | Animated only when a card comes, leaves or changes section. Texts and percents change on nearly every poll and are put in place without animation; while the list is moving they wait until it stops (`Scrolling.held`), because the update measures dozens of rows again in one frame. |
 | Pull to refresh | Native refresh control; unchanged polling does not replay entrances. |
 | Empty states | Stable content; no first-load entrance. |
-| Counts / percentages | Native numericText in section counts and agent task counts. Not on the agents' cards: forty rolling percentages cost drawing and memory on every poll. Progress fill uses change timing. |
+| Counts / percentages | Native numericText in agent task counts and the number of saved drafts. Not in lists (section counts, percentages on the agents' cards): the rolling text takes memory even when it stands still, and forty of them cost drawing on every poll. Progress fill uses change timing. |
 | Duo fold / iPad turn | Existing adaptive layout and chat identity preserved; no added layout animation. |
 
 ## Cost
