@@ -18,7 +18,7 @@ protocol AppSurface: AnyObject {
 final class AppSession: Identifiable {
     struct Change: Codable, Equatable, Sendable {
         /// nil: removed.
-        var value: String?
+        var value: Raw?
         /// Fingerprint of the value it took the place of; nil: there was none.
         var from: String?
     }
@@ -28,7 +28,7 @@ final class AppSession: Identifiable {
         case notSaved(String)
         case full
         /// These were changed on the Mac too.
-        case both([String])
+        case both([Raw])
         case gone(String)
         /// This phone could not keep it either.
         case phoneFull
@@ -43,16 +43,20 @@ final class AppSession: Identifiable {
     private var pageRev = ""
     private var macRev = ""
     /// As the page on screen took them from the Mac.
-    private var mac: [String: String] = [:]
+    private var mac: Entries = [:]
     /// On their way: sent again unchanged until the Mac gives an answer, or a lost one would look like a clash.
-    private var sending: [String: Change] = [:]
-    private var waiting: [String: Change] = [:]
+    private var sending: [Raw: Change] = [:]
+    private var waiting: [Raw: Change] = [:]
     /// Newer on the Mac, shown once nobody is typing.
     private var newer: Fetched?
 
     /// Goes up when the surface has to show the app anew.
     private(set) var showing = 0
     private(set) var trouble: Trouble?
+    /// The page shows something that is not kept. Said until the person has seen what is.
+    private(set) var somethingLost = false
+    /// Its page ended again and again: it is not started once more by itself.
+    var stopped = false
     /// The first look at the Mac failed and there is nothing kept to show.
     private(set) var cannotOpen: String?
     private(set) var checked = false
@@ -65,7 +69,7 @@ final class AppSession: Identifiable {
     var isUnsaved: Bool { !sending.isEmpty || !waiting.isEmpty }
     /// For the person to keep elsewhere when the app is gone from the Mac.
     var unsavedText: String {
-        sending.merging(waiting) { $1 }.sorted { $0.key < $1.key }.map { "\($0.key.dropFirst(2)): \($0.value.value ?? "(removed)")" }.joined(separator: "\n")
+        sending.merging(waiting) { $1 }.sorted { $0.key < $1.key }.map { "\($0.key.text.dropFirst(2)): \($0.value.value?.text ?? "(removed)")" }.joined(separator: "\n")
     }
     var canShow: Bool { files.contains { $0.path == "index.html" } }
 
@@ -80,7 +84,7 @@ final class AppSession: Identifiable {
     // MARK: What the page sees
 
     /// Its entries now: the Mac's, with what was entered here on top.
-    var entries: [String: String] {
+    var entries: Entries {
         var all = mac
         for changes in [sending, waiting] { for (k, c) in changes { all[k] = c.value } }
         return all
@@ -90,22 +94,44 @@ final class AppSession: Identifiable {
         return (f.type, d)
     }
 
-    /// From the page, which is a stranger: only what an app may keep is taken, all of it or nothing.
-    func enter(_ changes: [(key: String, value: String?)]) {
-        guard !changes.isEmpty, changes.allSatisfy({ AppLimits.goodKey($0.key) }) else { return }
-        let was = entries
-        var next = was
+    struct Entered {
+        var key: Raw, value: Raw?
+        /// What the page had there before. Not what is here now: then the page is an older one, and it wins nothing in silence.
+        var was: Raw?
+    }
+    /// From the page, which is a stranger: only what an app may keep is taken, all of it or nothing. What is not taken is said.
+    func enter(_ changes: [Entered]) {
+        guard !changes.isEmpty else { return }
+        guard changes.allSatisfy({ AppLimits.goodKey($0.key) }) else { somethingLost = true; return }
+        let now = entries
+        var next = now
         for c in changes { next[c.key] = c.value }
-        guard next != was else { return }
-        guard AppLimits.fits(next) else { trouble = .full; return }
-        for c in changes where was[c.key] != c.value {
-            let start = waiting[c.key]?.from ?? (sending[c.key].map { $0.value.map(appHash) } ?? mac[c.key].map(appHash))
-            let same = sending[c.key] == nil && c.value == mac[c.key]
-            waiting[c.key] = same ? nil : Change(value: c.value, from: start)
+        guard next != now else { return }
+        guard AppLimits.fits(next) else { trouble = .full; somethingLost = true; return }
+        for c in changes where now[c.key] != c.value {
+            let onItsWay = waiting[c.key] ?? sending[c.key]
+            if c.was != now[c.key], onItsWay != nil {
+                // An older page, over what was entered here a moment ago and the Mac does not have yet: the newer one stays.
+                somethingLost = true
+                continue
+            }
+            if sending[c.key] == nil, c.value == mac[c.key] { waiting[c.key] = nil; continue }
+            // From an older page this is an older value, and the Mac asks which one stays.
+            let from: String?
+            if let w = waiting[c.key] { from = w.from } else if let on = sending[c.key] { from = on.value.map(appHash) } else { from = c.was.map(appHash) }
+            waiting[c.key] = Change(value: c.value, from: from)
         }
         keepUnsaved()
         if trouble == .full { trouble = nil }
         push()
+    }
+    /// Something from the page could not be read, or not be kept.
+    func lostSomething() { somethingLost = true }
+    /// The person asked to see what there is: the page starts again from it.
+    func showSaved() {
+        somethingLost = false
+        stopped = false
+        showing += 1
     }
 
     // MARK: To the Mac
@@ -141,7 +167,7 @@ final class AppSession: Identifiable {
                     if trouble != .phoneFull { trouble = nil }
                     continue
                 }
-                if let keys = a.conflict { takeBack(); trouble = .both(keys); return }
+                if let keys = a.conflict { takeBack(); trouble = .both(keys.map { Raw($0) }); return }
                 if a.full == true { takeBack(); trouble = .full; return }
                 tries += 1
                 if a.unsaved == true { trouble = .notSaved("Your Mac could not write it to its disk. Free some space there.") }
@@ -165,9 +191,9 @@ final class AppSession: Identifiable {
         keepUnsaved()
     }
 
-    private func send(_ changes: [String: Change]) async throws -> WireAppSaved {
+    private func send(_ changes: [Raw: Change]) async throws -> WireAppSaved {
         func j(_ s: String?) -> JSONValue { s.map(JSONValue.string) ?? .null }
-        let rows = changes.sorted { $0.key < $1.key }.map { JSONValue.array([.string($0.key), j($0.value.value), j($0.value.from)]) }
+        let rows = changes.sorted { $0.key < $1.key }.map { JSONValue.array([.string($0.key.text), j($0.value.value?.text), j($0.value.from)]) }
         let parts = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self).parts(AppLimits.part)
         let name = UUID().uuidString
         var last = WireAppSaved()
@@ -197,7 +223,8 @@ final class AppSession: Identifiable {
 
     // MARK: From the Mac
 
-    struct Fetched { var page: String; var files: [File]; var rev: String; var data: [String: String] }
+    private static let unreadable = "unreadable"
+    struct Fetched { var page: String; var files: [File]; var rev: String; var data: Entries }
 
     /// Now and then while it is open: anything new there?
     func check() async {
@@ -220,6 +247,8 @@ final class AppSession: Identifiable {
             push()
         } catch let e as RpcError where e != .notConnected && ["not-found", "unavailable"].contains(e.code) {
             if canShow { trouble = .gone(e.message) } else { cannotOpen = e.message }
+        } catch let e as RpcError where e.code == Self.unreadable {
+            if canShow { trouble = .notSaved(e.message) } else { cannotOpen = e.message }
         } catch {
             if !canShow, link.appsReachable { cannotOpen = "Your Mac did not answer. Check that it is awake." }
         }
@@ -256,7 +285,7 @@ final class AppSession: Identifiable {
         for _ in 0..<4 {
             let have = Set(files.map(\.hash)).filter { FileManager.default.fileExists(atPath: blob($0).path) }
             let o = try await link.apps("apps.open", ["id": .string(id), "files": .array(have.map(JSONValue.string)),
-                                                      "data": .string(macRev.isEmpty ? appHash("") : macRev)], as: WireAppOpen.self)
+                                                      "data": .string(macRev.isEmpty ? appHash(Data()) : macRev)], as: WireAppOpen.self)
             var got = have, whole = true
             for f in o.files where !got.contains(f.hash) {
                 var d = f.body.flatMap { Data(base64Encoded: $0) }
@@ -270,7 +299,8 @@ final class AppSession: Identifiable {
             if o.data.rev != macRev {
                 var d = o.data.text.map { Data($0.utf8) }
                 if d == nil { d = try await pieces(o.data.bytes, o.data.rev, path: nil) }
-                guard let d, let read = try? JSONDecoder().decode([String: String].self, from: d) else { continue }
+                guard let d else { continue }
+                guard let read = Entries(object: d) else { throw RpcError(code: Self.unreadable, message: "What this app keeps cannot be read on this device. It still opens on your Mac.") }
                 data = read
             }
             return Fetched(page: o.page, files: o.files.map { File(path: $0.path, type: $0.type, hash: $0.hash) }, rev: o.data.rev, data: data)
@@ -293,8 +323,13 @@ final class AppSession: Identifiable {
     // MARK: On this phone
 
     private struct KeptPage: Codable { var rev: String; var files: [File] }
-    private struct KeptData: Codable { var rev: String; var data: [String: String] }
-    private struct Unsaved: Codable { var sending: [String: Change]; var waiting: [String: Change] }
+    private struct KeptData: Codable { var rev: String; var data: [[Raw]] }
+    private struct Unsaved: Codable {
+        struct Row: Codable { var key: Raw; var change: Change }
+        var sending: [Row], waiting: [Row]
+        init(_ s: [Raw: Change], _ w: [Raw: Change]) { sending = s.map { Row(key: $0.key, change: $0.value) }; waiting = w.map { Row(key: $0.key, change: $0.value) } }
+        static func back(_ r: [Row]) -> [Raw: Change] { Dictionary(r.map { ($0.key, $0.change) }) { $1 } }
+    }
     nonisolated static let unsavedName = "unsaved.json"
 
     private func blob(_ hash: String) -> URL { folder.appendingPathComponent("files/" + hash.filter { $0.isHexDigit }) }
@@ -311,8 +346,8 @@ final class AppSession: Identifiable {
     }
     private func read() {
         if let p = get("page.json", as: KeptPage.self) { files = p.files; pageRev = p.rev }
-        if let d = get("data.json", as: KeptData.self) { mac = d.data; macRev = d.rev }
-        if let u = get(Self.unsavedName, as: Unsaved.self) { sending = u.sending; waiting = u.waiting }
+        if let d = get("data.json", as: KeptData.self), let e = Entries(pairs: d.data) { mac = e; macRev = d.rev }
+        if let u = get(Self.unsavedName, as: Unsaved.self) { sending = Unsaved.back(u.sending); waiting = Unsaved.back(u.waiting) }
     }
     private func keepPage() {
         guard put(KeptPage(rev: pageRev, files: files), "page.json") else { return }
@@ -324,11 +359,11 @@ final class AppSession: Identifiable {
     }
     private func keepData() {
         // An old copy under a new name would be taken for the Mac's: without it the next look fetches all.
-        if !put(KeptData(rev: macRev, data: mac), "data.json") { try? FileManager.default.removeItem(at: folder.appendingPathComponent("data.json")) }
+        if !put(KeptData(rev: macRev, data: mac.pairs), "data.json") { try? FileManager.default.removeItem(at: folder.appendingPathComponent("data.json")) }
     }
     private func keepUnsaved() {
         if isUnsaved {
-            if !put(Unsaved(sending: sending, waiting: waiting), Self.unsavedName) { trouble = .phoneFull } else if trouble == .phoneFull { trouble = nil }
+            if !put(Unsaved(sending, waiting), Self.unsavedName) { trouble = .phoneFull } else if trouble == .phoneFull { trouble = nil }
         } else {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(Self.unsavedName))
             if trouble == .phoneFull { trouble = nil }

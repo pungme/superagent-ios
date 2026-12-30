@@ -109,6 +109,27 @@ final class YourAppsUITests: XCTestCase {
     func testBothChangedLight() { both(.light, "light") }
     func testBothChangedDark() { both(.dark, "dark") }
 
+    /// The page said something that cannot be kept: never "Saved".
+    private func lost(_ look: XCUIDevice.Appearance, _ word: String) throws {
+        let page = FileManager.default.temporaryDirectory.appendingPathComponent("odd-\(word).html")
+        try "<!doctype html><meta charset=utf-8><body style='font:20px -apple-system;padding:24px'><p>Lentil soup</p><button onclick=\"webkit.messageHandlers.saApp.postMessage('odd')\">Add</button>"
+            .write(to: page, atomically: true, encoding: .utf8)
+        launch(["-appsPage", page.path], look: look)
+        openList()
+        app.staticTexts["Freezer"].firstMatch.tap()
+        let add = app.webViews.buttons["Add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
+        add.tap()
+        XCTAssertTrue(status("Not saved") && says("was not saved"))
+        XCTAssertFalse(app.staticTexts["Saved on your Mac"].exists)
+        shoot("lost-\(word)")
+        app.buttons["Show what is saved"].firstMatch.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Not saved"].exists)
+    }
+    func testNotKeptIsSaidLight() throws { try lost(.light, "light") }
+    func testNotKeptIsSaidDark() throws { try lost(.dark, "dark") }
+
     func testNewerOnTheMacShowsByItself() {
         launch(["-appsNewer"])
         openList()

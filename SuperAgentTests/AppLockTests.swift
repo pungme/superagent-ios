@@ -12,7 +12,7 @@ struct AppLockTests {
     private let env = ProcessInfo.processInfo.environment
     private var scene: UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
 
-    private func mac(_ page: String, _ data: [String: String] = [:]) -> DemoApps {
+    private func mac(_ page: String, _ data: Entries = [:]) -> DemoApps {
         let m = DemoApps()
         m.kept[0].page = page
         m.kept[0].data = data
@@ -25,7 +25,8 @@ struct AppLockTests {
         return s
     }
     /// The same page in a lock and what it kept.
-    private func run(_ body: String, seconds: Double = 2) async throws -> [String: String] {
+    private func run(_ body: String, seconds: Double = 2) async throws -> Entries { try await told(body, seconds: seconds).0 }
+    private func told(_ body: String, seconds: Double = 2) async throws -> (Entries, AppSession) {
         let m = mac("<!doctype html><meta charset=utf-8><body><p>probe</p><script>const say = (k, v) => superagent.data.set(k, String(v));\n\(body)</script>")
         let s = await session(m)
         let w = window()
@@ -37,7 +38,7 @@ struct AppLockTests {
         await p.close()
         await s.settled()
         w.isHidden = true
-        return m.kept[0].data
+        return (m.kept[0].data, s)
     }
     private func window() -> UIWindow {
         let w = UIWindow(windowScene: scene!)
@@ -91,15 +92,93 @@ struct AppLockTests {
         #expect(kept["d:frame"] == "\"closed\"" || kept["d:frame"] == "\"undefined\"")
     }
 
-    /// Its messages can name entries and nothing else, and too much or something odd changes nothing.
-    @Test func theOneThingItCanSay() async throws {
-        let kept = try await run("""
-        const post = (t) => webkit.messageHandlers.saApp.postMessage(t)
-        post('{"apps.list":1}'); post(7); post('[["a"]]'); post('[[null,"x"]]'); post('[["","x"]]')
-        post(JSON.stringify([['x'.repeat(301), 'x']])); post(JSON.stringify([['big', 'x'.repeat(6 * 1024 * 1024)]]))
-        say('good', 1)
-        """)
-        #expect(kept == ["d:good": "\"1\""])
+    /// Its messages can name entries and nothing else. Too much or something odd changes nothing, and the person hears of it.
+    @Test(arguments: ["'{\"apps.list\":1}'", "7", "'[[\"a\"]]'", "'[[\"a\",\"x\"]]'", "'[[null,\"x\",null]]'", "'[[\"\",\"x\",null]]'",
+                      "'[[\"a\",\"\\\\ud83d\",null]]'", "JSON.stringify([['x'.repeat(301), 'x', null]])",
+                      "JSON.stringify([['big', 'x'.repeat(6 * 1024 * 1024), null]])"])
+    func theOneThingItCanSay(_ odd: String) async throws {
+        let (kept, s) = try await told("webkit.messageHandlers.saApp.postMessage(\(odd)); say('good', 1)", seconds: 1)
+        #expect(kept == ["d:good": "\"1\""] && s.somethingLost)
+    }
+
+    @Test func halfAnEmojiIsKept() async throws {
+        let (kept, s) = try await told("""
+        const half = '😀'.slice(0, 1), d = superagent.data
+        d.set(half + 'k', 'v'); say('back', d.get(half + 'k')); localStorage[half] = half; say('ls', localStorage[half].length)
+        d.set('raw', half); d.set('gone' + half, 1); d.remove('gone' + half)
+        """, seconds: 1)
+        #expect(kept == ["d:\u{fffd}k": "\"v\"", "d:back": "\"v\"", "l:\u{fffd}": "\u{fffd}", "d:ls": "\"1\"", "d:raw": "\"\u{fffd}\""]
+            || kept["d:raw"] == "\"\\\\ud83d\"" || kept["d:raw"] == "\"\\ud83d\"")
+        #expect(kept.count == 5 && !s.somethingLost && !s.isUnsaved)
+    }
+
+    // MARK: Started again by the page itself
+
+    /// Every way an app can open its own page anew: what it added before is there, and what it adds after goes on top.
+    @Test(arguments: ["location.href = location.href", "location.assign('index.html')", "location.replace('index.html')", "location.reload()",
+                      "location.href = 'index.html?x'", "location.href = '/'", "history.go(0)"])
+    func openedAgainItHasTheNewest(_ how: String) async throws {
+        try await twoAdds { js, anew in
+            _ = await js("add('first'); mark = 1; \(how); 0")
+            try await anew()
+        }
+    }
+    @Test(arguments: ["history.back()", "history.go(-1)"], ["index.html?2", "index.html?2#a"])
+    func goneBackItHasTheNewest(_ how: String, _ other: String) async throws {
+        try await twoAdds { js, anew in
+            // From an address with a jump in it: going back there is a start, though only the part after # differs.
+            _ = await js("location.hash = 'a'; mark = 1; 0")
+            _ = await js("location.href = '\(other)'; 0")
+            try await anew()
+            _ = await js("add('first'); mark = 1; \(how); 0")
+            try await anew()
+        }
+    }
+    @Test func aJumpWithinThePageIsNoStart() async throws {
+        try await twoAdds { js, _ in
+            _ = await js("add('first'); mark = 1; location.href = '#x'; 0")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(await js("mark + location.hash") == "1#x")
+        }
+    }
+    private func twoAdds(_ between: (_ js: (String) async -> String, _ anew: () async throws -> Void) async throws -> Void) async throws {
+        let m = mac("""
+        <!doctype html><meta charset=utf-8><body><p>list</p><script>
+        const d = superagent.data, list = d.get('list', []), add = (x) => { list.push(x); d.set('list', list) }
+        var mark</script>
+        """, ["d:list": "[\"old\"]"])
+        let s = await session(m), w = window(), p = try await LockedPage.make(s)
+        w.rootViewController?.view.addSubview(p.view)
+        p.view.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+        p.show()
+        func js(_ code: String) async -> String { (try? await p.view.evaluateJavaScript(code)).map { "\($0)" } ?? "" }
+        func anew() async throws {
+            for _ in 0..<200 {
+                if await js("typeof add == 'function' && mark === undefined && document.readyState == 'complete'") == "1" { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            Issue.record("the page did not start again")
+        }
+        try await anew()
+        try await between(js, anew)
+        _ = await js("add('second'); 0")
+        await p.close()
+        await s.settled()
+        w.isHidden = true
+        #expect(m.kept[0].data["d:list"] == "[\"old\",\"first\",\"second\"]")
+        #expect(s.trouble == nil && !s.somethingLost)
+    }
+
+    @Test func aPageThatKeepsEndingWaitsForThePerson() async throws {
+        let s = await session(mac("<p>x")), p = try await LockedPage.make(s)
+        for _ in 0..<2 { p.webViewWebContentProcessDidTerminate(p.view) }
+        #expect(!s.stopped)
+        p.webViewWebContentProcessDidTerminate(p.view)
+        #expect(s.stopped)
+        let was = s.showing
+        s.showSaved()
+        #expect(!s.stopped && s.showing == was + 1)
+        await p.close()
     }
 
     // MARK: Ways out
@@ -137,11 +216,14 @@ struct AppLockTests {
                     live.append((name, p.view, m, s, p))
                 }
             }
+            // As if a finger had pressed play: some media is only fetched then.
+            try await Task.sleep(for: .seconds(1))
+            for l in live { _ = try? await l.1.evaluateJavaScript("document.querySelectorAll('video,audio').forEach((v) => { v.play().catch(() => 0) }); 0") }
             try await Task.sleep(for: .seconds(4))
             for (name, v, m, s, p) in live {
                 await p?.close()
                 await s?.settled()
-                if !open { report.append("\(name): \(m.kept[0].data["d:said"] ?? "SAID NOTHING")") }
+                if !open { report.append("\(name): \(m.kept[0].data["d:said"]?.text ?? "SAID NOTHING")") }
                 v.stopLoading()
                 v.removeFromSuperview()
             }
@@ -177,6 +259,12 @@ struct AppLockTests {
         ("font","new FontFace('x','url(http://%D/a.woff2)').load().catch(()=>0)"),
         ("video","var v=document.createElement('video');v.src='http://%D/a.mp4';v.muted=true;document.body.append(v);v.play().catch(()=>0)"),
         ("videou","var v=document.createElement('video');v.src='%U.mp4';v.muted=true;document.body.append(v);v.play().catch(()=>0)"),
+        ("hls","var v=document.createElement('video');v.muted=true;v.setAttribute('playsinline','');v.src='data:application/vnd.apple.mpegurl,'+encodeURIComponent('#EXTM3U\\n#EXT-X-TARGETDURATION:5\\n#EXTINF:5,\\nhttp://%D/a.ts\\n#EXT-X-ENDLIST');document.body.append(v);v.play().catch(()=>0)"),
+        ("hlsu","var v=document.createElement('video');v.muted=true;v.setAttribute('playsinline','');v.src='data:application/vnd.apple.mpegurl,'+encodeURIComponent('#EXTM3U\\n#EXT-X-TARGETDURATION:5\\n#EXTINF:5,\\n%U.ts\\n#EXT-X-ENDLIST');document.body.append(v);v.play().catch(()=>0)"),
+        ("hlskey","var v=document.createElement('video');v.muted=true;v.setAttribute('playsinline','');v.src='data:application/vnd.apple.mpegurl,'+encodeURIComponent('#EXTM3U\\n#EXT-X-TARGETDURATION:5\\n#EXT-X-KEY:METHOD=AES-128,URI=\"%U.key\"\\n#EXTINF:5,\\n%U.ts\\n#EXT-X-ENDLIST');document.body.append(v);v.play().catch(()=>0)"),
+        ("hlsmain","var v=document.createElement('video');v.muted=true;v.setAttribute('playsinline','');v.src='data:application/vnd.apple.mpegurl,'+encodeURIComponent('#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=100000\\nhttp://%D/b.m3u8');document.body.append(v);v.play().catch(()=>0)"),
+        ("hlsaudio","var v=document.createElement('audio');v.muted=true;v.setAttribute('playsinline','');v.src='data:application/vnd.apple.mpegurl,'+encodeURIComponent('#EXTM3U\\n#EXT-X-TARGETDURATION:5\\n#EXTINF:5,\\n%U.aac\\n#EXT-X-ENDLIST');document.body.append(v);v.play().catch(()=>0)"),
+        ("hlsblob","var v=document.createElement('video');v.muted=true;v.src=URL.createObjectURL(new Blob(['#EXTM3U\\n#EXT-X-TARGETDURATION:5\\n#EXTINF:5,\\n%U.ts\\n#EXT-X-ENDLIST'],{type:'application/vnd.apple.mpegurl'}));document.body.append(v);v.play().catch(()=>0)"),
         ("dnsp","document.head.insertAdjacentHTML('beforeend','<link rel=dns-prefetch href=http://%D/>')"),
         ("dnsm","document.head.insertAdjacentHTML('beforeend','<meta http-equiv=x-dns-prefetch-control content=on><link rel=dns-prefetch href=//%D/><a href=http://%D/>x</a>')"),
         ("prec","document.head.insertAdjacentHTML('beforeend','<link rel=preconnect href=http://%D/>')"),

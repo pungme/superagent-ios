@@ -22,11 +22,9 @@ enum AppPageScripts {
 
     /// In the page alone: `superagent.data`, the same four calls as on the Mac (preload/user-app.ts), counted the same way
     /// (shared/user-app-data.ts), and localStorage in the same store. All it can do is hand over changed entries.
-    static func bridge(entries: [String: String]) -> String {
+    static func bridge(entries: Entries) -> String {
         // JSON is a script's own notation; U+2028 and U+2029 are allowed in it since 2019.
-        let e = JSONEncoder()
-        e.outputFormatting = .sortedKeys
-        let start = (try? e.encode(entries)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        let start = (try? JSONEncoder().encode(entries.pairs)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         return "(() => {\nconst start = \(start)\n\(body)\n})()"
     }
 
@@ -34,43 +32,50 @@ enum AppPageScripts {
     const port = webkit.messageHandlers.saApp, post = port.postMessage.bind(port), toText = JSON.stringify
     const LIMIT = \(AppLimits.dataBytes), KEYS = \(AppLimits.dataKeys), LONG = \(AppLimits.keyLength)
     const enc = new TextEncoder(), size = (k, v) => enc.encode(k).length + enc.encode(v).length + 8
-    const kept = new Map(Object.entries(start)), dirty = new Set()
+    const { apply } = Reflect, toWhole = String.prototype.toWellFormed
+    // Half an emoji (JavaScript cuts them in two without a word) is no text to anybody else.
+    const whole = (s) => apply(toWhole, s, [])
+    // dirty: a changed entry, and what was there when it was last handed over.
+    const kept = new Map(start), dirty = new Map()
     let bytes = 2, timer = null
     for (const [k, v] of kept) bytes += size(k, v)
     const flush = () => {
       clearTimeout(timer); timer = null
       if (!dirty.size) return
-      const out = [...dirty].map((k) => [k, kept.has(k) ? kept.get(k) : null])
+      const out = [...dirty].map(([k, was]) => [k, kept.get(k) ?? null, was])
       dirty.clear()
       post(toText(out))
     }
-    const soon = (k) => { dirty.add(k); timer ??= setTimeout(flush, 200) }
-    const put = (k, v) => {
+    const soon = (k, was) => { if (!dirty.has(k)) dirty.set(k, was ?? null); timer ??= setTimeout(flush, 200) }
+    const put = (name, text) => {
+      const k = whole(name), v = whole(text)
       if (!k || k.length > LONG) throw new Error('A key is 1 to 300 characters')
       const old = kept.get(k)
       if (old === v) return
       const next = bytes - (old === undefined ? 0 : size(k, old)) + size(k, v)
       if (next > LIMIT) throw new Error('This app is full: it can keep 5 MB')
       if (old === undefined && kept.size >= KEYS) throw new Error('This app is full: it can keep ' + KEYS + ' entries')
-      bytes = next; kept.set(k, v); soon(k)
+      bytes = next; kept.set(k, v); soon(k, old)
     }
-    const drop = (k) => {
-      const old = kept.get(k)
+    const drop = (name) => {
+      const k = whole(name), old = kept.get(k)
       if (old === undefined) return
-      bytes -= size(k, old); kept.delete(k); soon(k)
+      bytes -= size(k, old); kept.delete(k); soon(k, old)
     }
     addEventListener('pagehide', flush)
+    // Gone back to: WebKit shows the page as it was, with the entries it had then. It starts again from what there is now.
+    addEventListener('pageshow', (e) => { if (e.isTrusted && e.persisted) location.reload() })
     document.addEventListener('visibilitychange', () => document.hidden && flush())
     const names = (p) => [...kept.keys()].filter((k) => k.startsWith(p)).map((k) => k.slice(p.length))
     const fixed = (on, k, value) => Object.defineProperty(on, k, { value, configurable: false, writable: false })
     fixed(window, 'superagent', Object.freeze({ data: Object.freeze({
-      get: (key, fallback) => { const v = kept.get('d:' + String(key)); return v === undefined ? fallback : JSON.parse(v) },
+      get: (key, fallback) => { const v = kept.get(whole('d:' + String(key))); return v === undefined ? fallback : JSON.parse(v) },
       set: (key, value) => { const v = toText(value); v === undefined ? drop('d:' + String(key)) : put('d:' + String(key), v) },
       remove: (key) => drop('d:' + String(key)),
       keys: () => names('d:')
     }) }))
     fixed(window, '__saHandOver', flush)
-    const read = (k) => kept.get('l:' + k) ?? null
+    const read = (k) => kept.get(whole('l:' + k)) ?? null
     const api = {
       getItem: (k) => read(String(k)), setItem: (k, v) => put('l:' + String(k), String(v)), removeItem: (k) => drop('l:' + String(k)),
       clear: () => names('l:').forEach((k) => drop('l:' + k)), key: (n) => names('l:')[n] ?? null

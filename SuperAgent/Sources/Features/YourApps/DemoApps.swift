@@ -13,7 +13,7 @@ final class DemoApps: AppsLink {
         return !a.contains("-sidebarHarness") || a.firstIndex(of: "-macApps").map { $0 + 1 < a.count && a[$0 + 1] == "1" } == true
     }
 
-    struct Kept { var app: WireAppList.App; var page: String; var data: [String: String] }
+    struct Kept { var app: WireAppList.App; var page: String; var data: Entries }
     var kept: [Kept]
     var others = 0
     var appsReachable = true
@@ -43,7 +43,7 @@ final class DemoApps: AppsLink {
         #endif
     }
 
-    static func freezer(_ n: Int) -> [String: String] {
+    static func freezer(_ n: Int) -> Entries {
         func day(_ d: Int) -> String {
             let f = DateFormatter()
             f.locale = Locale(identifier: "en_US_POSIX")
@@ -57,12 +57,17 @@ final class DemoApps: AppsLink {
         let items = all.prefix(n).enumerated().map { i, x in
             ["id": "demo\(i)", "name": x.0, "kind": x.1, "drawer": x.2, "qty": x.3, "frozen": day(x.4), "best": day(x.5)]
         }
-        return ["d:items": text(items)]
+        return ["d:items": Raw(Self.text(items))]
     }
     private static func text<T: Encodable>(_ v: T) -> String {
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return (try? e.encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    /// One JSON object, as the Mac writes it, with every name its own.
+    private static func object(_ d: Entries) -> String {
+        "{" + d.pairs.map { p in p.map { text([$0]).dropFirst().dropLast() }.joined(separator: ":") }.joined(separator: ",") + "}"
     }
 
     func apps(_ method: String, _ p: [String: JSONValue]) async throws -> Data {
@@ -79,7 +84,7 @@ final class DemoApps: AppsLink {
         guard let i = kept.firstIndex(where: { $0.app.id == p["id"]?.stringValue }) else {
             throw RpcError(code: "not-found", message: "This app is not on your Mac any more.")
         }
-        let page = Data(kept[i].page.utf8), data = Self.text(kept[i].data), rev = appHash(data)
+        let page = Data(kept[i].page.utf8), data = Self.object(kept[i].data), rev = appHash(Raw(data))
         switch method {
         case "apps.state": return try JSONEncoder().encode(WireAppState(page: appHash(page), data: rev, unsaved: false))
         case "apps.open":
@@ -90,16 +95,16 @@ final class DemoApps: AppsLink {
             if p["part"]?.numberValue == 0 { parts = [] }
             parts.append(p["text"]?.stringValue ?? "")
             if Double(parts.count) < p["of"]?.numberValue ?? 1 { return try JSONEncoder().encode(WireAppSaved(more: true)) }
-            let rows = try JSONDecoder().decode([[String?]].self, from: Data(parts.joined().utf8))
+            let rows = try JSONDecoder().decode([[Raw?]].self, from: Data(parts.joined().utf8))
             var next = kept[i].data, clash: [String] = []
             for r in rows {
                 guard r.count == 3, let k = r[0] else { continue }
                 if next[k] == r[1] { continue }
-                if next[k].map(appHash) != r[2] { clash.append(k) } else { next[k] = r[1] }
+                if next[k].map(appHash) != r[2]?.text { clash.append(k.text) } else { next[k] = r[1] }
             }
             if !clash.isEmpty { return try JSONEncoder().encode(WireAppSaved(conflict: clash)) }
             kept[i].data = next
-            return try JSONEncoder().encode(WireAppSaved(saved: true, data: appHash(Self.text(next)), was: rev))
+            return try JSONEncoder().encode(WireAppSaved(saved: true, data: appHash(Raw(Self.object(next))), was: rev))
         default: throw RpcError(code: "bad-params", message: "unknown method")
         }
     }

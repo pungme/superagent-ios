@@ -10,6 +10,7 @@ final class LockedPage: NSObject, AppSurface {
     let view: WKWebView
     private let own: String
     private let bin: Bin
+    private var ends: [Date] = []
 
     static func make(_ session: AppSession, proxyPort: NWEndpoint.Port = 9) async throws -> LockedPage {
         try await AppLock.prove()
@@ -80,11 +81,13 @@ final class LockedPage: NSObject, AppSurface {
     }
 
     fileprivate func said(_ m: WKScriptMessage) {
-        guard m.frameInfo.isMainFrame, m.webView === view, m.frameInfo.request.url?.absoluteString.hasPrefix(own) == true,
-              let text = m.body as? String, text.utf8.count <= AppLimits.dataBytes * 3,
-              let rows = try? JSONDecoder().decode([[String?]].self, from: Data(text.utf8)) else { return }
-        var changes: [(key: String, value: String?)] = []
-        for r in rows { guard r.count == 2, let k = r[0] else { return }; changes.append((k, r[1])) }
+        guard m.webView === view, m.frameInfo.request.url?.absoluteString.hasPrefix(own) == true,
+              m.frameInfo.isMainFrame else { return }
+        // Never in silence: the page shows it, so the person has to hear that it is not kept.
+        guard let text = m.body as? String, text.utf8.count <= AppLimits.dataBytes * 6,
+              let rows = try? JSONDecoder().decode([[Raw?]].self, from: Data(text.utf8)) else { return session.lostSomething() }
+        var changes: [AppSession.Entered] = []
+        for r in rows { guard r.count == 3, let k = r[0] else { return session.lostSomething() }; changes.append(.init(key: k, value: r[1], was: r[2])) }
         session.enter(changes)
     }
 
@@ -110,15 +113,21 @@ extension LockedPage: WKNavigationDelegate, WKUIDelegate {
         p.isLockdownModeEnabled = true
         // It stays at its own address, in its one frame. No link opens anything, here or in another app.
         guard let to = a.request.url?.absoluteString, to.hasPrefix(own), a.targetFrame?.isMainFrame == true, !a.shouldPerformDownload else { return (.cancel, p) }
-        let here = w.url?.absoluteString.prefix { $0 != "#" } ?? ""
-        // Another page of its own: with the entries as they are by then.
-        if to.prefix(while: { $0 != "#" }) != here || a.navigationType == .reload { await handOver(); prepare() }
+        // Every start of a page of its own is with the entries as they are by then, also the same address once more. Only a jump
+        // within the page is no start.
+        let jump = to.contains("#") && to.prefix { $0 != "#" } == w.url?.absoluteString.prefix { $0 != "#" } && a.navigationType != .reload
+            && a.navigationType != .backForward
+        if !jump { await handOver(); prepare() }
         return (.allow, p)
     }
     func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         r.canShowMIMEType && r.response.url?.absoluteString.hasPrefix(own) == true ? .allow : .cancel
     }
-    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { show() }
+    /// Started again, but not for ever: one that ends three times within half a minute waits for the person.
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+        ends = ends.filter { $0.timeIntervalSinceNow > -30 } + [.now]
+        if ends.count >= 3 { ends = []; session.stopped = true } else { show() }
+    }
     func webView(_ w: WKWebView, decideMediaCapturePermissionsFor o: WKSecurityOrigin, initiatedBy f: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }
     /// With its answer handed back: a near miss is never called, and iOS would ask the person (AppLockTests checks every one).
     func webView(_ w: WKWebView, requestDeviceOrientationAndMotionPermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo,

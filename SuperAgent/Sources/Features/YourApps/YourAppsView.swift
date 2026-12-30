@@ -132,9 +132,9 @@ struct YourAppsView: View {
                 .buttonStyle(.borderless).superFont(14).frame(minHeight: 48)
             }
         } header: {
-            Text("Deleted on your Mac").textCase(nil)
+            Text("Only on this \(device)").textCase(nil)
         } footer: {
-            Text("What you added here last never reached your Mac. Copy it before you remove it.").superFont(12.5).foregroundStyle(Theme.textSecondary)
+            Text("These apps were deleted on your Mac or open only there now. What you added here last never reached them. Copy it before you remove it.").superFont(12.5).foregroundStyle(Theme.textSecondary)
         }
         .listRowBackground(Theme.card)
         .confirmationDialog("Remove what was not saved?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -168,7 +168,8 @@ struct AppScreen: View {
             notice
             ZStack {
                 Theme.content
-                if let page { LockedPageView(page: page) }
+                if session.stopped { note("This app keeps stopping", "What you added is kept.") { session.showSaved() } }
+                else if let page { LockedPageView(page: page) }
                 else if let why = notLocked { note("Not opened", why) }
                 else if session.canShow { ProgressView() }
                 else if let why = session.cannotOpen { note("This app did not open", why) { Task { await session.check() } } }
@@ -235,6 +236,7 @@ struct AppScreen: View {
     // MARK: What is said about saving
 
     private var status: (words: String, bad: Bool) {
+        if session.somethingLost, session.trouble == nil { return ("Not saved", true) }
         if session.trouble != nil { return (session.isUnsaved ? "Not saved" : "Not on your Mac", true) }
         if session.isUnsaved { return apps.reachable ? ("Saving…", false) : ("Not saved on your Mac yet", true) }
         if !apps.reachable { return ("Your Mac is offline", false) }
@@ -254,7 +256,11 @@ struct AppScreen: View {
         case .gone(let why): bar(session.isUnsaved ? "Not saved. \(why) What you added is kept on this \(device)." : why) {}
         case .phoneFull: bar("Not saved. This \(device) has no room left. Do not close the app, and free some space.") {}
         case nil:
-            if !apps.reachable, session.canShow {
+            if session.somethingLost {
+                bar("Something you just entered was not saved, though the app may still show it.") {
+                    Button("Show what is saved") { session.showSaved() }
+                }
+            } else if !apps.reachable, session.canShow {
                 bar("Your Mac is offline. What you add stays on this \(device) and is saved when your Mac is back.") {}
             } else if session.hasNewer {
                 bar("Changed on your Mac.") { Button("Show") { Task { await session.showNewer() } } }
