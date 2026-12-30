@@ -72,7 +72,9 @@ struct SuperAgentApp: App {
                 .environment(app)
                 // App Store renewals reach the relay from here, so Plus doesn't lapse at the end of a period.
                 .task { await PlusStore.forwardRenewals { app.machines.map(\.id) } }
+                .task { await WatchCompanion.shared.publishWhileActive() }
                 .onAppear {
+                    WatchCompanion.shared.start(app)
                     PushDelegate.app = app
                     _ = AppIcon.shared   // tells the share sheet which icon this phone wears
                     HangGuard.shared.start()

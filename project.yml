@@ -23,6 +23,7 @@ targets:
     sources:
       - SuperAgent/Sources
       - SuperAgent/Resources
+      - WatchShared
       # Shared with the share extension — plain files, no framework.
       - path: Shared
     info:
@@ -98,6 +99,8 @@ targets:
         ENABLE_PREVIEWS: YES
         SWIFT_STRICT_CONCURRENCY: complete
     dependencies:
+      - target: SuperAgentWatch
+        embed: true
       - target: SuperAgentShare
         embed: true
       - target: SuperAgentNotify
@@ -178,6 +181,69 @@ targets:
         PRODUCT_NAME: SuperAgentNotify
         CODE_SIGN_ENTITLEMENTS: SuperAgentNotify/SuperAgentNotify.entitlements
         SWIFT_STRICT_CONCURRENCY: complete
+  # BEGIN Watch: isolated targets; no signing/profile changes to existing targets.
+  SuperAgentWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - SuperAgentWatch
+      - WatchShared
+      - Shared/CompanionSummary.swift
+    info:
+      path: SuperAgentWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Superagent
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: dev.pungme.superagent.ios
+        WKWatchOnly: false
+        WKRunsIndependentlyOfCompanionApp: false
+        WKSupportsAlwaysOnDisplay: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.watch
+        CODE_SIGN_ENTITLEMENTS: SuperAgentWatch/Watch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_STRICT_CONCURRENCY: complete
+    dependencies:
+      - target: SuperAgentWatchWidgets
+        embed: true
+  SuperAgentWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - SuperAgentWatchWidgets
+      - WatchShared
+      - Shared/CompanionSummary.swift
+    info:
+      path: SuperAgentWatchWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Needs you
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.watch.widgets
+        CODE_SIGN_ENTITLEMENTS: SuperAgentWatchWidgets/Watch.entitlements
+        SWIFT_STRICT_CONCURRENCY: complete
+  WatchProtocolTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - WatchProtocolTests
+      - WatchShared
+      - Shared/CompanionSummary.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.watch.protocoltests
+  # END Watch
   SuperAgentTests:
     type: bundle.unit-test
     platform: iOS
@@ -223,3 +289,15 @@ schemes:
     test:
       config: Debug
       targets: [SuperAgentTests, SuperAgentUITests]
+  SuperAgentWatch:
+    build:
+      targets:
+        SuperAgentWatch: all
+    run:
+      config: Debug
+  WatchProtocolTests:
+    build:
+      targets:
+        WatchProtocolTests: all
+    test:
+      targets: [WatchProtocolTests]
