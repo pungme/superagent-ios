@@ -22,10 +22,16 @@ extension XCUIApplication {
     func reveal(_ element: XCUIElement, swipes: Int = 8) -> XCUIElement {
         for _ in 0..<swipes {
             if element.waitForExistence(timeout: 1.5), element.isHittable { return element }
-            swipeUp()
+            scrollUp()
         }
         return element
     }
+
+    /// The window lies as it is drawn. On an unfolded iPhone Duo XCTest holds the app itself for upright (669×951 for a
+    /// window of 951×669), so a tap or swipe aimed at the app lands elsewhere.
+    var drawn: XCUIElement { windows.firstMatch.exists ? windows.firstMatch : self }
+
+    func scrollUp() { drawn.swipeUp() }
 
     /// The agent / model / mode pills fold behind the logo, and the app remembers
     /// the last choice between launches: put them back to folded.

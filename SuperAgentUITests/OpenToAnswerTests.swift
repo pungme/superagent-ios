@@ -149,7 +149,7 @@ final class OpenToAnswerTests: XCTestCase {
         bringUp()
         XCTAssertTrue(allow.waitForExistence(timeout: 10))
         sleep(1)
-        let f = allow.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+        let f = allow.frame, spot = app.drawn.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
         app.buttons["request-close"].firstMatch.tap()
         var w = watched()
         for _ in 0..<4 where w.early == 0 {
