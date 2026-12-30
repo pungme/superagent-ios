@@ -8,7 +8,7 @@
 | --- | --- |
 | Project/chat open and Back | Native NavigationStack and interactive back; custom split-pane transitions use navigation timing. |
 | Tabs | Native TabView selection; each stack retains its place. |
-| Sidebar open/close, project/workspace groups | Shared navigation/change timing; interactive swipe remains finger-driven. |
+| Sidebar open/close, project/workspace groups | Shared navigation/change timing; interactive swipe remains finger-driven. What is folded is stored with @AppStorage, which drops `withAnimation`: the list animates on the stored value instead. |
 | Workspace switch | Instant data replacement; never animate an old workspace into a new one. |
 | Sheets, menus, attachments picker, share/file viewer | Native presentations and dismissals, with system accessibility behavior. |
 | Agent inserted | Existing fresh-ID detection, short fade in place; initial history is not fresh. |
@@ -27,6 +27,6 @@
 
 ## Guardrails
 
-Reduce Motion, Low Power Mode and VoiceOver suppress custom motion; changing Low Power Mode while open updates the policy. No haptics are added to polling or streaming. Decorative agent/streaming pulses and continuous flow lights are removed. Acknowledgement overlays cannot receive touches or accessibility focus. No changes to `PrependKeeper`, `Turns`, content offset logic, Face ID or approval dispatch.
+Reduce Motion, Low Power Mode and VoiceOver suppress custom motion; changing Low Power Mode while open updates the policy. System navigation is left whole (no `disablesAnimations`: that blanked the page while a chat opened at launch). Outside `AppMotion` on purpose: animations that follow a finger or the keyboard (photo and page zoom, swipe to reply, keyboard inset) and scrolling to a place. No haptics are added to polling or streaming. Decorative agent/streaming pulses and continuous flow lights are removed. Acknowledgement overlays cannot receive touches or accessibility focus. No changes to `PrependKeeper`, `Turns`, content offset logic, Face ID or approval dispatch.
 
-Baseline: origin/main `8105142`. Pending branches reviewed: `545b989` (agents) and `eb19b69` (history/composer). Merge-tree checks against both pending branch tips are clean (no conflicting files). Simulator evidence and targeted test output still need validation.
+Checked on iPhone Duo, folded and open: streaming scroll tests on old and new builds behave alike, and Reduce Motion was recorded.
