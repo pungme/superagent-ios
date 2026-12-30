@@ -33,52 +33,30 @@ final class MotionTests: XCTestCase {
         }
     }
 
-    /// An approval's Allow must be where it is drawn or where the list has already put it, never somewhere between:
-    /// while a card glides, a tap at its final place is a tap on that card.
+    /// What `AnswerRest` lets through; the real card in the real list: `AnswerUnderTheFingerUITests`.
     @MainActor
-    func testATapDuringAGlideLandsOnTheCardThatBelongsThere() async throws {
-        let model = GlidingRows()
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: GlidingRowsView(model: model))
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        // Longer than the pause a list needs between two glides.
-        try await Task.sleep(for: .seconds(1))
-        func button(_ tag: Int) throws -> UIView { try XCTUnwrap(window.viewWithTag(tag)) }
-        func center(_ v: UIView) -> CGPoint { v.convert(CGPoint(x: v.bounds.midX, y: v.bounds.midY), to: window) }
-        /// Where it is drawn now, every layer above it included.
-        func drawn(_ v: UIView) throws -> CGPoint {
-            let layer = try XCTUnwrap(v.layer.presentation()), root = try XCTUnwrap(window.layer.presentation())
-            return layer.convert(CGPoint(x: layer.bounds.midX, y: layer.bounds.midY), to: root)
-        }
-        let top = center(try button(1))
-        model.ids = [3, 1, 2]
-        var sawItMoving = false
-        for _ in 0..<40 {
-            try await Task.sleep(for: .milliseconds(8))
-            let moving = try button(3)
-            guard abs(try drawn(moving).y - center(moving).y) > 4 else { continue }
-            sawItMoving = true
-            XCTAssertEqual(center(moving).y, top.y, accuracy: 1, "its place is final from the first frame")
-            XCTAssertEqual(window.hitTest(top, with: nil)?.tag, 3)
-        }
-        XCTAssertTrue(sawItMoving, "the card glided")
+    func testACardThatJustMovedTakesNoAnswer() {
+        let rest = AnswerRest(), t = Date()
+        func at(_ s: Double) -> Date { t.addingTimeInterval(s) }
+        rest.saw("a", request: "1", top: 100, bottom: 200, now: at(0))
+        XCTAssertFalse(rest.takesAnswer("a", now: at(0.1)), "it only just came")
+        XCTAssertTrue(rest.takesAnswer("a", now: at(0.5)))
+        rest.saw("a", request: "1", top: 100, bottom: 200, now: at(1))
+        XCTAssertTrue(rest.takesAnswer("a", now: at(1)), "a poll that moves nothing costs no tap")
+        rest.saw("a", request: "1", top: 180, bottom: 280, now: at(2))
+        XCTAssertFalse(rest.takesAnswer("a", now: at(2.2)), "it jumped")
+        XCTAssertTrue(rest.takesAnswer("a", now: at(2.5)))
+        rest.saw("a", request: "1", top: 180, bottom: 300, now: at(3))
+        XCTAssertFalse(rest.takesAnswer("a", now: at(3.1)), "it grew: its buttons moved")
+        rest.saw("a", request: "2", top: 180, bottom: 300, now: at(4))
+        XCTAssertFalse(rest.takesAnswer("a", now: at(4.1)), "another request in the same place")
+        rest.scrolling = true
+        rest.saw("a", request: "2", top: 20, bottom: 140, now: at(5))
+        rest.saw("b", request: "3", top: 140, bottom: 240, now: at(5))
+        rest.scrolling = false
+        XCTAssertTrue(rest.takesAnswer("a", now: at(5)), "the finger moved the list: the next tap answers")
+        XCTAssertTrue(rest.takesAnswer("b", now: at(5)))
+        rest.saw("b", request: nil, top: 0, bottom: 0, now: at(6))
+        XCTAssertTrue(rest.takesAnswer("b", now: at(6)))
     }
-}
-
-@Observable private final class GlidingRows { var ids = [1, 2, 3] }
-
-private struct GlidingRowsView: View {
-    let model: GlidingRows
-    var body: some View {
-        List(model.ids, id: \.self) { TaggedButton(tag: $0).frame(height: 80) }
-            .motionRows(model.ids)
-    }
-}
-
-private struct TaggedButton: UIViewRepresentable {
-    let tag: Int
-    func makeUIView(context: Context) -> UIButton { let b = UIButton(type: .system); b.setTitle("Allow", for: .normal); b.tag = tag; return b }
-    func updateUIView(_ view: UIButton, context: Context) { view.tag = tag }
 }

@@ -422,3 +422,105 @@ final class ConductorHarnessMac {
         return rows
     }
 }
+
+#if DEBUG
+import UIKit
+import SwiftUI
+
+/// `-agentsTrade`: three agents that each ask for a yes and trade places every 1.2 seconds, and a watch that notes for
+/// every touch which card was DRAWN under the finger (the layers on screen, a glide halfway included) and which one was
+/// answered. UI tests read it (`tap-watch`): a tap may answer the card drawn there, or none.
+@MainActor
+final class TapWatch: NSObject, UIGestureRecognizerDelegate {
+    static let shared = TapWatch()
+    nonisolated static let on = ProcessInfo.processInfo.arguments.contains("-agentsTrade")
+    /// `-agentsStay`: the same cards, standing still.
+    nonisolated static let stay = ProcessInfo.processInfo.arguments.contains("-agentsStay")
+    private struct Weak { weak var view: UIView? }
+    private var cards: [String: Weak] = [:]
+    private weak var window: UIWindow?
+    private(set) var touches = 0
+    /// Touches that met a card drawn away from its place.
+    private(set) var moving = 0
+    private(set) var answers: [String] = []
+    private var drawn = "none"
+    /// Where each card stands and since when; how long the touched one had stood there when the finger came down.
+    private var stands: [String: (y: CGFloat, since: Date)] = [:]
+    private var stood = 0
+    let report = UILabel()
+
+    static var sessions: [WireConductorSession] {
+        let turn = stay ? 0 : Int(Date().timeIntervalSinceReferenceDate / 1.2) % 3
+        let base = Date().timeIntervalSince1970 * 1000 - 120_000
+        return (0..<3).map { i in
+            WireConductorSession(chatId: "t\(i)", title: "Agent \(["One", "Two", "Three"][i])", ticket: 301 + i, summary: "", status: "needs-you",
+                                 updatedAt: base + Double((i + turn) % 3) * 1000,
+                                 approval: .init(requestId: "t\(i)", preview: "git status", line: "Wants to run: git status"))
+        }
+    }
+
+    func add(_ id: String, _ view: UIView) {
+        cards[id] = Weak(view: view)
+        guard window == nil, let w = view.window else { return }
+        window = w
+        let g = UILongPressGestureRecognizer()
+        g.minimumPressDuration = 0; g.cancelsTouchesInView = false; g.delaysTouchesEnded = false; g.delegate = self
+        w.addGestureRecognizer(g)
+        report.accessibilityIdentifier = "tap-watch"
+        report.isAccessibilityElement = true
+        report.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+        report.alpha = 0.02
+        w.addSubview(report)
+        CADisplayLink(target: self, selector: #selector(look)).add(to: .main, forMode: .common)
+        say()
+    }
+
+    @objc private func look() {
+        for (id, c) in cards {
+            guard let v = c.view, let w = v.window else { continue }
+            let y = v.convert(v.bounds, to: w).minY
+            if let s = stands[id], abs(s.y - y) < 2 { continue }
+            stands[id] = (y, Date())
+        }
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    /// Asked for every new touch, before any button hears of it.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let window, let root = window.layer.presentation() else { return false }
+        let point = touch.location(in: window)
+        touches += 1
+        drawn = "none"
+        look()
+        for (id, c) in cards {
+            guard let v = c.view, v.window != nil, let l = v.layer.presentation() else { continue }
+            let shown = l.convert(l.bounds, to: root), place = v.convert(v.bounds, to: window)
+            guard shown.contains(point) else { continue }
+            drawn = id
+            stood = Int(min(9999, Date().timeIntervalSince(stands[id]?.since ?? .distantPast) * 1000))
+            if abs(shown.minY - place.minY) > 2 { moving += 1 }
+        }
+        say()
+        return false
+    }
+
+    func answered(_ id: String) {
+        answers.append("\(drawn)>\(id)@\(stood)")
+        say()
+    }
+    private func say() { report.accessibilityLabel = "touches=\(touches) moving=\(moving) answers=\(answers.joined(separator: ","))" }
+
+    struct Mark: UIViewRepresentable {
+        let id: String
+        func makeUIView(context: Context) -> Spot { Spot() }
+        func updateUIView(_ v: Spot, context: Context) { v.id = id; v.note() }
+        final class Spot: UIView {
+            var id = ""
+            override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false }
+            required init?(coder: NSCoder) { nil }
+            override func didMoveToWindow() { super.didMoveToWindow(); note() }
+            func note() { if window != nil, !id.isEmpty { TapWatch.shared.add(id, self) } }
+        }
+    }
+}
+#endif

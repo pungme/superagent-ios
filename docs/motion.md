@@ -12,7 +12,7 @@
 | Workspace switch | Instant data replacement; never animate an old workspace into a new one. |
 | Sheets, menus, attachments picker, share/file viewer | Native presentations and dismissals, with system accessibility behavior. |
 | Agent inserted | Fades in and settles 6 pt into place; initial history is not fresh. |
-| Agent status/section/close | The dot turns to its new colour with one beat. A card that changes section waits a second, dimmed, then glides there and its edge lights up. While it glides a tap already lands on the card that belongs there (`MotionTests`). |
+| Agent status/section/close | The dot turns to its new colour with one beat. A card that changes section waits a second, dimmed, then glides there and its edge lights up. None of this moves while a card in the list waits for an answer (see Guardrails). |
 | Tapped receipt | The list scrolls to the agent, then its card stays lit for two seconds. |
 | Agent at work | A turning ring or a breathing dot (`WorkingSign`), run by Core Animation: no work per frame in the app. Quiet policy: a full, still dot. Not in the transcript. |
 | Message sent | The bubble rises 14 pt and fades in, in drawing only; a finite wash on the send mark. |
@@ -32,4 +32,6 @@
 
 Reduce Motion, Low Power Mode and VoiceOver suppress custom motion; changing Low Power Mode while open updates the policy. System navigation is left whole (no `disablesAnimations`: that blanked the page while a chat opened at launch). Outside `AppMotion` on purpose: animations that follow a finger or the keyboard (photo and page zoom, swipe to reply, keyboard inset) and scrolling to a place. No haptics are added to polling or streaming. The only thing that repeats is `WorkingSign`. Acknowledgement overlays cannot receive touches or accessibility focus. No changes to `PrependKeeper`, `Turns`, content offset logic, Face ID or approval dispatch.
 
-Checked on iPhone Duo, folded and open: streaming scroll tests on old and new builds behave alike, and Reduce Motion was recorded.
+**A tap answers the card drawn under the finger, or none.** A list gives its rows their final place at once and only draws them gliding there, so a tap during a glide lands on a card that is not the one you see. So a list with an open approval or question in it does not move by animation at all, before, during or after the change (`StandsWhileAsking`), and a request that came or jumped less than 0.4 s ago takes no answer (`AnswerRest`); scrolling by finger does not count as a jump. In a chat, opening or closing steps gives the same 0.4 s pause. Tests: `AnswerUnderTheFingerUITests` (real cards, real list), `MotionTests`.
+
+Chat scrolling: the transcript can jump when its oldest rows are trimmed as the finger comes down. That fault was there before this work and still is; the old and new builds did not differ measurably in the forced tests. Reduce Motion was recorded on iPhone Duo.

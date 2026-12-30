@@ -23,6 +23,7 @@ struct ConductorSummary: View {
     @State private var contentHeight: CGFloat = 0
     /// Agents whose question is opened out; the rest show a one-line row so the chat keeps the room.
     @State private var approvalProblem: String?
+    @State private var answerRest = AnswerRest()
     @State private var openedAsk: Set<String> = []
     /// A column narrower than the composer's `tightWidth` (a folded iPhone Duo's outer screen, an iPhone mini):
     /// smaller margins, the counts and the agent's title wrap instead of cutting off, Answer goes under the question.
@@ -51,6 +52,8 @@ struct ConductorSummary: View {
     var body: some View {
         stack
         .animation(AppMotion.animation(.navigation), value: live.map(\.chatId))
+        // One agent's question takes the place of the last one's here: never while a finger can still be on its way to it.
+        .modifier(StandsWhileAsking(asking: !asking.isEmpty))
         // Per project: a reused view that is handed another Conductor forgets the last one's agents at once.
         .task(id: workspace.id) {
             state = nil
@@ -84,7 +87,7 @@ struct ConductorSummary: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("conductor-needs-line")
                     .accessibilityHint("Opens the list of agents")
-                } else if !condensed { ForEach(asking.prefix(1)) { s in escalation(s) } }
+                } else if !condensed { ForEach(asking.prefix(1)) { s in escalation(s).modifier(AnswerPlace(rest: answerRest, session: s)) } }
                 if !condensed && showsCard && asking.count > 1 {
                     Button { showAgents(asking[1].chatId) } label: {
                         Text("\(asking.count - 1) more waiting for you").superFont(12, weight: .medium).foregroundStyle(CD.needsYou)
@@ -355,6 +358,7 @@ struct ConductorSummary: View {
 
     /// An option of an agent's question, sent to it as your reply.
     private func send(_ s: WireConductorSession, _ c: AskChoices, _ picked: [String]) {
+        guard answerRest.takesAnswer(s.chatId) else { return }
         connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, route: .card) { ok in
             if ok { Haptics.success() }
             Task { if let next = try? await connection.conductorState(workspaceId: workspace.id) { state = next } }
@@ -362,7 +366,7 @@ struct ConductorSummary: View {
     }
 
     private func answer(_ s: WireConductorSession, _ approve: Bool) {
-        guard let a = s.approval else { return }
+        guard let a = s.approval, answerRest.takesAnswer(s.chatId) else { return }
         Haptics.tap()
         Task {
             approvalProblem = await AgentApproval.answer(a, approve: approve, on: connection)
