@@ -238,6 +238,9 @@ struct ChatView: View {
     @State private var timeIds: Set<String> = []
     /// Opened from a Needs you card: the open request glows for a moment.
     @State private var highlightRequest = false
+    /// Came here for a request: until then its card is looked for as the chat's events arrive (showBuriedRequest).
+    @State private var requestWanted: (id: String?, until: Date)?
+    @State private var answering: RequestToAnswer?
     /// Which of the agent's questions have been answered, and with what.
     @State private var askAnswers: AskAnswers.Map = [:]
     /// The Mac's word on questions settled elsewhere (its card, Main's relayed copy, the agent's own
@@ -250,6 +253,7 @@ struct ChatView: View {
     /// The agent's last finished message, so a stream it replaced is not shown twice.
     @State private var lastReply: String?
     @State private var approvals = ApprovalStates()
+    @State private var answerRest = AnswerRest()
     /// Working while the Mac says this chat's agent process is alive (`live`,
     /// pushed on start/exit), or while text is streaming / a send is in flight.
     /// The last event alone was wrong: a turn that ended without a turn_end
@@ -522,6 +526,7 @@ struct ChatView: View {
                 showRequestIfAsked()
             }
             .onChange(of: app.focusRequestChatId) { _, _ in showRequestIfAsked() }
+            .answersRequest($answering, on: connection)
             // Off screen is off the wire: see Connection.watching. Coming back
             // resubscribes from lastSeq and catches up on whatever it missed.
             .onDisappear {
@@ -700,6 +705,7 @@ struct ChatView: View {
                 }
                 Color.clear.frame(height: 8)
             }
+            .environment(\.answerRest, answerRest)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .wrapped(at: settledWidth)
@@ -842,8 +848,11 @@ struct ChatView: View {
         // says false whenever a batch of rows outruns the anchor. Requiring
         // the phase to have passed through an actual touch first keeps a cold
         // open following the messages it just loaded.
+        .onAppear { answerRest.settle = { [prependKeeper] in prependKeeper.scrollView?.contentOffset.y += $0 } }
+        .onChange(of: transcript.events.count) { _, _ in answerRest.changed() }
         .onScrollPhaseChange { oldPhase, newPhase in
             scrollMetrics.fingerScrolling = newPhase == .interacting || newPhase == .decelerating
+            answerRest.scrolling = scrollMetrics.fingerScrolling
             // From the first touch, not from where the gesture rests: rows arrive during it too.
             if newPhase == .interacting, windowFloor == nil { windowFloor = window.firstItemId }
             guard newPhase == .idle, oldPhase == .interacting || oldPhase == .decelerating else {
@@ -1330,6 +1339,7 @@ struct ChatView: View {
         refreshMacAsks()
         if lastReply != d.lastReply { lastReply = d.lastReply }
         approvals = d.approvals
+        showBuriedRequest()
         // What is laid out right now, so a freeze report says what was on screen:
         // the two that froze builds 201 and 202 differed in size (54 turns, 5 turns)
         // and the report could not say which rows were being measured.
@@ -2423,7 +2433,9 @@ struct ChatView: View {
     /// it said, so go to the end and make it glow until it has been seen.
     private func showRequestIfAsked() {
         guard app.focusRequestChatId == chat.id else { return }
+        let named = app.focusRequestId
         app.focusRequestChatId = nil
+        app.focusRequestId = nil
         windowFloor = nil
         following = true
         atBottom = true
@@ -2433,6 +2445,22 @@ struct ChatView: View {
             try? await Task.sleep(for: .seconds(4))
             withAnimation(.easeOut(duration: 0.6)) { highlightRequest = false }
         }
+        requestWanted = (named, Date().addingTimeInterval(10))
+        showBuriedRequest()
+    }
+
+    /// A key's or a login's card stays up while the agent goes on, so it can be far above the end: then it comes to
+    /// the person. Once per visit, and never when the card itself is what they see.
+    private func showBuriedRequest() {
+        guard let wanted = requestWanted else { return }
+        guard Date() < wanted.until else { requestWanted = nil; return }
+        guard connection.state == .connected else { return }
+        switch OpenRequest.show(wanted.id, in: transcript.events) {
+        case .wait: return
+        case .here: break
+        case let .sheet(ask): answering = RequestToAnswer(chatId: chat.id, ask: ask)
+        }
+        requestWanted = nil
     }
 
     /// The transcript is not drawn until a layout shows it at its end (see `landed`), and at most

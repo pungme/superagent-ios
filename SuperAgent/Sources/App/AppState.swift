@@ -77,11 +77,18 @@ final class AppState {
             let chatId = args[i + 1]
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(3))
-                if let info = PushInfo(userInfo: ["sa": ["kind": "done", "chatId": chatId]]) {
+                if let info = PushInfo(userInfo: ["sa": Self.harnessPush(chatId, args)]) {
                     self?.openFromPush(info)
                 }
             }
         }
+    }
+
+    /// `-buriedKey`: the notification is about a request; `-tapNamed <id>` names it, as a newer Mac does.
+    private static func harnessPush(_ chatId: String, _ args: [String]) -> [String: Any] {
+        var sa: [String: Any] = ["kind": args.contains("-buriedKey") ? "approval" : "done", "chatId": chatId]
+        if let i = args.firstIndex(of: "-tapNamed"), i + 1 < args.count { sa["approvalId"] = args[i + 1] }
+        return sa
     }
 
     /// Back to the Welcome screen: the demo's made-up Mac goes, nothing was saved for it.
@@ -167,6 +174,8 @@ final class AppState {
     var focusRequestChatId: String?
     var summaryRequest: RequestToAnswer?
     var summaryOverviewOpens = 0
+    /// Which request that is, when it was named. Set before `focusRequestChatId`, each time.
+    var focusRequestId: String?
     /// Bumped when a connection's chat list changes, so a pending push open can retry.
     var chatsVersion = 0
     func openFromPush(_ info: PushInfo) {
@@ -174,6 +183,11 @@ final class AppState {
             selectedMachineId = id
         } else if let ws = info.workspaceId, let m = machines.first(where: { connections[$0.id]?.tree.flatMap(\.workspaces).contains { $0.id == ws } ?? false }) {
             selectedMachineId = m.id
+        }
+        // An agent that asks: its chat shows the request, wherever it stands in it.
+        if info.kind == "approval" {
+            focusRequestId = info.approvalId
+            focusRequestChatId = info.chatId
         }
         openChatId = info.chatId
     }

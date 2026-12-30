@@ -97,7 +97,7 @@ asked what exists rather than the app trusting what it recorded).
 | Context meter (used / window, model) | ❌ | the desktop's bar under the composer |
 | Model / Mode pickers (restart on change) | ✅ | |
 | Approvals (Ask mode), guardrail prompts | ✅ | + push with Approve/Deny; pushes are end-to-end encrypted (the Mac seals them, `SuperAgentNotify` opens them; a phone that can't shows "Superagent · An agent needs you"); the Mac's plain sentence and "careful" tag; the whole command behind "Show all N lines"; "Allow for this turn" on the injection check; an expired one says so, with Show again where the Mac keeps it |
-| Use of a kept key, use of a saved login (`run_with_key`, `sign_in`) | ✅ | the Mac's whole card; Allow once is signed by this device's own key after Face ID / Touch ID / passcode (`ApprovalKey`, `SecureAnswer`), the Mac checks it. "Always for this project" stays on the Mac. An older Mac: the notice, as before |
+| Use of a kept key, use of a saved login (`run_with_key`, `sign_in`) | ✅ | the Mac's whole card; Allow once is signed by this device's own key after Face ID / Touch ID / passcode (`ApprovalKey`, `SecureAnswer`), the Mac checks it. "Always for this project" stays on the Mac. An older Mac: the notice, as before. "Open to answer" and a tapped notification show the card itself over the screen, wherever it stands in its chat (`RequestSheet`; Mac `approvals` ≥ 2 gives it by its id), or one line why not |
 | The key box (`ask_for_key`: pasting a key or a password) | ❌ | a notice says it is on the Mac; designed, not built |
 | Interrupt (Stop) | ✅ | |
 | Paste / attach images | ✅ | photos, browser capture |

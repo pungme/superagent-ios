@@ -701,9 +701,15 @@ struct AskParts: View {
                             retry: { if rest?.takesAnswer(Self.key(i, c)) != false { retry(c) } },
                             choose: {
                                 guard rest?.takesAnswer(Self.key(i, c)) != false else { return }
+                                #if DEBUG
+                                if TapWatch.arrive != nil { return TapWatch.shared.answered(c.question, key: Self.key(i, c)) }
+                                #endif
                                 choose(c, $0)
                             })
                     .modifier(AnswerPlace(rest: rest, key: Self.key(i, c), request: "ask"))
+                    #if DEBUG
+                    .background { if TapWatch.arrive != nil { TapWatch.Mark(id: c.question) } }
+                    #endif
             case .pending:
                 AskPlaceholder(text: "Writing a question…")
             case .unreadable:
@@ -900,6 +906,9 @@ struct ApprovalCard: View {
     var body: some View {
         Group { if kind == "handoff" { handoff } else { approval } }
             .modifier(AnswerPlace(rest: rest, key: id, request: waiting ? id : nil))
+            #if DEBUG
+            .background { if TapWatch.arrive != nil { TapWatch.Mark(id: id) } }
+            #endif
             .modifier(RequestGlow(on: highlight && waiting))
             .modifier(RequestClock(until: expiresAt > 0 ? Date(timeIntervalSince1970: expiresAt / 1000) : .distantFuture, over: $over))
     }

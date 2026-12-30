@@ -82,6 +82,7 @@ struct ConductorAgentsView: View {
     @State private var query = ""
     @State private var filter: AgentFilter = .active
     @State private var inspecting: WireConductorSession?
+    @State private var answering: RequestToAnswer?
     @State private var inspectedForTest = false
     @State private var showMemory = false
     @State private var showRules = false
@@ -108,6 +109,7 @@ struct ConductorAgentsView: View {
     /// Cards that changed section stay in the old one a moment, then glide (Protocol/SectionLinger.swift).
     @State private var linger = SectionLinger()
     @State private var lingerTimer: Task<Void, Never>?
+    @State private var answerRest = AnswerRest()
     private var allCards: [WireConductorSession] {
         let real = Dictionary(sessions.map { ($0.chatId, $0) }, uniquingKeysWith: { a, _ in a })
         return orderAgents(linger.placed(sessions), filter: filter, query: query, groups: groups).map { real[$0.chatId] ?? $0 }
@@ -217,8 +219,9 @@ struct ConductorAgentsView: View {
             // It refreshes every few seconds; a pull asks now (after the Mac wakes, say).
             .refreshable { await load() }
             .modifier(OwnMacAsk(connection: connection, ask: $macAsk) { Task { await load() } })
-            // A row whose activity moves it glides to its new place instead of jumping.
+            // A row whose activity moves it glides to its new place instead of jumping; none does while a card waits for an answer.
             .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: cards.map(\.chatId))
+            .modifier(StandsWhileAsking(asking: cards.contains(where: \.hasRequest)))
             .listSectionSpacing(0)
             .scrollContentBackground(.hidden)
             .background(Theme.content)
@@ -280,6 +283,7 @@ struct ConductorAgentsView: View {
         }
         .modifier(AutoAllowAsk(connection: connection, ask: $autoAllowAsk, problem: $autoAllowProblem) { _ in Task { await load() } })
         .task { if full { await connection.loadAccounts() } }
+        .answersRequest($answering, on: connection) { Task { await load() } }
         .sheet(item: $inspecting) { s in
             SessionInspectorSheet(connection: connection, session: s, workspaceId: workspace.id,
                                   open: { id in
@@ -317,6 +321,7 @@ struct ConductorAgentsView: View {
         }
         #endif
         .onScrollPhaseChange { old, phase in
+            answerRest.scrolling = phase == .interacting || phase == .decelerating
             #if DEBUG
             // UI tests (`-conductorPollFast`): how long each glide after the finger lifted lasted, in ms.
             if phase == .decelerating { glideFrom = Date() }
@@ -529,7 +534,8 @@ struct ConductorAgentsView: View {
         lingerTimer = Task { @MainActor in
             try? await Task.sleep(for: .seconds(wait))
             if Task.isCancelled { return }
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { stepLinger(sessions) }
+            answerRest.changed()
+            withAnimation(sessions.contains(where: \.hasRequest) || reduceMotion ? nil : .smooth(duration: 0.28)) { stepLinger(sessions) }
         }
     }
 
@@ -539,9 +545,10 @@ struct ConductorAgentsView: View {
                  isLast: isLast,
                  showCommand: shownCommands.contains(s.chatId),
                  toggleCommand: { toggle(s.chatId) },
-                 answer: { approve, turn in answer(s, approve, turn: turn) },
-                 answerAsk: { c, picked in answerAsk(s, c, picked) },
+                 answer: { approve, turn in if answerRest.takesAnswer(s.chatId) { answer(s, approve, turn: turn) } },
+                 answerAsk: { c, picked in if answerRest.takesAnswer(s.chatId) { answerAsk(s, c, picked) } },
                  replyToAsk: { goInside(s) },
+                 openRequest: { if let a = s.approval { Haptics.tap(); answering = RequestToAnswer(chatId: s.chatId, approval: a) } },
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
                  shiftFrom: shifted[s.chatId],
@@ -550,6 +557,10 @@ struct ConductorAgentsView: View {
                  cleanupWord: ConductorCleanupWords.word(for: s, days: state?.cleanupDays, asks: state?.cleanupAsks == true),
                  openRunning: { Haptics.tap(); goInside(s) })
             .id(s.chatId)
+            #if DEBUG
+            .background { if TapWatch.on { TapWatch.Mark(id: s.chatId) } }
+            #endif
+            .modifier(AnswerPlace(rest: answerRest, key: s.chatId, request: s.requestKey))
             .contentShape(Rectangle())
             // A pointer or trackpad over a card lights it, as the Mac's cards do under the mouse.
             .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 14, style: .continuous).inset(by: 4))
@@ -789,7 +800,7 @@ struct ConductorAgentsView: View {
     /// Inside the agent: its own conversation. A closed one is not in the chat list, so it gets the quick look.
     private func goInside(_ s: WireConductorSession) {
         // Opened for what it wants: its conversation shows the request at once, highlighted.
-        if s.hasRequest { app.focusRequestChatId = s.chatId }
+        if s.hasRequest { app.focusRequestId = s.approval?.requestId; app.focusRequestChatId = s.chatId }
         if let chat = connection.chats.first(where: { $0.id == s.chatId }) { openChat(chat) } else { inspecting = s }
     }
 
@@ -903,7 +914,9 @@ struct ConductorAgentsView: View {
                 statuses[s.chatId] = s.status
             }
             stepLinger(next.sessions, first: state == nil)
-            if next != state { withAnimation(.snappy(duration: 0.25)) { state = next } }
+            let asking = sessions.contains(where: \.hasRequest) || next.sessions.contains(where: \.hasRequest)
+            if next != state { answerRest.changed() }
+            if next != state { withAnimation(asking ? nil : .snappy(duration: 0.25)) { state = next } }
             error = nil
             // An agent that starts to need you taps the phone, as a chat that needs you does.
             let now = next.sessions.filter { $0.status == "needs-you" }.count
@@ -1058,6 +1071,7 @@ struct AgentRow: View {
     var answerAsk: (AskChoices, [String]) -> Void = { _, _ in }
     /// It asked in plain words: open it to write an answer of your own.
     var replyToAsk: () -> Void = {}
+    var openRequest: () -> Void = {}
     /// Pulse this card (the baton lands: a wire pulse, then a bloom).
     var cue: AgentCue? = nil
     /// Just started: the wire draws itself in and the card grows out of it.
@@ -1336,7 +1350,7 @@ struct AgentRow: View {
 
     @ViewBuilder private func approvalButtons(_ a: WireConductorSession.Approval) -> some View {
         if AgentApproval.opensChat(a) {
-            Button(action: replyToAsk) {
+            Button(action: openRequest) {
                 Text("Open to answer").superFont(13, weight: .semibold).foregroundStyle(CD.accentText).lineLimit(1).fixedSize()
                     .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
             }
@@ -1852,6 +1866,7 @@ struct SessionInspectorSheet: View {
     var changed: () -> Void = {}
     @State private var macAsk: WireMacAsk?
     @State private var messages: [Connection.ConductorMessage] = []
+    @State private var answerRest = AnswerRest()
     @State private var text = ""
     @State private var selection: TextSelection?
     @FocusState private var typing: Bool
@@ -1860,6 +1875,7 @@ struct SessionInspectorSheet: View {
     @State private var merging = false
     @State private var confirmMerge = false
     @State private var showCommand = false
+    @State private var answering: RequestToAnswer?
     @State private var watchingChat = false
     /// Pictures picked for the next message (the Mac's card composer takes pasted pictures).
     @State private var pictures: [Attachment] = []
@@ -1896,7 +1912,7 @@ struct SessionInspectorSheet: View {
                     }
                     // Allow first, then Deny: the Mac's order and words everywhere a permission shows.
                     if AgentApproval.opensChat(a) {
-                        Button { open(session.chatId) } label: {
+                        Button { answering = RequestToAnswer(chatId: session.chatId, approval: a) } label: {
                             Text("Open to answer").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
                                 .background(CD.accent, in: Capsule())
                         }
@@ -1919,6 +1935,8 @@ struct SessionInspectorSheet: View {
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(CD.needsYou.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                // The same agent's next request takes the place of the last.
+                .modifier(AnswerPlace(rest: answerRest, key: session.chatId, request: a.requestId))
                 .padding(.horizontal, 14).padding(.bottom, 10)
             }
             if session.status != "closed", let p = session.progress, p.todoWords != nil {
@@ -1951,6 +1969,7 @@ struct SessionInspectorSheet: View {
             }
             .padding(.horizontal, 14).padding(.bottom, 10)
             .modifier(OwnMacAsk(connection: connection, ask: $macAsk, after: changed))
+            .answersRequest($answering, on: connection, done: changed)
             if connection.agentsLevel >= 1 {
                 Picker("Show", selection: $showsReport) {
                     Text("Report").tag(true)
@@ -2089,7 +2108,7 @@ struct SessionInspectorSheet: View {
     }
 
     private func answer(_ approve: Bool) {
-        guard let a = session.approval else { return }
+        guard let a = session.approval, answerRest.takesAnswer(session.chatId) else { return }
         Haptics.tap()
         Task { approvalProblem = await AgentApproval.answer(a, approve: approve, on: connection); changed() }
     }

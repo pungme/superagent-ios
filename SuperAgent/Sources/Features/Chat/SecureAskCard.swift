@@ -188,6 +188,9 @@ struct SecureAskCard: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(pending ? 0.5 : 0.15)))
         .modifier(RequestGlow(on: highlight && pending))
         .modifier(AnswerPlace(rest: rest, key: ask.id, request: pending ? ask.id : nil))
+        #if DEBUG
+        .background { if TapWatch.arrive != nil { TapWatch.Mark(id: ask.id) } }
+        #endif
         .modifier(RequestClock(until: ask.expires, over: $over))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("secure-ask")
@@ -198,6 +201,9 @@ struct SecureAskCard: View {
     private func send(_ approve: Bool) {
         // Not while the card only just came, or moved, under the finger. Face ID and the rest follow as before.
         guard rest?.takesAnswer(ask.id) != false else { return }
+        #if DEBUG
+        if TapWatch.arrive != nil { return TapWatch.shared.answered(ask.id) }
+        #endif
         busy = true
         problem = nil
         Task {
