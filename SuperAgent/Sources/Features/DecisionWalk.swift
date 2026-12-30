@@ -1,0 +1,114 @@
+import Foundation
+
+/// One thing the person has to decide in a Conductor's project: an agent's permission, key, sign-in or question.
+/// The Mac's rules (shared/decisions.ts), for the sheet that goes through them one after another (RequestSheet).
+struct Decision: Identifiable, Hashable {
+    enum Kind: Int { case still = 0, question = 1, go = 2 }
+    let session: WireConductorSession
+    let id: String
+    let kind: Kind
+
+    /// nil when nothing of this agent can be answered.
+    init?(_ s: WireConductorSession) {
+        guard s.status == "needs-you" else { return nil }
+        session = s
+        if let a = s.approval { (id, kind) = ("a:" + a.requestId, .still) }
+        else if let c = s.ask?.choices {
+            id = "q:\(s.chatId)@\(Int64(s.askAt ?? 0))#\(c.question)|" + c.options.map(\.label).joined(separator: "|")
+            kind = Self.letsOut(c) ? .go : .question
+        } else { return nil }
+    }
+
+    /// A question that lets something out or takes something away: last in line.
+    static func letsOut(_ c: AskChoices) -> Bool {
+        let words = (c.question + " " + (c.options.first?.label ?? "")).lowercased()
+        return words.range(of: #"\b(delete|remove|erase|wipe|drop|release|deploy|publish|ship|testflight|app store|go live|roll ?out|merge|land|push to main)\b"#,
+                           options: .regularExpression) != nil
+    }
+
+    /// Agents that stand still first, then questions, then what lets something out; the oldest first in each.
+    static func inOrder(_ list: [Decision]) -> [Decision] {
+        list.sorted {
+            let a = (Double($0.kind.rawValue), $0.session.askAt ?? $0.session.updatedAt), b = (Double($1.kind.rawValue), $1.session.askAt ?? $1.session.updatedAt)
+            return a != b ? a < b : $0.id < $1.id
+        }
+    }
+    static func open(_ sessions: [WireConductorSession]) -> [Decision] { inOrder(sessions.compactMap(Decision.init)) }
+}
+
+/// Where the person is in them. Going on, going back, Later and closing answer nothing.
+struct DecisionWalk: Equatable {
+    struct Settled: Equatable {
+        var text: String
+        /// Answered on this phone; else it went away while it was here.
+        var here: Bool
+        var at = Date.distantPast
+    }
+    /// Every decision of this round, the settled ones too: "2 of 3" counts these.
+    private(set) var round: [String] = []
+    private(set) var items: [String: Decision] = [:]
+    private(set) var done: [String: Settled] = [:]
+    private(set) var later: [String] = []
+    private(set) var cur: String?
+    var ended: Bool { cur == nil && !round.isEmpty }
+
+    init(_ open: [Decision] = [], at id: String? = nil) {
+        round = open.map(\.id)
+        items = Dictionary(open.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        cur = id.flatMap { items[$0] == nil ? nil : $0 } ?? round.first
+    }
+
+    var current: Decision? { cur.flatMap { items[$0] } }
+    var open: [String] { round.filter { done[$0] == nil } }
+    private var waiting: [String] { open.filter { !later.contains($0) } }
+    var position: Int { (cur.flatMap(round.firstIndex(of:)) ?? 0) + 1 }
+    /// There is another one to go on to.
+    var more: Bool { waiting.contains { $0 != cur } }
+    var answered: Int { done.values.filter(\.here).count }
+
+    /// The Mac's list changed. The one on screen is never replaced: something new that an agent stands still for goes
+    /// next, anything else last, and one that went away while on screen stays, settled, until the person goes on.
+    mutating func sync(_ now: [Decision]) {
+        let live = Dictionary(now.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for id in round {
+            if done[id] == nil, live[id] == nil { done[id] = Settled(text: "No longer open", here: false) }
+            else if done[id]?.here == false, live[id] != nil { done[id] = nil }
+        }
+        round.removeAll { done[$0]?.here == false && $0 != cur }
+        let added = Decision.inOrder(now.filter { items[$0.id] == nil || !round.contains($0.id) })
+        for d in now { items[d.id] = d }
+        var next = cur.flatMap(round.firstIndex(of:)).map { $0 + 1 } ?? 0
+        while next < round.count, done[round[next]] == nil, items[round[next]]?.kind == .still { next += 1 }
+        for d in added {
+            if d.kind == .still { round.insert(d.id, at: next); next += 1 } else { round.append(d.id) }
+        }
+        items = items.filter { round.contains($0.key) }
+        done = done.filter { round.contains($0.key) }
+        later.removeAll { !round.contains($0) || done[$0] != nil }
+        // "That's all" is over when something new waits.
+        if cur == nil, let first = added.first { cur = first.id }
+    }
+
+    mutating func show(_ id: String) {
+        guard items[id] != nil else { return }
+        cur = id
+        later.removeAll { $0 == id }
+    }
+    /// On to the next that waits, round to the ones before it, or to the end.
+    mutating func goOn() {
+        let i = cur.flatMap(round.firstIndex(of:)) ?? -1
+        cur = (Array(round.dropFirst(i + 1)) + round.prefix(i + 1)).first { $0 != cur && waiting.contains($0) }
+    }
+    /// Not now: the agent keeps waiting, nothing is sent.
+    mutating func putOff() {
+        guard let id = cur, done[id] == nil else { return }
+        if !later.contains(id) { later.append(id) }
+        goOn()
+    }
+    mutating func back() { if position > 1 { show(round[position - 2]) } }
+    mutating func settle(_ id: String, _ text: String, at: Date = .now) {
+        guard round.contains(id), done[id]?.here != true else { return }
+        done[id] = Settled(text: text, here: true, at: at)
+        later.removeAll { $0 == id }
+    }
+}

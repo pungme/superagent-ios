@@ -68,6 +68,14 @@ extension Connection {
                 return s
             }
         }
+        #if DEBUG
+        if HarnessApprovals.decisions {
+            let now = Date().timeIntervalSince1970 * 1000
+            return HarnessApprovals.waiting() + [
+                WireConductorSession(chatId: "w1", title: "Release notes", ticket: 222, summary: "", status: "working", updatedAt: now, icon: "docs", messages: 9),
+                WireConductorSession(chatId: "w2", title: "Search index", ticket: 223, summary: "Done, all green.", status: "idle", updatedAt: now - 9e6, icon: "research", messages: 9)]
+        }
+        #endif
         // `-conductorNineDone`: the user's 2026-11-30 iPad Conductor, nine agents, all done, nothing to answer.
         if ProcessInfo.processInfo.arguments.contains("-conductorNineDone") {
             let now = Date().timeIntervalSince1970 * 1000

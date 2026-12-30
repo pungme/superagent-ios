@@ -26,6 +26,8 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var multiple: Bool?
         var options: [Option]
         var fromText: Bool?
+        /// What the agent does once it is answered. Newer Macs.
+        var next: String? = nil
         var choices: AskChoices? {
             let opts = options.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
                 .map { AskChoices.Option(label: $0.label, hint: ($0.hint?.isEmpty ?? true) ? nil : $0.hint) }
@@ -80,6 +82,8 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     struct AskImage: Codable, Hashable, Sendable { var src: String; var alt: String? }
     /// The pictures that go with `ask`, in the order the agent wrote them. Newer Macs; nil without.
     var askImages: [AskImage]? = nil
+    /// When the question was asked (ms): the Mac then takes one answer to it, from whichever place is first. Newer Macs.
+    var askAt: Double? = nil
     /// Its last turn ended on the usage-limit message and nothing was sent since.
     var stalledOnLimit: Bool? = nil
     /// Every account it could run on is out: when the first resets (ms). It carries on by itself then.

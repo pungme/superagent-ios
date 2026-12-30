@@ -264,6 +264,10 @@ extension Connection {
             }
             do {
                 switch e.route {
+                case .card where e.askedAt != nil && (conductorLevel >= 6 || machine.id == "harness"):
+                    // Claimed first: answered on the Mac meanwhile, nothing is sent.
+                    _ = try await askAnswer(chatId: e.chatId, at: e.askedAt, choices: e.choices, text: e.text, deliver: true)
+                    finishAsk(key, .sent)
                 case .card:
                     try await conductorSend(chatId: e.chatId, text: e.text)
                     finishAsk(key, .sent)

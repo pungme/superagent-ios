@@ -111,6 +111,48 @@ enum HarnessApprovals {
     }
     static var settled = false
 
+    // MARK: `-decisions`: four things to decide, one after another
+
+    static var decisions: Bool { ProcessInfo.processInfo.arguments.contains("-decisions") }
+    /// Answered: request ids, and the agents whose question was.
+    static var over = Set<String>()
+    private static let began = Date()
+
+    /// A key (`c1`, its card far up in its chat), a careful command, a question with pictures and a merge. With `-decisionLate`
+    /// a second command comes after 8 s; with `-decisionElsewhere` the first is answered on the Mac after 8 s.
+    static func waiting() -> [WireConductorSession] {
+        let now = Date().timeIntervalSince1970 * 1000, passed = Date().timeIntervalSince(began)
+        let args = ProcessInfo.processInfo.arguments
+        func one(_ id: String, _ title: String, _ n: Int, ago: Double, icon: String) -> WireConductorSession {
+            WireConductorSession(chatId: id, title: title, ticket: n, summary: "", status: "needs-you", updatedAt: now - ago * 60_000, icon: icon, messages: 14)
+        }
+        typealias O = WireConductorSession.Ask.Option
+        var key = one("c1", "Check the prod rollout", 214, ago: 9, icon: "release")
+        key.approval = .init(requestId: "gate-key", preview: "Use the key “storefront-prod” in:\nkubectl auth can-i --list",
+                             line: "Wants to use the key “storefront-prod”: kubectl auth can-i --list", risk: "uses a key",
+                             toolName: "mcp__cove-browser__run_with_key", openOnly: true)
+        var command = one("d2", "Ship the checkout fix", 216, ago: 6, icon: "backend")
+        command.approval = .init(requestId: "gate-command", preview: script, line: "Wants to run: git push --force-with-lease origin main",
+                                 risk: "force push", toolName: "Bash", turnTrust: true)
+        var look = one("d3", "Pricing page header", 218, ago: 12, icon: "design")
+        look.askAt = now - 12 * 60_000
+        look.ask = .init(question: "Which header should the pricing page get?", multiple: false,
+                         options: [O(label: "The short one", hint: "One line, no picture"), O(label: "The tall one", hint: "With the picture")],
+                         next: "I build the one you pick.")
+        look.askImages = [.init(src: "/harness/shot-1.png", alt: "Short"), .init(src: "/harness/shot-2.png", alt: "Tall")]
+        var merge = one("d4", "Shorter checkout", 219, ago: 20, icon: "release")
+        merge.askAt = now - 20 * 60_000
+        merge.ask = .init(question: "Merge the shorter checkout into main?", multiple: false,
+                          options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
+        var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
+        late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
+        let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 8 ? [late] : [])
+        return all.filter { s in
+            if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 8 { return false }
+            return !over.contains(s.approval?.requestId ?? s.chatId)
+        }
+    }
+
     /// The Mac's own copy: there for `-lostKey` (the phone's copy of the chat does not hold it), over for `-goneKey`.
     static func card(_ id: String) async throws -> SecureAsk {
         // `-lateCard`: the finger is already on its way when it comes.

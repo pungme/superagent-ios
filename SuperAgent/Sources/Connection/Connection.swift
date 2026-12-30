@@ -1867,6 +1867,7 @@ final class Connection {
     func answerApproval(id: String, approve: Bool, trustRest: Bool = false) async throws {
         #if DEBUG
         if TapWatch.on || TapWatch.arrive != nil { return TapWatch.shared.answered(id) }
+        if machine.id == "harness", HarnessApprovals.decisions { HarnessApprovals.over.insert(id); return }
         #endif
         var params: [String: JSONValue] = ["id": .string(id), "approve": .bool(approve), "trustRest": .bool(trustRest)]
         if approve, faceIdChecked.remove(id) != nil { params["faceId"] = .bool(true) }
@@ -1887,7 +1888,7 @@ final class Connection {
     /// Answer for a key or a login. A yes is signed after Face ID, over what the card showed; the Mac decides.
     func answerSecure(_ ask: SecureAsk, approve: Bool) async throws {
         #if DEBUG
-        if machine.id == "harness" { return harnessEnd(ask.id, approve ? .approved : .denied) }
+        if machine.id == "harness" { HarnessApprovals.over.insert(ask.id); return harnessEnd(ask.id, approve ? .approved : .denied) }
         #endif
         guard info?.approvals != nil else { throw RpcError(code: "unavailable", message: "Answer this one on your Mac.") }
         let digest = SecureAnswer.digest(ask)
@@ -3004,7 +3005,7 @@ extension Connection {
     /// push is asked this, so a Mac from before never sees it. The level is not checked then: the
     /// app may not have heard the Mac's hello yet when iOS wakes it for a button.
     func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String, deliver: Bool = false, open: Bool = false) async throws -> String? {
-        if machine.id == "harness" { try await Self.harnessAskMac(); return nil }
+        if machine.id == "harness" { try await Self.harnessAskMac(); HarnessApprovals.over.insert(chatId); return nil }
         guard deliver || conductorLevel >= 6 else { return nil }
         // No route: the Mac did something else with it (it opened a sign-in window) and has it.
         struct R: Decodable { var route: String? }

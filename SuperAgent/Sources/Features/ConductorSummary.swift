@@ -82,20 +82,21 @@ struct ConductorSummary: View {
                 if !condensed && !showsCard && !asking.isEmpty {
                     // The Conductor's page reads as the Conductor: who waits for you is one quiet line, never an
                     // agent's own Allow/Deny card on top of the chat (2026-12-13: it looked like landing in that agent).
-                    // The tap opens the agents list, where each agent's card has its answer.
-                    Button { Haptics.tap(); showAgents(nil) } label: {
+                    // The tap goes through them one after another (2026-12-30).
+                    Button { Haptics.tap(); decide(nil) } label: {
                         HStack(spacing: 8) {
                             Circle().fill(CD.needsYou).frame(width: 7, height: 7)
                             Text(Self.needsLine(count: asking.count, first: asking.first?.titleWithoutKey))
                                 .superFont(13, weight: .medium).foregroundStyle(CD.needsYou).lineLimit(1)
                             Spacer(minLength: 0)
+                            Text(asking.count == 1 ? "Decide" : "One by one").superFont(13, weight: .semibold).foregroundStyle(CD.needsYou).fixedSize()
                             Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(CD.needsYou.opacity(0.7))
                         }
                         .frame(minHeight: 36).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("conductor-needs-line")
-                    .accessibilityHint("Opens the list of agents")
+                    .accessibilityHint("Shows what waits for you, one after another")
                 } else if !condensed { ForEach(asking.prefix(1)) { s in
                     escalation(s).modifier(AnswerPlace(rest: answerRest, key: s.chatId, request: s.requestKey))
                     #if DEBUG
@@ -177,7 +178,7 @@ struct ConductorSummary: View {
     /// The one amber line under the Conductor's bar: "Darken the footer needs you", or "3 agents need you".
     static func needsLine(count: Int, first: String?) -> String {
         if count == 1, let first, !first.isEmpty { return "\(first) needs you" }
-        return count == 1 ? "1 agent needs you" : "\(count) agents need you"
+        return count == 1 ? "1 needs your decision" : "\(count) need your decision"
     }
 
     static func parts(_ live: [WireConductorSession]) -> [(Int, String, Color)] {
@@ -328,7 +329,7 @@ struct ConductorSummary: View {
                 }
                 if !tight { Spacer(minLength: 4) }
                 if let a = s.approval, AgentApproval.opensChat(a) {
-                    Button { Haptics.tap(); answering = RequestToAnswer(chatId: s.chatId, approval: a) } label: {
+                    Button { Haptics.tap(); decide(s.chatId) } label: {
                         Text("Open to answer").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
                             .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
                     }
@@ -370,10 +371,14 @@ struct ConductorSummary: View {
         .approvalProblem($approvalProblem)
     }
 
+    private func decide(_ chatId: String?) {
+        answering = RequestToAnswer(in: workspace, sessions: state?.sessions ?? [], at: chatId)
+    }
+
     /// An option of an agent's question, sent to it as your reply.
     private func send(_ s: WireConductorSession, _ c: AskChoices, _ picked: [String]) {
         guard answerRest.takesAnswer(s.chatId) else { return }
-        connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, route: .card) { ok in
+        connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, askedAt: s.askAt, route: .card) { ok in
             if ok { Haptics.success() }
             Task { if let next = try? await connection.conductorState(workspaceId: workspace.id) { state = next } }
         }

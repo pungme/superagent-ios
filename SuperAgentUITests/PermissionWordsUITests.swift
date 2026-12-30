@@ -121,7 +121,7 @@ final class AnswerUnderTheFingerUITests: XCTestCase {
         let line = app.descendants(matching: .any).matching(identifier: "conductor-needs-line").firstMatch
         let end = Date().addingTimeInterval(20)
         while Date() < end, !allow.exists, !line.exists { usleep(200_000) }
-        if !allow.exists { line.tap() }
+        if !allow.exists { app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch.tap() }
         XCTAssertTrue(allow.waitForExistence(timeout: 10), "the agents list shows its cards")
         sleep(2)
         return app

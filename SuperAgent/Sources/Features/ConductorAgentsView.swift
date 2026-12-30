@@ -548,7 +548,7 @@ struct ConductorAgentsView: View {
                  answer: { approve, turn in if answerRest.takesAnswer(s.chatId) { answer(s, approve, turn: turn) } },
                  answerAsk: { c, picked in if answerRest.takesAnswer(s.chatId) { answerAsk(s, c, picked) } },
                  replyToAsk: { goInside(s) },
-                 openRequest: { if let a = s.approval { Haptics.tap(); answering = RequestToAnswer(chatId: s.chatId, approval: a) } },
+                 openRequest: { Haptics.tap(); answering = RequestToAnswer(in: workspace, sessions: sessions, at: s.chatId) },
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
                  shiftFrom: shifted[s.chatId],
@@ -816,7 +816,7 @@ struct ConductorAgentsView: View {
 
     /// An option tapped on the card: sent to the agent as your reply, as the Mac's card does.
     private func answerAsk(_ s: WireConductorSession, _ c: AskChoices, _ picked: [String]) {
-        connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, route: .card) { ok in
+        connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, askedAt: s.askAt, route: .card) { ok in
             if ok { Haptics.success() }
             Task { await load() }
         }

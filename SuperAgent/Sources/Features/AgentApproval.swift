@@ -14,11 +14,12 @@ enum AgentApproval {
     }
 
     /// Send the answer, after Face ID where it takes one. What went wrong, or nil.
-    static func answer(_ a: WireConductorSession.Approval, approve: Bool, turn: Bool = false, on connection: Connection) async -> String? {
+    static func answer(_ a: WireConductorSession.Approval, approve: Bool, turn: Bool = false, on connection: Connection,
+                       cancelled: () -> Void = {}) async -> String? {
         if approve, ApprovalCard.isMacOnly(a.toolName ?? "") {
             switch await FaceID.confirm(connection: connection, reason: "Let an agent use your Mac") {
             case .ok: connection.noteFaceIdChecked(a.requestId)
-            case .cancelled: return nil
+            case .cancelled: cancelled(); return nil
             case let .unavailable(why), let .failed(why): return why
             }
         }
