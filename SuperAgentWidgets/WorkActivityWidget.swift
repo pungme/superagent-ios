@@ -6,7 +6,10 @@ struct WorkActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkActivityAttributes.self) { context in
             let glance = WorkGlance(context.state, context.attributes, stale: context.isStale)
-            WorkActivityView(glance: glance).padding(16).widgetURL(glance.url)
+            // Its own colours: left to iOS, an updated card could get a white background under white text.
+            WorkActivityView(glance: glance).padding(16).environment(\.colorScheme, .dark).foregroundStyle(.white)
+                .activityBackgroundTint(.black).activitySystemActionForegroundColor(.white)
+                .widgetURL(glance.url)
         } dynamicIsland: { context in
             let glance = WorkGlance(context.state, context.attributes, stale: context.isStale)
             return DynamicIsland {
