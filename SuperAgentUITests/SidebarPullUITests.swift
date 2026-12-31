@@ -39,8 +39,8 @@ final class SidebarPullUITests: XCTestCase {
     /// `pulled`: how far the list must have been pulled by now. Without it a drag that never reached the list passes.
     private func apart(_ app: XCUIApplication, _ when: String, pulled least: Int = 0, line: UInt = #line) {
         XCTAssertEqual(app.state, .runningForeground, "\(when): another app is in front", line: line)
-        let row = app.buttons["space-switcher"], box = app.searchFields.firstMatch
-        let sw = row.exists ? row.frame : .null // an iPhone puts it aside while searching
+        let row = app.buttons["space-switcher"], box = app.buttons["sidebar-search"]
+        let sw = row.exists ? row.frame : .null
         if box.exists, !box.frame.isEmpty { XCTAssertFalse(box.frame.intersects(sw), "\(when): search \(box.frame) over the workspace row \(sw)", line: line) }
         guard let v = app.descendants(matching: .any)["pull-probe"].firstMatch.value as? String else { return XCTFail("no probe", line: line) }
         print("PROBE \(when): \(v)")
@@ -88,7 +88,7 @@ final class SidebarPullUITests: XCTestCase {
         (back ? high : low).press(forDuration: 0.05, thenDragTo: back ? low : high, withVelocity: 600, thenHoldForDuration: 0.2)
     }
 
-    /// Scrolled away and back, then the search box in use and given up again.
+    /// Scrolled away and back, then the search box: it opens ⌘K's search and leaves the sidebar where it was.
     func testScrollAndSearch() {
         let app = launch(dark: false)
         let row = app.buttons["space-switcher"], before = row.frame
@@ -102,30 +102,14 @@ final class SidebarPullUITests: XCTestCase {
         sleep(6)
         apart(app, "scrolled back up")
         XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "back where it was")
-        let box = app.searchFields.firstMatch
+        let box = app.buttons["sidebar-search"]
         XCTAssertTrue(box.isHittable, "the search box is there")
         box.tap()
-        sleep(2)
-        apart(app, "search in use")
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
-        XCTAssertEqual(row.exists, pad, "the row stays on an iPad and steps aside on an iPhone")
-        if pad { still(app, "search in use") }
+        XCTAssertTrue(app.textFields["palette-field"].waitForExistence(timeout: 5), "the box opens ⌘K's search")
         shot("search-light")
-        // One letter on the screen's keyboard (none with a hardware one): the list turns into what was found.
-        let key = app.keys["d"].firstMatch.exists ? app.keys["d"].firstMatch : app.keys["D"].firstMatch
-        if key.waitForExistence(timeout: 3), key.isHittable {
-            key.tap()
-            sleep(2)
-            apart(app, "searching")
-            XCTAssertEqual((box.value as? String)?.lowercased(), "d")
-            shot("searching-light")
-        }
-        for name in ["Cancel", "Close", "close"] where app.buttons[name].firstMatch.exists { app.buttons[name].firstMatch.tap(); break }
-        sleep(1)
-        apart(app, "search given up")
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "the row is back after the search")
-        if pad { still(app, "search given up") }
-        XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "back after the search")
+        app.buttons["palette-close"].tap()
+        XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 5), "and it closes by touch")
+        XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "the sidebar did not move")
         row.tap()
         sleep(1)
         shot("switcher-light")
