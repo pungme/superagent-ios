@@ -120,13 +120,8 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(WorkActivityFollower.gone(card: "a"), ["b"])
         XCTAssertEqual(WorkActivityFollower.gone(card: nil), ["a", "b"])
         // Removed on the phone: said on the way out, once, and only to a Mac that follows a card.
-        let c = Connection(machine: .init(id: "a", name: "Mac", relay: "wss://relay.invalid", deviceId: "d",
-                                          secret: Data(count: 32), token: "t", pairedAt: now))
-        var said: [String] = []
-        c.frameHook = { if case .req(_, let method, _) = $0 { said.append(method) } }
-        WorkActivityFollower.leave(c)
-        WorkActivityFollower.leave(c)
-        XCTAssertEqual(said, ["activity.forget"])
+        guard case .req(_, "activity.forget", _)? = WorkActivityFollower.farewell(to: "a") else { return XCTFail("nothing said") }
+        XCTAssertNil(WorkActivityFollower.farewell(to: "a"))
         XCTAssertEqual(WorkActivityFollower.followed, ["b"])
     }
 

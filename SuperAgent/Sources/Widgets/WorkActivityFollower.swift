@@ -34,10 +34,10 @@ enum WorkActivityFollower {
             followed.remove(id)
         }
     }
-    /// This Mac is being removed from the phone: the last thing said to it, without waiting.
-    static func leave(_ c: Connection) {
-        guard followed.remove(c.machine.id) != nil else { return }
-        c.send(.req(id: UUID().uuidString, method: "activity.forget", params: .object([:])))
+    /// This Mac is being removed from the phone: the last thing to say to it, if it follows a card.
+    static func farewell(to machineId: String) -> ClientFrame? {
+        guard followed.remove(machineId) != nil else { return nil }
+        return .req(id: UUID().uuidString, method: "activity.forget", params: .object([:]))
     }
 
     /// What an older Mac's lists say: its agents, and every other chat with a turn running.
