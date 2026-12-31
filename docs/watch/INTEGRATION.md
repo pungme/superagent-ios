@@ -14,31 +14,45 @@ The contract intentionally excludes transcripts. Detail shows the agent title/st
 
 Watch native text entry provides dictation/keyboard. Review and Send are separate taps. The iPhone rechecks pairing and protected-data availability, asks the Mac `watch.status`, and sends through the Mac's `watch.message` over the existing encrypted channel, never `chat.send`. The `$conductor` token resolves to the current project's Conductor on the phone; opaque agent IDs are scoped by Mac/project. No permission/approval/control RPC is exposed.
 
-The Mac decides again at the moment of sending (`watchMessageAllowed`). It refuses while anything in the project waits for the person: a permission card, an ask block, a needs-you status, or a last reply in this chat (for a Conductor: also in one of its agents' chats) that leaves a plain question open. A message for a Codex agent is refused while its turn runs. Refused means "Open on iPhone".
+The Mac decides again at the moment of sending (`watchMessageAllowed`). It refuses while anything in the project waits for the person: a permission card, an ask block, a needs-you status, or a last reply in this chat (for a Conductor: also in one of its agents' chats) that leaves a plain question open or says it waits for the person ("I need your go", "say the word"). A message for a Codex agent is refused while its turn runs. Refused means "Open on iPhone".
 
 ## A Watch message is never a go (the Mac's part)
 
 The message carries fixed words that say so, and is stored as Superagent's, not the person's. On top of the words, until the person writes in that chat themself (Mac or iPhone):
 
-- A command that releases, deploys, merges, pushes to a main branch or deletes stops and asks on the guard card, on the Mac and the iPhone, each time. No "Allow for this turn". This also reads `sh -c`, `eval`, here-docs, `$(...)`, pipes into a shell, `ssh`, npm / make targets and scripts it can open, including one the agent wrote in that turn.
-- A tool of another MCP server whose name says merge, deploy, release, publish, delete or remove asks too.
-- The Conductor passes it on: an agent it briefs in such a turn is under the same check, also when the brief is held for later. A brief for a release, deploy, merge and so on is refused, whatever the person wrote before. Merging or throwing away an agent's work asks on a card, and handing the message to another project is refused.
+- **A command it recognises as a release, deploy, merge, push to a main branch or deletion** stops and asks on the guard card, on the Mac and the iPhone, each time. No "Allow for this turn". So does starting another agent from the shell (`claude -p`, `codex exec`, ...) and setting up work for later (`at`, `crontab`, `launchctl load`).
+- **A command it cannot read asks too**: a shell function, an array, `case`, a command, subcommand, script or make target only known when it runs, a script that is missing or longer than 400,000 characters, a download piped into a shell, more than 12 levels of scripts. It reads `sh -c`, `eval`, here-docs, `$(...)`, pipes into a shell, `ssh`, npm / pnpm / yarn scripts with their pre and post steps, make targets with what they need, and scripts it can open.
+- A tool of another MCP server asks when its name says merge, deploy, release, publish, promote, rollback, push, delete, remove, drop, truncate or destroy. Superagent's own routine tools ask before they create, change, run, turn on or delete one.
+- The Conductor passes the check on: an agent or a reviewer it starts or briefs in such a turn is under it, also when the brief is held for later. So is a reviewer of an agent that is under it. A brief whose words name a release, deploy, merge and so on is refused, whatever the person wrote before.
+- Merging asks on a card when the Conductor's turn came from the Watch, and also when only the agent being merged is under the check. Throwing an agent's work away asks in a turn from the Watch. Handing the message to another project is refused.
 - The check on web content stays as it was for that turn, as with "Until done".
 
-Reading, editing, tests, commits, pushing a feature branch and "carry on" ask nothing extra.
+**When it ends:** only when the person writes in that very chat while its agent is not working, or answers its question. A message of the Conductor, a notice, a loop round, a resume or a restart does not end it. An agent the Conductor started from the Watch therefore stays under the check until the person writes to that agent.
+
+Reading, editing, tests, commits, pushing a feature branch and "carry on" ask nothing extra, unless the command has one of the forms it cannot read. A few harmless ones ask because of their name (`npm run build:release`, a branch called `release-notes`).
 
 ### What this check cannot catch
 
-It reads honest commands. It is not a wall against a command written to get past it, and there only the fixed words are left:
+It reads honest commands. It is not a wall against a command written to get past it, and in what follows only the fixed words in the message are left.
 
-- Scripts in Python, Node and other languages are searched for known words only; a name put together while it runs, a compiled program, or a script such a program starts is not seen.
-- A script that was already there before the turn may delete (builds and tests clean up after themselves). Its releases, deploys, merges and pushes are seen.
-- What a remote server's own script does, what `curl | sh` downloads, and what a git hook or CI does after an ordinary push.
-- Work set up to run later: cron, launchd, a Superagent routine or loop. A loop's or routine's own message in that chat can also count as the person's and end the check.
-- Commits and cherry-picks onto a main branch that are not pushed.
-- A file changed between the check and the run; a script over 400,000 characters is read only that far.
-- Codex: a full-access chat is told to ask when the turn starts. A turn that already runs is not changed, so a Conductor's brief that joins a running full-access turn is not checked. In "accept edits", a deletion inside its own folder does not ask. That Codex keeps to the per-turn setting is **not proven with a real Codex**.
+Commands:
+- A program it does not know by name (a company's own deploy tool, `docker compose up`, `ansible`), or a compiled one, is not asked about.
+- Python, Node and other languages are searched for known words only. A name put together while it runs, or a script such a program starts, is not seen.
+- A script that was already there before the turn may delete: builds and tests clean up after themselves. Its releases, deploys, merges and pushes are seen.
+- Losing work without a delete command: emptying or overwriting a file (`: > file`, `dd`, an edit).
+- A push of a tag whose name does not look like a version (`beta-3`), a pull request merged by a comment or a label, a request to a web address that does not say what it does.
+- What a remote server's own programs do after `ssh`, and what a git hook or CI does after an ordinary push.
+- A file or variable changed between the check and the run, also by a program in the same command. Shell aliases and set-up files (`.zshrc`, `nvm.sh`, `bin/activate`) are not read.
+
+Tools:
+- **The browser.** A click in Superagent's browser or the person's own can press "Merge" or "Deploy" on a website. It does not ask.
 - MCP tools whose name does not say what they do. Mail, payments and tickets made by a shell command (Superagent's own mail tool always asks).
+- A routine or loop that already ran before the Watch message. A routine's own work is outside the chat and not under the check.
+
+The Conductor and Codex:
+- A brief in other words ("do what the person asked") is sent; the agent is then under the check. The Conductor's own turn after an agent's report is an ordinary one, so a merge it runs in the shell there does not ask; its merge tool does.
+- Codex: a full-access chat is told to ask when a turn starts. A turn that already runs is not changed, so a Conductor's brief that joins one is not checked. In "accept edits", a deletion inside its own folder does not ask.
+- That Codex keeps to the per-turn setting, and names the files of a change before it asks, is **not proven with a real Codex**.
 
 Before dispatch, an atomic fully protected iPhone receipt records the UUID and a fingerprint, never message text. A lost acknowledgement/phone restart cannot trigger a second dispatch: checking an attempted receipt returns uncertain; a sent receipt returns Sent. The Mac localId is fixed as an additional dedup guard. Requests expire after five minutes. Receipts last one day and are removed for a removed pairing. Uncertain delivery must be checked on iPhone, not retried as a fresh message on Watch.
 
