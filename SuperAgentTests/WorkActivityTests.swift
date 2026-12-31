@@ -53,6 +53,46 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual([glance(f).note, glance(f).detail], ["Open to check", "2 to check"])
         XCTAssertEqual(glance(f).word, "Done")
     }
+    func testFinishedOnlyWhenItIs() {
+        let all = WorkSamples.rest(now: now).map { glance($0) }
+        XCTAssertEqual(all.map(\.headline), ["Finished \(clock(ms - 360_000))", "Nothing running", "Nothing running", "Nothing running", "Finished \(clock(ms - 480_000))"])
+        XCTAssertEqual(all.map(\.phase), [.finished, .quiet, .quiet, .quiet, .finished])
+        // Compact Island.
+        XCTAssertEqual(all.map(\.word), ["Done", "1 waiting", "3 waiting", "Idle", "Done"])
+        XCTAssertEqual(all.map(\.detail), ["2 to check", "1 waiting · 2 to check", "3 waiting · 2 to check", "2 to check", "2 to check"])
+        // For what, only when the Mac knows it of every one of them.
+        XCTAssertEqual(all.map { $0.lines.map(\.text) }, [[], ["Waiting for CI or a review", "Last finished"], ["Last finished"], ["Last finished"], []])
+        for g in all {
+            // VoiceOver says what the card says, on the Lock Screen and in every Island size.
+            XCTAssertTrue(g.spoken.hasPrefix("Superagent, \(g.headline), "))
+            XCTAssertTrue(g.figures.allSatisfy { g.spoken.contains($0.text) } && g.lines.allSatisfy { g.spoken.contains($0.text) })
+            XCTAssertNil(g.timer); XCTAssertNil(g.strip); XCTAssertFalse(g.old)
+        }
+        XCTAssertEqual(all[1].spoken, "Superagent, Nothing running, 1 waiting, 2 to check, Waiting for CI or a review, Last finished \(clock(ms - 1_500_000)), as of \(clock(ms - 18_000))")
+    }
+    func testNothingRunningGivesWayToWorkQuestionsAndOldNews() {
+        var f = WorkSamples.rest(now: now)[1]
+        XCTAssertEqual(glance(f, stale: true).headline, "Last seen \(clock(f.at))")
+        XCTAssertTrue(glance(f, stale: true).lines.isEmpty)
+        f.away = true
+        XCTAssertEqual(glance(f).headline, "Mac away")
+        XCTAssertTrue(glance(f).lines.isEmpty)
+        f.away = nil; f.needsYou = 1
+        XCTAssertEqual(glance(f).phase, .needsYou)
+        f.needsYou = 0; f.working = 1
+        XCTAssertEqual(glance(f).phase, .working)
+        // Without the summary the words are the same.
+        f.working = 0; f.more = nil
+        XCTAssertEqual(glance(f).lines.map(\.text), ["Waiting for CI or a review"])
+    }
+    /// The app before this change reads the same bytes, without `rest`.
+    func testAnOlderAppStillReadsIt() throws {
+        struct Older: Decodable { var needsYou, working, ready: Int; var at, until: Double; var finishedAt: Double? }
+        let f = WorkSamples.rest(now: now)[1]
+        let old = try JSONDecoder().decode(Older.self, from: JSONEncoder().encode(f))
+        XCTAssertEqual([old.needsYou, old.working, old.ready], [0, 0, 2])
+        XCTAssertEqual(old.finishedAt, f.finishedAt)
+    }
     func testOldNewsIsLastSeenNeverWorking() {
         var f = facts(0, 3)
         f.since = ms - 600_000
@@ -155,7 +195,7 @@ final class WorkActivityTests: XCTestCase {
     }
     /// The Mac's own bytes (superagent-desktop fixtures/companion/work-activity.json), as Apple delivers them.
     func testOpensWhatTheMacSealed() throws {
-        for name in ["work-activity", "work-activity-more"] { try opens(name) }
+        for name in ["work-activity", "work-activity-more", "work-activity-rest"] { try opens(name) }
     }
     private func opens(_ name: String) throws {
         struct Vector: Decodable { var key: Data; var facts: WorkFacts; var sealed: String }

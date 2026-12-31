@@ -41,7 +41,17 @@ struct WorkFacts: Codable, Hashable, Sendable {
     var request: String?
     /// The summary for the taller card. An older Mac does not send it: the card is then the small one.
     var more: More?
+    /// Only when nothing runs and nobody asks. An older Mac does not send it: the card says "Finished" as before.
+    var rest: Rest?
 
+    struct Rest: Codable, Hashable, Sendable {
+        /// Agents that wait for something other than the person.
+        var waits: Int
+        /// Every one of them waits for CI or a review.
+        var checks: Bool?
+        /// Since when it is finished. Missing: stopped, failed, left open, or nobody saw it end.
+        var finished: Double?
+    }
     struct More: Codable, Hashable, Sendable {
         var projects: Int
         var questions: Int?
@@ -92,7 +102,7 @@ enum CardTitles {
 
 /// The card in words: is Superagent still working? One place for the Lock Screen and every Island size.
 struct WorkGlance: Equatable {
-    enum Phase: Equatable { case working, needsYou, finished, away, lastSeen }
+    enum Phase: Equatable { case working, needsYou, finished, quiet, away, lastSeen }
     /// A number with its word, on the card's right: "4 to check". What the headline does not already say.
     struct Figure: Equatable {
         var value: String
@@ -192,8 +202,18 @@ struct WorkGlance: Equatable {
             figures += ready
             asOf = clock(f.at)
             if let since = f.since, since < f.until { timer = date(since)...date(f.until) }
+        } else if let rest = f.rest, rest.waits > 0 || rest.finished == nil {
+            // Not called finished: somebody still waits, or the last work was not seen to finish.
+            (phase, headline, word) = (.quiet, "Nothing running", rest.waits > 0 ? "\(rest.waits) waiting" : "Idle")
+            if rest.waits > 0 {
+                figures = [.init(value: "\(rest.waits)", label: "waiting")]
+                if rest.checks == true { lines = [.init(state: .quiet, text: "Waiting for CI or a review", value: "")] }
+            }
+            figures += ready
+            note = rest.waits == 0 && f.ready > 0 ? "Open to check" : nil
+            asOf = clock(f.at)
         } else {
-            (phase, headline, word) = (.finished, "Finished \(clock(f.finishedAt ?? f.at))", "Done")
+            (phase, headline, word) = (.finished, "Finished \(clock(f.rest?.finished ?? f.finishedAt ?? f.at))", "Done")
             note = f.ready > 0 ? "Open to check" : "Nothing is running"
             figures = ready
             asOf = clock(f.at)
@@ -208,7 +228,7 @@ struct WorkGlance: Equatable {
             let day = Calendar.current.isDate(d, inSameDayAs: now) ? "" : d.formatted(.dateTime.weekday(.abbreviated)) + " "
             return day + d.formatted(date: .omitted, time: .shortened)
         }
-        if phase != .finished {
+        if phase != .finished, phase != .quiet {
             if f.working == 1, f.needsYou == 0, let done = f.done, let total = f.total, total > 0 {
                 progress = min(1, max(0, Double(done) / Double(total)))
             } else if f.needsYou + f.working + f.ready > 1 {
@@ -216,7 +236,7 @@ struct WorkGlance: Equatable {
             }
         }
         if let rows = more.rows {
-            lines = rows.prefix(3).compactMap { r in
+            lines += rows.prefix(3 - lines.count).compactMap { r in
                 let steps = r.done.flatMap { d in r.total.map { "\(d)/\($0) steps" } }
                 switch r.state {
                 case "ask": return Line(state: .needsYou, text: r.title, value: r.at.map { "since \(time($0))" } ?? "waits", title: true)

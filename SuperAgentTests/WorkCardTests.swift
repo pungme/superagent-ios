@@ -4,6 +4,14 @@ import XCTest
 
 /// Invented agents, shaped like real days.
 enum WorkSamples {
+    /// Nothing runs: finished, one waits for CI, three wait for all sorts, stopped or not known, an older Mac.
+    static func rest(now: Date = Date()) -> [WorkFacts] {
+        let ms = now.timeIntervalSince1970 * 1000, min = 60_000.0
+        return ([.init(waits: 0, finished: ms - 6 * min), .init(waits: 1, checks: true), .init(waits: 3), .init(waits: 0), nil] as [WorkFacts.Rest?]).map {
+            WorkFacts(needsYou: 0, working: 0, ready: 2, at: ms - 0.3 * min, until: ms + 9 * min, finishedAt: ms - 8 * min,
+                      more: .init(projects: 0, last: ms - 25 * min), rest: $0)
+        }
+    }
     /// The taller card: one agent, a few, many, with and without titles.
     static func rich(titles: Bool, now: Date = Date()) -> [WorkFacts] {
         let ms = now.timeIntervalSince1970 * 1000, min = 60_000.0
@@ -64,7 +72,7 @@ final class WorkCardTests: XCTestCase {
             for titles in [false, true] {
                 var older = WorkSamples.rich(titles: titles)[2]
                 older.more = nil
-                for (i, f) in (WorkSamples.rich(titles: titles) + [older]).enumerated() {
+                for (i, f) in (WorkSamples.rich(titles: titles) + [older] + WorkSamples.rest()).enumerated() {
                     let g = WorkGlance(f, machineId: "m", stale: false, now: Date())
                     for width in [320.0, 330, 343, 371, 408] { // narrower than any iPhone: wider digits or an AM/PM clock wrap there as well
                         let h = try height(WorkActivityView(glance: g).frame(width: width), size)

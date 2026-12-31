@@ -8,7 +8,7 @@ extension WorkGlance {
         case .working: CardLook.working
         case .needsYou: CardLook(dark: true).askEdge
         case .finished: CardLook.done
-        case .away, .lastSeen: CardLook.idle
+        case .quiet, .away, .lastSeen: CardLook.idle
         }
     }
 }
@@ -22,8 +22,13 @@ struct MarkWithState: View {
     /// What the mark stands on: the dot is cut free from it.
     var behind: Color
     var body: some View {
-        // "Needs you" and "finished" also have a sign: a colour alone does not reach everybody.
-        let sign: String? = glance.phase == .needsYou ? "exclamationmark" : glance.phase == .finished ? "checkmark" : nil
+        // Only "working" has a plain dot: a colour alone does not reach everybody.
+        let sign: String? = switch glance.phase {
+        case .needsYou: "exclamationmark"
+        case .finished: "checkmark"
+        case .quiet: "minus"
+        default: nil
+        }
         let dot = sign == nil ? max(8, size * 0.27) : max(10, size * 0.36)
         SuperagentMark(size: size)
             .overlay(alignment: .bottomTrailing) {
@@ -153,6 +158,7 @@ struct WorkSummaryLine: View {
         let (sign, colour): (String, Color) = switch line.state {
         case .needsYou: ("exclamationmark.circle.fill", look.askEdge)
         case .finished: ("checkmark.circle.fill", CardLook.done)
+        case .quiet: ("minus.circle.fill", CardLook.idle)
         default: ("circle.fill", CardLook.working)
         }
         return HStack(spacing: 7) {
