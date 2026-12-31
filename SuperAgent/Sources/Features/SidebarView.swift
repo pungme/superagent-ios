@@ -18,12 +18,12 @@ struct SidebarView: View {
     /// The conversation on screen, so the row for it can say so. nil in one
     /// column, where the sidebar is not visible next to what it opened.
     var openId: String?
-    /// The tabs have a Search tab of their own; the drawer search is the iPad's.
-    var showsSearch = true
     /// Drawn as the iPad's sidebar, beside a conversation. Said by the layout
     /// rather than read from the size class: a split view's sidebar column
     /// reports compact, the same as a phone, so it could not tell.
     var asSidebar = false
+    /// Open ⌘K's search from the box at the top. nil on the phone, whose tab bar has a Search of its own.
+    var openSearch: (() -> Void)? = nil
     /// The iPad's split view: put a conversation beside the one on screen.
     /// nil on the phone, which shows one conversation at a time.
     var openBeside: ((WireChat) -> Void)? = nil
@@ -83,10 +83,6 @@ struct SidebarView: View {
     @State private var error: String?
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var query = ""
-    /// The search box is in use.
-    @State private var searching = false
-    @State private var hits: [WireSearchHit] = []
 
     private var computer: WireWorkspace? { connection.computerProject }
     private var tabs: [WireWorkspace] { connection.tabProjects }
@@ -332,18 +328,14 @@ struct SidebarView: View {
     private var listView: some View {
         List {
             Group {
-            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                searchSection
-            } else {
-                conductorSection
-                splitsSection
-                pinnedShortcutsSection
-                favoritesSection
-                chatsSection
-                projectsSection
-                ForEach(groups) { group in groupSection(group) }
-                newGroupSection
-            }
+            conductorSection
+            splitsSection
+            pinnedShortcutsSection
+            favoritesSection
+            chatsSection
+            projectsSection
+            ForEach(groups) { group in groupSection(group) }
+            newGroupSection
             }
             .listRowSeparator(asSidebar ? .hidden : .automatic)
             .listSectionSeparator(asSidebar ? .hidden : .automatic)
@@ -387,12 +379,15 @@ struct SidebarView: View {
         // The workspace on screen, top left like a profile, as on the Mac: always in reach, never
         // scrolled away with the list.
         .safeAreaInset(edge: .top, spacing: 0) {
-            if connection.currentSpace != nil, !rowStepsAside {
-                SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
-                    .background { if PullProbe.on { PullProbe.Mark() } }
-                    .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
-                    .background(Theme.panel)
+            VStack(spacing: 0) {
+                searchBox.padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
+                if connection.currentSpace != nil {
+                    SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
+                        .background { if PullProbe.on { PullProbe.Mark() } }
+                        .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
+                }
             }
+            .background(Theme.panel)
         }
         .overlay(alignment: .topLeading) { if PullProbe.on { PullProbe.Watch().frame(width: 2, height: 2) } }
         // How much allowance is left, at the foot as on the Mac's sidebar.
@@ -527,41 +522,35 @@ struct SidebarView: View {
         .accessibilityLabel("Switch Mac, currently \(connection.machine.name)")
     }
 
-    /// An iPhone (the open Duo) hides the toolbar while searching: the search box moves up, and the workspace row jumped there
-    /// before it, under the box. The search covers every workspace, so the row leaves meanwhile. On an iPad nothing moves.
-    private var rowStepsAside: Bool { searching && UIDevice.current.userInterfaceIdiom == .phone }
-
+    /// Looks like a search box and opens ⌘K's search: names, actions and what was said, from one place.
     @ViewBuilder
-    private func searchableIfWanted(_ view: some View) -> some View {
-        if showsSearch {
-            // Always shown, not `.automatic`: on an iPhone (the open Duo) that one lets the pull-to-refresh spinner into the
-            // navigation bar and moves this box down with the finger, across the workspace row, which stays pinned
-            // (2026-12-25). Always shown, the spinner stays in the list and the box and the row stay put.
-            view.searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always), prompt: Self.searchPrompt(for: typeSize))
-        } else {
-            view
+    private var searchBox: some View {
+        if let openSearch {
+            Button(action: openSearch) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").superFont(15)
+                    Text(Self.searchPrompt(for: typeSize)).superFont(15).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(Theme.card, in: Capsule())
+                .overlay(Capsule().stroke(Theme.border, lineWidth: 0.5))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Search")
+            .accessibilityIdentifier("sidebar-search")
         }
     }
 
-    /// UISearchBar reserves a fixed width for its icon and clear button, and at
-    /// `.xxxLarge` — the largest NON-accessibility size, reached well before
-    /// `isAccessibilitySize` — what's left is too narrow for "Search every
-    /// conversation" to lay out at all, so it renders no placeholder rather than
-    /// truncating it. The rest of the sidebar already scales fine at that size;
-    /// only the search bar's own placeholder needs the shorter word.
+    /// The shorter word where large text leaves no room for the sentence.
     static func searchPrompt(for size: DynamicTypeSize) -> String {
         size >= .xxLarge ? "Search" : "Search every conversation"
     }
 
     private func sheetsAndAlerts(_ view: some View) -> some View {
-        searchableIfWanted(view)
-        .task(id: query) {
-            let q = query.trimmingCharacters(in: .whitespaces)
-            guard !q.isEmpty else { hits = []; return }
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            hits = (try? await connection.searchChats(q)) ?? []
-        }
+        view
         .task(id: connection.state) {
             guard connection.state == .connected else { return }
             // Beside the others: one slow answer does not hold it back.
@@ -1288,31 +1277,6 @@ struct SidebarView: View {
                         .opacity(r.isEnabled ? 1 : 0.5)
                     }
                 }
-            }
-        }
-    }
-
-    private var searchSection: some View {
-        Section {
-            ForEach(hits) { hit in
-                Button { query = ""; app.openChatId = hit.chatId } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                    SearchHitGlyph(connection: connection, workspaceId: hit.workspaceId).padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(hit.title ?? "New chat").superFont(13.5, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                            Spacer()
-                            Text(Date(timeIntervalSince1970: hit.ts / 1000), format: .relative(presentation: .named))
-                                .superFont(11).foregroundStyle(Theme.textTertiary)
-                        }
-                        Text(hit.snippet).superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
-                    }
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }
-                .buttonStyle(.hoverPlain)
-                .listRowBackground(rowBackground(false))
             }
         }
     }

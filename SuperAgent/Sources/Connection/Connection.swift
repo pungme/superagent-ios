@@ -2443,7 +2443,17 @@ extension Connection {
     }
 
     func searchChats(_ query: String) async throws -> [WireSearchHit] {
-        try await rpc("chat.search", .object(["query": .string(query), "limit": .number(40)]), as: [WireSearchHit].self)
+        if machine.id == "harness" {
+            let words = query.lowercased().split(separator: " ")
+            let said = ["The login page lost its session after the deploy, so I signed in again and it held.",
+                        "Checked the header at 390 px: nothing overlaps now, light and dark."]
+            return zip(visibleChats.filter { $0.conductor == nil }, said).enumerated().compactMap { n, pair in
+                guard words.allSatisfy({ pair.1.lowercased().contains($0) }) else { return nil }
+                return WireSearchHit(chatId: pair.0.id, workspaceId: pair.0.workspaceId, title: pair.0.title,
+                                     ts: pair.0.updatedAt - Double(n) * 3_600_000, role: "assistant", snippet: pair.1)
+            }
+        }
+        return try await rpc("chat.search", .object(["query": .string(query), "limit": .number(40)]), as: [WireSearchHit].self)
     }
 
     /// `chatId` matters on a git project: a conversation with its own worktree

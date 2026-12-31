@@ -225,8 +225,6 @@ final class PaletteConductorUITests: XCTestCase {
     func testSearchShowsNeedsYouConductorsAndAsk() {
         let app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-tab", "search"]
-        // An iPad has no Search tab: ⌘K's card over the window is the same palette.
-        if UIDevice.current.userInterfaceIdiom == .pad { app.launchArguments.append("-palette") }
         app.launch()
         let header = app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Needs you'")).firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 15), "Needs you comes first")
@@ -244,7 +242,7 @@ final class PaletteConductorUITests: XCTestCase {
         for _ in 0..<6 where !(conductors.exists && conductors.isHittable) { scroll(up: true) }
         XCTAssertTrue(conductors.exists, "the Conductors section, below Recent")
         let c = XCTAttachment(screenshot: app.screenshot()); c.name = "search-conductors"; c.lifetime = .keepAlways; add(c)
-        let field = pad ? app.textFields["palette-field"].firstMatch : app.searchFields.firstMatch
+        let field = app.textFields["palette-field"].firstMatch
         if pad { field.typeText("how is it going") } else { scroll(up: false); scroll(up: false); field.tap(); field.typeText("how is it going") }
         let ask = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Ask the landing-page Conductor'")).firstMatch
         XCTAssertTrue(ask.waitForExistence(timeout: 10), "an Ask row")

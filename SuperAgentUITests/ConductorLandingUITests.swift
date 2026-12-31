@@ -94,10 +94,10 @@ final class ConductorLandingUITests: XCTestCase {
         }
     }
 
-    /// Search (phone) or ⌘K's palette (iPad): the Conductor hit.
+    /// ⌘K's search: the Conductor hit.
     func testSearchHit() {
         let app = launch(isPad ? ["-palette"] : [], tab: isPad ? "projects" : "search")
-        let field = isPad ? app.textFields.firstMatch : app.searchFields.firstMatch
+        let field = app.textFields["palette-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("Conductor")

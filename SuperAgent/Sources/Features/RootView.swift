@@ -29,13 +29,12 @@ struct RootView: View {
         // to reach one (see -openChat).
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-tab"), i + 1 < args.count,
-           let wanted = AppTab(rawValue: args[i + 1]) { return wanted }
+           let wanted = AppTab(rawValue: args[i + 1]), wanted != .search { return wanted }
         return .projects
     }()
     @State private var projectsPath = NavigationPath()
     @State private var activityPath = NavigationPath()
     @State private var chatPath = NavigationPath()
-    @State private var searchPath = NavigationPath()
     /// An iPad, or an iPhone in landscape that is wide enough to hold two
     /// columns. The Mac's window is a sidebar and the thing you are working on;
     /// with the room to do the same, do the same.
@@ -179,9 +178,10 @@ struct RootView: View {
             }
         }
         .animation(nil, value: showPalette)
-        // -palette: open on it, for a test to look at.
+        // -palette (or -tab search): open on it, for a test to look at.
         .onAppear {
-            if ProcessInfo.processInfo.arguments.contains("-palette") { showPalette = true }
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-palette") || zip(args, args.dropFirst()).contains(where: { $0 == "-tab" && $1 == "search" }) { showPalette = true }
         }
         .alert("Couldn’t open the new chat", isPresented: Binding(
             get: { chatCreationError != nil }, set: { if !$0 { chatCreationError = nil } })) {
@@ -204,7 +204,6 @@ struct RootView: View {
         .onChange(of: projectsPath.count) { _, _ in rememberOpen() }
         .onChange(of: activityPath.count) { _, _ in rememberOpen() }
         .onChange(of: chatPath.count) { _, _ in rememberOpen() }
-        .onChange(of: searchPath.count) { _, _ in rememberOpen() }
         // Going anywhere takes the keyboard with it: in, out, across tabs, to
         // another agent. A swipe back that is let go of halfway changes none of
         // these, so the keyboard stays for the conversation you never left.
@@ -213,7 +212,6 @@ struct RootView: View {
         .onChange(of: projectsPath) { _, _ in KeyboardRoom.dismiss() }
         .onChange(of: activityPath) { _, _ in KeyboardRoom.dismiss() }
         .onChange(of: chatPath) { _, _ in KeyboardRoom.dismiss() }
-        .onChange(of: searchPath) { _, _ in KeyboardRoom.dismiss() }
         .onChange(of: path) { _, _ in KeyboardRoom.dismiss() }
         .onChange(of: agentsPath) { _, _ in KeyboardRoom.dismiss() }
         // Folded or unfolded, turned or split: the conversation comes along.
@@ -223,7 +221,6 @@ struct RootView: View {
             projectsPath = NavigationPath()
             activityPath = NavigationPath()
             chatPath = NavigationPath()
-            searchPath = NavigationPath()
             path = NavigationPath()
             shown = nil
             lastOpened = nil
@@ -251,19 +248,29 @@ extension RootView {
         #endif
     }
 
+    /// The bar's choice. Search is no place of its own: its icon opens the search ⌘K opens, and the tab stays.
+    private var tabPick: Binding<AppTab> {
+        Binding(get: { tab }, set: { if $0 == .search { openPalette() } else { tab = $0 } })
+    }
+
+    private func openPalette() {
+        KeyboardRoom.dismiss()
+        showPalette = true
+    }
+
     /// The phone: a bottom bar. Projects and Activity are the two ways of
     /// reading the Mac that used to share a segmented picker; Chat is the
     /// Computer's conversation; Search gets the trailing slot the system
-    /// reserves for it; Settings stops being a gear floating over the title.
+    /// reserves for it, and opens ⌘K's search; Settings stops being a gear floating over the title.
     @ViewBuilder
     private func tabs(_ c: Connection) -> some View {
-        TabView(selection: $tab) {
+        TabView(selection: tabPick) {
             Tab("Projects", systemImage: "folder", value: AppTab.projects) {
                 NavigationStack(path: $projectsPath) {
                     destinations(
                         SidebarView(connection: c, path: $projectsPath,
                                     open: { projectsPath.append($0) }, openId: nil,
-                                    showsSearch: Self.phoneSearch),
+                                    openSearch: Self.phoneSearch ? { openPalette() } : nil),
                         c, $projectsPath
                     )
                 }
@@ -281,13 +288,8 @@ extension RootView {
                 }
             }
             Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {
-                NavigationStack(path: $searchPath) {
-                    destinations(SearchTabView(connection: c, path: $searchPath,
-                                               current: paletteProject(c),
-                                               openProject: { ws in openProject(ws, c) },
-                                               newChat: { ws, draft in startChat(in: ws, c, draft: draft) },
-                                               openSettings: { tab = .settings }), c, $searchPath)
-                }
+                // Never on screen: its icon opens ⌘K's search over the tab you are in (tabPick).
+                Theme.panel.ignoresSafeArea()
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 SettingsView(showsDone: false, onPair: { showPair = true })
@@ -309,6 +311,7 @@ extension RootView {
                 open: { chat in pickInSidebar(chat) },
                 openId: tiles.indices.contains(focusedTile) ? tiles[focusedTile].id : shown?.id,
                 asSidebar: true,
+                openSearch: { openPalette() },
                 openBeside: { chat in openBeside(chat) },
                 openSplit: { split, chats in
                     guard chats.count >= 2 else { return }
@@ -946,8 +949,7 @@ extension RootView {
             case .projects: projectsPath = p
             case .activity: activityPath = p
             case .chat: chatPath = p
-            case .search: searchPath = p
-            case .settings: break
+            case .search, .settings: break
             }
         }
     }
@@ -983,8 +985,7 @@ extension RootView {
             case .projects: projectsPath = p
             case .activity: activityPath = p
             case .chat: chatPath = p
-            case .search: searchPath = p
-            case .settings: break
+            case .search, .settings: break
             }
         }
     }
@@ -999,12 +1000,11 @@ extension RootView {
     private func carryOver(from was: UserInterfaceSizeClass?, to now: UserInterfaceSizeClass?) {
         guard was != nil, was != now else { return }
         if now == .regular {
-            let somethingOpen = [projectsPath, activityPath, chatPath, searchPath].contains { !$0.isEmpty }
+            let somethingOpen = [projectsPath, activityPath, chatPath].contains { !$0.isEmpty }
             guard somethingOpen, let chat = lastOpened else { return }
             projectsPath = NavigationPath()
             activityPath = NavigationPath()
             chatPath = NavigationPath()
-            searchPath = NavigationPath()
             path = NavigationPath()
             if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c) } else if let c = currentConnection, chat.isConductorMain { openMain(chat, c) } else { shown = chat }
         } else if let agent = agentChat ?? narrowAgent, let c = currentConnection {
@@ -1032,7 +1032,8 @@ extension RootView {
                 openChat: { go(to: $0) },
                 openProject: { ws in openProject(ws, c) },
                 newChat: { ws, draft in startChat(in: ws, c, draft: draft) },
-                openSettings: { showSettings = true },
+                // On a phone Settings is a tab; a second sheet over the one going away would not come.
+                openSettings: { if width == .regular { showSettings = true } else { tab = .settings } },
                 close: { showPalette = false })
         }
     }
@@ -1142,8 +1143,7 @@ extension RootView {
         case .projects: projectsPath.count
         case .activity: activityPath.count
         case .chat: chatPath.count
-        case .search: searchPath.count
-        case .settings: 0
+        case .search, .settings: 0
         }
     }
 
@@ -1161,7 +1161,7 @@ extension RootView {
         // A tapped notification says where to go; it wins.
         if app.openChatId != nil { restorePending = false; return }
         let c = app.connection(for: machine)
-        if width != .regular, let t = AppTab(rawValue: savedTab), t != .settings,
+        if width != .regular, let t = AppTab(rawValue: savedTab), t != .settings, t != .search,
            !ProcessInfo.processInfo.arguments.contains("-tab") { tab = t }
         guard !savedChatId.isEmpty else { restorePending = false; return }
         guard let chat = c.chats.first(where: { $0.id == savedChatId }) else {
@@ -1186,8 +1186,7 @@ extension RootView {
                 case .projects: projectsPath.append(chat)
                 case .activity: activityPath.append(chat)
                 case .chat: chatPath.append(chat)
-                case .search: searchPath.append(chat)
-                case .settings: break
+                case .search, .settings: break
                 }
             }
         }

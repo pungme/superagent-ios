@@ -76,14 +76,18 @@ final class TabBarTests: XCTestCase {
         select("Projects")
         XCTAssertTrue(app.staticTexts["landing-page"].waitForExistence(timeout: 5))
 
-        // Search goes last: selecting it morphs the whole bar into the search
-        // field, and the other tabs are not reachable until it is dismissed.
+        // Search is ⌘K's search over the tab you are in, not a tab of its own.
         // Its circle floats outside the tab bar, so it is a plain button here.
         let search = app.buttons["Search"].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5), "the trailing search circle should exist")
-        search.tap()
-        // Like ⌘K: recent conversations and actions are there before a word is typed.
-        XCTAssertTrue(app.buttons["palette-row"].firstMatch.waitForExistence(timeout: 5))
+        for _ in 0..<2 {
+            search.tap()
+            XCTAssertTrue(app.textFields["palette-field"].waitForExistence(timeout: 5), "it opens ⌘K's search")
+            XCTAssertTrue(app.buttons["palette-row"].firstMatch.waitForExistence(timeout: 5), "with rows before a word is typed")
+            app.buttons["palette-close"].tap()
+            XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.tabBars.buttons["Projects"].isSelected, "and leaves the tab as it was")
+        }
     }
 
     /// Someone with no Mac (App Review, a first look) gets the real app with a made-up Mac:

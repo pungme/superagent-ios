@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// ⌘K, as on the Mac: type to go anywhere.
+/// ⌘K, as on the Mac: type to go anywhere. The Search tab of a phone and the search box of the sidebar open this too:
+/// there is one search, whichever way you reach it.
 ///
 /// The Mac's palette jumps to a conversation or a project, or runs an action,
 /// from one field. An iPad with a keyboard is the same kind of machine to work
@@ -24,6 +25,10 @@ struct CommandPalette: View {
     @State private var didRun = false
     /// Every Conductor with its agents (`conductor.overview`), for Needs you, Conductors and Ask.
     @State private var conductors: [WireConductorOverview] = []
+    /// What was said in any conversation (`chat.search`), under everything the names matched.
+    @State private var hits: [WireSearchHit] = []
+    @Environment(AppState.self) private var app
+    @Environment(\.horizontalSizeClass) private var width
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -38,12 +43,12 @@ struct CommandPalette: View {
             acts: PaletteAct.offered(chat: currentChat.flatMap { c in connection.chats.first { $0.id == c.id } }, project: current,
                                      hasConductor: connection.chats.contains { $0.isConductorMain && $0.workspaceId == current?.id },
                                      canRemoveConductor: connection.canRemoveConductor, lists: connection.listsLevel)
-        )
+        ) + CommandPaletteModel.said(hits)
         let selected = CommandPaletteModel.selectedIndex(selectedID, in: items)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
-                TextField("Go to a chat or project, or run an action", text: $query)
+                TextField(width == .regular ? "Go to a chat or project, or search what was said" : "Chats, projects, what was said", text: $query)
                     .superFont(16)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -54,9 +59,19 @@ struct CommandPalette: View {
                     .onKeyPress(.downArrow) { move(1, items: items); return .handled }
                     .onKeyPress(.upArrow) { move(-1, items: items); return .handled }
                     .onKeyPress(.escape) { closeNow(); return .handled }
-                Text("esc").superFont(11, weight: .medium).foregroundStyle(Theme.textTertiary)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                // A finger's way out too: a phone has no Esc.
+                Button(action: closeNow) {
+                    if width == .regular {
+                        Text("esc").superFont(11, weight: .medium).foregroundStyle(Theme.textTertiary)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    } else {
+                        Text("Cancel").superFont(15).foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close search")
+                .accessibilityIdentifier("palette-close")
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             Divider()
@@ -82,6 +97,7 @@ struct CommandPalette: View {
                     }
                     .padding(.bottom, 8)
                 }
+                .scrollDismissesKeyboard(.immediately)
                 .onChange(of: selected) { _, now in
                     guard items.indices.contains(now) else { return }
                     withAnimation(.easeOut(duration: 0.12)) { scroller.scrollTo(items[now].id) }
@@ -95,6 +111,15 @@ struct CommandPalette: View {
             guard !Task.isCancelled else { return }
             conductors = rows
         }
+        .task(id: query) {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            guard !q.isEmpty else { hits = []; return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let found = (try? await connection.searchChats(q)) ?? []
+            guard !Task.isCancelled else { return }
+            hits = found
+        }
         // A new query is a new list: start from its top.
         .onChange(of: query) { _, _ in selectedID = nil }
         .presentationDetents([.large])
@@ -105,7 +130,9 @@ struct CommandPalette: View {
     private func row(_ item: CommandPaletteModel.Item, selected: Bool) -> some View {
         HStack(spacing: 10) {
             Group {
-                if let ws = item.workspace {
+                if case let .said(hit) = item.action {
+                    SearchHitGlyph(connection: connection, workspaceId: hit.workspaceId)
+                } else if let ws = item.workspace {
                     ProjectGlyph(connection: connection, workspace: ws)
                 } else {
                     Image(systemName: item.systemImage).superFont(14).foregroundStyle(Theme.textSecondary)
@@ -115,10 +142,14 @@ struct CommandPalette: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).superFont(14, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
                 if let sub = item.subtitle {
-                    Text(sub).superFont(12).foregroundStyle(Theme.textTertiary).lineLimit(1)
+                    Text(sub).superFont(12).foregroundStyle(Theme.textTertiary).lineLimit(item.section == .said ? 2 : 1)
                 }
             }
             Spacer(minLength: 0)
+            if case let .said(hit) = item.action {
+                Text(Date(timeIntervalSince1970: hit.ts / 1000), format: .relative(presentation: .named))
+                    .superFont(11).foregroundStyle(Theme.textTertiary)
+            }
             if selected {
                 Image(systemName: "return").superFont(11).foregroundStyle(Theme.textTertiary)
             }
@@ -166,6 +197,10 @@ struct CommandPalette: View {
             connection.sendMessage(chatId: main.id, text: text)
             openChat(main)
         case let .act(a): connection.act(a)
+        case let .said(hit):
+            // A chat the list has not caught up to yet: the pending-open path fetches and routes it, as a tapped
+            // notification does.
+            if let chat = connection.chats.first(where: { $0.id == hit.chatId }) { openChat(chat) } else { app.openChatId = hit.chatId }
         }
     }
 }
@@ -203,7 +238,7 @@ enum PaletteAct: Hashable {
 enum CommandPaletteModel {
     enum Section: String {
         case needs = "Needs you", actions = "Actions", recent = "Recent", conductors = "Conductors", chats = "Chats",
-             projects = "Projects", ask = "Ask"
+             projects = "Projects", ask = "Ask", said = "What was said"
     }
 
     enum Action {
@@ -215,6 +250,8 @@ enum CommandPaletteModel {
         /// Send the text to this Conductor's Main and open it.
         case ask(WireChat, String)
         case act(PaletteAct)
+        /// The conversation these words were said in.
+        case said(WireSearchHit)
     }
 
     struct Item: Identifiable {
@@ -225,6 +262,12 @@ enum CommandPaletteModel {
         let systemImage: String
         let workspace: WireWorkspace?
         let action: Action
+    }
+
+    /// What was said, as rows after the others.
+    static func said(_ hits: [WireSearchHit]) -> [Item] {
+        hits.map { Item(id: "said:\($0.id)", section: .said, title: $0.title ?? "New chat", subtitle: $0.snippet,
+                        systemImage: "text.bubble", workspace: nil, action: .said($0)) }
     }
 
     /// Keep a keyboard choice attached to its ID when an asynchronous overview inserts rows.
