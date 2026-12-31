@@ -90,6 +90,46 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertNotEqual(WorkActivityAttributes.newKey(), WorkActivityAttributes.newKey())
     }
 
+    /// Without the card's key nothing gets on it: not the relay, not Apple, not a holder of the token.
+    func testAnUpdateThatIsNotSealedShowsNothingOfIt() throws {
+        let card = WorkActivityAttributes(machineId: "mac", key: WorkActivityAttributes.newKey(), startedAt: now)
+        let forged = Data(#"{"facts":{"needsYou":0,"working":9,"ready":0,"at":\#(ms),"until":\#(ms + 9e9),"chat":"CHOSEN","request":"CHOSEN-R"}}"#.utf8)
+        let state = try JSONDecoder().decode(WorkActivityAttributes.ContentState.self, from: forged)
+        for at in [now, now.addingTimeInterval(86_400)] {
+            let g = WorkGlance(state, card, stale: false, now: at)
+            XCTAssertEqual([g.headline, g.detail, g.word], ["Open to check", "No news from your Mac", "Check"])
+            XCTAssertNil(g.count)
+            XCTAssertNil(g.timer)
+            XCTAssertEqual(g.url.absoluteString, "superagent://summary?machine=mac")
+        }
+    }
+    /// The app's own updates go the same way, so there is no other door.
+    func testTheAppSealsItsOwnUpdates() throws {
+        var f = facts(1, 2); f.chat = "chat-1"
+        let key = WorkActivityAttributes.newKey()
+        let state = WorkActivityAttributes.ContentState(f, key: key)
+        XCTAssertEqual(state.opened(with: key), f)
+        XCTAssertNil(state.opened(with: WorkActivityAttributes.newKey()))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(state), as: UTF8.self).contains("chat-1"))
+    }
+    /// Cards that are gone, or whose Mac was removed, are reported until their Mac heard it.
+    func testAMacIsToldOfACardThatIsGone() {
+        WorkActivityFollower.followed = []
+        defer { WorkActivityFollower.followed = [] }
+        WorkActivityFollower.followed = ["a", "b"]
+        XCTAssertEqual(WorkActivityFollower.gone(card: "a"), ["b"])
+        XCTAssertEqual(WorkActivityFollower.gone(card: nil), ["a", "b"])
+        // Removed on the phone: said on the way out, once, and only to a Mac that follows a card.
+        let c = Connection(machine: .init(id: "a", name: "Mac", relay: "wss://relay.invalid", deviceId: "d",
+                                          secret: Data(count: 32), token: "t", pairedAt: now))
+        var said: [String] = []
+        c.frameHook = { if case .req(_, let method, _) = $0 { said.append(method) } }
+        WorkActivityFollower.leave(c)
+        WorkActivityFollower.leave(c)
+        XCTAssertEqual(said, ["activity.forget"])
+        XCTAssertEqual(WorkActivityFollower.followed, ["b"])
+    }
+
     func testOlderMacCountsAgentsAndOtherRunningChats() {
         func item(_ id: String, _ s: CompanionSummary.WorkState) -> CompanionSummary.Item {
             .init(id: id, projectId: "p", state: s, updatedAt: now, title: "PRIVATE")

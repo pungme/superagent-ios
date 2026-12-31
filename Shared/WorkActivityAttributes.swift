@@ -4,15 +4,16 @@ import Foundation
 
 /// No title, question, command, key name or project name can enter a Lock Screen activity.
 ///
-/// The state comes from the app (`facts`, never leaves the phone) or, while the app is closed, from
-/// the Mac (`sealed`). ActivityKit pushes cannot be opened by an extension first, so the Mac seals
-/// them with `key`, made here for this one activity and given to the Mac over the encrypted link.
-/// Apple and the relay see a time and a blob. Mirrors superagent-desktop companion/work-activity.ts.
+/// The state comes from the app or, while the app is closed, from the Mac, and always sealed with
+/// `key`, made here for this one activity and given to the Mac over the encrypted link. ActivityKit
+/// pushes cannot be opened by an extension first, so Apple and the relay carry them: they see a time
+/// and a blob, and what is not sealed says nothing on the card. Mirrors superagent-desktop companion/work-activity.ts.
 struct WorkActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        var facts: WorkFacts?
+        /// The only field: a push without it still decodes, and the card then says "Open to check".
         var sealed: String?
-        func opened(with key: Data) -> WorkFacts? { facts ?? sealed.flatMap { WorkFacts.open($0, key: key) } }
+        init(_ facts: WorkFacts, key: Data) { sealed = facts.seal(key) }
+        func opened(with key: Data) -> WorkFacts? { sealed.flatMap { WorkFacts.open($0, key: key) } }
     }
     /// The one Mac this card is about.
     var machineId: String
@@ -40,10 +41,16 @@ struct WorkFacts: Codable, Hashable, Sendable {
 
     var idle: Bool { needsYou == 0 && working == 0 }
 
+    private static let aad = Data("sa-activity".utf8)
+
+    func seal(_ key: Data) -> String? {
+        guard key.count == 32, let plain = try? JSONEncoder().encode(self) else { return nil }
+        return try? AES.GCM.seal(plain, using: SymmetricKey(data: key), authenticating: Self.aad).combined?.base64EncodedString()
+    }
     static func open(_ blob: String, key: Data) -> WorkFacts? {
         guard key.count == 32, let data = Data(base64Encoded: blob),
               let box = try? AES.GCM.SealedBox(combined: data),
-              let plain = try? AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: Data("sa-activity".utf8))
+              let plain = try? AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: aad)
         else { return nil }
         return try? JSONDecoder().decode(WorkFacts.self, from: plain)
     }

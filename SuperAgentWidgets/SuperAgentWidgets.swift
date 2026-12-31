@@ -42,7 +42,7 @@ struct SuperAgentWidgets: WidgetBundle {
 }
 
 private let sampleActivity = WorkActivityAttributes(machineId: "sample-mac", key: Data(count: 32), startedAt: Date())
-private let sampleStates = SummaryFixtures.work().map { WorkActivityAttributes.ContentState(facts: $0) }
+private let sampleStates = SummaryFixtures.work().map { WorkActivityAttributes.ContentState($0, key: sampleActivity.key) }
 
 #Preview("Activity", as: .content, using: sampleActivity) { WorkActivityWidget() } contentStates: {
     sampleStates[0]; sampleStates[1]; sampleStates[2]; sampleStates[3]; sampleStates[4]
