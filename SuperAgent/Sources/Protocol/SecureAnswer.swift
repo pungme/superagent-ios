@@ -51,7 +51,7 @@ struct ApprovalStates: Equatable, Sendable {
     init(_ events: [WireEvent]) {
         for e in events {
             switch e.data {
-            case let .approval(id, _, _, _, _, _, _): open.insert(id)
+            case let .approval(id, _, _, _, _, _, _, _): open.insert(id)
             case let .secureAsk(ask, _): open.insert(ask.id)
             case let .approvalEnd(id, outcome, _, again):
                 open.remove(id)

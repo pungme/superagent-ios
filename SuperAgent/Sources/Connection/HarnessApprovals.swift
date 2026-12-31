@@ -63,6 +63,13 @@ enum HarnessApprovals {
             k.command = long
             put(.secureAsk(k, text: "Use of a key: answer on your Mac"))
         }
+        // `-watchCard`: work an Apple Watch message started wants to push to main (the words are the Mac's own).
+        if args.contains("-watchCard") {
+            put(.approval(id: "gate-watch", toolName: "Bash",
+                          preview: "# Started from your Apple Watch: this needs your yes here.\ngit push origin main",
+                          approvalKind: "guardrail", expiresAt: at + 600_000, line: "Wants to run: git push origin main", risk: "pushes",
+                          why: "A message from your Apple Watch started this work, and it pushes to a main branch. A Watch message is never a go for that, so it asks you here, each time."))
+        }
         if args.contains("-loginAsk") { put(.secureAsk(login(at: at), text: "Sign-in approval: answer on your Mac")) }
         if args.contains("-keyExpired") || args.contains("-expiredKey") {
             put(.secureAsk(key(at: at, minutes: -1), text: "Use of a key: answer on your Mac"))

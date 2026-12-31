@@ -59,7 +59,7 @@ enum OpenRequest {
         let newest = waiting(in: events, now: now)
         guard let id else { return newest.map { $0.buried ? .sheet($0.ask) : .here } ?? .wait }
         if let ask = card(id, in: events) { return newest?.ask.id == id && newest?.buried == false ? .here : .sheet(ask) }
-        let ordinary = events.contains { if case let .approval(a, _, _, _, _, _, _) = $0.data { a == id } else { false } }
+        let ordinary = events.contains { if case let .approval(a, _, _, _, _, _, _, _) = $0.data { a == id } else { false } }
         return ordinary ? .here : .wait
     }
 
@@ -93,7 +93,7 @@ struct RequestSheet: View {
     /// Ordinary permissions also open by their exact ID; their existing card keeps its guard.
     private var normalRequest: WireEvent? {
         events.last { event in
-            if case let .approval(id, _, _, _, _, _, _) = event.data { return id == request.requestId }
+            if case let .approval(id, _, _, _, _, _, _, _) = event.data { return id == request.requestId }
             return false
         }
     }
@@ -161,8 +161,8 @@ struct RequestSheet: View {
 
     @ViewBuilder
     private func normalCard(_ event: WireEvent) -> some View {
-        if case let .approval(id, toolName, preview, kind, expiresAt, line, risk) = event.data {
-            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk,
+        if case let .approval(id, toolName, preview, kind, expiresAt, line, risk, why) = event.data {
+            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk, why: why,
                          expiresAt: expiresAt, pending: states.open.contains(id), end: states.ended[id],
                          answer: { id, approve, turn in
                              Task {

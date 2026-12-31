@@ -12,5 +12,6 @@ struct WidgetSettingsSection: View {
         } header: { Text("Widgets & Live Activity") } footer: {
             Text("Widgets show the last sync with your Mac. Live Activity shows counts only and starts while Superagent is open. If the app is closed, open it again to refresh. Decisions always open in the app.\n\nTitles can be the first words of your own message, and widgets can be visible while this device is locked. Without titles, widgets show only how many agents need you, work or are ready. Titles stay off while Show Previews is set to Never in iOS Settings.")
         }
+        .listRowBackground(Theme.card)
     }
 }
