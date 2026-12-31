@@ -28,6 +28,8 @@ The message carries fixed words that say so, and is stored as Superagent's, not 
 - The check on web content stays as it was for that turn, as with "Until done".
 
 **When it ends:** only when the person writes in that very chat while its agent is not working, or answers its question. A message of the Conductor, a notice, a loop round, a resume, a restart or the person's `/compact` does not end it. A second Watch message does not start it anew: scripts written since the first one still ask before they delete. Known rare case: the Mac window's own "continue" after an offline error the app did not catch itself would end it; nobody has seen that happen. An agent the Conductor started from the Watch therefore stays under the check until the person writes to that agent.
+- **Pushing the current branch by its name** (`git push origin "$(git branch --show-current)"`) asks nothing on a feature branch, but does when anything earlier in the same command could have switched the branch.
+- **Superagent's own cards** (a routine, a merge) say that the Watch started them, as the command card does.
 
 Reading, editing, tests, commits, pushing a feature branch and "carry on" ask nothing extra, unless the command has one of the forms it cannot read. A few harmless ones ask because of their name (`npm run build:release`, a branch called `release-notes`).
 
@@ -38,7 +40,8 @@ It reads honest commands. It is not a wall against a command written to get past
 Commands:
 - A task of `turbo`, `nx`, `lerna`, `rake`, `rails`, `mise`, `gulp` or `grunt` is judged by its name alone (`turbo run deploy` asks, `turbo run build` does not, whatever it does).
 - Commands run by other programs than those above (`nix-shell --run`, `pwsh -c`, `expect`, `awk`'s `system()`), or started by opening a file (`open x.command`).
-- `gh repo archive`, `gh repo sync --force`, a main branch moved through `gh api`, `rclone`, `psql -f`, `pm2`, `systemd-run`, `brew uninstall`.
+- `gh repo archive`, `gh repo sync --force`, `rclone`, `psql -f`, `pm2`, `systemd-run`, `brew uninstall`.
+- `git push` goes by the branch's name. When Git is set up so that a branch with another name pushes to main (`push.default=upstream` or `remote.<name>.push` in the settings, with a branch that follows `origin/main`), a plain push is not asked about. Setting that in the same command, before a push of the current branch by its name, is.
 - A program it does not know by name (a company's own deploy tool, `docker compose up`, `ansible`), or a compiled one, is not asked about.
 - Python, Node and other languages are searched for known words only. A name put together while it runs, or a script such a program starts, is not seen.
 - A script that was already there before the turn may delete: builds and tests clean up after themselves. Its releases, deploys, merges and pushes are seen.
