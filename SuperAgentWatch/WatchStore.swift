@@ -109,10 +109,10 @@ final class WatchStore: NSObject, WCSessionDelegate {
         let states: [CompanionSummary.WorkState] = [.needsYou, .working, .ready, .done, .waiting]
         summary = .init(generatedAt: date, machines: [.init(id: "demo", observedAt: date,
             connection: .connected,
-            projects: [.init(id: "garden", name: "Gemeinschaftsgarten", symbol: "leaf.fill")],
+            projects: [.init(id: "garden", name: "Community garden", symbol: "leaf.fill")],
             items: (0..<max(0, min(count, 100))).map { i in
                 .init(id: "demo-\(i)", projectId: "garden", state: states[i % states.count], updatedAt: date,
-                      title: i == 0 ? "Bewässerungszeit für den Gemeinschaftsgarten abstimmen" : ["Wochenplan vorbereiten", "Neue Beete planen", "Bericht ist fertig"][i % 3])
+                      title: i == 0 ? "Agree on watering times for the community garden" : ["Prepare the weekly plan", "Plan the new flower beds", "Write the season report"][i % 3])
             })])
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments

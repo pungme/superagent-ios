@@ -3,7 +3,7 @@ What to test. Points marked (Mac) need a newer Superagent on the Mac than 2.1.38
 New: Apple Watch app
 - Open Superagent on your Watch: it shows how many agents need you, and the agents of each project. Add "Needs you" to a watch face or the Smart Stack.
 - (Mac) Choose Talk to Conductor or an agent, say or type a message, read it again, then send it. Until the Mac is updated, the Watch says "Open on iPhone" instead.
-- Questions and approvals stay on the iPhone. A message from the Watch never counts as your yes: a release, a merge or a deletion still asks you on the Mac or iPhone.
+- Questions and approvals stay on the iPhone. When a message from the Watch starts work, Superagent asks you on the Mac or iPhone before the releases, merges and deletions it recognises. It does not recognise every one.
 
 New: update the Mac from the iPhone or iPad (Mac)
 - Settings, Update: check for updates, see the download, then "Restart and update". Working agents stop and carry on after the restart.
