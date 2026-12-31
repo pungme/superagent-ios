@@ -18,4 +18,17 @@ New: decisions one by one (Mac)
 New: one search
 - The Search icon and the search box above the projects open the same search, ready to type. It finds chats, projects, actions and what was said.
 
-Known: the Watch app has not been tried on a real Watch before this build. Please check that sending works, that text is hidden when your wrist is down, and that the count is right. The count is only as fresh as the time shown next to it.
+The Live Activity and widgets
+- The card on the Lock Screen and in the Dynamic Island has Superagent's own mark and colours. The bold line says the state: agents working, needs you, finished, or last seen. The numbers on the right say the rest.
+- Look at it in light and dark, on the always-on display and with larger text. Is anything cut off or hard to read?
+- "Last seen" means the numbers are old. They then say "were working".
+- Start work on your Mac and open the iPhone app: a card appears on the Lock Screen and in the Dynamic Island. It says still working, needs you, or finished, with counts only.
+- Leave the app. Your Mac keeps the card up to date. When the Mac sleeps or Superagent quits, the card says so.
+- With an older Superagent on the Mac, the card says "Last seen" two minutes after you leave the app.
+- Tap the card or a widget: the app opens at what needs you. Nothing can be approved from the card or a widget.
+- Add the widgets "Needs you" and "Agents" to the Home Screen. "Needs you" also fits the Lock Screen. They show the last sync with your Mac.
+- Settings, Widgets & Live Activity: turn the Live Activity off, or show agent titles in widgets. Titles are off at first.
+
+Known
+- The Watch app has not been tried on a real Watch before this build. Please check that sending works, that text is hidden when your wrist is down, and that the count is right. The count is only as fresh as the time shown next to it.
+- The Live Activity's look has been checked on a simulator only. A card can only start while the app is open, and ends after eight hours at most. With several Macs it follows one.
