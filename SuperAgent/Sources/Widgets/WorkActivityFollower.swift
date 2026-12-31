@@ -8,7 +8,9 @@ import UIKit
 @MainActor
 enum WorkActivityFollower {
     typealias Card = Activity<WorkActivityAttributes>
-    private static let runKey = "widgets.lastAutomaticRun"
+    private static let lastKey = "widgets.lastCard"
+    /// iOS ends a card after eight hours, a Mac that follows a few minutes before (work-activity.ts `endMs`).
+    static let lifetime: TimeInterval = 8 * 3600 - 600
     /// Without the Mac's own updates the app's word is good this long.
     static let alone: Double = 120_000
     static let word: Double = 600_000
@@ -56,11 +58,45 @@ enum WorkActivityFollower {
         return f
     }
 
+    /// The Mac's own count. `offClock`: its clock is more than a minute from this phone's, so the times it would
+    /// push mean nothing here ("still working" for an hour after a crash). It is then a Mac that cannot follow.
+    static func ask(_ c: Connection) async -> (facts: WorkFacts?, offClock: Bool) {
+        let asked = Date()
+        guard c.workActivityOn, let f = try? await c.rpc("activity.facts", as: WorkFacts.self) else { return (nil, false) }
+        return inStep(f.at, asked: asked, answered: Date()) ? (f, false) : (nil, true)
+    }
+    static func inStep(_ at: Double, asked: Date, answered: Date) -> Bool {
+        let at = at / 1000
+        return at >= asked.timeIntervalSince1970 - 60 && at <= answered.timeIntervalSince1970 + 60
+    }
+
     /// The Mac's own word stands only as long as somebody will renew it.
     static func bounded(_ facts: WorkFacts, macFollows: Bool) -> WorkFacts {
         var f = facts
         if !macFollows { f.until = min(f.until, f.at + alone) }
         return f
+    }
+
+    /// The card this app started last.
+    struct LastCard: Codable, Equatable {
+        var id: String
+        var run: String
+        var startedAt: Date
+        /// The person swiped it away: no other card for the same work.
+        var dismissed = false
+    }
+    static var last: LastCard? {
+        get { UserDefaults.standard.data(forKey: lastKey).flatMap { try? JSONDecoder().decode(LastCard.self, from: $0) } }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: lastKey) }
+    }
+    /// What is left of it, by what iOS says of it now (nil: iOS no longer knows it). Ended by iOS or the Mac is not
+    /// swiped away: the same work may have a new card. Gone for good says iOS in both cases, so its age decides.
+    static func remembered(_ last: LastCard?, state: ActivityState?, now: Date) -> LastCard? {
+        guard var last, !last.dismissed else { return last }
+        if let state, state != .dismissed { return state == .ended ? nil : last }
+        guard now.timeIntervalSince(last.startedAt) < lifetime else { return nil }
+        last.dismissed = true
+        return last
     }
 
     /// Dismissed stays dismissed while the same work runs, also across relaunches.
@@ -73,6 +109,7 @@ enum WorkActivityFollower {
         let now = Date()
         // Partial or failed reads never announce anything.
         let fresh = snapshot.machines.filter { $0.isFresh(at: now) }
+        last = remembered(last, state: Card.activities.first { $0.id == last?.id }?.activityState, now: now)
         let cards = live
         let card = cards.first
         for extra in cards.dropFirst().map(\.id) { await finish(extra, with: nil, .immediate) }
@@ -86,24 +123,27 @@ enum WorkActivityFollower {
             guard let paired = app.machines.first(where: { $0.id == machine.id }) else { continue }
             let c = app.connection(for: paired)
             let was = card.flatMap { $0.content.state.opened(with: $0.attributes.key) }
-            let own = c.workActivityOn ? try? await c.rpc("activity.facts", as: WorkFacts.self) : nil
-            let facts = own ?? count(machine, chats: c.chats, was: was, now: now)
+            let own = await ask(c)
+            let facts = own.facts ?? count(machine, chats: c.chats, was: was, now: now)
             if let card {
-                await show(facts, on: card.id, token: card.pushToken, key: card.attributes.key, connection: c)
+                if own.offClock { await forget(c) }
+                await show(facts, on: card.id, token: own.offClock ? nil : card.pushToken, card.attributes, connection: c)
                 return
             }
             if !facts.idle { return await start(facts, machineId: machine.id, connection: c) }
         }
     }
 
-    private static func show(_ facts: WorkFacts, on id: String, token: Data?, key: Data, connection c: Connection) async {
-        let follows = await register(token, key: key, c)
-        let content = content(bounded(facts, macFollows: follows), key)
+    private static func show(_ facts: WorkFacts, on id: String, token: Data?, _ card: WorkActivityAttributes,
+                             connection c: Connection) async {
+        let follows = await register(token, card, c)
+        let content = content(bounded(facts, macFollows: follows), card.key)
         // A Mac that follows ends the card itself, a while later. Alone, now is the only time.
         if facts.idle && !follows {
             var last = facts
             last.until = facts.at + word
-            await finish(id, with: self.content(last, key), .after(Date().addingTimeInterval(1800)))
+            self.last = nil
+            await finish(id, with: self.content(last, card.key), .after(Date().addingTimeInterval(1800)))
         } else { await put(content, on: id) }
     }
 
@@ -122,27 +162,40 @@ enum WorkActivityFollower {
 
     private static func start(_ facts: WorkFacts, machineId: String, connection c: Connection) async {
         guard UIApplication.shared.applicationState == .active, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        // A card that is over but still lies on the Lock Screen makes room.
+        for old in Card.activities.map(\.id) { await finish(old, with: nil, .immediate) }
         let run = run(facts, machineId: machineId)
-        guard UserDefaults.standard.string(forKey: runKey) != run else { return }
+        guard last?.run != run else { return }
         let card = WorkActivityAttributes(machineId: machineId, key: WorkActivityAttributes.newKey(), startedAt: Date())
         let first = content(bounded(facts, macFollows: false), card.key)
-        // A finished card that still lies on the Lock Screen makes room.
-        for old in Card.activities.map(\.id) { await finish(old, with: nil, .immediate) }
         let made = c.workActivityOn ? try? Card.request(attributes: card, content: first, pushType: .token) : nil
         guard let id = (made ?? (try? Card.request(attributes: card, content: first, pushType: nil)))?.id else { return }
-        UserDefaults.standard.set(run, forKey: runKey)
+        last = LastCard(id: id, run: run, startedAt: card.startedAt)
         tokens?.cancel()
         // The address to push to comes a moment later, often just before the phone is put away.
         tokens = Task {
             guard let made = Card.activities.first(where: { $0.id == id }) else { return }
             for await token in made.pushTokenUpdates {
-                if await register(token, key: card.key, c) { await put(content(bounded(facts, macFollows: true), card.key), on: id) }
+                if let now = await follow(token, card, c) { await put(content(now, card.key), on: id) }
             }
         }
     }
 
+    /// A card's address is there: its Mac follows from now on. What it counts now, not what the card began with:
+    /// it may have pushed something newer already.
+    static func follow(_ token: Data, _ card: WorkActivityAttributes, _ c: Connection) async -> WorkFacts? {
+        guard await register(token, card, c) else { return nil }
+        let own = await ask(c)
+        if own.offClock { await forget(c) }
+        return own.facts
+    }
+    private static func forget(_ c: Connection) async {
+        guard followed.contains(c.machine.id), (try? await c.rpcData("activity.forget", .object([:]))) != nil else { return }
+        followed.remove(c.machine.id)
+    }
+
     /// Tells the Mac where this card is and the key it opens. Repeated at every sync; the Mac keeps one.
-    private static func register(_ token: Data?, key: Data, _ c: Connection) async -> Bool {
+    private static func register(_ token: Data?, _ card: WorkActivityAttributes, _ c: Connection) async -> Bool {
         guard c.workActivityOn, let token else { return false }
         #if DEBUG
         let env = "sandbox"
@@ -150,7 +203,8 @@ enum WorkActivityFollower {
         let env = "production"
         #endif
         let params: [String: JSONValue] = ["token": .string(token.map { String(format: "%02x", $0) }.joined()),
-                                           "env": .string(env), "key": .string(key.base64EncodedString())]
+                                           "env": .string(env), "key": .string(card.key.base64EncodedString()),
+                                           "startedAt": .number((card.startedAt.timeIntervalSince1970 * 1000).rounded())]
         guard (try? await c.rpcData("activity.register", .object(params))) != nil else { return false }
         followed.insert(c.machine.id)
         return true
@@ -161,5 +215,5 @@ enum WorkActivityFollower {
         for id in Card.activities.map(\.id) { await finish(id, with: nil, immediate ? .immediate : .default) }
         if let app { await tellGone(app, card: nil) }
     }
-    static func forgetRun() { UserDefaults.standard.removeObject(forKey: runKey) }
+    static func forgetRun() { last = nil }
 }
