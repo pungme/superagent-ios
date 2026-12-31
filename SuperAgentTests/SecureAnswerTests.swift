@@ -60,7 +60,7 @@ struct SecureAnswerTests {
         let d = WireEventData.secureAsk(ask, text: "Use of a key: answer on your Mac")
         let back = try JSONDecoder().decode(WireEventData.self, from: JSONEncoder().encode(d))
         #expect(back == d && back.kind == "notice")
-        guard case let .approval(_, _, _, _, _, line, risk) = try event(#"{"kind":"approval","id":"g","toolName":"Bash","preview":"git push -f","approvalKind":"permission","expiresAt":1,"line":"Wants to run: git push -f","risk":"force push"}"#)
+        guard case let .approval(_, _, _, _, _, line, risk, _) = try event(#"{"kind":"approval","id":"g","toolName":"Bash","preview":"git push -f","approvalKind":"permission","expiresAt":1,"line":"Wants to run: git push -f","risk":"force push"}"#)
         else { Issue.record("approval"); return }
         #expect(line == "Wants to run: git push -f" && risk == "force push")
         guard case let .approvalEnd(_, outcome, _, again) = try event(#"{"kind":"approval_end","id":"g","outcome":"expired","by":"desktop","again":true}"#)
@@ -90,6 +90,15 @@ struct SecureAnswerTests {
         for t in ["computer_use", "run_with_key", "sign_in", "ask_for_key"] {
             #expect(!ApprovalCard.offersTurn(kind: "guardrail", toolName: "mcp__cove-browser__\(t)"), "\(t)")
         }
+    }
+
+    /// Work an Apple Watch message started: the Mac says why it asks and takes each yes for one command.
+    @Test func aWatchCardHasItsReasonAndNoYesForTheTurn() throws {
+        let d = try event(#"{"kind":"approval","id":"g","toolName":"Bash","preview":"git push origin main","approvalKind":"guardrail","expiresAt":1,"why":"A message from your Apple Watch started this work."}"#)
+        guard case let .approval(_, tool, _, kind, _, _, _, why) = d else { Issue.record("approval"); return }
+        #expect(why == "A message from your Apple Watch started this work.")
+        #expect(!ApprovalCard.offersTurn(kind: kind, toolName: tool, why: why))
+        #expect(try JSONDecoder().decode(WireEventData.self, from: JSONEncoder().encode(d)) == d)
     }
 
     @Test func keysAndLoginsOpenTheChatFromAConductorCard() {

@@ -7,10 +7,10 @@ final class ConductorNeedsLineTests: XCTestCase {
         XCTAssertEqual(ConductorSummary.needsLine(count: 1, first: "Darken the footer"), "Darken the footer needs you")
     }
     func testOneUntitledAgentIsCounted() {
-        XCTAssertEqual(ConductorSummary.needsLine(count: 1, first: nil), "1 agent needs you")
-        XCTAssertEqual(ConductorSummary.needsLine(count: 1, first: ""), "1 agent needs you")
+        XCTAssertEqual(ConductorSummary.needsLine(count: 1, first: nil), "1 needs your decision")
+        XCTAssertEqual(ConductorSummary.needsLine(count: 1, first: ""), "1 needs your decision")
     }
     func testSeveralAreCounted() {
-        XCTAssertEqual(ConductorSummary.needsLine(count: 4, first: "Darken the footer"), "4 agents need you")
+        XCTAssertEqual(ConductorSummary.needsLine(count: 4, first: "Darken the footer"), "4 need your decision")
     }
 }

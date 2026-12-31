@@ -75,4 +75,18 @@ final class CommandPaletteRoutingTests: XCTestCase {
         XCTAssertFalse(recent.contains { $0.id == "chat:orphan" })
     }
 
+    func testWhatWasSaidComesLastAndNeverTakesTheFirstRow() {
+        let c = fixture()
+        let ws = c.tree.flatMap(\.workspaces).first!
+        let hit = WireSearchHit(chatId: "x", workspaceId: ws.id, title: nil, ts: 1, role: "user", snippet: "a violet submarine")
+        let named = CommandPaletteModel.items(query: "violet submarine", chats: [], workspaces: [ws], current: ws)
+        let rows = named + CommandPaletteModel.said([hit])
+        guard case .newDraft = rows.first?.action else { return XCTFail("Return still starts the new chat") }
+        guard case let .said(found) = rows.last?.action else { return XCTFail("what was said is listed") }
+        XCTAssertEqual(found.chatId, "x")
+        XCTAssertEqual(rows.last?.subtitle, "a violet submarine")
+        XCTAssertEqual(rows.last?.section.rawValue, "What was said")
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+    }
+
 }

@@ -13,7 +13,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.0.18"
+    MARKETING_VERSION: "1.0.19"
     CURRENT_PROJECT_VERSION: "272"
     DEVELOPMENT_TEAM: TNNFV3EQZN   # set your own team id to build for a device
 targets:
@@ -23,6 +23,7 @@ targets:
     sources:
       - SuperAgent/Sources
       - SuperAgent/Resources
+      - WatchShared
       # Shared with the share extension — plain files, no framework.
       - path: Shared
     info:
@@ -99,6 +100,8 @@ targets:
         ENABLE_PREVIEWS: YES
         SWIFT_STRICT_CONCURRENCY: complete
     dependencies:
+      - target: SuperAgentWatch
+        embed: true
       - target: SuperAgentShare
         embed: true
       - target: SuperAgentNotify
@@ -182,7 +185,81 @@ targets:
         PRODUCT_NAME: SuperAgentNotify
         CODE_SIGN_ENTITLEMENTS: SuperAgentNotify/SuperAgentNotify.entitlements
         SWIFT_STRICT_CONCURRENCY: complete
-  # Widgets and the Live Activity (#795): the only new bundle ID, on the app group the app already has.
+  # BEGIN Watch: isolated targets; no signing/profile changes to existing targets.
+  SuperAgentWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - SuperAgentWatch
+      - WatchShared
+      - Shared/CompanionSummary.swift
+      # The Live Activity card's mark and colours.
+      - Shared/SuperagentMark.swift
+      - Shared/AppIconColour.swift
+    info:
+      path: SuperAgentWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Superagent
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: dev.pungme.superagent.ios
+        WKWatchOnly: false
+        WKRunsIndependentlyOfCompanionApp: false
+        WKSupportsAlwaysOnDisplay: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.watch
+        CODE_SIGN_ENTITLEMENTS: SuperAgentWatch/Watch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_STRICT_CONCURRENCY: complete
+    dependencies:
+      - target: SuperAgentWatchWidgets
+        embed: true
+  SuperAgentWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - SuperAgentWatchWidgets
+      - WatchShared
+      - Shared/CompanionSummary.swift
+      # The Live Activity card's mark and colours.
+      - Shared/SuperagentMark.swift
+      - Shared/AppIconColour.swift
+    info:
+      path: SuperAgentWatchWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Needs you
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.watch.widgets
+        CODE_SIGN_ENTITLEMENTS: SuperAgentWatchWidgets/Watch.entitlements
+        SWIFT_STRICT_CONCURRENCY: complete
+  WatchProtocolTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - WatchProtocolTests
+      - WatchShared
+      - Shared/CompanionSummary.swift
+      - Shared/CompanionSummaryStore.swift
+      # Run the unchanged shared-contract widget tests without occupying an iPhone.
+      - Shared/SummaryPresentation.swift
+      - Shared/SummaryRoute.swift
+      - SuperAgentTests/CompanionSummaryTests.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.watch.protocoltests
+  # END Watch
+  # Widgets #795 — standalone block; Watch #796 owns its separate targets.
   SuperAgentWidgets:
     type: app-extension
     platform: iOS
@@ -260,3 +337,15 @@ schemes:
     test:
       config: Debug
       targets: [SuperAgentTests, SuperAgentUITests]
+  SuperAgentWatch:
+    build:
+      targets:
+        SuperAgentWatch: all
+    run:
+      config: Debug
+  WatchProtocolTests:
+    build:
+      targets:
+        WatchProtocolTests: all
+    test:
+      targets: [WatchProtocolTests]

@@ -165,9 +165,10 @@ enum WireEventData: Hashable, Sendable {
     case notice(text: String)
     /// A file the agent handed over: a generated PDF, an export, a report.
     case file(id: String, path: String, name: String, workspaceId: String?, size: Int?, mediaType: String?)
-    /// `line`: what it is about in plain words; `risk`: why it deserves a careful look. Newer Macs.
+    /// `line`: what it is about in plain words; `risk`: why it deserves a careful look. `why`: the Mac's own reason to
+    /// ask here (an Apple Watch message started the work); a yes is then for this one alone. Newer Macs.
     case approval(id: String, toolName: String, preview: String, approvalKind: String, expiresAt: Double,
-                  line: String? = nil, risk: String? = nil)
+                  line: String? = nil, risk: String? = nil, why: String? = nil)
     /// Use of a key or a saved login: a notice (`text`, what an older app draws) with its whole card.
     case secureAsk(SecureAsk, text: String)
     /// `again`: nobody answered, and it can be shown once more.
@@ -201,7 +202,7 @@ enum WireEventData: Hashable, Sendable {
 extension WireEventData: Codable {
     private enum K: String, CodingKey {
         case kind, id, text, images, from, to, source, via, name, detail, toolId, ok, summary, file, hunks, path, size, mediaType, workspaceId, replyTo, about, route
-        case subtype, costUsd, tokens, contextTokens, claudeSessionId, model, commands, models, toolName, preview, approvalKind, expiresAt, outcome, by, task, line, risk, ask, again
+        case subtype, costUsd, tokens, contextTokens, claudeSessionId, model, commands, models, toolName, preview, approvalKind, expiresAt, outcome, by, task, line, risk, why, ask, again
     }
 
     init(from decoder: Decoder) throws {
@@ -286,7 +287,8 @@ extension WireEventData: Codable {
                 approvalKind: try c.decodeIfPresent(String.self, forKey: .approvalKind) ?? "guardrail",
                 expiresAt: try c.decodeIfPresent(Double.self, forKey: .expiresAt) ?? 0,
                 line: try c.decodeIfPresent(String.self, forKey: .line),
-                risk: try c.decodeIfPresent(String.self, forKey: .risk))
+                risk: try c.decodeIfPresent(String.self, forKey: .risk),
+                why: try c.decodeIfPresent(String.self, forKey: .why))
         case "cut":
             self = .cut(from: try c.decode(Int.self, forKey: .from), to: try c.decode(Int.self, forKey: .to))
         case "approval_end":
@@ -342,11 +344,12 @@ extension WireEventData: Codable {
             try c.encode(text, forKey: .text)
         case let .secureAsk(ask, text):
             try c.encode(text, forKey: .text); try c.encode(ask, forKey: .ask)
-        case let .approval(id, toolName, preview, approvalKind, expiresAt, line, risk):
+        case let .approval(id, toolName, preview, approvalKind, expiresAt, line, risk, why):
             try c.encode(id, forKey: .id); try c.encode(toolName, forKey: .toolName)
             try c.encode(preview, forKey: .preview); try c.encode(approvalKind, forKey: .approvalKind)
             try c.encode(expiresAt, forKey: .expiresAt)
             try c.encodeIfPresent(line, forKey: .line); try c.encodeIfPresent(risk, forKey: .risk)
+            try c.encodeIfPresent(why, forKey: .why)
         case let .approvalEnd(id, outcome, by, again):
             if again { try c.encode(true, forKey: .again) }
             try c.encode(id, forKey: .id); try c.encode(outcome, forKey: .outcome); try c.encode(by, forKey: .by)
@@ -607,6 +610,7 @@ struct WireMachine: Codable, Hashable, Sendable {
         var panels: Int?
         var macSettings: Int?
         var builds: Int?
+        var apps: Int?
     }
     /// This Mac takes a phone's signed answer about keys and logins. nil from a Mac from before.
     var approvals: Int? = nil

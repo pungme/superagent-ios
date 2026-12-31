@@ -41,21 +41,63 @@ enum SecureAnswer {
     }
 }
 
-/// Where every request of a conversation stands, from its events.
+/// Where every request of a conversation stands, from its events. A Mac up to 2.1.37 counts its requests from `gate-1`
+/// again after each start, and the chat keeps the old ones: an id alone is not a request, its place in the chat is
+/// (`seq`). `open` and `ended` are about the newest request of an id.
 struct ApprovalStates: Equatable, Sendable {
-    struct End: Equatable, Sendable { var outcome: ApprovalOutcome; var again: Bool }
+    struct End: Equatable, Sendable {
+        var outcome: ApprovalOutcome
+        var again: Bool
+        /// Closed while there was still time: nobody let it run out. By the Mac's own clock.
+        var withdrawn = false
+    }
     var open: Set<String> = []
     var ended: [String: End] = [:]
+    /// Where the newest request of each id stands.
+    private var newest: [String: Int] = [:]
+    /// How the ones before it ended.
+    private var past: [Int: End] = [:]
+
+    /// This very request, not a later one that got its id.
+    func isNewest(_ id: String, _ seq: Int) -> Bool { newest[id].map { $0 == seq } ?? true }
+    func waits(_ id: String, _ seq: Int) -> Bool { open.contains(id) && isNewest(id, seq) }
+    func end(_ id: String, _ seq: Int) -> End? { isNewest(id, seq) ? ended[id] : past[seq] }
 
     init() {}
     init(_ events: [WireEvent]) {
+        var until: [String: Double] = [:]
+        /// Ends whose request has not come (yet): judged by time when one does.
+        var early: [String: (end: End, at: Double)] = [:]
+        func closed(_ end: End, at: Double, until: Double) -> End {
+            var end = end
+            end.withdrawn = end.outcome == .expired && !end.again && until > 0 && at < until - 2_000
+            return end
+        }
+        func asked(_ id: String, _ e: WireEvent, until time: Double) {
+            if let before = newest[id] {
+                // Nobody answers the older one any more: the Mac that asked it has started anew.
+                past[before] = ended[id].map { End(outcome: $0.outcome, again: false, withdrawn: $0.withdrawn) }
+                    ?? End(outcome: .expired, again: false, withdrawn: true)
+            }
+            newest[id] = e.seq
+            until[id] = time
+            if let known = early.removeValue(forKey: id), known.at >= e.ts {
+                ended[id] = closed(known.end, at: known.at, until: time)
+                open.remove(id)
+            } else {
+                ended[id] = nil
+                open.insert(id)
+            }
+        }
         for e in events {
             switch e.data {
-            case let .approval(id, _, _, _, _, _, _): open.insert(id)
-            case let .secureAsk(ask, _): open.insert(ask.id)
+            case let .approval(id, _, _, _, expiresAt, _, _, _): asked(id, e, until: expiresAt)
+            case let .secureAsk(ask, _): asked(ask.id, e, until: Double(ask.expiresAt))
             case let .approvalEnd(id, outcome, _, again):
+                let end = End(outcome: outcome, again: again)
+                if newest[id] == nil { early[id] = (end, e.ts) }
+                ended[id] = closed(end, at: e.ts, until: until[id] ?? 0)
                 open.remove(id)
-                ended[id] = End(outcome: outcome, again: again)
             default: break
             }
         }
