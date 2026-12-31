@@ -115,6 +115,39 @@ final class SidebarPullUITests: XCTestCase {
         shot("switcher-light")
     }
 
+    /// The sidebar's search box is ⌘K's search: the field ready to type in, many projects and agents, what was said last,
+    /// and a row opens its conversation. Light and dark.
+    func testSearchBoxOpensQuickSearch() {
+        continueAfterFailure = false
+        for dark in [false, true] {
+            let tag = dark ? "dark" : "light"
+            let app = launch(dark: dark, ["-withConductor", "-conductorMac", "-conductorMany"])
+            shot("search-1-box-\(tag)")
+            app.buttons["sidebar-search"].tap()
+            let field = app.textFields["palette-field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "the box opens ⌘K's search")
+            XCTAssertTrue(app.buttons["palette-row"].firstMatch.waitForExistence(timeout: 5), "rows before a word is typed")
+            sleep(1)
+            shot("search-2-open-\(tag)")
+            // No tap on the field first: it has the keyboard already.
+            app.typeText("login")
+            XCTAssertEqual(field.value as? String, "login", "the field was ready to type in")
+            let said = app.buttons.matching(identifier: "palette-row")
+                .matching(NSPredicate(format: "label CONTAINS 'lost its session'")).firstMatch
+            for _ in 0..<6 where !(said.waitForExistence(timeout: 2) && said.isHittable) {
+                let top = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                top.withOffset(CGVector(dx: 0, dy: 330)).press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 80)))
+            }
+            XCTAssertTrue(said.isHittable, "what was said is listed")
+            shot("search-3-said-\(tag)")
+            said.tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5), "the search closes")
+            XCTAssertTrue(app.buttons["chat-more"].firstMatch.waitForExistence(timeout: 8), "and its conversation opens")
+            shot("search-4-opened-\(tag)")
+            app.terminate()
+        }
+    }
+
     @discardableResult
     private func run(dark: Bool, phoneSearch: Bool = true, _ tag: String, _ extra: [String] = []) -> XCUIApplication {
         let app = launch(dark: dark, phoneSearch: phoneSearch, extra)
