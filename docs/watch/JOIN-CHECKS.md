@@ -17,6 +17,13 @@
 - The replay on a Watch simulator (SE 3, 40 mm), first screen only: a fresh reply shows "4 need you"; older than two minutes, "Last known: 4" with its time; a removed Mac leaves nothing of it.
 - Looked at on the iPhone in light and dark, made-up data: the small widget, the widget settings and the request sheet.
 
+Again on `f14c863` (2026-12-31), with the Mac at `151238b8`:
+
+- The whole unit test target: 187 XCTest (1 skipped) and 464 Swift Testing tests, no failure. New: `aWatchCardHasItsReasonAndNoYesForTheTurn`.
+- OpenToAnswerTests (9) and SecureAskTests (5): 14 of 14.
+- Looked at in light and dark: the Mac's approval card for work a Watch message started, in the agent's chat (`-watchCard`, made-up data). It gives the Mac's reason, and has Allow and Deny only.
+- The widget settings rows have the same grey as the other rows.
+
 To repeat the replay: WatchJoinTests writes the phone's reply; copy `watch-joined.json` from the test host's Documents to the Watch app's Documents within two minutes and start it with `-watchJoinedSnapshot`. Repeat with `watch-joined-old.json` and `watch-joined-removed.json` under that same file name. Do not change the observation time.
 
 ## Not provable here
