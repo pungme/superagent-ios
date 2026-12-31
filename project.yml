@@ -270,6 +270,7 @@ targets:
       - Shared/SummaryPresentation.swift
       - Shared/SummaryRoute.swift
       - Shared/WorkActivityAttributes.swift
+      - Shared/WorkCard.swift
       # The app's mark in the icon colour the phone wears (kept in the app group ShareInbox names).
       - Shared/SuperagentMark.swift
       - Shared/AppIconColour.swift

@@ -85,10 +85,44 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertNil(SummaryRoute(glance(facts(0, 0)).url)?.chatId)
     }
 
+    func testSummaryWithoutTitlesNamesNobody() {
+        let all = WorkSamples.rich(titles: false, now: now).map { glance($0) }
+        XCTAssertEqual(all[0].progress, 3.0 / 7)
+        XCTAssertNil(all[0].strip)
+        XCTAssertEqual(all[0].lines.map(\.text), ["Last finished"], "The clock at the top says the rest")
+        XCTAssertEqual(all[1].strip, .init(asks: 0, working: 5, ready: 2))
+        XCTAssertEqual(all[2].lines.map(\.text), ["1 question, 1 permission", "At work in 5 projects", "Last finished"])
+        XCTAssertEqual(all[2].lines[0].value, "since \(clock(ms - 540_000))")
+        XCTAssertTrue(all[2].spoken.contains("1 question, 1 permission since"))
+        XCTAssertTrue(all[3].lines.isEmpty, "Finished is the headline already")
+        XCTAssertFalse(all.contains { $0.lines.contains(where: \.title) })
+    }
+    func testSummaryWithTitles() {
+        let all = WorkSamples.rich(titles: true, now: now).map { glance($0) }
+        XCTAssertEqual(all[2].lines.map(\.state), [.needsYou, .needsYou, .working])
+        XCTAssertEqual(all[2].lines[2].value, "3/7 steps")
+        XCTAssertEqual([all[2].unnamed(3), all[2].unnamed(1), all[1].unnamed(3), all[0].unnamed(2)], [16, 18, 2, 0])
+        XCTAssertEqual(all[3].lines.map(\.text), ["New ticket page"])
+        let bare = WorkSamples.rich(titles: true, now: now)[2].untitled
+        XCTAssertFalse(String(decoding: try! JSONEncoder().encode(bare), as: UTF8.self).contains("poster"))
+    }
+    func testOldNewsAndOlderMacsHaveNoSummary() {
+        var f = WorkSamples.rich(titles: true, now: now)[2]
+        for g in [glance(f, stale: true), glance(f, at: now.addingTimeInterval(600))] {
+            XCTAssertTrue(g.lines.isEmpty); XCTAssertNil(g.strip); XCTAssertNil(g.progress)
+        }
+        f.away = true
+        XCTAssertTrue(glance(f).lines.isEmpty)
+        f.away = nil; f.more = nil
+        XCTAssertTrue(glance(f).lines.isEmpty); XCTAssertNil(glance(f).strip)
+    }
     /// The Mac's own bytes (superagent-desktop fixtures/companion/work-activity.json), as Apple delivers them.
     func testOpensWhatTheMacSealed() throws {
+        for name in ["work-activity", "work-activity-more"] { try opens(name) }
+    }
+    private func opens(_ name: String) throws {
         struct Vector: Decodable { var key: Data; var facts: WorkFacts; var sealed: String }
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "work-activity", withExtension: "json"))
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json"))
         let v = try JSONDecoder().decode(Vector.self, from: Data(contentsOf: url))
         let state = try JSONDecoder().decode(WorkActivityAttributes.ContentState.self,
                                              from: JSONEncoder().encode(["sealed": v.sealed]))

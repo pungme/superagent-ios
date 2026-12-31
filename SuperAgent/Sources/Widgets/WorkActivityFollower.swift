@@ -15,6 +15,9 @@ enum WorkActivityFollower {
     static let alone: Double = 120_000
     static let word: Double = 600_000
     private static var tokens: Task<Void, Never>?
+    /// The person's choice for the card, as the publisher last read it (it also asks iOS about previews).
+    static var titles = false
+    static let titlesKey = "widgets.activityTitles"
     /// What still shows work. One the Mac ended stays in `activities` while it is on the Lock Screen.
     private static var live: [Card] { Card.activities.filter { $0.activityState != .ended && $0.activityState != .dismissed } }
 
@@ -62,8 +65,8 @@ enum WorkActivityFollower {
     /// push mean nothing here ("still working" for an hour after a crash). It is then a Mac that cannot follow.
     static func ask(_ c: Connection) async -> (facts: WorkFacts?, offClock: Bool) {
         let asked = Date()
-        guard c.workActivityOn, let f = try? await c.rpc("activity.facts", as: WorkFacts.self) else { return (nil, false) }
-        return inStep(f.at, asked: asked, answered: Date()) ? (f, false) : (nil, true)
+        guard c.workActivityOn, let f = try? await c.rpc("activity.facts", .object(["titles": .bool(titles)]), as: WorkFacts.self) else { return (nil, false) }
+        return inStep(f.at, asked: asked, answered: Date()) ? (titles ? f : f.untitled, false) : (nil, true)
     }
     static func inStep(_ at: Double, asked: Date, answered: Date) -> Bool {
         let at = at / 1000
@@ -203,7 +206,9 @@ enum WorkActivityFollower {
         #endif
         let params: [String: JSONValue] = ["token": .string(token.map { String(format: "%02x", $0) }.joined()),
                                            "env": .string(env), "key": .string(card.key.base64EncodedString()),
-                                           "startedAt": .number((card.startedAt.timeIntervalSince1970 * 1000).rounded())]
+                                           "startedAt": .number((card.startedAt.timeIntervalSince1970 * 1000).rounded()),
+                                           // The Mac sends no title without this.
+                                           "titles": .bool(titles)]
         guard (try? await c.rpcData("activity.register", .object(params))) != nil else { return false }
         followed.insert(c.machine.id)
         return true
@@ -213,6 +218,14 @@ enum WorkActivityFollower {
         tokens?.cancel()
         for id in Card.activities.map(\.id) { await finish(id, with: nil, immediate ? .immediate : .default) }
         if let app { await tellGone(app, card: nil) }
+    }
+    /// Titles were turned off: they leave the card now, also when no Mac answers. The Mac hears it at the next sync.
+    static func hideTitles() async {
+        titles = false
+        for card in live {
+            guard let f = card.content.state.opened(with: card.attributes.key), f.more?.rows != nil else { continue }
+            await put(content(f.untitled, card.attributes.key), on: card.id)
+        }
     }
     static func forgetRun() { last = nil }
 }

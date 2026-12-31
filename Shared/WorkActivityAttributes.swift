@@ -2,7 +2,8 @@ import ActivityKit
 import CryptoKit
 import Foundation
 
-/// No title, question, command, key name or project name can enter a Lock Screen activity.
+/// No question, command, key name or project name can enter a Lock Screen activity, and an agent's title only
+/// when the person turned titles on for the card (off at first).
 ///
 /// The state comes from the app or, while the app is closed, from the Mac, and always sealed with
 /// `key`, made here for this one activity and given to the Mac over the encrypted link. ActivityKit
@@ -38,6 +39,28 @@ struct WorkFacts: Codable, Hashable, Sendable {
     var total: Int?
     var chat: String?
     var request: String?
+    /// The summary for the taller card. An older Mac does not send it: the card is then the small one.
+    var more: More?
+
+    struct More: Codable, Hashable, Sendable {
+        var projects: Int
+        var questions: Int?
+        var permissions: Int?
+        var asked: Double?
+        var longest: Double?
+        var last: Double?
+        var rows: [Row]?
+    }
+    struct Row: Codable, Hashable, Sendable {
+        /// Not an enum: a word a later Mac adds must not make the whole card unreadable.
+        var title: String
+        var state: String
+        var at: Double?
+        var done: Int?
+        var total: Int?
+    }
+    /// The same without anybody's title.
+    var untitled: WorkFacts { var f = self; f.more?.rows = nil; return f }
 
     var idle: Bool { needsYou == 0 && working == 0 }
 
@@ -65,6 +88,20 @@ struct WorkGlance: Equatable {
         var label: String
         var text: String { "\(value) \(label)" }
     }
+    /// A line of the summary: a state's dot, words, and a time or steps at the end.
+    struct Line: Equatable {
+        var state: Phase
+        var text: String
+        var value: String
+        /// The value where the whole one leaves no room for the text.
+        var short: String?
+        var title = false
+    }
+    /// The agents as small tiles, like the Conductor's row in the app: who asks, who works, what is to check.
+    struct Strip: Equatable {
+        var asks = 0, working = 0, ready = 0
+        var total: Int { asks + working + ready }
+    }
     var phase: Phase
     var headline: String
     /// The quiet line under it; nil while the running clock says enough.
@@ -77,15 +114,26 @@ struct WorkGlance: Equatable {
     /// "10:14", for states that are true now.
     var asOf: String?
     var url: URL
+    /// The taller part. Empty with an older Mac, when nothing runs, and for old news.
+    var lines: [Line] = []
+    var strip: Strip?
+    /// The steps of the only agent at work, 0...1.
+    var progress: Double?
 
     /// The figures as words, where there is no room for them on the right.
     var detail: String { figures.map(\.text).joined(separator: " · ") }
+    /// Agents at work or waiting that `shown` lines do not name, with titles on: "10 not listed".
+    func unnamed(_ shown: Int) -> Int {
+        guard let strip, lines.contains(where: \.title) else { return 0 }
+        return max(0, strip.asks + strip.working - lines.prefix(shown).filter { $0.state != .finished }.count)
+    }
     /// The numbers are old: they are drawn quietly and in the past tense.
     var old: Bool { phase == .away || phase == .lastSeen }
     /// For VoiceOver. The running clock as its start: it stays true, and is not read out every second.
     var spoken: String {
         let since = timer.map { "since \($0.lowerBound.formatted(date: .omitted, time: .shortened))" }
-        return (["Superagent", headline, since, note] + figures.map(\.text) + [asOf.map { "as of \($0)" }]).compactMap { $0 }.joined(separator: ", ")
+        return (["Superagent", headline, since, note] + figures.map(\.text) + lines.map { "\($0.text) \($0.value)" } + [asOf.map { "as of \($0)" }])
+            .compactMap { $0 }.joined(separator: ", ")
     }
 
     init(_ state: WorkActivityAttributes.ContentState, _ card: WorkActivityAttributes, stale: Bool, now: Date = Date()) {
@@ -137,5 +185,46 @@ struct WorkGlance: Equatable {
             figures = ready
             asOf = clock(f.at)
         }
+        if !old, let more = f.more { tell(f, more, now: now) }
+    }
+
+    /// The summary. Only what the top does not say already, and only what is true now.
+    private mutating func tell(_ f: WorkFacts, _ more: WorkFacts.More, now: Date) {
+        func time(_ ms: Double) -> String {
+            let d = Date(timeIntervalSince1970: ms / 1000)
+            let day = Calendar.current.isDate(d, inSameDayAs: now) ? "" : d.formatted(.dateTime.weekday(.abbreviated)) + " "
+            return day + d.formatted(date: .omitted, time: .shortened)
+        }
+        if phase != .finished {
+            if f.working == 1, f.needsYou == 0, let done = f.done, let total = f.total, total > 0 {
+                progress = min(1, max(0, Double(done) / Double(total)))
+            } else if f.needsYou + f.working + f.ready > 1 {
+                strip = .init(asks: f.needsYou, working: f.working, ready: f.ready)
+            }
+        }
+        if let rows = more.rows {
+            lines = rows.prefix(3).compactMap { r in
+                let steps = r.done.flatMap { d in r.total.map { "\(d)/\($0) steps" } }
+                switch r.state {
+                case "ask": return Line(state: .needsYou, text: r.title, value: r.at.map { "since \(time($0))" } ?? "waits", title: true)
+                case "work": return Line(state: .working, text: r.title, value: steps ?? r.at.map { "since \(time($0))" } ?? "working", title: true)
+                case "done": return Line(state: .finished, text: r.title, value: r.at.map { "finished \(time($0))" } ?? "finished", title: true)
+                default: return nil
+                }
+            }
+            return
+        }
+        if f.needsYou > 0, let asked = more.asked {
+            let kinds = [(more.questions ?? 0, "question"), (more.permissions ?? 0, "permission")]
+                .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
+            lines.append(.init(state: .needsYou, text: kinds.isEmpty ? "Waiting for you" : kinds.joined(separator: ", "), value: "since \(time(asked))"))
+        }
+        // The clock at the top says it already when there is only that one.
+        if f.working > 1 || (f.working == 1 && f.needsYou > 0), let longest = more.longest {
+            let place = more.projects == 1 ? "At work in 1 project" : "At work in \(more.projects) projects"
+            lines.append(.init(state: .working, text: place, value: f.working == 1 ? "since \(time(longest))" : "longest since \(time(longest))", short: "since \(time(longest))"))
+        }
+        // "Finished 10:05" is the headline then.
+        if phase != .finished, let last = more.last { lines.append(.init(state: .finished, text: "Last finished", value: time(last))) }
     }
 }
