@@ -21,13 +21,13 @@ The Mac decides again at the moment of sending (`watchMessageAllowed`). It refus
 The message carries fixed words that say so, and is stored as Superagent's, not the person's. On top of the words, until the person writes in that chat themself (Mac or iPhone):
 
 - **A command it recognises as a release, deploy, merge, push to a main branch or deletion** stops and asks on the guard card, on the Mac and the iPhone, each time. No "Allow for this turn". So does starting another agent from the shell (`claude -p`, `codex exec`, ...) and setting up work for later (`at`, `crontab`, `launchctl load`).
-- **A command it cannot read asks too**: a shell function, an array, `case`, a command, subcommand, script or make target only known when it runs, a script that is missing or longer than 400,000 characters, a download piped into a shell, more than 12 levels of scripts. It reads `sh -c`, `eval`, here-docs, `$(...)`, pipes into a shell, `ssh`, npm / pnpm / yarn scripts with their pre and post steps, make targets with what they need, and scripts it can open.
+- **A command it cannot read asks too**: a shell function, an array, `case`, a command, subcommand, script or make target only known when it runs, a script that is missing or longer than 400,000 characters, a download piped into a shell, more than 12 levels of scripts. It reads `sh -c`, `eval`, here-docs, `$(...)`, pipes into a shell, `ssh`, npm / pnpm / yarn scripts with their pre and post steps, make targets with what they need, and scripts it can open. It also reads what these run: `bundle exec`, `poetry` / `uv` / `pipenv run`, `direnv` / `mise exec`, `dotenv`, `flock`, `tmux`, `screen`, `yarn workspace`, `git submodule foreach`, `git rebase --exec`, `git bisect run`.
 - A tool of another MCP server asks when its name says merge, deploy, release, publish, promote, rollback, push, delete, remove, drop, truncate or destroy. Superagent's own routine tools ask before they create, change, run, turn on or delete one.
 - The Conductor passes the check on: an agent or a reviewer it starts or briefs in such a turn is under it, also when the brief is held for later. So is a reviewer of an agent that is under it. A brief whose words name a release, deploy, merge and so on is refused, whatever the person wrote before.
 - Merging asks on a card when the Conductor's turn came from the Watch, and also when only the agent being merged is under the check. Throwing an agent's work away asks in a turn from the Watch. Handing the message to another project is refused.
 - The check on web content stays as it was for that turn, as with "Until done".
 
-**When it ends:** only when the person writes in that very chat while its agent is not working, or answers its question. A message of the Conductor, a notice, a loop round, a resume or a restart does not end it. An agent the Conductor started from the Watch therefore stays under the check until the person writes to that agent.
+**When it ends:** only when the person writes in that very chat while its agent is not working, or answers its question. A message of the Conductor, a notice, a loop round, a resume, a restart or the person's `/compact` does not end it. A second Watch message does not start it anew: scripts written since the first one still ask before they delete. Known rare case: the Mac window's own "continue" after an offline error the app did not catch itself would end it; nobody has seen that happen. An agent the Conductor started from the Watch therefore stays under the check until the person writes to that agent.
 
 Reading, editing, tests, commits, pushing a feature branch and "carry on" ask nothing extra, unless the command has one of the forms it cannot read. A few harmless ones ask because of their name (`npm run build:release`, a branch called `release-notes`).
 
@@ -36,6 +36,9 @@ Reading, editing, tests, commits, pushing a feature branch and "carry on" ask no
 It reads honest commands. It is not a wall against a command written to get past it, and in what follows only the fixed words in the message are left.
 
 Commands:
+- A task of `turbo`, `nx`, `lerna`, `rake`, `rails`, `mise`, `gulp` or `grunt` is judged by its name alone (`turbo run deploy` asks, `turbo run build` does not, whatever it does).
+- Commands run by other programs than those above (`nix-shell --run`, `pwsh -c`, `expect`, `awk`'s `system()`), or started by opening a file (`open x.command`).
+- `gh repo archive`, `gh repo sync --force`, a main branch moved through `gh api`, `rclone`, `psql -f`, `pm2`, `systemd-run`, `brew uninstall`.
 - A program it does not know by name (a company's own deploy tool, `docker compose up`, `ansible`), or a compiled one, is not asked about.
 - Python, Node and other languages are searched for known words only. A name put together while it runs, or a script such a program starts, is not seen.
 - A script that was already there before the turn may delete: builds and tests clean up after themselves. Its releases, deploys, merges and pushes are seen.
