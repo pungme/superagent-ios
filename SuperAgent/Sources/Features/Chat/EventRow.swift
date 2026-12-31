@@ -915,6 +915,10 @@ struct ApprovalCard: View {
             && !["run_with_key", "sign_in", "ask_for_key"].contains { toolName.hasSuffix("__\($0)") }
     }
 
+    private var overLine: some View {
+        ExpiredLine(again: end?.again == true ? again : nil, withdrawn: end?.withdrawn == true)
+    }
+
     private var handoff: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("The agent needs you", systemImage: "hand.raised")
@@ -927,6 +931,8 @@ struct ApprovalCard: View {
                     Button { decide(true) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                 }
+            } else if expired {
+                overLine
             }
         }
         .padding(12)
@@ -978,7 +984,7 @@ struct ApprovalCard: View {
                         .accessibilityIdentifier("approval-mac-only")
                 }
             } else if expired {
-                ExpiredLine(again: end?.again == true ? again : nil)
+                overLine
             }
         }
         .padding(12)

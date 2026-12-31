@@ -1877,6 +1877,7 @@ final class Connection {
     func answerApproval(id: String, approve: Bool, trustRest: Bool = false) async throws {
         #if DEBUG
         if TapWatch.on || TapWatch.arrive != nil { return TapWatch.shared.answered(id) }
+        if machine.id == "harness", id.hasPrefix("plain-") { return try HarnessPlainAsk.answer(id, approve, self) }
         #endif
         var params: [String: JSONValue] = ["id": .string(id), "approve": .bool(approve), "trustRest": .bool(trustRest)]
         if approve, faceIdChecked.remove(id) != nil { params["faceId"] = .bool(true) }
@@ -1926,6 +1927,7 @@ final class Connection {
     /// A question nobody answered in time, put up once more.
     func askAgain(id: String) async throws {
         #if DEBUG
+        if machine.id == "harness", id.hasPrefix("plain-") { return HarnessPlainAsk.again(self) }
         if machine.id == "harness" { return try await harnessAgain() }
         #endif
         _ = try await rpc("approval.again", .object(["id": .string(id)]))

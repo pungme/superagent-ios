@@ -79,7 +79,8 @@ struct RequestClock: ViewModifier {
     func body(content: Content) -> some View {
         content.task(id: until) {
             let left = until.timeIntervalSinceNow
-            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            // A new time (the card was shown again) starts it anew.
+            if left > 0 { over = false; try? await Task.sleep(for: .seconds(left)) }
             if !Task.isCancelled { over = true }
         }
     }
@@ -88,12 +89,15 @@ struct RequestClock: ViewModifier {
 /// "Nobody answered in time" on a card, with the way back when there is one.
 struct ExpiredLine: View {
     let again: (() async throws -> Void)?
+    /// It went away before its time, nobody let it run out.
+    var withdrawn = false
     @State private var asking = false
     @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Expired. Nothing was allowed.", systemImage: "clock.badge.xmark")
+            Label(withdrawn ? "No longer needed. Nothing was allowed." : "Expired. Nothing was allowed.",
+                  systemImage: withdrawn ? "xmark.circle" : "clock.badge.xmark")
                 .superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
                 .accessibilityIdentifier("approval-expired")
             if let again, problem == nil {
@@ -107,7 +111,7 @@ struct ExpiredLine: View {
                     .buttonStyle(.bordered).disabled(asking)
                     .accessibilityIdentifier("approval-again")
             } else {
-                Text(problem ?? "Ask the agent to try again if you still want this.")
+                Text(problem ?? (withdrawn ? "The agent stopped or moved on before anyone answered." : "Ask the agent to try again if you still want this."))
                     .superFont(12).foregroundStyle(Theme.textSecondary)
             }
         }
@@ -180,7 +184,8 @@ struct SecureAskCard: View {
                 Text("\(check) first. Only this once. Waits until \(ask.expires.formatted(date: .omitted, time: .shortened)).")
                     .superFont(12).foregroundStyle(Theme.textSecondary)
             } else if end == nil || end?.outcome == .expired {
-                ExpiredLine(again: end?.again == true ? again : nil)
+                ExpiredLine(again: end?.again == true ? again : nil,
+                            withdrawn: end?.withdrawn == true)
             }
         }
         .padding(12)

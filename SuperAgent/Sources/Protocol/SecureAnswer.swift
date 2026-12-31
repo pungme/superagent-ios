@@ -43,21 +43,35 @@ enum SecureAnswer {
 
 /// Where every request of a conversation stands, from its events.
 struct ApprovalStates: Equatable, Sendable {
-    struct End: Equatable, Sendable { var outcome: ApprovalOutcome; var again: Bool }
+    struct End: Equatable, Sendable {
+        var outcome: ApprovalOutcome
+        var again: Bool
+        /// Closed while there was still time: nobody let it run out. By the Mac's own clock.
+        var withdrawn = false
+    }
     var open: Set<String> = []
     var ended: [String: End] = [:]
 
     init() {}
     init(_ events: [WireEvent]) {
+        var until: [String: Double] = [:], closed: [String: Double] = [:]
         for e in events {
             switch e.data {
-            case let .approval(id, _, _, _, _, _, _): open.insert(id)
-            case let .secureAsk(ask, _): open.insert(ask.id)
+            case let .approval(id, _, _, _, expiresAt, _, _):
+                open.insert(id)
+                until[id] = expiresAt
+            case let .secureAsk(ask, _):
+                open.insert(ask.id)
+                until[ask.id] = Double(ask.expiresAt)
             case let .approvalEnd(id, outcome, _, again):
                 open.remove(id)
                 ended[id] = End(outcome: outcome, again: again)
+                if outcome == .expired, !again { closed[id] = e.ts }
             default: break
             }
         }
+        // Over is over, in whatever order the two arrived.
+        open.subtract(ended.keys)
+        for (id, at) in closed { if let end = until[id], end > 0, at < end - 2_000 { ended[id]?.withdrawn = true } }
     }
 }

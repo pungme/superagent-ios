@@ -35,6 +35,8 @@ final class CompanionSummaryPublisher {
             }
         }
     }
+    /// Something a widget or the Live Activity may still show as waiting is over: read the Mac now, not in 45 s.
+    func readAgain() { if let app, polling != nil { start(app) } }
     func stop() { generation += 1; polling?.cancel(); polling = nil }
 
     func remove(machineId: String) {
