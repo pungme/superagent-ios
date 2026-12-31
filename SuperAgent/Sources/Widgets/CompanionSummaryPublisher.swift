@@ -117,7 +117,11 @@ final class CompanionSummaryPublisher {
     func titlesChanged() {
         lastPayload = nil
         redraw = WidgetRedraw()
-        if !UserDefaults.standard.bool(forKey: WorkActivityFollower.titlesKey) { Task { await WorkActivityFollower.hideTitles() } }
+        if !UserDefaults.standard.bool(forKey: WorkActivityFollower.titlesKey) {
+            // Before anything waits: a push may be drawn in between.
+            WorkActivityFollower.titles = false
+            Task { await WorkActivityFollower.hideTitles() }
+        }
         if let app { start(app) }
     }
     func settingsChanged() async {

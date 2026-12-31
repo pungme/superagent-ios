@@ -106,6 +106,33 @@ final class WorkActivityTests: XCTestCase {
         let bare = WorkSamples.rich(titles: true, now: now)[2].untitled
         XCTAssertFalse(String(decoding: try! JSONEncoder().encode(bare), as: UTF8.self).contains("poster"))
     }
+    /// Off is the phone's word: a push from a Mac that has not heard of it still carries titles.
+    func testSwitchedOffTheCardDrawsNoTitleWhateverThePushCarries() throws {
+        let was = CardTitles.defaults?.object(forKey: CardTitles.key)
+        defer { CardTitles.defaults?.set(was, forKey: CardTitles.key) }
+        let card = WorkActivityAttributes(machineId: "mac", key: WorkActivityAttributes.newKey(), startedAt: now)
+        for f in WorkSamples.rich(titles: true, now: now) {
+            let push = WorkActivityAttributes.ContentState(f, key: card.key)
+            let titles = try XCTUnwrap(push.opened(with: card.key)?.more?.rows).map(\.title)
+            // As the widget calls it: it reads the switch itself.
+            func drawn() -> WorkGlance { WorkGlance(push, card, stale: false, now: now) }
+            CardTitles.shown = true
+            XCTAssertTrue(drawn().lines.contains { titles.contains($0.text) })
+            CardTitles.shown = false
+            XCTAssertEqual(drawn(), glance(f.untitled))
+            for t in titles { XCTAssertFalse(String(describing: drawn()).contains(t) || drawn().spoken.contains(t), t) }
+            CardTitles.defaults?.removeObject(forKey: CardTitles.key)
+            XCTAssertEqual(drawn(), glance(f.untitled), "Never chosen is off")
+        }
+    }
+    func testSwitchingOffReachesTheCardBeforeAnyMacAnswers() {
+        let was = CardTitles.shown, chosen = UserDefaults.standard.object(forKey: WorkActivityFollower.titlesKey)
+        defer { CardTitles.shown = was; UserDefaults.standard.set(chosen, forKey: WorkActivityFollower.titlesKey) }
+        CardTitles.shown = true
+        UserDefaults.standard.set(false, forKey: WorkActivityFollower.titlesKey)
+        CompanionSummaryPublisher.shared.titlesChanged()
+        XCTAssertFalse(CardTitles.shown)
+    }
     func testOldNewsAndOlderMacsHaveNoSummary() {
         var f = WorkSamples.rich(titles: true, now: now)[2]
         for g in [glance(f, stale: true), glance(f, at: now.addingTimeInterval(600))] {

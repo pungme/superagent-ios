@@ -16,7 +16,11 @@ enum WorkActivityFollower {
     static let word: Double = 600_000
     private static var tokens: Task<Void, Never>?
     /// The person's choice for the card, as the publisher last read it (it also asks iOS about previews).
-    static var titles = false
+    /// One value for the app and the card.
+    static var titles: Bool {
+        get { CardTitles.shown }
+        set { CardTitles.shown = newValue }
+    }
     static let titlesKey = "widgets.activityTitles"
     /// What still shows work. One the Mac ended stays in `activities` while it is on the Lock Screen.
     private static var live: [Card] { Card.activities.filter { $0.activityState != .ended && $0.activityState != .dismissed } }

@@ -79,6 +79,17 @@ struct WorkFacts: Codable, Hashable, Sendable {
     }
 }
 
+/// "Show agent titles in the Live Activity", where the card itself reads it: a push from the Mac is drawn without
+/// the app, so off holds here too, whatever the push carries. Only the app writes it; missing means off.
+enum CardTitles {
+    static let key = "widgets.cardShowsTitles"
+    static var defaults: UserDefaults? { UserDefaults(suiteName: CompanionSummaryStore.group) }
+    static var shown: Bool {
+        get { defaults?.bool(forKey: key) ?? false }
+        set { defaults?.set(newValue, forKey: key) }
+    }
+}
+
 /// The card in words: is Superagent still working? One place for the Lock Screen and every Island size.
 struct WorkGlance: Equatable {
     enum Phase: Equatable { case working, needsYou, finished, away, lastSeen }
@@ -136,8 +147,10 @@ struct WorkGlance: Equatable {
             .compactMap { $0 }.joined(separator: ", ")
     }
 
-    init(_ state: WorkActivityAttributes.ContentState, _ card: WorkActivityAttributes, stale: Bool, now: Date = Date()) {
-        self.init(state.opened(with: card.key), machineId: card.machineId, stale: stale, now: now)
+    init(_ state: WorkActivityAttributes.ContentState, _ card: WorkActivityAttributes, stale: Bool, now: Date = Date(),
+         titles: Bool = CardTitles.shown) {
+        let facts = state.opened(with: card.key)
+        self.init(titles ? facts : facts?.untitled, machineId: card.machineId, stale: stale, now: now)
     }
 
     init(_ facts: WorkFacts?, machineId: String, stale: Bool, now: Date) {
