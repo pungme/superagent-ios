@@ -8,10 +8,27 @@ struct RequestToAnswer: Identifiable, Hashable {
     var toolName: String?
     /// What the card that led here said, until the request itself is there.
     var words: String = ""
+    /// From a Conductor's page or list: everything that waits in that project, one after another, this one first.
+    var project: WireWorkspace?
+    var open: [Decision] = []
     var id: String { machineId.map { $0 + ":" + requestId } ?? requestId }
 
     init(chatId: String, approval a: WireConductorSession.Approval) {
         (self.chatId, requestId, toolName, words) = (chatId, a.requestId, a.toolName, a.words)
+    }
+    /// `at`: the agent whose decision comes first; without one the first in order. nil when nothing waits.
+    init?(in project: WireWorkspace, sessions: [WireConductorSession], at chatId: String? = nil) {
+        self.init(in: project, open: Decision.open(sessions), at: chatId)
+    }
+    init?(in project: WireWorkspace, open: [Decision], at chatId: String? = nil) {
+        guard let first = open.first(where: { $0.session.chatId == chatId }) ?? open.first else { return nil }
+        self.init(first)
+        self.project = project
+        self.open = open
+    }
+    init(_ d: Decision) {
+        let a = d.session.approval
+        (chatId, requestId, toolName, words) = (d.session.chatId, a?.requestId ?? d.id, a?.toolName, a?.words ?? "")
     }
     init(chatId: String, ask: SecureAsk) {
         (self.chatId, requestId, toolName, words) = (chatId, ask.id, nil, ask.title)
@@ -59,7 +76,7 @@ enum OpenRequest {
         let newest = waiting(in: events, now: now)
         guard let id else { return newest.map { $0.buried ? .sheet($0.ask) : .here } ?? .wait }
         if let ask = card(id, in: events) { return newest?.ask.id == id && newest?.buried == false ? .here : .sheet(ask) }
-        let ordinary = events.contains { if case let .approval(a, _, _, _, _, _, _) = $0.data { a == id } else { false } }
+        let ordinary = events.contains { if case let .approval(a, _, _, _, _, _, _, _) = $0.data { a == id } else { false } }
         return ordinary ? .here : .wait
     }
 
@@ -77,12 +94,356 @@ extension View {
     }
 }
 
-/// The whole request with its answers, or one line that says why it cannot be answered here. It used to be left to
-/// the agent's chat, which opens at its end: nothing there once the agent had gone on (2026-12-30).
+/// "Waiting for you": one request, or, from a Conductor's page, everything that waits in the project, one after another
+/// (2026-12-30, "user can go through it one by one"). An answer goes on to the next; Back and Later answer nothing.
 struct RequestSheet: View {
     let connection: Connection
     let request: RequestToAnswer
     @Environment(\.dismiss) private var dismiss
+    /// A tap that was on its way when a card came, or when another took its place, answers nothing: the one guard for
+    /// every step (each request is followed under its own id).
+    @State private var answerRest = AnswerRest()
+    @State private var walk: DecisionWalk
+    @State private var moving: Task<Void, Never>?
+    /// For one alone: what stands over it once it is over. Several say it under each.
+    @State private var title = RequestStanding.waiting.title
+
+    init(connection: Connection, request: RequestToAnswer) {
+        self.connection = connection
+        self.request = request
+        let open = request.project == nil ? [] : request.open
+        let first = open.first { $0.id == "a:" + request.requestId || $0.id == request.requestId }
+        _walk = State(initialValue: DecisionWalk(open, at: first?.id))
+    }
+
+    private var several: Bool { walk.round.count > 1 }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if several, !walk.ended { steps }
+                ScrollView {
+                    Group {
+                        if walk.ended { end }
+                        else if let d = walk.current { step(d).id(d.id) }
+                        else { RequestCard(connection: connection, request: request) { _ in dismiss() } }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // On the content itself: what a sheet shows gets nothing from the chat's or the list's own guard.
+                .environment(\.answerRest, answerRest)
+                .onScrollPhaseChange { _, phase in answerRest.scrolling = phase == .interacting || phase == .decelerating }
+                if several, !walk.ended { moves }
+            }
+            // Nothing glides: what is drawn is where it can be tapped.
+            .transaction { $0.animation = nil }
+            .background(Theme.content)
+            // In the title, so nothing below it moves when the link drops.
+            .navigationTitle(connection.state != .connected ? "Not connected to your Mac" : several ? "Waiting for you" : title)
+            .onPreferenceChange(RequestTitle.self) { title = $0 ?? RequestStanding.waiting.title }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Close").accessibilityIdentifier("request-close")
+                }
+            }
+        }
+        .accessibilityIdentifier("request-sheet")
+        .task { await follow() }
+        // The keyboard of the chat under it would cover the answers. A chat that is only just opening takes it up to
+        // half a second late (ChatView.focusForKeyboard).
+        .task {
+            for wait in [0, 250, 450] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if Task.isCancelled { return }
+                KeyboardRoom.dismiss()
+            }
+        }
+        .onDisappear { moving?.cancel() }
+    }
+
+    // MARK: Where the person is
+
+    private var steps: some View {
+        HStack(spacing: 10) {
+            Text("\(walk.position) of \(walk.round.count)").superFont(14, weight: .semibold).foregroundStyle(CD.needsYou)
+                .monospacedDigit().fixedSize()
+                .accessibilityLabel("Decision \(walk.position) of \(walk.round.count)")
+                .accessibilityIdentifier("decision-count")
+            HStack(spacing: 4) {
+                ForEach(walk.round, id: \.self) { id in
+                    Capsule().fill(color(id)).frame(maxWidth: .infinity).frame(height: 4)
+                        .overlay { if walk.later.contains(id), id != walk.cur { Capsule().stroke(Theme.textTertiary) } }
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 8)
+    }
+    private func color(_ id: String) -> Color {
+        if walk.done[id] != nil, id != walk.cur || walk.done[id]?.here == true { return CD.done }
+        if id == walk.cur { return CD.needsYou }
+        return walk.later.contains(id) ? .clear : Theme.borderStrong
+    }
+
+    private var moves: some View {
+        let over = walk.cur.flatMap { walk.done[$0] }
+        return HStack {
+            Button { moving?.cancel(); walk.back() } label: { Label("Back", systemImage: "chevron.left") }
+                .disabled(walk.position == 1)
+                .accessibilityHint("The one before. Nothing is answered.")
+                .accessibilityIdentifier("decision-back")
+            Spacer()
+            if over == nil {
+                Button("Later") { walk.putOff() }
+                    .accessibilityHint("Goes on. Nothing is answered, the agent keeps waiting.")
+                    .accessibilityIdentifier("decision-later")
+            } else if over?.here == false || moving == nil {
+                Button("Next") { walk.goOn() }.accessibilityIdentifier("decision-next")
+            }
+        }
+        .superFont(16, weight: .medium)
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).tint(Theme.textPrimary)
+        .padding(.horizontal, 18).padding(.vertical, 8)
+    }
+
+    // MARK: One decision
+
+    @ViewBuilder private func step(_ d: Decision) -> some View {
+        let over = walk.done[d.id]
+        VStack(alignment: .leading, spacing: 12) {
+            Group {
+                if let over, !over.here {
+                    // Answered elsewhere, or over: what it was, and nothing left to tap.
+                    VStack(alignment: .leading, spacing: 10) {
+                        who(d)
+                        Text(d.session.approval?.words ?? d.session.ask?.choices?.question ?? "")
+                            .superFont(15).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 4)
+                } else if let a = d.session.approval, AgentApproval.opensChat(a) {
+                    RequestCard(connection: connection, request: RequestToAnswer(d)) { settle(d, $0) }
+                } else if let a = d.session.approval {
+                    VStack(alignment: .leading, spacing: 10) {
+                        who(d)
+                        PlainRequest(connection: connection, approval: a, over: over != nil) { settle(d, $0) }
+                    }
+                } else if let c = d.session.ask?.choices {
+                    QuestionStep(connection: connection, project: request.project, decision: d, choices: c, over: over != nil, who: who(d)) { settle(d, $0) }
+                }
+            }
+            .allowsHitTesting(over == nil)
+            if let over {
+                Label { Text(over.here ? over.text : "Answered somewhere else, or no longer waiting.") } icon: {
+                    if over.here { Image(systemName: "checkmark").foregroundStyle(CD.done) }
+                }
+                .superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, 4)
+                .accessibilityIdentifier("decision-answered")
+            }
+        }
+    }
+
+    private func who(_ d: Decision) -> some View {
+        HStack(spacing: 10) {
+            AgentTile(topic: d.session.topic, size: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(d.session.titleWithoutKey.isEmpty ? "Untitled" : d.session.titleWithoutKey)
+                    .superFont(16, weight: .semibold).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                Text([request.project?.name, d.session.ref].compactMap { $0 }.joined(separator: " · "))
+                    .superFont(12.5).foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var end: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label { Text(walk.answered > 0 ? "That’s all" : "Nothing answered") } icon: {
+                if walk.answered > 0 { Image(systemName: "checkmark").foregroundStyle(CD.done) }
+            }
+            .superFont(20, weight: .semibold).foregroundStyle(Theme.textPrimary)
+            .accessibilityIdentifier("decision-end")
+            if walk.answered > 0 {
+                Text(sent)
+                    .superFont(14).foregroundStyle(Theme.textSecondary)
+            }
+            ForEach(walk.open.compactMap { walk.items[$0] }) { d in
+                HStack(spacing: 10) {
+                    who(d)
+                    Spacer(minLength: 6)
+                    Button("Decide now") { walk.show(d.id) }
+                        .superFont(14, weight: .semibold).buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.textPrimary)
+                        .fixedSize()
+                        .accessibilityIdentifier("decision-now")
+                }
+                .padding(12)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            Button { dismiss() } label: { Text("Close").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg).controlSize(.large)
+                .accessibilityIdentifier("decision-close")
+        }
+        .padding(.top, 10)
+    }
+
+    private var sent: String {
+        let all = walk.done.filter(\.value.here).keys, own = all.filter { walk.items[$0]?.main == true }.count
+        if own == all.count { return own == 1 ? "Your answer is with the Conductor." : "Your \(own) answers are with the Conductor." }
+        if own > 0 { return "Your \(all.count) answers are with the agents and the Conductor." }
+        return all.count == 1 ? "Your answer is with its agent." : "Your \(all.count) answers are with their agents."
+    }
+
+    // MARK: On to the next
+
+    /// What became of it while it was on screen. Out of time is said on the card.
+    static func settled(_ end: ApprovalStates.End?) -> String? {
+        RequestStanding.of(end).line()
+    }
+
+    private func settle(_ d: Decision, _ text: String) {
+        walk.settle(d.id, text)
+        // One alone just goes, as ever.
+        guard several else { return dismiss() }
+        guard walk.cur == d.id else { return }
+        moving?.cancel()
+        moving = Task {
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            moving = nil
+            if walk.cur == d.id { walk.goOn() }
+        }
+    }
+
+    /// What waits now, as the Mac has it.
+    private func follow() async {
+        #if DEBUG
+        if HarnessApprovals.opened == nil { HarnessApprovals.opened = .now }
+        #endif
+        guard let project = request.project else { return }
+        while !Task.isCancelled {
+            if let now = try? await connection.conductorState(workspaceId: project.id), !Task.isCancelled {
+                var next = walk
+                next.sync(Decision.open(now))
+                if next != walk { walk = next }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+}
+
+/// An agent's permission with its whole command, answered under the same guard as everywhere (ApprovalCard).
+private struct PlainRequest: View {
+    let connection: Connection
+    let approval: WireConductorSession.Approval
+    let over: Bool
+    let answered: (String) -> Void
+    @State private var problem: String?
+
+    var body: some View {
+        ApprovalCard(id: approval.requestId, toolName: approval.toolName ?? "",
+                     preview: approval.kind == nil ? HumanApproval.of(approval.preview).command ?? approval.preview : approval.preview,
+                     kind: approval.kind ?? (approval.turnTrust == true ? "guardrail" : "permission"), line: approval.words, risk: approval.risk, pending: !over,
+                     answer: { _, yes, turn in
+                         Task {
+                             if let why = await AgentApproval.answer(approval, approve: yes, turn: turn, on: connection, cancelled: { cancelled = true }) { problem = why }
+                             else if !cancelled { answered(approval.kind == "handoff" ? (yes ? "Done" : "Skipped") : !yes ? "Not allowed" : turn ? "Allowed for this turn" : "Allowed") }
+                             cancelled = false
+                         }
+                     })
+            .approvalProblem($problem)
+    }
+    @State private var cancelled = false
+}
+
+/// An agent's question: its pictures, its options, an answer of your own.
+private struct QuestionStep<Who: View>: View {
+    let connection: Connection
+    let project: WireWorkspace?
+    let decision: Decision
+    let choices: AskChoices
+    let over: Bool
+    let who: Who
+    let answered: (String) -> Void
+    @Environment(\.answerRest) private var rest
+    @State private var writing = false
+    @State private var own = ""
+    @FocusState private var typing: Bool
+
+    private var s: WireConductorSession { decision.session }
+    private var hold: AskHold? { connection.askCardHold(chatId: s.chatId, choices, askedAt: s.askAt) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            who
+            if let project, !s.localAskImages.isEmpty {
+                AskPictures(connection: connection, workspaceId: project.id, chatId: s.chatId, images: s.localAskImages)
+            }
+            ChoicesView(choices: choices, shown: AskShown(hold: hold),
+                        retry: { connection.retryAsk(chatId: s.chatId, choices: choices) }, choose: send)
+            if hold == nil, !over { other }
+            if !over, let next = s.ask?.next, !next.isEmpty {
+                Text(next).superFont(12.5).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .background(Theme.needsYou.opacity(over ? 0.05 : 0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(over ? 0.15 : 0.5)))
+        .modifier(AnswerPlace(rest: rest, key: decision.id, request: over ? nil : decision.id))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("decision-question")
+    }
+
+    @ViewBuilder private var other: some View {
+        if writing {
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Your own answer", text: $own, axis: .vertical).superFont(15).focused($typing)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.borderStrong))
+                    .accessibilityIdentifier("decision-own")
+                Button("Send") { send([own.trimmingCharacters(in: .whitespacesAndNewlines)]) }
+                    .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg).controlSize(.large)
+                    .disabled(own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("decision-own-send")
+            }
+            .padding(.leading, 4)
+        } else {
+            Button { writing = true; typing = true } label: {
+                Text("Other…").superFont(14, weight: .semibold).foregroundStyle(Theme.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.borderStrong))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).padding(.leading, 4)
+            .accessibilityIdentifier("decision-other")
+        }
+    }
+
+    private func send(_ picked: [String]) {
+        // Not while the question only just came under the finger.
+        guard rest?.takesAnswer(decision.id) != false else { return }
+        connection.answerAsk(chatId: s.chatId, choices: choices, picked: picked, askedAt: s.askAt, route: .card) { ok in
+            if ok { Haptics.success(); answered(picked.joined(separator: ", ")) }
+        }
+    }
+}
+
+/// What became of the one request on the sheet, for the sheet's title.
+struct RequestTitle: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) { value = value ?? nextValue() }
+}
+
+/// The whole request with its answers, or one line that says why it cannot be answered here. It used to be left to
+/// the agent's chat, which opens at its end: nothing there once the agent had gone on (2026-12-30).
+struct RequestCard: View {
+    let connection: Connection
+    let request: RequestToAnswer
+    /// Answered here, in the words that stand on the sheet for a moment.
+    let answered: (String) -> Void
     @State private var ask: SecureAsk?
     /// The card's own time ran out by this device's clock; for the id it was about.
     @State private var clockOver = false
@@ -95,10 +456,9 @@ struct RequestSheet: View {
     @State private var gone = false
     /// "Show again" was tapped: the new card takes this one's place when it comes.
     @State private var shownAgain = false
-    /// A tap that was on its way when the card came, or when another took its place, answers nothing.
-    @State private var answerRest = AnswerRest()
+    @Environment(\.answerRest) private var answerRest
 
-    /// Ordinary permissions also open by their exact ID; their existing card keeps its guard.
+    /// Ordinary permissions also open by their exact ID (a widget, the Watch): their existing card keeps its guard.
     private var normalRequest: WireEvent? { OpenRequest.plain(newId ?? request.requestId, in: events) }
 
     /// Always from the events as they are now. Kept apart it was only brought up to date when the newest event changed,
@@ -107,13 +467,13 @@ struct RequestSheet: View {
 
     /// nil while the request itself is not here yet.
     private var standing: RequestStanding? {
-        if case let .approval(id, _, _, _, _, _, _) = normalRequest?.data {
+        if case let .approval(id, _, _, _, _, _, _, _) = normalRequest?.data {
             return .of(states.ended[id], clockOver: clockOver, refused: refused == id)
         }
         return ask.map { .of(states.ended[$0.id], clockOver: clockOver) }
     }
     private var until: Date {
-        if case let .approval(_, _, _, _, expiresAt, _, _) = normalRequest?.data, expiresAt > 0 {
+        if case let .approval(_, _, _, _, expiresAt, _, _, _) = normalRequest?.data, expiresAt > 0 {
             return Date(timeIntervalSince1970: expiresAt / 1000)
         }
         return normalRequest == nil ? ask?.expires ?? .distantFuture : .distantFuture
@@ -124,56 +484,37 @@ struct RequestSheet: View {
     private var events: [WireEvent] { connection.transcripts[request.chatId]?.events ?? [] }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let normalRequest {
-                        normalCard(normalRequest)
-                    } else if let ask {
-                        SecureAskCard(ask: ask, states: states,
-                                      answer: { try await connection.answerSecure(ask, approve: $0); dismiss() },
-                                      again: {
-                                          // Before the call: the Mac sends the new card ahead of its reply.
-                                          shownAgain = true
-                                          do { try await connection.askAgain(id: ask.id) } catch { shownAgain = false; throw error }
-                                      })
-                            .id(ask.id)
-                        if let line = standing?.line() { said(line) }
-                    } else {
-                        if !request.words.isEmpty {
-                            Text(request.words).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let problem {
-                            said(problem)
-                        } else {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text(linked ? "Getting the request from your Mac…" : "Not connected to your Mac. The request shows here once it is back.")
-                                    .superFont(14).foregroundStyle(Theme.textSecondary)
-                            }
-                            .accessibilityIdentifier("request-loading")
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            if let normalRequest {
+                normalCard(normalRequest)
+            } else if let ask {
+                SecureAskCard(ask: ask, states: states,
+                              answer: { try await connection.answerSecure(ask, approve: $0); answered($0 ? "Allowed once" : "Not allowed") },
+                              again: {
+                                  // Before the call: the Mac sends the new card ahead of its reply.
+                                  shownAgain = true
+                                  do { try await connection.askAgain(id: ask.id) } catch { shownAgain = false; throw error }
+                              })
+                    .id(ask.id)
+                if let line = standing?.line() { said(line) }
+            } else {
+                if !request.words.isEmpty {
+                    Text(request.words).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            // On the content itself: what a sheet shows gets nothing from the chat's or the list's own guard.
-            .environment(\.answerRest, answerRest)
-            .onScrollPhaseChange { _, phase in answerRest.scrolling = phase == .interacting || phase == .decelerating }
-            .onChange(of: ask?.id) { answerRest.changed() }
-            .background(Theme.content)
-            .navigationTitle((standing ?? (gone ? .gone : .waiting)).title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close").accessibilityIdentifier("request-close")
+                if let problem {
+                    said(problem)
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(linked ? "Getting the request from your Mac…" : "Not connected to your Mac. The request shows here once it is back.")
+                            .superFont(14).foregroundStyle(Theme.textSecondary)
+                    }
+                    .accessibilityIdentifier("request-loading")
                 }
             }
         }
-        .accessibilityIdentifier("request-sheet")
+        .onChange(of: ask?.id) { answerRest?.changed() }
         // Its end, answered on the Mac or out of time, comes with the chat's events.
         .onAppear { connection.subscribe(chatId: request.chatId) }
         .onDisappear { connection.unsubscribe(chatId: request.chatId) }
@@ -181,20 +522,21 @@ struct RequestSheet: View {
         .modifier(RequestClock(until: until, over: $clockOver))
         // What led here still says that it waits (a widget, the Live Activity): it hears otherwise now.
         .onChange(of: over, initial: true) { if over { CompanionSummaryPublisher.shared.readAgain() } }
+        .preference(key: RequestTitle.self, value: (standing ?? (gone ? .gone : .waiting)).title)
         .task(id: linked) { await fetch() }
     }
 
     @ViewBuilder
     private func normalCard(_ event: WireEvent) -> some View {
-        if case let .approval(id, toolName, preview, kind, expiresAt, line, risk) = event.data {
-            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk,
+        if case let .approval(id, toolName, preview, kind, expiresAt, line, risk, why) = event.data {
+            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk, why: why,
                          expiresAt: expiresAt, pending: standing == .waiting, end: states.ended[id],
                          answer: { id, approve, turn in
                              Task {
                                  do {
                                      try await connection.answerApproval(id: id, approve: approve, trustRest: turn)
                                      CompanionSummaryPublisher.shared.readAgain()
-                                     dismiss()
+                                     answered(!approve ? "Not allowed" : turn ? "Allowed for this turn" : "Allowed")
                                  } catch let e as RpcError where e.code == "gone" { refused = id }
                                  catch { problem = error.localizedDescription }
                              }
@@ -219,9 +561,6 @@ struct RequestSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("request-line")
     }
-
-    /// What became of it while it was on screen. Out of time is said on the card.
-    static func settled(_ end: ApprovalStates.End?) -> String? { RequestStanding.of(end).line() }
 
     private func look() {
         // The fetch by id knows keys and logins only: its "no longer waiting" is not about a permission that is here.

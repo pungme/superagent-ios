@@ -90,6 +90,16 @@ struct WireUpdate: Codable, Hashable, Sendable {
     var routines: Int?
     /// Incognito chats, deleted when Superagent quits.
     var incognito: Int?
+    /// Where the update stands, from a Mac at `macSettings` 2: idle, checking, downloading, ready, upToDate, failed.
+    var state: String?
+    /// The version being downloaded, and how far (0–100).
+    var next: String?
+    var percent: Double?
+    /// Why the check or the download failed, in the Mac's words.
+    var problem: String?
+
+    /// The Mac is checking or downloading: ask again soon.
+    var busy: Bool { state == "checking" || state == "downloading" }
 
     /// What the person is told before the Mac restarts.
     func warning(mac: String, device: String) -> String {

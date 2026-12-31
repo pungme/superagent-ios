@@ -266,7 +266,11 @@ final class Connection {
     private(set) var state: State = .idle {
         // Into the freeze log: a screen that looks frozen is often one waiting
         // on a connection, with the main thread perfectly free.
-        didSet { Connection.trail?("connection \(state)") }
+        didSet {
+            Connection.trail?("connection \(state)")
+            // A restart for an update shows as the link going away (see `loadUpdate`).
+            if state != .connected { macSettingsState.restarting?.dropped = true }
+        }
     }
     var info: WireMachine?
     /// This link has reached the Mac at least once since the app started: a
@@ -383,9 +387,8 @@ final class Connection {
         load: { [weak self, id = machine.id] in id == "harness" ? self?.harnessPrompts?.keptBefore : OfflineCache.load(id, "prompts", as: PromptLibrary.Kept.self) },
         store: { [id = machine.id] in if id != "harness" { OfflineCache.save(id, "prompts", $0) } })
     @ObservationIgnored var harnessPrompts: PromptHarnessMac?
-    /// This Mac keeps the Live Activity current while the app is closed.
-    var workActivityOn: Bool { (info?.workActivity ?? 0) >= 1 }
     /// A Mac from before the library leaves it out: no button, no menu entry, and nothing asked.
+    var workActivityOn: Bool { (info?.workActivity ?? 0) >= 1 }
     var promptLibraryOn: Bool { (info?.promptLibrary ?? 0) >= 1 }
     #endif
     /// The phone work packages' own state, each in its Connection+<Name>.swift.
@@ -1878,6 +1881,7 @@ final class Connection {
         #if DEBUG
         if TapWatch.on || TapWatch.arrive != nil { return TapWatch.shared.answered(id) }
         if machine.id == "harness", id.hasPrefix("plain-") { return try HarnessPlainAsk.answer(id, approve, self) }
+        if machine.id == "harness", HarnessApprovals.decisions { HarnessApprovals.over.insert(id); return }
         #endif
         var params: [String: JSONValue] = ["id": .string(id), "approve": .bool(approve), "trustRest": .bool(trustRest)]
         if approve, faceIdChecked.remove(id) != nil { params["faceId"] = .bool(true) }
@@ -1898,7 +1902,7 @@ final class Connection {
     /// Answer for a key or a login. A yes is signed after Face ID, over what the card showed; the Mac decides.
     func answerSecure(_ ask: SecureAsk, approve: Bool) async throws {
         #if DEBUG
-        if machine.id == "harness" { return harnessEnd(ask.id, approve ? .approved : .denied) }
+        if machine.id == "harness" { HarnessApprovals.over.insert(ask.id); return harnessEnd(ask.id, approve ? .approved : .denied) }
         #endif
         guard info?.approvals != nil else { throw RpcError(code: "unavailable", message: "Answer this one on your Mac.") }
         let digest = SecureAnswer.digest(ask)
@@ -2455,7 +2459,17 @@ extension Connection {
     }
 
     func searchChats(_ query: String) async throws -> [WireSearchHit] {
-        try await rpc("chat.search", .object(["query": .string(query), "limit": .number(40)]), as: [WireSearchHit].self)
+        if machine.id == "harness" {
+            let words = query.lowercased().split(separator: " ")
+            let said = ["The login page lost its session after the deploy, so I signed in again and it held.",
+                        "Checked the header at 390 px: nothing overlaps now, light and dark."]
+            return zip(visibleChats.filter { $0.conductor == nil }, said).enumerated().compactMap { n, pair in
+                guard words.allSatisfy({ pair.1.lowercased().contains($0) }) else { return nil }
+                return WireSearchHit(chatId: pair.0.id, workspaceId: pair.0.workspaceId, title: pair.0.title,
+                                     ts: pair.0.updatedAt - Double(n) * 3_600_000, role: "assistant", snippet: pair.1)
+            }
+        }
+        return try await rpc("chat.search", .object(["query": .string(query), "limit": .number(40)]), as: [WireSearchHit].self)
     }
 
     /// `chatId` matters on a git project: a conversation with its own worktree
@@ -2729,6 +2743,7 @@ extension Connection {
             var st = try await harnessConductorState(workspaceId: workspaceId)
             #if DEBUG
             st = harnessBeside(st)
+            HarnessApprovals.addFeed(&st)
             #endif
             let groups = (harnessGroups[workspaceId] ?? []).filter { g in g.members.contains { m in st.sessions.contains { $0.chatId == m } } }
             st.groups = groups
@@ -2737,8 +2752,9 @@ extension Connection {
             noteAskCards(st.sessions)
             return st
         }
-        var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId)]), as: WireConductorState.self)
+        var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId), "decisions": .number(Double(WireDecisions.version))]), as: WireConductorState.self)
         state.sessions = state.sessions.map { $0.normalized() }.filter { !bulkDelete.hiddenIds.contains($0.chatId) }
+        state.decisions?.open.removeAll { bulkDelete.hiddenIds.contains($0.chatId) }
         noteAnswers(workspaceId, state.selfAnswer)
         noteAskCards(state.sessions)
         return state
@@ -2840,7 +2856,11 @@ extension Connection {
         let sessions = pool.map { s in
             var s = s
             if harnessConductorSent[s.chatId] != nil { s.ask = nil; if s.approval == nil { s.status = "working" } }
-            return HarnessApprovals.asks(harnessAgentEdit(s)).normalized()
+            s = harnessAgentEdit(s)
+            #if DEBUG
+            s = HarnessApprovals.asks(s)
+            #endif
+            return s.normalized()
         }
         #if DEBUG
         // `-conductorChurn`: what a busy real Conductor does between two loads: summaries grow and shrink
@@ -3017,7 +3037,13 @@ extension Connection {
     /// push is asked this, so a Mac from before never sees it. The level is not checked then: the
     /// app may not have heard the Mac's hello yet when iOS wakes it for a button.
     func askAnswer(chatId: String, at: Double?, choices: AskChoices, text: String, deliver: Bool = false, open: Bool = false) async throws -> String? {
-        if machine.id == "harness" { try await Self.harnessAskMac(); return nil }
+        if machine.id == "harness" {
+            try await Self.harnessAskMac()
+            #if DEBUG
+            HarnessApprovals.over.insert(chatId)
+            #endif
+            return nil
+        }
         guard deliver || conductorLevel >= 6 else { return nil }
         // No route: the Mac did something else with it (it opened a sign-in window) and has it.
         struct R: Decodable { var route: String? }
@@ -3680,6 +3706,8 @@ extension Connection {
         }
         if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
         #if DEBUG
+        // `-macUpdate ready`: a Mac whose Superagent update stands there (UpdateHarness).
+        defer { c.seedHarnessUpdate() }
         // `-macLists 1`: a Mac that answers package C (ListsHarness); without it, one from before.
         // `-macHistory 1`: package B (HistoryHarness). First, so it runs last: the lists' harness sets the packages anew.
         defer { if let n = arg("-macHistory").flatMap(Int.init) { c.seedHarnessHistory(level: n) } }

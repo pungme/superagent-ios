@@ -45,15 +45,15 @@ enum RequestStanding: Equatable, Sendable {
 extension OpenRequest {
     /// An ordinary permission by its exact id.
     static func plain(_ id: String, in events: [WireEvent]) -> WireEvent? {
-        events.last { if case let .approval(a, _, _, _, _, _, _) = $0.data { a == id } else { false } }
+        events.last { if case let .approval(a, _, _, _, _, _, _, _) = $0.data { a == id } else { false } }
     }
 
     /// The id "Show again" gave an ordinary permission: the very same tool and command, newer, still waiting.
     static func plainAgain(_ id: String, in events: [WireEvent]) -> String? {
-        guard let old = plain(id, in: events), case let .approval(_, tool, preview, _, _, _, _) = old.data else { return nil }
+        guard let old = plain(id, in: events), case let .approval(_, tool, preview, _, _, _, _, _) = old.data else { return nil }
         let open = ApprovalStates(events).open
         for e in events.reversed() where e.seq > old.seq {
-            if case let .approval(a, t, p, _, _, _, _) = e.data, a != id, t == tool, p == preview, open.contains(a) { return a }
+            if case let .approval(a, t, p, _, _, _, _, _) = e.data, a != id, t == tool, p == preview, open.contains(a) { return a }
         }
         return nil
     }

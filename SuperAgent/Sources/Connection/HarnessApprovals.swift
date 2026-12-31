@@ -63,11 +63,19 @@ enum HarnessApprovals {
             k.command = long
             put(.secureAsk(k, text: "Use of a key: answer on your Mac"))
         }
+        // `-watchCard`: work an Apple Watch message started wants to push to main (the words are the Mac's own).
+        if args.contains("-watchCard") {
+            put(.approval(id: "gate-watch", toolName: "Bash",
+                          preview: "# Started from your Apple Watch: this needs your yes here.\ngit push origin main",
+                          approvalKind: "guardrail", expiresAt: at + 600_000, line: "Wants to run: git push origin main", risk: "pushes",
+                          why: "A message from your Apple Watch started this work, and it pushes to a main branch. A Watch message is never a go for that, so it asks you here, each time."))
+        }
         if args.contains("-loginAsk") { put(.secureAsk(login(at: at), text: "Sign-in approval: answer on your Mac")) }
         if args.contains("-keyExpired") || args.contains("-expiredKey") {
             put(.secureAsk(key(at: at, minutes: -1), text: "Use of a key: answer on your Mac"))
             put(.approvalEnd(id: "gate-key", outcome: .expired, by: .desktop, again: true))
         }
+        #if DEBUG
         if args.contains("-buriedKey") {
             var k = key(at: at, minutes: 11)
             if args.contains("-keyLong") { k.command = long }
@@ -79,10 +87,13 @@ enum HarnessApprovals {
                 put(.assistant(id: "bk6", text: "The invoices wait for the sign-in."))
             }
         }
+        #endif
         if args.contains("-keyBox") { put(.notice(text: "A key is needed: paste it on your Mac. Paste a key: storefront-prod.")) }
         c.transcripts["c1"] = t
     }
 
+    // Checks only: the demo in the Welcome screen (a Release build) has none of what follows.
+    #if DEBUG
     /// `-buriedKey`: what an agent does while its key card waits (the shape of a real one, 2026-12-30): the call
     /// returned, a long report, a new instruction, more steps.
     private static func goOn(_ put: (WireEventData) -> Void) {
@@ -111,6 +122,78 @@ enum HarnessApprovals {
     }
     static var settled = false
 
+    // MARK: `-decisions`: four things to decide, one after another
+
+    static var decisions: Bool {
+        ProcessInfo.processInfo.arguments.contains("-decisions")
+    }
+    /// Answered: request ids, and the agents whose question was.
+    static var over = Set<String>()
+    private static let began = Date()
+    /// When the sheet came up: `-decisionLate` and `-decisionElsewhere` count from there, however slow the launch was.
+    static var opened: Date?
+
+    /// A key (`c1`, its card far up in its chat), a careful command, a question with pictures and a merge. With `-decisionLate`
+    /// a second command comes 6 s after the sheet; with `-decisionElsewhere` the first is answered on the Mac 6 s after the sheet.
+    static func waiting() -> [WireConductorSession] {
+        let now = Date().timeIntervalSince1970 * 1000, passed = opened.map { Date().timeIntervalSince($0) } ?? 0
+        let args = ProcessInfo.processInfo.arguments
+        func one(_ id: String, _ title: String, _ n: Int, ago: Double, icon: String) -> WireConductorSession {
+            WireConductorSession(chatId: id, title: title, ticket: n, summary: "", status: "needs-you", updatedAt: now - ago * 60_000, icon: icon, messages: 14)
+        }
+        typealias O = WireConductorSession.Ask.Option
+        var key = one("c1", "Check the prod rollout", 214, ago: 9, icon: "release")
+        key.approval = .init(requestId: "gate-key", preview: "Use the key “storefront-prod” in:\nkubectl auth can-i --list",
+                             line: "Wants to use the key “storefront-prod”: kubectl auth can-i --list", risk: "uses a key",
+                             toolName: "mcp__cove-browser__run_with_key", openOnly: true)
+        var command = one("d2", "Ship the checkout fix", 216, ago: 6, icon: "backend")
+        command.approval = .init(requestId: "gate-command", preview: script, line: "Wants to run: git push --force-with-lease origin main",
+                                 risk: "force push", toolName: "Bash", turnTrust: true)
+        var look = one("d3", "Pricing page header", 218, ago: 12, icon: "design")
+        look.askAt = began.timeIntervalSince1970 * 1000 - 12 * 60_000
+        look.ask = .init(question: "Which header should the pricing page get?", multiple: false,
+                         options: [O(label: "The short one", hint: "One line, no picture"), O(label: "The tall one", hint: "With the picture")],
+                         next: "I build the one you pick.")
+        look.askImages = [.init(src: "/harness/shot-1.png", alt: "Short"), .init(src: "/harness/shot-2.png", alt: "Tall")]
+        var merge = one("d4", "Shorter checkout", 219, ago: 20, icon: "release")
+        merge.askAt = began.timeIntervalSince1970 * 1000 - 20 * 60_000
+        merge.ask = .init(question: "Merge the shorter checkout into main?", multiple: false,
+                          options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
+        var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
+        late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
+        let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 6 ? [late] : [])
+        return all.filter { s in
+            if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 6 { return false }
+            return !over.contains(s.approval?.requestId ?? s.chatId)
+        }
+    }
+
+    /// `-decisionFeed`: the whole list, as a Mac at level 18 sends it: the four, an older command of the second agent
+    /// that its card does not show, and the Conductor's own command and question.
+    static func addFeed(_ st: inout WireConductorState) {
+        guard decisions, ProcessInfo.processInfo.arguments.contains("-decisionFeed") else { return }
+        let at = began.timeIntervalSince1970 * 1000, main = st.chatId
+        func item(_ id: String, _ s: WireConductorSession) -> WireDecisions.Item {
+            .init(id: id, chatId: s.chatId, title: s.title, ticket: s.ticket, icon: s.icon, approval: s.approval, ask: s.ask,
+                  askImages: s.askImages, askAt: s.askAt, updatedAt: s.updatedAt)
+        }
+        var open = st.sessions.filter(\.hasRequest).map { s in item(s.approval.map { "a:" + $0.requestId } ?? "q:" + s.chatId, s) }
+        if var second = st.sessions.first(where: { $0.chatId == "d2" }) {
+            second.approval = .init(requestId: "gate-older", preview: "npm test -- --run src/checkout", line: "Wants to run: npm test -- --run src/checkout", toolName: "Bash")
+            second.updatedAt = at - 7 * 60_000
+            open.append(item("a:gate-older", second))
+        }
+        open.append(.init(id: "a:gate-main", chatId: main, title: "The Conductor", ticket: nil, main: true,
+                          approval: .init(requestId: "gate-main", preview: "git push origin main", line: "Wants to run: git push origin main", risk: "pushes", toolName: "Bash"),
+                          updatedAt: at - 3 * 60_000))
+        open.append(.init(id: "q:main", chatId: main, title: "The Conductor", ticket: nil, main: true,
+                          ask: .init(question: "Start the invoice export next?", multiple: false,
+                                     options: [.init(label: "Yes, start it", hint: "One agent, about an hour"), .init(label: "Not today", hint: nil)],
+                                     next: "I start one agent on it."),
+                          askAt: at - 2 * 60_000, updatedAt: at - 2 * 60_000))
+        st.decisions = WireDecisions(open: open.filter { !over.contains($0.approval?.requestId ?? $0.chatId) })
+    }
+
     /// The Mac's own copy: there for `-lostKey` (the phone's copy of the chat does not hold it), over for `-goneKey`.
     static func card(_ id: String) async throws -> SecureAsk {
         // `-lateCard`: the finger is already on its way when it comes.
@@ -120,9 +203,11 @@ enum HarnessApprovals {
         }
         return key(at: Date().timeIntervalSince1970 * 1000, minutes: 11)
     }
+    #endif
 }
 
 extension Connection {
+    #if DEBUG
     /// "Show again": the new card comes ahead of the reply, as from a real Mac.
     func harnessAgain() async throws {
         try? await Task.sleep(for: .seconds(2))
@@ -135,6 +220,7 @@ extension Connection {
         transcripts["c1"] = t
         try? await Task.sleep(for: .milliseconds(600))
     }
+    #endif
 
     /// The made-up Mac settles a question.
     func harnessEnd(_ id: String, _ outcome: ApprovalOutcome) {
@@ -143,6 +229,8 @@ extension Connection {
         t.events.append(WireEvent(chatId: "c1", seq: t.lastSeq, ts: Date().timeIntervalSince1970 * 1000,
                                   data: .approvalEnd(id: id, outcome: outcome, by: .ios)))
         transcripts["c1"] = t
+        #if DEBUG
         HarnessApprovals.settled = true
+        #endif
     }
 }

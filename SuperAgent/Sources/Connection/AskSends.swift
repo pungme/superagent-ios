@@ -158,10 +158,10 @@ extension Connection {
         return out
     }
 
-    /// The same for an agent's card, which shows its open question without saying when it was asked.
-    func askCardHold(chatId: String, _ c: AskChoices) -> AskHold? {
+    /// The same for an agent's card, which shows its open question; a Mac that says when it was asked keeps the same question asked again apart.
+    func askCardHold(chatId: String, _ c: AskChoices, askedAt: Double? = nil) -> AskHold? {
         if askSends[Self.askKey(chatId, c)]?.cardPassed == true { return nil }
-        return askHolds(chatId: chatId).hold(c)
+        return askHolds(chatId: chatId).hold(c, askedAt: askedAt)
     }
 
     // MARK: Answering
@@ -174,7 +174,7 @@ extension Connection {
         guard !picked.isEmpty else { return false }
         var e = AskSend(chatId: chatId, choices: choices, picked: picked, askedAt: askedAt, route: route, settled: settled)
         let shown: AskHold?
-        if case .card = route { shown = askCardHold(chatId: chatId, choices) }
+        if case .card = route { shown = askCardHold(chatId: chatId, choices, askedAt: askedAt) }
         else { shown = askHolds(chatId: chatId).hold(choices, askedAt: askedAt) }
         switch shown?.state {
         case nil, .failed(_, canChange: true)?: break
@@ -262,8 +262,17 @@ extension Connection {
                 }
                 askSends[key]?.unsure = false
             }
+            #if DEBUG
+            let claimsFirst = conductorLevel >= 6 || machine.id == "harness"
+            #else
+            let claimsFirst = conductorLevel >= 6
+            #endif
             do {
                 switch e.route {
+                case .card where e.askedAt != nil && claimsFirst:
+                    // Claimed first: answered on the Mac meanwhile, nothing is sent.
+                    _ = try await askAnswer(chatId: e.chatId, at: e.askedAt, choices: e.choices, text: e.text, deliver: true)
+                    finishAsk(key, .sent)
                 case .card:
                     try await conductorSend(chatId: e.chatId, text: e.text)
                     finishAsk(key, .sent)

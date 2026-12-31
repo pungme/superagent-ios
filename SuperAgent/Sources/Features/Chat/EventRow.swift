@@ -557,8 +557,8 @@ struct EventRow: View {
             SecureAskCard(ask: ask, states: approvals,
                           answer: { try await connection.answerSecure(ask, approve: $0) },
                           again: { try await connection.askAgain(id: ask.id) })
-        case let .approval(id, toolName, preview, kind, expiresAt, line, risk):
-            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk,
+        case let .approval(id, toolName, preview, kind, expiresAt, line, risk, why):
+            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk, why: why,
                          expiresAt: expiresAt, pending: approvals.open.contains(id), end: approvals.ended[id], answer: answer,
                          again: { try await connection.askAgain(id: id) },
                          verify: {
@@ -876,6 +876,8 @@ struct ApprovalCard: View {
     /// The Mac's plain sentence ("Wants to run: git status") and why it needs care ("force push").
     var line: String? = nil
     var risk: String? = nil
+    /// The Mac's own reason to ask here; it takes such a yes for this one alone.
+    var why: String? = nil
     var expiresAt: Double = 0
     /// Not answered yet, as far as the conversation says.
     let pending: Bool
@@ -910,8 +912,8 @@ struct ApprovalCard: View {
 
     /// "Allow for this turn" answers the check on what a page may have planted, and only that: the one
     /// place where the Mac's agent cards have it, and never for the Mac itself, a key or a login.
-    nonisolated static func offersTurn(kind: String, toolName: String) -> Bool {
-        kind == "guardrail" && !isMacOnly(toolName)
+    nonisolated static func offersTurn(kind: String, toolName: String, why: String? = nil) -> Bool {
+        kind == "guardrail" && why == nil && !isMacOnly(toolName)
             && !["run_with_key", "sign_in", "ask_for_key"].contains { toolName.hasSuffix("__\($0)") }
     }
 
@@ -949,6 +951,11 @@ struct ApprovalCard: View {
             if let risk, !risk.isEmpty {
                 CarefulTag(risk: risk)
             }
+            if let why, !why.isEmpty {
+                Text(why).superFont(13).foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("approval-why")
+            }
             CommandBox(text: preview)
             if waiting {
                 // Allow first, then Deny: the Mac's words and order wherever a permission shows.
@@ -967,7 +974,7 @@ struct ApprovalCard: View {
                     Button { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).tint(Theme.danger)
                 }
-                if Self.offersTurn(kind: kind, toolName: toolName) {
+                if Self.offersTurn(kind: kind, toolName: toolName, why: why) {
                     Button { decide(true, turn: true) } label: {
                         Text("Allow for this turn").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
                             .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())

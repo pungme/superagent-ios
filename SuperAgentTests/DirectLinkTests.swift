@@ -399,4 +399,55 @@ struct DirectLinkTests {
         #expect(heard.withLock { $0.count } == 64)
         listener.cancel()
     }
+
+    /// The Mac's half of the handshake (desktop direct-crypto.ts), as far as an answer the phone takes.
+    nonisolated private static func answer(_ hello: Data, secret: Data, machineId: String) throws -> Data {
+        let label = "sa-direct-1", e = Data(hello.prefix(32)), mac = Curve25519.KeyAgreement.PrivateKey()
+        let f = mac.publicKey.rawRepresentation
+        let psk = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: secret), salt: Data(machineId.utf8),
+                                         info: Data("\(label)-psk".utf8), outputByteCount: 32).withUnsafeBytes { Data($0) }
+        let shared = try mac.sharedSecretFromKeyAgreement(with: .init(rawRepresentation: e)).withUnsafeBytes { Data($0) }
+        let t = Data(SHA256.hash(data: Data((label + machineId).utf8) + e + f))
+        let okm = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: shared + psk), salt: t,
+                                         info: Data("\(label)-keys".utf8), outputByteCount: 96).withUnsafeBytes { Data($0) }
+        return f + Data(HMAC<SHA256>.authenticationCode(for: Data("\(label) mac".utf8) + t, using: SymmetricKey(data: okm.suffix(32))))
+    }
+
+    /// The last word (a removed Mac's `activity.forget`) reaches our Mac whole and the link then closes, once; whoever
+    /// has not proved to be our Mac gets the phone's hello and no more.
+    @Test(arguments: [true, false]) func theLastWordOnTheSameWiFi(ours: Bool) async throws {
+        let secret = Data(repeating: 7, count: 32)
+        let heard = OSAllocatedUnfairLock(initialState: (data: Data(), ended: false))
+        let listener = try NWListener(using: .tcp, on: .any)
+        defer { listener.cancel() }
+        listener.newConnectionHandler = { conn in
+            conn.start(queue: .global())
+            @Sendable func read() {
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { d, _, end, error in
+                    let all = heard.withLock { h in h.data += d ?? Data(); if end || error != nil { h.ended = true }; return h.data }
+                    if ours, all.count == DirectHandshake.bytes, d != nil, let a = try? Self.answer(all, secret: secret, machineId: "m") {
+                        conn.send(content: a, completion: .contentProcessed { _ in })
+                    }
+                    if !end, error == nil { read() }
+                }
+            }
+            read()
+        }
+        listener.start(queue: .global())
+        while listener.port == nil || listener.port == .any { await settle(20) }
+        let events = OSAllocatedUnfairLock(initialState: [String]())
+        let t = DirectTransport(host: "127.0.0.1", port: Int(listener.port!.rawValue), secret: secret, machineId: "m") { e in
+            events.withLock { if case .closed = e { $0.append("closed") } else if case .opened = e { $0.append("opened") } else { $0.append("other") } }
+        }
+        t.connect(relay: "", machineId: "m")
+        for _ in 0..<50 where ours ? t.keys == nil : heard.withLock({ $0.data.count }) < DirectHandshake.bytes { await settle(20) }
+        #expect((t.keys != nil) == ours)
+        t.sendLast("the last word")
+        for _ in 0..<50 where !heard.withLock({ $0.ended }) { await settle(20) }
+        #expect(heard.withLock { $0.ended })
+        #expect(heard.withLock { Data($0.data.dropFirst(DirectHandshake.bytes)) } == (ours ? Data([0, 0, 0, 13]) + Data("the last word".utf8) : Data()))
+        // The two-second limit after it closes nothing a second time.
+        await settle(Int(lastWordLimit * 1000) + 300)
+        #expect(events.withLock { $0 } == (ours ? ["opened", "closed"] : ["closed"]))
+    }
 }

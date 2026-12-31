@@ -102,6 +102,8 @@ struct ConductorAgentsView: View {
     @State private var groupName = ""
 
     private var sessions: [WireConductorSession] { state?.sessions ?? [] }
+    /// What waits for the person here, one after another.
+    private var decisions: [Decision] { state.map(Decision.open) ?? [] }
     private var groups: [WireAgentGroup] { state?.groups ?? [] }
     /// Cards that changed section stay in the old one a moment, then glide (Protocol/SectionLinger.swift).
     @State private var linger = SectionLinger()
@@ -287,6 +289,7 @@ struct ConductorAgentsView: View {
         .answersRequest($answering, on: connection) { Task { await load() } }
         .sheet(item: $inspecting) { s in
             SessionInspectorSheet(connection: connection, session: s, workspaceId: workspace.id,
+                                  request: state?.oneByOne == true ? RequestToAnswer(in: workspace, open: decisions, at: s.chatId) : nil,
                                   open: { id in
                                       inspecting = nil
                                       if let chat = connection.chats.first(where: { $0.id == id }) { openChat(chat) } else { app.openChatId = id }
@@ -510,6 +513,16 @@ struct ConductorAgentsView: View {
                 .fixedSize()
             Spacer(minLength: 4)
             if searchable { searchField }
+            // In this row, so no card moves when a second one waits.
+            if decisions.count > 1 {
+                Button { Haptics.tap(); answering = RequestToAnswer(in: workspace, open: decisions) } label: {
+                    Text("One by one").superFont(13, weight: .semibold).foregroundStyle(CD.needsYou)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).fixedSize()
+                .accessibilityHint("Goes through everything that waits for you, one after another")
+                .accessibilityIdentifier("decisions-one-by-one")
+            }
             settingsMenu(state)
         }
         .padding(.leading, Spine.cardX).padding(.trailing, 8).frame(height: 44)
@@ -551,7 +564,8 @@ struct ConductorAgentsView: View {
                  answer: { approve, turn in if answerRest.takesAnswer(s.chatId) { answer(s, approve, turn: turn) } },
                  answerAsk: { c, picked in if answerRest.takesAnswer(s.chatId) { answerAsk(s, c, picked) } },
                  replyToAsk: { goInside(s) },
-                 openRequest: { if let a = s.approval { Haptics.tap(); answering = RequestToAnswer(chatId: s.chatId, approval: a) } },
+                 openRequest: { Haptics.tap(); answering = RequestToAnswer(in: workspace, open: decisions, at: s.chatId) },
+                 points: state?.oneByOne == true,
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
                  lingerTo: linger.lingers[s.chatId]?.to,
@@ -818,7 +832,7 @@ struct ConductorAgentsView: View {
 
     /// An option tapped on the card: sent to the agent as your reply, as the Mac's card does.
     private func answerAsk(_ s: WireConductorSession, _ c: AskChoices, _ picked: [String]) {
-        connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, route: .card) { ok in
+        connection.answerAsk(chatId: s.chatId, choices: c, picked: picked, askedAt: s.askAt, route: .card) { ok in
             if ok { Haptics.success() }
             Task { await load() }
         }
@@ -1074,6 +1088,8 @@ struct AgentRow: View {
     /// It asked in plain words: open it to write an answer of your own.
     var replyToAsk: () -> Void = {}
     var openRequest: () -> Void = {}
+    /// What it asks is answered on the sheet: the card says what it is and leads there.
+    var points = false
     /// Light this card up: the receipt that was tapped named it.
     var cue: AgentCue? = nil
     /// Just started: it fades in.
@@ -1098,7 +1114,7 @@ struct AgentRow: View {
         let needs = session.status == "needs-you"
         let working = session.status == "working"
         let closed = session.status == "closed"
-        let asking = needs && session.approval == nil
+        let asking = needs && session.approval == nil && !points
             && session.ask?.choices.map { !AskDismissals.shared.isDismissed(session.chatId, $0) } == true
         VStack(alignment: .leading, spacing: 6) {
             AgentCardTop(session: session, query: query, lingerTo: lingerTo)
@@ -1120,7 +1136,8 @@ struct AgentRow: View {
             }
             cardNotes
             meta
-            if needs, let a = session.approval { approval(a) }
+            if needs, points, session.hasRequest { AskPointer(session: session, open: openRequest) }
+            else if needs, let a = session.approval { approval(a) }
             else if needs, let c = session.ask?.choices {
                 AgentAskBox(connection: connection, chatId: session.chatId, choices: c, answer: { answerAsk(c, $0) }, reply: replyToAsk,
                             pictures: session.localAskImages.isEmpty ? nil
@@ -1778,6 +1795,8 @@ struct SessionInspectorSheet: View {
     let connection: Connection
     let session: WireConductorSession
     var workspaceId: String = ""
+    /// What waits, this agent's first, where the Mac sends the whole list: then this page only leads there.
+    var request: RequestToAnswer? = nil
     let open: (String) -> Void
     var changed: () -> Void = {}
     @State private var macAsk: WireMacAsk?
@@ -1813,7 +1832,9 @@ struct SessionInspectorSheet: View {
                 Button { open(session.chatId) } label: { Text("Open").superFont(14, weight: .semibold) }
             }
             .padding(14)
-            if let a = session.approval {
+            if let request, session.hasRequest {
+                AskPointer(session: session) { answering = request }.padding(.horizontal, 14).padding(.bottom, 10)
+            } else if let a = session.approval {
                 let human = HumanApproval.of(a.preview)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(a.words).superFont(14, weight: .semibold).foregroundStyle(CD.needsYou)
@@ -2058,6 +2079,42 @@ struct SessionInspectorSheet: View {
 
     private func load() async {
         if let m = try? await connection.conductorMessages(chatId: session.chatId), m != messages { messages = m }
+    }
+}
+
+/// What an agent waits for, in its words, and the way to where it is answered (RequestSheet): nothing here is an answer.
+struct AskPointer: View {
+    let session: WireConductorSession
+    let open: () -> Void
+
+    private var words: String {
+        if let a = session.approval { return a.words }
+        let q = session.ask?.choices?.question ?? ""
+        return q.isEmpty ? "Needs your answer" : q
+    }
+
+    var body: some View {
+        Button { Haptics.tap(); open() } label: {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(words).superFont(13, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                    if let risk = session.approval?.risk, !risk.isEmpty { CarefulTag(risk: risk) }
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 4) {
+                    Text("Decide").superFont(13, weight: .semibold)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).opacity(0.7)
+                }
+                .foregroundStyle(CD.needsYou).fixedSize()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(CD.needsYou.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens what waits for you. Nothing is answered yet.")
+        .accessibilityIdentifier("agent-decide")
     }
 }
 

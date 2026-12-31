@@ -228,7 +228,7 @@ final class WorkspacesUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sw.height, 44, "a full touch target", file: file, line: line)
         let compose = app.buttons["New chat"].firstMatch
         if compose.exists { XCTAssertFalse(compose.frame.intersects(sw), "clear of the bar", file: file, line: line) }
-        let search = app.searchFields.firstMatch
+        let search = app.buttons["sidebar-search"]
         if search.exists { XCTAssertFalse(search.frame.intersects(sw), "clear of search", file: file, line: line) }
         let usage = app.buttons["usage-footer"]
         XCTAssertTrue(usage.waitForExistence(timeout: 8), "usage keeps the foot", file: file, line: line)

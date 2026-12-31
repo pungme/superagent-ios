@@ -1,9 +1,9 @@
 import Foundation
 
-/// Minimal, versioned phone → widget contract. No secrets or transcript payloads.
+/// Minimal, versioned phone → widget/Watch contract. No secrets or transcript payloads.
 struct CompanionSummary: Codable, Equatable, Sendable {
     static let version = 1
-    /// Phone integrations observe the reduced value, never pairing data.
+    /// Phone integrations (including Watch transport) observe the reduced value, never pairing data.
     static let didChange = Notification.Name("CompanionSummaryDidChange")
     var schemaVersion = version
     var generatedAt: Date

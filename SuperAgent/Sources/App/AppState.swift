@@ -41,6 +41,8 @@ final class AppState {
         // app starts, to profile a heavy one without tapping through to it.
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-openRealChat"), i + 1 < args.count { openChatId = args[i + 1] }
+        // `-firstScreenHarness`: as on a phone with no Mac paired. What is paired stays stored, and is not dialled.
+        if args.contains("-firstScreenHarness") { self.machines = []; selectedMachineId = nil }
         #endif
     }
 
@@ -90,8 +92,11 @@ final class AppState {
 
     /// `-buriedKey`: the notification is about a request; `-tapNamed <id>` names it, as a newer Mac does.
     private static func harnessPush(_ chatId: String, _ args: [String]) -> [String: Any] {
-        var sa: [String: Any] = ["kind": args.contains("-buriedKey") ? "approval" : "done", "chatId": chatId]
+        var sa: [String: Any] = ["kind": "done", "chatId": chatId]
+        #if DEBUG
+        if args.contains("-buriedKey") || args.contains("-watchCard") { sa["kind"] = "approval" }
         if let i = args.firstIndex(of: "-tapNamed"), i + 1 < args.count { sa["approvalId"] = args[i + 1] }
+        #endif
         return sa
     }
 
@@ -160,6 +165,7 @@ final class AppState {
     }
 
     func remove(_ machine: PairedMachine) {
+        WatchCompanion.shared.invalidate(machineId: machine.id)
         let last = WorkActivityFollower.farewell(to: machine.id)
         // Retired first, so nothing it still finishes writes into the folder taken away below.
         connections[machine.id]?.retire(saying: last)

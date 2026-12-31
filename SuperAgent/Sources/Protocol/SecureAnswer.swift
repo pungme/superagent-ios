@@ -57,7 +57,7 @@ struct ApprovalStates: Equatable, Sendable {
         var until: [String: Double] = [:], closed: [String: Double] = [:]
         for e in events {
             switch e.data {
-            case let .approval(id, _, _, _, expiresAt, _, _):
+            case let .approval(id, _, _, _, expiresAt, _, _, _):
                 open.insert(id)
                 until[id] = expiresAt
             case let .secureAsk(ask, _):
