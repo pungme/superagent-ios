@@ -10,12 +10,14 @@
 - Simulator build-for-testing and an unsigned Release build; all six bundles carry the same version. No Watch test switch is in Release.
 - The Watch screens on a Watch simulator, with made-up data.
 
-## Not run yet: needs an iPhone simulator
+## Passed on the iPhone 17 simulator (2026-12-31, app code `e917d0a`)
 
-- WatchJoinTests (2), WatchRouteBindingTests (1), CompanionSummaryPublisherTests (3), CompanionSummaryBuilderTests (3).
-- Main's sets: OpenRequestTests, PushCompletionTests, SceneContentTests, OpenToAnswerTests.
-- The replay: WatchJoinTests writes the phone's reply; copy `watch-joined.json` from the test host's Documents to the Watch app's Documents and start it with `-watchJoinedSnapshot`. Repeat with `watch-joined-old.json` and `watch-joined-removed.json` under that same file name. Do not change the observation time: when the reply is too old by then, the Watch must say so.
-- Pictures of the joined app: Watch, and iPhone in light and dark.
+- WatchJoinTests (2), WatchRouteBindingTests (1), CompanionSummaryPublisherTests (3), CompanionSummaryBuilderTests (3): 9 of 9.
+- Main's sets: OpenRequestTests (5), PushCompletionTests (3), SceneContentTests (1), OpenToAnswerTests (9): 18 of 18.
+- The replay on a Watch simulator (SE 3, 40 mm), first screen only: a fresh reply shows "4 need you"; older than two minutes, "Last known: 4" with its time; a removed Mac leaves nothing of it.
+- Looked at on the iPhone in light and dark, made-up data: the small widget, the widget settings and the request sheet.
+
+To repeat the replay: WatchJoinTests writes the phone's reply; copy `watch-joined.json` from the test host's Documents to the Watch app's Documents within two minutes and start it with `-watchJoinedSnapshot`. Repeat with `watch-joined-old.json` and `watch-joined-removed.json` under that same file name. Do not change the observation time.
 
 ## Not provable here
 
