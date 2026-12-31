@@ -10,7 +10,6 @@ enum MacLinkLine {
 
 struct SettingsView: View {
     @State private var diagnosticsCopied = false
-    @State private var showPlus = RelayUsage.debugOpensPlus
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
     /// As a sheet (the iPad) there is a Done to close it; as a tab there is
@@ -135,7 +134,7 @@ struct SettingsView: View {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text(usage.isPlus ? "Data used · Plus" : "Data used")
+                                Text("Data used")
                                 Spacer()
                                 Text(usage.summary).foregroundStyle(.secondary)
                             }
@@ -143,23 +142,6 @@ struct SettingsView: View {
                                 .tint(usage.isNearLimit ? Theme.danger : Theme.accent)
                         }
                         .padding(.vertical, 2)
-                        // The way up sits right under the number, always: not in a menu,
-                        // and not only once the day is nearly spent.
-                        Group {
-                            Button { showPlus = true } label: {
-                                HStack {
-                                    Label(usage.isPlus ? "Superagent Plus" : "Upgrade to Plus", systemImage: "sparkles")
-                                        .foregroundStyle(Theme.accent)
-                                    Spacer()
-                                    // "On" only from the relay's own word; everything else is an offer.
-                                    Text(usage.isPlus ? "On" : "5 GB a day").foregroundStyle(.secondary)
-                                    Image(systemName: "chevron.right")
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                            .accessibilityIdentifier("upgrade-to-plus")
-                        }
                     } header: {
                         Text("Relay")
                     } footer: {
@@ -198,7 +180,6 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if showsDone { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
             .modifier(MacSettingsAsks(connection: app.connections[app.selectedMachineId ?? ""]))
-            .sheet(isPresented: $showPlus) { PlusSheet(connection: app.connections[app.selectedMachineId ?? ""]) }
         }
     }
 }

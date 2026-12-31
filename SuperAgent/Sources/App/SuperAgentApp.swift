@@ -89,8 +89,6 @@ struct AppSceneRoot: View {
             .background(FingerDown.Watch())
             .id(accent)
             .environment(app)
-            // App Store renewals reach the relay from here, so Plus doesn't lapse at the end of a period.
-            .task { await PlusStore.forwardRenewals { app.machines.map(\.id) } }
             .onAppear {
                 PushDelegate.app = app
                 _ = AppIcon.shared   // tells the share sheet which icon this phone wears
