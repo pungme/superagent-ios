@@ -9,6 +9,12 @@ protocol Transport: AnyObject, Sendable {
     func connect(relay: String, machineId: String)
     func send(_ text: String)
     func close()
+    /// Sends this and closes once it is out, or after `lastWordLimit` when it cannot leave. Never waited for.
+    func sendLast(_ text: String)
+}
+let lastWordLimit: TimeInterval = 2
+extension Transport {
+    func sendLast(_ text: String) { send(text); close() }
 }
 
 /// One WebSocket to the relay's client endpoint for a machine. Delivers raw text
@@ -53,6 +59,13 @@ final class RelayTransport: NSObject, Transport, URLSessionWebSocketDelegate, @u
     func close() {
         task?.cancel(with: .normalClosure, reason: nil)
         finish(code: 1000, reason: "closed")
+    }
+
+    func sendLast(_ text: String) {
+        guard let task else { return close() }
+        // Held until then: whoever used this socket has already let go of it.
+        task.send(.string(text)) { _ in self.close() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + lastWordLimit) { self.close() }
     }
 
     private func receiveLoop(_ t: URLSessionWebSocketTask) {

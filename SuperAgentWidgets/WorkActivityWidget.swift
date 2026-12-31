@@ -5,65 +5,114 @@ import WidgetKit
 struct WorkActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkActivityAttributes.self) { context in
-            WorkActivityView(state: context.state, startedAt: context.attributes.startedAt, stale: context.isStale)
-                .padding(16).widgetURL(context.state.route)
+            let glance = WorkGlance(context.state, context.attributes, stale: context.isStale)
+            // Its own colours: left to iOS, an updated card could get a white background under white text.
+            WorkActivityView(glance: glance).padding(16).environment(\.colorScheme, .dark).foregroundStyle(.white)
+                .activityBackgroundTint(.black).activitySystemActionForegroundColor(.white)
+                .widgetURL(glance.url)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let glance = WorkGlance(context.state, context.attributes, stale: context.isStale)
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading, priority: 1) {
-                    Label("Superagent", systemImage: "sparkles").font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).padding(.leading, 6)
+                    Label("Superagent", systemImage: "sparkles").font(.footnote.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.7).padding(.leading, 6)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if !context.isStale && !context.state.ended {
-                        Text(context.attributes.startedAt, style: .timer).monospacedDigit().multilineTextAlignment(.trailing).font(.caption)
-                            .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 76, alignment: .trailing).padding(.trailing, 8)
-                    }
+                    WorkTimer(glance: glance).font(.footnote).padding(.trailing, 8)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    WorkActivityView(state: context.state, startedAt: context.attributes.startedAt, stale: context.isStale, compact: true)
-                        .padding(.horizontal, 8).padding(.bottom, 6)
+                    WorkState(glance: glance).padding(.horizontal, 8).padding(.bottom, 6)
                 }
             } compactLeading: {
-                Image(systemName: context.isStale ? "arrow.clockwise" : context.state.needsYou > 0 ? "hand.raised.fill" : "sparkles")
+                WorkCompactLeading(glance: glance)
             } compactTrailing: {
-                Text(context.isStale ? "—" : "\(context.state.needsYou > 0 ? context.state.needsYou : context.state.working)")
-                    .monospacedDigit()
+                WorkCompactTrailing(glance: glance)
             } minimal: {
-                Image(systemName: context.isStale ? "arrow.clockwise" : context.state.needsYou > 0 ? "hand.raised.fill" : "sparkles")
-            }.widgetURL(context.state.route)
+                WorkMinimal(glance: glance)
+            }.widgetURL(glance.url).keylineTint(glance.tint)
         }
     }
 }
-struct WorkActivityView: View {
-    var state: WorkActivityAttributes.ContentState
-    var startedAt: Date
-    var stale: Bool
-    var compact = false
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if !compact { Label("Superagent", systemImage: "sparkles").font(.subheadline.weight(.semibold)) }
-                Spacer()
-                if !compact && !stale && !state.ended { HStack(spacing: 4) {
-                    Text("Tracking")
-                    // A timer text claims all the width it can get, which pushed it to the middle.
-                    Text(startedAt, style: .timer).monospacedDigit().multilineTextAlignment(.trailing)
-                        // The dimmed screen says "10 minutes" instead of 10:06.
-                        .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 76, alignment: .trailing)
-                }.font(.caption) }
-            }
-            Text(state.ended ? "Work settled" : stale ? "Open to refresh" : state.needsYou > 0 ? "\(state.needsYou) \(state.needsYou == 1 ? "needs" : "need") you" : "\(state.working) working")
-                .font(.headline)
-            if !stale && !state.ended {
-                HStack {
-                    Text(state.needsYou > 0 ? "\(state.working) working" : "\(state.ready) ready to check")
-                    Spacer()
-                    if let done = state.completedSteps, let total = state.totalSteps, total > 0 {
-                        Text("\(done) of \(total) steps")
-                    }
-                }.font(.caption).foregroundStyle(.secondary)
-            }
-            Text("As of \(state.observedAt.formatted(date: .omitted, time: .shortened))")
-                .font(.caption2).foregroundStyle(.secondary)
+
+extension WorkGlance {
+    var tint: Color {
+        switch phase {
+        case .working: .blue
+        case .needsYou: .orange
+        case .finished: .green
+        case .away, .lastSeen: .secondary
         }
+    }
+}
+
+/// How long it has been working. Stops by itself where the Mac's last word ends.
+struct WorkTimer: View {
+    var glance: WorkGlance
+    var body: some View {
+        if let range = glance.timer {
+            Text(timerInterval: range, countsDown: false).monospacedDigit().multilineTextAlignment(.trailing)
+                // A timer text claims all the width it can get, and the dimmed screen says "10 minutes".
+                .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 76, alignment: .trailing)
+        }
+    }
+}
+
+struct WorkState: View {
+    var glance: WorkGlance
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: glance.symbol).font(.title2).foregroundStyle(glance.tint).frame(width: 34)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(glance.headline).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                Text(glance.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 0)
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+/// The Lock Screen card.
+struct WorkActivityView: View {
+    var glance: WorkGlance
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Superagent", systemImage: "sparkles").font(.footnote.weight(.semibold))
+                Spacer()
+                if let asOf = glance.asOf { Text(asOf).font(.caption).foregroundStyle(.secondary) }
+            }
+            HStack {
+                WorkState(glance: glance)
+                WorkTimer(glance: glance).font(.title3.weight(.medium))
+            }
+        }
+    }
+}
+
+struct WorkCompactLeading: View {
+    var glance: WorkGlance
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: glance.symbol).foregroundStyle(glance.tint)
+            if let count = glance.count { Text(count).monospacedDigit().fontWeight(.semibold) }
+        }.font(.footnote).padding(.leading, 2)
+            .accessibilityElement(children: .ignore).accessibilityLabel("\(glance.headline), \(glance.detail)")
+    }
+}
+
+struct WorkCompactTrailing: View {
+    var glance: WorkGlance
+    var body: some View {
+        Text(glance.word).font(.caption.weight(.medium)).foregroundStyle(glance.tint)
+            .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 60).accessibilityHidden(true)
+    }
+}
+
+struct WorkMinimal: View {
+    var glance: WorkGlance
+    var body: some View {
+        Image(systemName: glance.symbol).font(.footnote).foregroundStyle(glance.tint)
+            .accessibilityLabel("\(glance.headline), \(glance.detail)")
     }
 }

@@ -158,8 +158,9 @@ final class AppState {
 
     func remove(_ machine: PairedMachine) {
         WatchCompanion.shared.invalidate(machineId: machine.id)
+        let last = WorkActivityFollower.farewell(to: machine.id)
         // Retired first, so nothing it still finishes writes into the folder taken away below.
-        connections[machine.id]?.retire()
+        connections[machine.id]?.retire(saying: last)
         connections[machine.id] = nil
         MachineStore.remove(id: machine.id)
         OfflineCache.remove(machine.id)

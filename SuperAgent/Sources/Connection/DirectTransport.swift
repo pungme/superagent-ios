@@ -126,15 +126,23 @@ final class DirectTransport: Transport, @unchecked Sendable {
     func send(_ text: String) {
         // Never a word to whoever is at that address before it has proved to be our Mac.
         guard keys != nil else { return }
-        let body = Data(text.utf8)
-        var frame = withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) }
-        frame.append(body)
-        connection.send(content: frame, completion: .contentProcessed { [weak self] error in
+        connection.send(content: Self.framed(text), completion: .contentProcessed { [weak self] error in
             if let error { self?.finish(-1, error.localizedDescription) }
         })
     }
 
     func close() { queue.async { self.finish(1000, "closed") } }
+
+    func sendLast(_ text: String) {
+        guard keys != nil else { return close() }
+        connection.send(content: Self.framed(text), completion: .contentProcessed { _ in self.close() })
+        queue.asyncAfter(deadline: .now() + lastWordLimit) { self.finish(1000, "closed") }
+    }
+
+    private static func framed(_ text: String) -> Data {
+        let body = Data(text.utf8)
+        return withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) } + body
+    }
 
     private func readFrame() {
         connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] head, _, _, error in

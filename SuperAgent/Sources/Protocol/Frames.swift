@@ -599,6 +599,8 @@ struct WireMachine: Codable, Hashable, Sendable {
     var conductor: Int?
     /// The prompt library this Mac answers for (`prompts.*`). nil from a Mac from before: nothing of it shows.
     var promptLibrary: Int?
+    /// `activity.*`: the Mac keeps the Live Activity current while the app is closed. nil from an older Mac.
+    var workActivity: Int? = nil
     /// What the Mac answers of each phone work package (Connection+<Name>.swift). nil from a Mac from before.
     var packages: Packages?
     struct Packages: Codable, Hashable, Sendable {
@@ -611,7 +613,7 @@ struct WireMachine: Codable, Hashable, Sendable {
     }
     /// This Mac takes a phone's signed answer about keys and logins. nil from a Mac from before.
     var approvals: Int? = nil
-    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor, promptLibrary, packages, approvals }
+    enum CodingKeys: String, CodingKey { case name, appVersion, protocolVersion = "protocol", remoteControl, conductor, promptLibrary, workActivity, packages, approvals }
 }
 
 // MARK: - Frames

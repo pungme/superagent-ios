@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import Network
 @testable import SuperAgent
 
 /// The link to the Mac. "Stuck at connecting" came from here: the app opened a
@@ -23,6 +24,10 @@ struct ConnectionLinkTests {
         func connect(relay: String, machineId: String) {}
         func send(_ text: String) { lock.withLock { _sent += 1; _texts.append(text) } }
         func close() { lock.withLock { _closed = true } }
+        /// On its way: the test says when it is out by calling `close`.
+        private var _last: String?
+        var last: String? { lock.withLock { _last } }
+        func sendLast(_ text: String) { lock.withLock { _last = text } }
     }
     final class Sockets: @unchecked Sendable {
         private let lock = NSLock()
@@ -59,6 +64,46 @@ struct ConnectionLinkTests {
         return try mac.seal(json)
     }
     private func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
+
+    /// Unpaired on the phone: the Mac hears it before the socket goes, and nobody waits.
+    @Test func theLastWordIsOutBeforeTheLinkCloses() async throws {
+        let (c, sockets) = connection()
+        c.connect()
+        sockets.made[0].emit(.opened)
+        sockets.made[0].emit(.text(try welcome()))
+        await settle()
+        c.retire(saying: .req(id: "1", method: "activity.forget", params: .object([:])))
+        #expect(c.state == .idle)
+        #expect(sockets.made[0].closed == false)
+        var mac = Opener(key: DeviceKeys(secret: machine.secret, machineId: machine.id).p2m,
+                         aad: aad(machineId: machine.id, direction: .p2m))
+        for t in sockets.made[0].texts { _ = mac.open(t) }
+        let last = try #require(sockets.made[0].last)
+        #expect(mac.open(last)?.contains("activity.forget") == true)
+    }
+    @Test func anOfflineMacIsRemovedAtOnce() async throws {
+        let (c, sockets) = connection()
+        c.connect() // never answered
+        c.retire(saying: .req(id: "1", method: "activity.forget", params: .object([:])))
+        #expect(c.state == .idle)
+        #expect(sockets.made[0].closed)
+        #expect(sockets.made[0].last == nil)
+    }
+    /// A real socket to somebody who never answers still closes, by its own limit.
+    @Test func theLastWordDoesNotKeepADeadSocket() async throws {
+        let server = try NWListener(using: .tcp)
+        server.newConnectionHandler = { $0.start(queue: .main) }
+        server.start(queue: .main)
+        defer { server.cancel() }
+        while server.port == nil || server.port == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        let (events, feed) = AsyncStream<RelayTransport.Event>.makeStream()
+        let t = RelayTransport { feed.yield($0) }
+        t.connect(relay: "ws://127.0.0.1:\(server.port!.rawValue)", machineId: "m")
+        let from = Date()
+        t.sendLast("bye")
+        for await e in events { if case .closed = e { break } }
+        #expect(Date().timeIntervalSince(from) < lastWordLimit + 2)
+    }
 
     @Test func comingBackToTheFrontDoesNotOpenASecondSocket() async throws {
         let (c, sockets) = connection()

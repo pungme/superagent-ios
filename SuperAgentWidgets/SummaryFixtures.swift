@@ -15,4 +15,15 @@ enum SummaryFixtures {
             connection: offline ? .offline : .connected,
             projects: [.init(id: "sample-project", name: "Atelier Morgenlicht", symbol: nil)], items: items)]).titled(titles)
     }
+    /// The Live Activity's states: working, needs you, finished, last seen, Mac away.
+    static func work(now: Date = Date()) -> [WorkFacts] {
+        let ms = now.timeIntervalSince1970 * 1000, min = 60_000.0
+        return [
+            .init(needsYou: 0, working: 3, ready: 4, at: ms - 0.3 * min, until: ms + 9 * min, since: ms - 42 * min, chat: "sample-chat-1"),
+            .init(needsYou: 1, working: 2, ready: 4, at: ms - 0.3 * min, until: ms + 9 * min, since: ms - 42 * min, chat: "sample-chat-0", request: "sample-request"),
+            .init(needsYou: 0, working: 0, ready: 4, at: ms - 0.3 * min, until: ms + 9 * min, finishedAt: ms - 2 * min),
+            .init(needsYou: 0, working: 3, ready: 4, at: ms - 25 * min, until: ms - 15 * min, since: ms - 67 * min, chat: "sample-chat-1"),
+            .init(needsYou: 0, working: 3, ready: 4, at: ms - 6 * min, until: ms + 4 * min, since: ms - 48 * min, away: true, chat: "sample-chat-1"),
+        ]
+    }
 }
