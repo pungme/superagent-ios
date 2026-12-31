@@ -21,9 +21,9 @@ final class WatchStore: NSObject, WCSessionDelegate {
         if ProcessInfo.processInfo.arguments.contains("-watchJoinedSnapshot"),
            let data = try? Data(contentsOf: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("watch-joined.json")),
            let reply = try? JSONDecoder().decode(WatchReply.self, from: data) {
+            accept(reply)
             demo = true // The replay cannot dispatch any message.
             phoneReachable = true
-            accept(reply)
         }
         if let n = ProcessInfo.processInfo.arguments.firstIndex(of: "-watchFixture") {
             let args = ProcessInfo.processInfo.arguments
@@ -33,12 +33,19 @@ final class WatchStore: NSObject, WCSessionDelegate {
     }
     func hidePrivateText() { summary = summary.watchCountsOnly }
     func refresh() async {
-        guard !demo else { return }
         let reply = await exchange(.init(operation: .refresh, id: UUID(), createdAt: Date()))
         if let reply { accept(reply) }
     }
     func accept(_ reply: WatchReply) {
         if let value = reply.summary?.validated() {
+            if demo {
+                // Real data ends the demo; an iPhone with no Mac paired has none to show.
+                guard !value.machines.isEmpty else { return }
+                demo = false
+                pending = nil
+                note = nil
+            }
+            // An unconfirmed message stays pending through a refresh, so it is checked, not sent again.
             summary = value
             WatchCountCache.write(value)
             WidgetCenter.shared.reloadAllTimelines()
@@ -55,10 +62,12 @@ final class WatchStore: NSObject, WCSessionDelegate {
     }
     private func exchange(_ request: WatchRequest) async -> WatchReply? {
         let session = WCSession.default
-        phoneReachable = session.activationState == .activated && session.isReachable
-        guard phoneReachable, let data = try? JSONEncoder().encode(request) else {
-            note = "iPhone unavailable. Bring it nearby and open Superagent."
-            return .init(outcome: .notSent, note: note)
+        let reachable = session.activationState == .activated && session.isReachable
+        if !demo { phoneReachable = reachable }
+        guard reachable, let data = try? JSONEncoder().encode(request) else {
+            let away = "iPhone unavailable. Bring it nearby and open Superagent."
+            if !demo { note = away }
+            return .init(outcome: .notSent, note: away)
         }
         return await withCheckedContinuation { continuation in
             session.sendMessageData(data, replyHandler: { data in
@@ -68,37 +77,49 @@ final class WatchStore: NSObject, WCSessionDelegate {
     }
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         let reachable = session.isReachable
-        Task { @MainActor in self.phoneReachable = reachable; await self.refresh() }
+        Task { @MainActor in
+            if !self.demo { self.phoneReachable = reachable }
+            await self.refresh()
+        }
     }
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         let reachable = session.isReachable
-        Task { @MainActor in self.phoneReachable = reachable }
+        Task { @MainActor in if !self.demo { self.phoneReachable = reachable } }
     }
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         guard let data = applicationContext["summary"] as? Data,
               let value = try? JSONDecoder().decode(CompanionSummary.self, from: data),
               let value = value.validated() else { return }
         Task { @MainActor in
-            guard !self.demo else { return }
-            self.summary = value.watchCountsOnly
-            WatchCountCache.write(value)
-            WidgetCenter.shared.reloadAllTimelines()
+            self.accept(.init(outcome: .snapshot, summary: value.watchCountsOnly))
         }
+    }
+    func leaveDemo() {
+        demo = false
+        summary = WatchCountCache.read()
+        pending = nil
+        note = nil
+        Task { await refresh() }
     }
     func useDemo(count: Int = 17) {
         demo = true
         phoneReachable = true
-        let args = ProcessInfo.processInfo.arguments
-        let old = args.contains("-stale")
-        let date = Date().addingTimeInterval(old ? -7200 : 0)
+        let date = Date()
+
         let states: [CompanionSummary.WorkState] = [.needsYou, .working, .ready, .done, .waiting]
         summary = .init(generatedAt: date, machines: [.init(id: "demo", observedAt: date,
-            connection: args.contains("-macOffline") ? .offline : .connected,
-            projects: [.init(id: "garden", name: "Gemeinschaftsgarten", symbol: args.contains("-noIcon") ? nil : "leaf.fill")],
+            connection: .connected,
+            projects: [.init(id: "garden", name: "Gemeinschaftsgarten", symbol: "leaf.fill")],
             items: (0..<max(0, min(count, 100))).map { i in
                 .init(id: "demo-\(i)", projectId: "garden", state: states[i % states.count], updatedAt: date,
                       title: i == 0 ? "Bewässerungszeit für den Gemeinschaftsgarten abstimmen" : ["Wochenplan vorbereiten", "Neue Beete planen", "Bericht ist fertig"][i % 3])
             })])
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-stale") { summary.machines[0].observedAt = date.addingTimeInterval(-172800) }
+        if args.contains("-macOffline") { summary.machines[0].connection = .offline }
+        if args.contains("-noIcon") { summary.machines[0].projects[0].symbol = nil }
         if args.contains("-phoneAway") { phoneReachable = false }
+        #endif
     }
 }

@@ -241,9 +241,9 @@ struct RootView: View {
             narrowAgent = nil
         }
         .sheet(item: Binding(get: { app.summaryRequest }, set: { app.summaryRequest = $0 })) { request in
-            if let machine = app.selected {
+            if let machine = app.machines.first(where: { $0.id == request.machineId }) {
                 RequestSheet(connection: app.connection(for: machine), request: request)
-            }
+            } else { Text("This Mac is no longer paired.") }
         }
         .onOpenURL { url in
             if app.openSummaryURL(url) { return }

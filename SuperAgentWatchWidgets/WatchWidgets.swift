@@ -38,7 +38,7 @@ struct WatchCountView: View {
                 VStack(alignment: .leading) {
                     Text(fresh ? "\(entry.summary.needsYouCount) need you" : "Open to refresh").font(.headline)
                     if entry.summary.machines.isEmpty { Text("Superagent").font(.caption) }
-                    else { Text("As of \(entry.summary.watchObservedAt.formatted(date: .omitted, time: .shortened))").font(.caption) }
+                    else { Text("As of \(WatchDates.label(entry.summary.watchObservedAt, now: entry.date))").font(.caption) }
                 }
             }
         }.containerBackground(.fill.tertiary, for: .widget).privacySensitive()

@@ -55,7 +55,7 @@ final class WatchCompanion: NSObject, WCSessionDelegate {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         let privateText = (settings.showPreviewsSetting == .always || settings.showPreviewsSetting == .whenAuthenticated)
             && UIApplication.shared.isProtectedDataAvailable
-        let paired = Set(app.machines.map(\.id))
+        let paired = Set(app.machines.filter { $0.id != "harness" }.map(\.id))
         var value = CompanionSummaryStore.load()
         value.machines.removeAll { !paired.contains($0.id) }
         // Request IDs and question text are never sent to Watch: every answer stays on iPhone.
@@ -86,6 +86,16 @@ final class WatchCompanion: NSObject, WCSessionDelegate {
             return .init(outcome: .notSent, note: "Pair your Mac on iPhone.")
         }
         if request.operation == .openOnPhone {
+            guard request.validNavigation, request.isTimely(at: Date()), UIApplication.shared.isProtectedDataAvailable else {
+                return .init(outcome: .notSent, note: "Open on iPhone")
+            }
+            let c = app.connection(for: machine)
+            guard c.state == .connected,
+                  let state = try? await c.conductorState(workspaceId: request.projectId!),
+                  state.chatId == request.chatId || state.sessions.contains(where: { $0.chatId == request.chatId }),
+                  request.isTimely(at: Date()), app.machines.contains(where: { $0.id == machine.id }) else {
+                return .init(outcome: .notSent, note: "Open on iPhone")
+            }
             app.selectedMachineId = machine.id
             app.openChatId = request.chatId
             return .init(outcome: .openOnPhone, note: "Open Superagent on iPhone to continue.")
@@ -117,6 +127,14 @@ final class WatchCompanion: NSObject, WCSessionDelegate {
             // Fail closed on every question, approval or needs-you state, including relayed questions.
             let blocked = state.sessions.contains { $0.approval != nil || $0.ask != nil || $0.status == "needs-you" || $0.state == "needs-you" }
             guard !blocked else { return .init(outcome: .openOnPhone, note: "A question needs you. Open on iPhone to answer.") }
+            guard state.sessions.allSatisfy({ WatchSendPermission.knownState($0.state) }) else {
+                return .init(outcome: .openOnPhone, note: "Open on iPhone")
+            }
+            let route: [String: JSONValue] = ["chatId": .string(chatId), "projectId": .string(request.projectId!)]
+            let permission = try await c.rpc("watch.status", .object(route), as: WatchSendPermission.self)
+            guard permission.permitsSend, request.isTimely(at: Date()) else {
+                return .init(outcome: .openOnPhone, note: "Open on iPhone")
+            }
             guard app.machines.contains(where: { $0.id == machine.id }), UIApplication.shared.isProtectedDataAvailable else {
                 return .init(outcome: .notSent, note: "Open on iPhone to continue.")
             }
@@ -126,11 +144,20 @@ final class WatchCompanion: NSObject, WCSessionDelegate {
                 receipts[request.id] = nil
                 return .init(outcome: .notSent, note: "Could not keep a delivery receipt. Not sent.")
             }
-            try await c.sendMessageNow(chatId: chatId, text: request.text!, localId: request.localId)
+            // A dedicated versioned RPC can never fall back to ordinary chat.send on an old Mac.
+            _ = try await c.rpc("watch.message", .object(route.merging([
+                "text": .string(request.text!), "localId": .string(request.localId)
+            ]) { _, new in new }))
             receipts[request.id]?.state = .sent
             try saveReceipts()
             return .init(outcome: .sent, note: "Sent")
         } catch {
+            if receipts[request.id] == nil { return .init(outcome: .openOnPhone, note: "Open on iPhone") }
+            if let refusal = error as? RpcError, WatchSendPermission.refusedBeforeSending(code: refusal.code) {
+                receipts[request.id] = nil
+                try? saveReceipts()
+                return .init(outcome: .openOnPhone, note: "Not sent. Open on iPhone.")
+            }
             // A timeout may happen after delivery. The durable attempted receipt forbids replay.
             return .init(outcome: .uncertain, note: "Delivery not confirmed. Open iPhone to check. It will not be sent twice.")
         }

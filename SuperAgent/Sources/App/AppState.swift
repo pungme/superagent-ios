@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class AppState {
-    private(set) var machines: [PairedMachine] = MachineStore.load()
+    private(set) var machines: [PairedMachine]
     private(set) var connections: [String: Connection] = [:]
     /// Remembered, so the app reopens on the Mac you last picked rather than
     /// whichever was paired first.
@@ -32,7 +32,8 @@ final class AppState {
         machines.first { $0.id == selectedMachineId } ?? machines.first
     }
 
-    init() {
+    init(machines: [PairedMachine] = MachineStore.load()) {
+        self.machines = machines
         let saved = UserDefaults.standard.string(forKey: "selectedMachine")
         selectedMachineId = machines.contains { $0.id == saved } ? saved : machines.first?.id
         #if DEBUG

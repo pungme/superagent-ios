@@ -11,6 +11,9 @@ struct WatchRequest: Codable, Equatable, Sendable {
     var text: String?
     var createdAt: Date
 
+    var validNavigation: Bool {
+        operation == .openOnPhone && [machineId, projectId, chatId].allSatisfy { !($0?.isEmpty ?? true) }
+    }
     var validMessage: Bool {
         operation == .message && machineId != nil && projectId != nil && chatId != nil
             && !(text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
@@ -63,5 +66,26 @@ enum WatchCountCache {
     static func write(_ value: CompanionSummary) {
         guard let url, let data = try? JSONEncoder().encode(value.watchCountsOnly) else { return }
         try? data.write(to: url, options: [.atomic, .completeFileProtection])
+    }
+}
+
+/// Exact capability and explicit authoritative state are required; unknown Macs fail closed.
+struct WatchSendPermission: Codable {
+    var version: Int
+    var allowed: Bool
+    var permitsSend: Bool { version == 1 && allowed }
+    /// The Mac said no before anything reached an agent. Timeouts and dropped links are not refusals.
+    static func refusedBeforeSending(code: String) -> Bool {
+        ["unavailable", "not-found", "bad-params"].contains(code)
+    }
+    static func knownState(_ value: String?) -> Bool {
+        guard let value else { return false }
+        return ["working", "ready", "done", "waiting", "idle", "later", "closed", "needs-you"].contains(value)
+    }
+}
+
+enum WatchDates {
+    static func label(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        date.formatted(date: calendar.isDate(date, inSameDayAs: now) ? .omitted : .abbreviated, time: .shortened)
     }
 }

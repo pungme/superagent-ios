@@ -2,12 +2,13 @@ import SwiftUI
 
 /// A key's or a login's request to put before the person, wherever they are.
 struct RequestToAnswer: Identifiable, Hashable {
+    var machineId: String? = nil
     let chatId: String
     let requestId: String
     var toolName: String?
     /// What the card that led here said, until the request itself is there.
     var words: String = ""
-    var id: String { requestId }
+    var id: String { machineId.map { $0 + ":" + requestId } ?? requestId }
 
     init(chatId: String, approval a: WireConductorSession.Approval) {
         (self.chatId, requestId, toolName, words) = (chatId, a.requestId, a.toolName, a.words)

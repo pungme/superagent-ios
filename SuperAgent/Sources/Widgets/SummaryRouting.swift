@@ -12,6 +12,7 @@ extension AppState {
             focusRequestChatId = chat
             if let request = route.requestId {
                 summaryRequest = RequestToAnswer(chatId: chat, approval: .init(requestId: request, preview: ""))
+                summaryRequest?.machineId = machine.id
             }
         } else if let project = route.projectId {
             openChatId = c.chats.first { $0.workspaceId == project && $0.isConductorMain }?.id
