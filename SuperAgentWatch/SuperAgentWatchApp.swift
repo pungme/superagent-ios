@@ -203,7 +203,7 @@ struct WatchComposer: View {
                 Text("For questions or approvals, open iPhone.").font(.footnote).foregroundStyle(.secondary)
             } else { Text("Raise your wrist to continue") }
             WatchLeaveDemo(store: store)
-        }.navigationTitle(store.demo ? "Demo · Message" : "Message")
+        }.navigationTitle(store.demo ? "Demo" : "Message")
     }
 }
 

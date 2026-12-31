@@ -41,6 +41,10 @@ final class WatchJoinTests: XCTestCase {
         let previousActivity = UserDefaults.standard.object(forKey: CompanionSummaryPublisher.activityKey)
         defer { UserDefaults.standard.set(previousActivity, forKey: CompanionSummaryPublisher.activityKey) }
         UserDefaults.standard.set(false, forKey: CompanionSummaryPublisher.activityKey)
+        // Titles are off unless the person turns them on; the Watch then gets the same general words.
+        let previousTitles = UserDefaults.standard.object(forKey: CompanionSummaryPublisher.titlesKey)
+        defer { UserDefaults.standard.set(previousTitles, forKey: CompanionSummaryPublisher.titlesKey) }
+        UserDefaults.standard.set(false, forKey: CompanionSummaryPublisher.titlesKey)
         let publisher = CompanionSummaryPublisher.shared
         publisher.start(app)
         var produced = CompanionSummary.empty
@@ -63,6 +67,8 @@ final class WatchJoinTests: XCTestCase {
         XCTAssertTrue(received.machines.flatMap(\.items).allSatisfy { $0.question == nil && $0.requestId == nil })
         let data = try JSONEncoder().encode(reply)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("PRIVATE"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("Gartenaufgabe"), "An agent's title left the phone unasked")
+        XCTAssertTrue(received.machines.flatMap(\.items).allSatisfy { $0.title == CompanionSummary.generic($0.state) || $0.title == "Agent" })
         try data.write(to: documents.appendingPathComponent("watch-joined.json"))
         let request = WatchRequest(operation: .message, id: UUID(), machineId: machine.id, projectId: "w-site", chatId: "$conductor", text: "Morgens", createdAt: Date())
         let blocked = await bridge.handle(request)

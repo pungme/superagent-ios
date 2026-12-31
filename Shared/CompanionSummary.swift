@@ -8,6 +8,8 @@ struct CompanionSummary: Codable, Equatable, Sendable {
     var schemaVersion = version
     var generatedAt: Date
     var machines: [Machine]
+    /// True only when the person chose titles in Settings. Absent means no: titles are then generic words.
+    var titlesShown: Bool?
 
     enum ConnectionState: String, Codable, Sendable { case connected, offline, unknown }
     enum WorkState: String, Codable, Sendable { case needsYou, working, ready, done, waiting }
@@ -37,6 +39,44 @@ struct CompanionSummary: Codable, Equatable, Sendable {
         func isFresh(at now: Date) -> Bool {
             connection == .connected && now.timeIntervalSince(observedAt) >= 0 && now.timeIntervalSince(observedAt) < 120
         }
+    }
+    /// How long titles, names and ids may stay in the saved summary after the last sync.
+    static let keepDetails: TimeInterval = 4 * 3600
+
+    /// An agent's title can be the start of the person's own message, so it leaves the app only by choice.
+    func titled(_ show: Bool) -> Self {
+        var copy = self
+        copy.titlesShown = show
+        guard !show else { return copy }
+        for m in copy.machines.indices {
+            for i in copy.machines[m].items.indices {
+                copy.machines[m].items[i].title = Self.generic(copy.machines[m].items[i].state)
+                copy.machines[m].items[i].question = nil
+            }
+        }
+        return copy
+    }
+    static func generic(_ state: WorkState) -> String {
+        switch state {
+        case .needsYou: "An agent needs you"
+        case .working: "An agent is working"
+        case .ready: "Ready to check"
+        case .done: "An agent finished"
+        case .waiting: "An agent is waiting"
+        }
+    }
+    /// After some hours only the Mac's id, its connection and the time of the last sync remain.
+    /// A sync time in the future (the clock was changed) counts as old, or it would never expire.
+    func dropExpired(at now: Date) -> Self {
+        var copy = self
+        for m in copy.machines.indices {
+            let age = now.timeIntervalSince(copy.machines[m].observedAt)
+            if age >= Self.keepDetails || age < -120 {
+                copy.machines[m].projects = []
+                copy.machines[m].items = []
+            }
+        }
+        return copy
     }
     static var empty: Self { .init(generatedAt: .distantPast, machines: []) }
     func validated() -> Self? { schemaVersion == Self.version ? self : nil }

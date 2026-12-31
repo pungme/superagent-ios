@@ -3,6 +3,7 @@ import WidgetKit
 
 func summaryTimeline(projectKey: String? = nil) -> Timeline<SummaryEntry> {
     let now = Date()
+    CompanionSummaryStore.cleanUp()
     let snapshot = CompanionSummaryStore.load()
     let expiry = snapshot.machines.map { $0.observedAt.addingTimeInterval(120) }.filter { $0 > now }.min()
     var entries = [SummaryEntry(date: now, snapshot: snapshot, projectKey: projectKey)]
