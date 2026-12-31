@@ -113,6 +113,7 @@ struct ChatsListView: View {
             }
         }
         .listStyle(.plain)
+        .motionRows(chats.map { "\($0.id)\($0.isPinned)" })
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.trailing > 24 } action: { besideColumn = $0 }
         .scrollContentBackground(.hidden)
         .background(Theme.panel)

@@ -148,6 +148,12 @@ struct TurnView: View, Equatable {
 
 }
 
+private extension View {
+    /// Something that opens in the transcript shows only inside its own growing box: its lines never lie over the
+    /// message below while that still moves out of the way. The chevron may lean out at the sides.
+    func opensInside() -> some View { padding(.horizontal, 8).clipped().padding(.horizontal, -8) }
+}
+
 struct StepGroupRow: View {
     let connection: Connection
     let group: StepGroup
@@ -155,7 +161,7 @@ struct StepGroupRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
+            Button { withAnimation(AppMotion.animation(.change)) { open.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
                         .superFont(10, weight: .bold)
@@ -180,8 +186,10 @@ struct StepGroupRow: View {
                     }
                 }
                 .padding(.leading, 16)
+                .transition(.opacity)
             }
         }
+        .opensInside()
     }
 
     private var headline: String {
@@ -282,7 +290,7 @@ struct DiffCard: View {
         let added = hunks.reduce(0) { $0 + $1.added.count }
         let removed = hunks.reduce(0) { $0 + $1.removed.count }
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
+            Button { withAnimation(AppMotion.animation(.change)) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.text").superFont(11).foregroundStyle(Theme.textTertiary).frame(width: 14)
                     Text(file).superFont(12.5, weight: .medium).foregroundStyle(Theme.textSecondary)
@@ -305,8 +313,10 @@ struct DiffCard: View {
                     }
                 }
                 .padding(.top, 6)
+                .transition(.opacity)
             }
         }
+        .opensInside()
     }
 }
 
@@ -604,16 +614,16 @@ struct AssistantBubble: View {
 
     var body: some View {
         let view = shown
-        let fades = fades
         HStack {
             VStack(alignment: .leading, spacing: 0) {
                 MarkdownView(text: view.text)
                     .superFont(15.5)
                     .foregroundStyle(Theme.textPrimary)
-                    // What was already there stays as it is; what is new comes
-                    // in out of nothing over a third of a second.
-                    .contentTransition(fades ? .opacity : .identity)
-                    .animation(fades ? .easeOut(duration: 0.32) : nil, value: text)
+                    // Text being written changes layout with every word: no animation reaches it. As one group, so
+                    // it still travels with its bubble when a step opened above moves both.
+                    .contentTransition(.identity)
+                    .transaction { if streaming { $0.animation = nil } }
+                    .geometryGroup()
                 if view.hidden > 0 {
                     Button { showAll = true } label: {
                         Text("Show the rest · \(view.hidden.formatted()) more characters")
@@ -632,32 +642,13 @@ struct AssistantBubble: View {
     }
 }
 
-/// The dot in the corner of a reply that is still being written.
-///
-/// Its pulse is read off the clock, not animated. It used to be a
-/// `repeatForever` animation started in onAppear, and SwiftUI hands that
-/// animation to EVERY change made to the dot in the same update, its place
-/// included. The bubble grows (and the transcript re-anchors) in the very
-/// update the dot appears in, so the dot's move from where it was laid out
-/// first to where it belongs repeated forever too: a dot sliding up and down
-/// on its own beside the reply, mostly noticed as the reply finished. A
-/// TimelineView puts no animation in any transaction, so the dot can only
-/// ever be where the bubble's corner is.
+/// A stable streaming mark. No display clock or animation transaction reaches the transcript.
 struct StreamingDot: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
-            Circle().fill(Theme.textSecondary).frame(width: 6, height: 6)
-                .opacity(reduceMotion ? 0.7 : Self.opacity(at: ctx.date.timeIntervalSinceReferenceDate))
-        }
-        .frame(width: 6, height: 6)
-        .transaction { $0.animation = nil }
-        .accessibilityHidden(true)
-    }
-
-    /// 0.25 → 1 → 0.25 over 1.2 s, eased, as the old 0.6 s autoreversing pulse.
-    static func opacity(at t: TimeInterval) -> Double {
-        0.25 + 0.75 * (0.5 - 0.5 * cos(t / 1.2 * 2 * .pi))
+        Circle().fill(Theme.textSecondary).frame(width: 6, height: 6)
+            .opacity(0.7)
+            .transaction { $0.animation = nil }
+            .accessibilityHidden(true)
     }
 }
 
@@ -1224,7 +1215,7 @@ struct ConnectionFloat: View {
         .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
-        .animation(.easeInOut(duration: 0.2), value: shown)
+        .animation(AppMotion.animation(.change), value: shown)
         .task {
             try? await Task.sleep(for: .seconds(1))
             if !Task.isCancelled { shown = true }

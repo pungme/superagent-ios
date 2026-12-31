@@ -62,7 +62,7 @@ struct RemoteControlView: View {
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: notice)
+        .animation(AppMotion.animation(.change), value: notice)
         .task {
             #if DEBUG
             if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-remotePosture"),

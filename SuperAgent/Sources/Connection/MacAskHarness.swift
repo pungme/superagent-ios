@@ -19,6 +19,8 @@ extension Connection {
     }
 
     func harnessMacAskAnswer(_ ask: WireMacAsk, button: String, ids: [String]) -> MacAskReply {
+        // Nothing is settled by an answer there: the next question comes by itself.
+        if TapWatch.arrive == "mac" { TapWatch.shared.answered(ask.id, key: ask.kind); return MacAskReply() }
         macAsks.removeAll { $0.id == ask.id }
         switch (ask.kind, button) {
         case ("close", "close"): return MacAskReply(text: "Closed. Its folder and branch are still there.")

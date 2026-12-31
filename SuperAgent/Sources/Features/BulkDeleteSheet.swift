@@ -250,8 +250,8 @@ struct BulkDeleteLayer: ViewModifier {
                     }
             }
         }
-        .animation(.snappy(duration: 0.25), value: connection.bulkDelete.note)
-        .animation(.snappy(duration: 0.25), value: ask?.requestId)
+        .animation(AppMotion.animation(.navigation), value: connection.bulkDelete.note)
+        .animation(AppMotion.animation(.navigation), value: ask?.requestId)
         .sheet(isPresented: Binding(get: { shown != nil && shown == ask?.requestId }, set: { open in
             guard !open else { return }
             if let id = shown { aside.insert(id) }

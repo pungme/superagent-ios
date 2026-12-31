@@ -217,6 +217,50 @@ final class AnswerUnderTheFingerUITests: XCTestCase {
     func testASlowPressOnALateRequestTakesNoAnswer() { slowPressInAChat("approval", button: NSPredicate(format: "label == 'Allow'")) }
     func testASlowPressOnALateQuestionTakesNoAnswer() { slowPressInAChat("ask", button: NSPredicate(format: "identifier == 'ask-option' AND label == 'Ship it'")) }
     func testASlowPressOnALateKeyRequestTakesNoAnswer() { slowPressInAChat("key", button: NSPredicate(format: "identifier == 'secure-allow'")) }
+    /// The Mac's own question in the open sheet makes way for the next one, with the same buttons.
+    private func macQuestion(_ more: [String] = []) -> (XCUIApplication, XCUIElement) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-noKeyboard", "-diagnostics.askedAt", "99999999999", "-openChat", "c1", "-tab", "projects",
+                               "-requestsArrive", "mac", "-macAskSheet"] + more
+        app.launch()
+        let yes = app.buttons["mac-ask-go"]
+        XCTAssertTrue(yes.waitForExistence(timeout: 20), "the sheet with the Mac's question")
+        sleep(2)
+        return (app, yes)
+    }
+    func testALateQuestionOfTheMacTakesNoAnswer() {
+        let (app, yes) = macQuestion()
+        let f = yes.frame, spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY))
+        spot.tap()
+        XCTAssertEqual(watch(app).answers.count, 1, "one tap, one answer")
+        let end = Date().addingTimeInterval(24)
+        while Date() < end { spot.doubleTap() }
+        let w = watch(app)
+        XCTAssertGreaterThan(Set(w.answers.map(\.answered)).count, 3, "questions that stand still are answered")
+        for a in w.answers { XCTAssertEqual(a.answered, a.drawn, "answered the question under the finger") }
+        XCTAssertTrue(w.answers.allSatisfy { $0.after >= 400 }, "a question that had just come takes no answer: \(w.answers.map(\.after).sorted().prefix(5))")
+    }
+    /// The sheet drawn up to its full height, and down again: its buttons are where they are drawn, and answer.
+    func testTheMacsQuestionAnswersAfterItsSheetWasDragged() {
+        let (app, yes) = macQuestion(["-agentsStay"])
+        func drag(_ from: CGFloat, _ to: CGFloat) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+            usleep(1_200_000)
+        }
+        drag(app.descendants(matching: .any)["mac-ask-title"].frame.minY / app.frame.height - 0.03, 0.1)
+        yes.tap()
+        XCTAssertEqual(watch(app).answers.count, 1, "drawn up, one tap answers")
+        drag(app.descendants(matching: .any)["mac-ask-title"].frame.minY / app.frame.height - 0.03, 0.6)
+        yes.tap()
+        XCTAssertEqual(watch(app).answers.count, 2, "down again, one tap answers")
+    }
+    func testASlowPressOnALateQuestionOfTheMacTakesNoAnswer() {
+        let (app, yes) = macQuestion()
+        yes.press(forDuration: 0.7)
+        XCTAssertEqual(watch(app).answers.count, 1, "a slow press on a question that stands still answers")
+        pressesSlowly(app, yes)
+    }
+
     /// 0.3 s: held longer, a card in the list opens its menu or is picked up, and answers nothing.
     func testASlowPressInTheAgentsListTakesNoLateAnswer() {
         let app = open([])

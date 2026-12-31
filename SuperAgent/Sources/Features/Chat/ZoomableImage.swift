@@ -353,11 +353,11 @@ struct ImageViewerSheet: View {
 
     private func save(_ image: UIImage) {
         PhotoSaver.save(image) { ok in
-            withAnimation(.easeOut(duration: 0.2)) { saved = ok ? "Saved to Photos" : "Allow Photos access in Settings to save" }
+            withAnimation(AppMotion.animation(.change)) { saved = ok ? "Saved to Photos" : "Allow Photos access in Settings to save" }
             if ok { Haptics.tap() }
             Task {
                 try? await Task.sleep(for: .seconds(1.8))
-                withAnimation(.easeOut(duration: 0.2)) { saved = nil }
+                withAnimation(AppMotion.animation(.change)) { saved = nil }
             }
         }
     }

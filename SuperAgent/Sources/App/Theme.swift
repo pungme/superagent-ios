@@ -238,13 +238,6 @@ struct ControlPill<Label: View>: View {
     }
 }
 
-@MainActor
-enum Haptics {
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-    static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
-}
-
 /// The app's plain button, with the Mac's hover: on an iPad with a trackpad or
 /// mouse, whatever is under the pointer gets the same faint tint the desktop's
 /// sidebar rows and buttons get. `.plain` gave no sign at all of what a click
@@ -261,7 +254,9 @@ struct HoverPlainButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .opacity(configuration.isPressed ? 0.55 : 1)
+                .animation(AppMotion.animation(.press)) { label in
+                    label.opacity(configuration.isPressed ? 0.55 : 1)
+                }
                 .contentShape(Rectangle())
                 .background {
                     if hovering && isEnabled {
@@ -271,7 +266,7 @@ struct HoverPlainButtonStyle: ButtonStyle {
                     }
                 }
                 .onHover { hovering = $0 }
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(AppMotion.animation(.press), value: hovering)
         }
     }
 }

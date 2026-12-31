@@ -158,7 +158,7 @@ struct SidebarView: View {
             Task {
                 try? await Task.sleep(for: .milliseconds(450))
                 let next = await connection.conductorOverviewAll()
-                withAnimation(.snappy(duration: 0.25)) {
+                withAnimation(AppMotion.animation(.navigation)) {
                     conductors = next
                     removedToast = RemovedToast(workspaceId: p.workspaceId, text: text)
                 }
@@ -173,7 +173,7 @@ struct SidebarView: View {
             do {
                 let ok = try await connection.conductorRestore(workspaceId: t.workspaceId)
                 let next = await connection.conductorOverviewAll()
-                withAnimation(.snappy(duration: 0.25)) { conductors = next }
+                withAnimation(AppMotion.animation(.navigation)) { conductors = next }
                 if !ok { self.error = "The Conductor can no longer be put back. Start a new one from the project." }
             } catch { self.error = error.localizedDescription }
         }
@@ -296,7 +296,7 @@ struct SidebarView: View {
         // Headed exactly like the Mac's: the Conductor's mark, the title, the caret, the count when folded, and a
         // quiet amber "N need you" badge on the right either way.
         let needs = rows.reduce(0) { $0 + $1.needsYou }
-        Button { withAnimation(.snappy(duration: 0.2)) { conductorOpen.toggle() } } label: {
+        Button { withAnimation(AppMotion.animation(.change)) { conductorOpen.toggle() } } label: {
             ConductorHeaderLabel(rows: rows, open: conductorOpen)
             .background { if PullProbe.on { PullProbe.Mark(isRow: false) } }
         }
@@ -348,6 +348,11 @@ struct SidebarView: View {
             .listRowSeparator(asSidebar ? .hidden : .automatic)
             .listSectionSeparator(asSidebar ? .hidden : .automatic)
         }
+        // What is open is stored (@AppStorage), and a stored value drops the `withAnimation` it was changed in: the rows
+        // snapped. The list follows the stored value itself.
+        .animation(AppMotion.animation(.change), value: [String(conductorOpen), String(chatsCollapsed), reposOpenRaw, foldedRaw, collapsedRaw])
+        .motionRows(conductors.map(\.workspaceId) + connection.visibleChats.map { "\($0.id)\($0.isPinned)" },
+                    scope: connection.currentSpaceId ?? "")
         .listStyle(.plain)
         // The gap above each section header, tight and the same everywhere (the picker to Conductor was a hand's width).
         .listSectionSpacing(.compact)
@@ -378,7 +383,7 @@ struct SidebarView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: connection.state == .connected)
+        .animation(AppMotion.animation(.change), value: connection.state == .connected)
         // The workspace on screen, top left like a profile, as on the Mac: always in reach, never
         // scrolled away with the list.
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -923,7 +928,7 @@ struct SidebarView: View {
     private func toggleGroup(_ id: String) {
         var next = collapsed
         if next.contains(id) { next.remove(id) } else { next.insert(id) }
-        withAnimation(.easeOut(duration: 0.18)) { collapsedRaw = next.joined(separator: "\u{1}") }
+        withAnimation(AppMotion.animation(.change)) { collapsedRaw = next.joined(separator: "\u{1}") }
     }
 
     /// One branch of a project. The conversation is what you look for, so it
@@ -1452,13 +1457,13 @@ struct SidebarView: View {
     private func toggleFold(_ id: String) {
         var next = folded
         if next.contains(id) { next.remove(id) } else { next.insert(id) }
-        withAnimation(.easeOut(duration: 0.18)) { foldedRaw = next.joined(separator: "\u{1}") }
+        withAnimation(AppMotion.animation(.change)) { foldedRaw = next.joined(separator: "\u{1}") }
     }
 
     private func toggle(_ id: String) {
         var next = reposOpen
         if next.contains(id) { next.remove(id) } else { next.insert(id) }
-        withAnimation(.easeOut(duration: 0.18)) { reposOpenRaw = next.joined(separator: "\u{1}") }
+        withAnimation(AppMotion.animation(.change)) { reposOpenRaw = next.joined(separator: "\u{1}") }
     }
 
     private func loadRoutines() async {

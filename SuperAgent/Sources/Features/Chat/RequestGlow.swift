@@ -12,13 +12,13 @@ extension EnvironmentValues {
 /// The glow: an amber ring and wash around the open request, while `on`.
 struct RequestGlow: ViewModifier {
     let on: Bool
+    private let ring = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    private var fade: Animation? { AppMotion.animation(.acknowledge) }
     func body(content: Content) -> some View {
         content
-            .padding(on ? 8 : 0)
-            .background(on ? CD.needsYou.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(on ? CD.needsYou.opacity(0.8) : .clear, lineWidth: 2))
-            .animation(.easeOut(duration: 0.3), value: on)
+            // Highlight without changing the request's padding or button positions.
+            .background { ring.fill(CD.needsYou.opacity(0.10)).opacity(on ? 1 : 0).animation(fade, value: on) }
+            .overlay { ring.stroke(CD.needsYou.opacity(0.8), lineWidth: 2).opacity(on ? 1 : 0).animation(fade, value: on).allowsHitTesting(false) }
             .accessibilityValue(on ? "Waiting for you" : "")
     }
 }

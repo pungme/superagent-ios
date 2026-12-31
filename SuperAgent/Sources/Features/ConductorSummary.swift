@@ -53,7 +53,7 @@ struct ConductorSummary: View {
     var body: some View {
         stack
         .answersRequest($answering, on: connection)
-        .animation(.snappy(duration: 0.25), value: live.map(\.chatId))
+        .animation(AppMotion.animation(.navigation), value: live.map(\.chatId))
         // One agent's question takes the place of the last one's here: never while a finger can still be on its way to it.
         .modifier(StandsWhileAsking(asking: !asking.isEmpty))
         // Per project: a reused view that is handed another Conductor forgets the last one's agents at once.
@@ -238,7 +238,7 @@ struct ConductorSummary: View {
                 .buttonStyle(.plain)
                 // Always in view, however long the question: put it aside without answering.
                 if asked != nil {
-                    Button { Haptics.tap(); withAnimation(.snappy(duration: 0.2)) { if openedAsk.contains(s.chatId) { openedAsk.remove(s.chatId) } else { openedAsk.insert(s.chatId) } } } label: {
+                    Button { Haptics.tap(); withAnimation(AppMotion.animation(.change)) { if openedAsk.contains(s.chatId) { openedAsk.remove(s.chatId) } else { openedAsk.insert(s.chatId) } } } label: {
                         Image(systemName: openedAsk.contains(s.chatId) ? "chevron.up" : "chevron.down").font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Theme.textSecondary)
                             .frame(width: 40, height: 44).contentShape(Rectangle())
@@ -263,7 +263,7 @@ struct ConductorSummary: View {
             }
             if s.approval == nil, let c = s.ask?.choices, !openedAsk.contains(s.chatId) {
                 // Collapsed: the question in a line or two; one tap opens it out.
-                Button { Haptics.tap(); withAnimation(.snappy(duration: 0.2)) { _ = openedAsk.insert(s.chatId) } } label: {
+                Button { Haptics.tap(); withAnimation(AppMotion.animation(.change)) { _ = openedAsk.insert(s.chatId) } } label: {
                     let question = Text(c.question.isEmpty ? "Needs your answer" : c.question).superFont(13).foregroundStyle(Theme.textPrimary)
                         .multilineTextAlignment(.leading)
                     let answerWord = Text("Answer").superFont(13, weight: .semibold).foregroundStyle(CD.needsYou)

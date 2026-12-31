@@ -335,7 +335,6 @@ private struct StackCard: View {
     let agent: WireOverviewAgent
     let size: CGFloat
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let dark = scheme == .dark
@@ -356,7 +355,7 @@ private struct StackCard: View {
             .frame(width: size, height: size)
             .shadow(color: .black.opacity(dark ? 0.45 : 0.1), radius: 1.5, x: 1.5)
             .overlay(alignment: .bottomTrailing) {
-                if agent.state == "working" { BusyDot(face: face, reduceMotion: reduceMotion).offset(x: 1, y: 1) }
+                if agent.state == "working" { BusyDot(face: face).offset(x: 1, y: 1) }
             }
     }
 }
@@ -364,17 +363,9 @@ private struct StackCard: View {
 /// Working: a small dot in the card's corner that breathes (`.sc-card.busy::after`).
 private struct BusyDot: View {
     let face: Color
-    let reduceMotion: Bool
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 1.6
-            let o = reduceMotion ? 1 : 1 - 0.65 * (t <= 1 ? t : 2 - t)
-            Circle().fill(Theme.textPrimary).opacity(o)
-                .frame(width: 7, height: 7)
-                .background(Circle().fill(face).padding(-1.5))
-        }
-        .frame(width: 7, height: 7)
-        .accessibilityHidden(true)
+        WorkingSign(look: .dot, color: Theme.textPrimary, size: 7)
+            .background(Circle().fill(face).padding(-1.5))
     }
 }
 

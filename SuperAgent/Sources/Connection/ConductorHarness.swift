@@ -404,7 +404,7 @@ final class ConductorHarnessMac {
                 ? ["kind": "user", "id": "u\(i)", "text": "[Superagent] \"Fix header wrap\" (#10\(i % 7)) just finished a turn.", "source": "superagent", "from": "desktop"]
                 : ["kind": "user", "id": "u\(i)", "text": "Request \(i): how are the agents doing?", "from": "ios"])
             put(["kind": "session", "claudeSessionId": "s", "commands": []])
-            put(["kind": "tool", "id": "t\(i)", "name": "mcp__cove-browser__conductor_send_to_session", "detail": "From the user: request \(i)", "route": ["ticket": 101 + i % 7, "title": "Fix header wrap"]])
+            put(["kind": "tool", "id": "t\(i)", "name": "mcp__cove-browser__conductor_send_to_session", "detail": "From the user: request \(i)", "route": ["ticket": 101 + i % 7, "chatId": "m\(i % 7)", "title": "Fix header wrap"]])
             put(["kind": "tool_result", "toolId": "t\(i)", "ok": true, "summary": "Sent to #\(101 + i % 7)."])
             if i == 25 || i == 37 {
                 put(["kind": "assistant", "text": "Cleaned up the folders of \(i / 5) finished agents. They keep their chats; a new message gives them a fresh folder from main."])
@@ -434,7 +434,7 @@ import SwiftUI
 final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     static let shared = TapWatch()
     nonisolated static let on = ProcessInfo.processInfo.arguments.contains("-agentsTrade")
-    /// `-requestsArrive approval|ask|key`: a chat where requests of that kind keep coming, one every 1.5 seconds after the
+    /// `-requestsArrive approval|ask|key|mac`: a chat where requests of that kind keep coming, one every 1.5 seconds after the
     /// first; nothing is settled by an answer, so each stays where it is until the next pushes it up.
     nonisolated static let arrive: String? = {
         let a = ProcessInfo.processInfo.arguments
@@ -443,6 +443,20 @@ final class TapWatch: NSObject, UIGestureRecognizerDelegate {
     static func startArriving(_ c: Connection) {
         // `sheet`: the request sheet's own card is watched, nothing arrives in the chat.
         guard let kind = arrive, kind != "sheet" else { return }
+        // One of the Mac's own questions takes the other's place in the open sheet, over and over.
+        if kind == "mac" {
+            func ask(_ n: Int) {
+                c.macAsks = [WireMacAsk(id: "mac\(n)", kind: "clean-up", title: "Question \(n)", text: "Made up.",
+                                        buttons: [.init(id: "go", label: "Clean up", look: "danger"), .init(id: "none", label: "Keep all", look: "plain")])]
+            }
+            ask(0)
+            if stay { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(9))
+                for n in 1...16 { ask(n); try? await Task.sleep(for: .seconds(1.5)) }
+            }
+            return
+        }
         func put(_ n: Int) {
             guard var t = c.transcripts["c1"] else { return }
             let at = Date().timeIntervalSince1970 * 1000

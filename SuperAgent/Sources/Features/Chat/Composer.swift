@@ -695,6 +695,9 @@ struct Composer: View {
         Haptics.tap()
     }
 
+    /// Counts what was sent, for the send mark's acknowledgement.
+    @State private var sentFeedback = 0
+
     /// Send from the composer: clear here, hand the text up. The second clear a
     /// run-loop turn later is for an uncommitted autocorrect suggestion — UIKit
     /// still owns marked text at send and puts its buffer back over the first
@@ -715,6 +718,7 @@ struct Composer: View {
         draft = ""
         saveDraft()
         onSend(text)
+        sentFeedback += 1
         // A hardware Return key resigns first responder as its own default
         // UIKit behavior on iPad, a run-loop turn after this closure returns —
         // after `.onKeyPress` already marked the key `.handled`, so it's not
@@ -953,7 +957,7 @@ struct Composer: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "bookmark").superFont(11, weight: .semibold)
-                    Text("\(saved.count) saved").superFont(12.5, weight: .medium)
+                    Text("\(saved.count) saved").motionNumber(saved.count).superFont(12.5, weight: .medium)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Theme.panel, in: Capsule())
@@ -1053,7 +1057,7 @@ struct Composer: View {
             HStack(spacing: 8) {
                 ForEach(agents.wrappedValue) { a in
                     AgentAttachmentChip(chip: a) {
-                        withAnimation(.easeOut(duration: 0.15)) { agents.wrappedValue.removeAll { $0.id == a.id } }
+                        withAnimation(AppMotion.animation(.change)) { agents.wrappedValue.removeAll { $0.id == a.id } }
                     }
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
@@ -1189,7 +1193,7 @@ struct Composer: View {
                             ZStack(alignment: .topTrailing) {
                                 Image(uiImage: a.thumbnail).resizable().scaledToFill()
                                     .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                Button { attachments.removeAll { $0.id == a.id } } label: {
+                                Button { withAnimation(AppMotion.animation(.change)) { attachments.removeAll { $0.id == a.id } } } label: {
                                     // The badge on the tile's corner as before, in a 44 pt target that reaches into
                                     // the picture (it was the 16 pt glyph alone).
                                     Image(systemName: "xmark.circle.fill").superFont(16)
@@ -1201,6 +1205,8 @@ struct Composer: View {
                                 .accessibilityLabel("Remove photo")
                                 .offset(x: 5, y: -5)
                             }
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                            .motionArrival()
                         }
                     }
                     .padding(.horizontal, 12)
@@ -1270,7 +1276,7 @@ struct Composer: View {
                         .accessibilityIdentifier("composer-settings")
                     } else {
                         Button {
-                            withAnimation(.easeOut(duration: 0.18)) { settingsOpen.toggle() }
+                            settingsOpen.toggle()
                             Haptics.tap()
                         } label: {
                             logoMark(highlighted: settingsOpen)
@@ -1408,7 +1414,7 @@ struct Composer: View {
                     .overlay { if hasText && saveStacked && editing == nil { saveForLaterButton.offset(y: -well) } }
                 }
                 .modifier(ComposerBox())
-                .animation(.easeOut(duration: 0.15), value: showsLogo)
+                .animation(AppMotion.animation(.press), value: showsLogo)
 
                 if showsStop {
                     Button(action: onStop) {
@@ -1427,6 +1433,7 @@ struct Composer: View {
                     submit()
                 } label: {
                     ComposerSendMark(ready: canSend, well: well)
+                        .motionAcknowledgement(sentFeedback, radius: well / 2)
                 }
                 .buttonStyle(.hoverPlain)
                 .disabled(!canSend)
@@ -1465,7 +1472,7 @@ struct Composer: View {
             // Every pill belongs to the same strip. Memory used to sit outside
             // this ScrollView and stay pinned over Model/Mode on narrow phones.
             // Mini: never a row of pills under the box; they are in the logo's menu.
-            if settingsOpen && !mini { pillRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
+            if settingsOpen && !mini { pillRow.transition(.opacity) }
             if let e = dictation.error { Text(e).superFont(11).foregroundStyle(Theme.danger).lineLimit(1) }
             if let u = dictation.undo, !dictationSpent, !dictation.listening { cleanedLine(u) }
             // UI tests read what cues fired from here (a launch with a test recording or scripted words only).
@@ -1475,6 +1482,10 @@ struct Composer: View {
                     .accessibilityIdentifier("dictation-cues")
             }
         }
+        // The settings row fades in and out. On the stored value: @AppStorage drops `withAnimation`. As one group: the box
+        // takes its new place in one piece (the logo used to come after it alone), and the chat above is not animated.
+        .animation(AppMotion.animation(.change), value: settingsOpen)
+        .geometryGroup()
         .padding(.top, 8).padding(.bottom, 8)
         .background(Theme.content)
         // Only an iPad folds to mini by width.
@@ -1605,7 +1616,7 @@ private struct DictationRing: View {
             .stroke(cue == .stop ? Theme.textTertiary : Theme.danger, lineWidth: 2)
             .scaleEffect(grown ? 1.45 : 0.7)
             .opacity(grown ? 0 : 0.7)
-            .onAppear { withAnimation(.easeOut(duration: 0.45)) { grown = true } }
+            .onAppear { withAnimation(AppMotion.animation(.acknowledge)) { grown = true } }
             .accessibilityHidden(true)
     }
 }

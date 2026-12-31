@@ -75,7 +75,6 @@ struct ConductorAgentsView: View {
     /// Go inside an agent: push its own conversation (its transcript and a composer that writes to it).
     var openChat: (WireChat) -> Void = { _ in }
     @Environment(AppState.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var state: WireConductorState?
     @State private var error: String?
@@ -96,8 +95,6 @@ struct ConductorAgentsView: View {
     @State private var lastNeeding = -1
     @State private var known: Set<String>?
     @State private var fresh: Set<String> = []
-    @State private var statuses: [String: String] = [:]
-    @State private var shifted: [String: Color] = [:]
     @State private var pulse: AgentCue?
     @State private var cueHandled = false
     /// Naming a group: a new one for an agent, or a rename (the alert's text field).
@@ -109,6 +106,10 @@ struct ConductorAgentsView: View {
     /// Cards that changed section stay in the old one a moment, then glide (Protocol/SectionLinger.swift).
     @State private var linger = SectionLinger()
     @State private var lingerTimer: Task<Void, Never>?
+    /// The list is moving under a finger or gliding: what a poll brings then is put in place without animation.
+    /// News that only rewords cards waits until it stops: it makes the list measure dozens of rows again in one frame.
+    private final class Scrolling { var now = false; var held: WireConductorState? }
+    @State private var scrolling = Scrolling()
     @State private var answerRest = AnswerRest()
     private var allCards: [WireConductorSession] {
         let real = Dictionary(sessions.map { ($0.chatId, $0) }, uniquingKeysWith: { a, _ in a })
@@ -220,14 +221,14 @@ struct ConductorAgentsView: View {
             .refreshable { await load() }
             .modifier(OwnMacAsk(connection: connection, ask: $macAsk) { Task { await load() } })
             // A row whose activity moves it glides to its new place instead of jumping; none does while a card waits for an answer.
-            .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: cards.map(\.chatId))
+            .motionRows(cards.map(\.chatId))
             .modifier(StandsWhileAsking(asking: cards.contains(where: \.hasRequest)))
             .listSectionSpacing(0)
             .scrollContentBackground(.hidden)
             .background(Theme.content)
             .onChange(of: pulse) { _, p in
                 guard let p else { return }
-                withAnimation(.snappy) { proxy.scrollTo(p.chatId, anchor: UnitPoint(x: 0.5, y: 0.3)) }
+                withAnimation(AppMotion.animation(.navigation)) { proxy.scrollTo(p.chatId, anchor: UnitPoint(x: 0.5, y: 0.3)) }
             }
         }
         // The title its agents' Back carries (the bar shows the project and counts instead).
@@ -321,6 +322,8 @@ struct ConductorAgentsView: View {
         }
         #endif
         .onScrollPhaseChange { old, phase in
+            scrolling.now = phase != .idle
+            if phase == .idle, let held = scrolling.held { scrolling.held = nil; state = held }
             answerRest.scrolling = phase == .interacting || phase == .decelerating
             #if DEBUG
             // UI tests (`-conductorPollFast`): how long each glide after the finger lifted lasted, in ms.
@@ -527,7 +530,7 @@ struct ConductorAgentsView: View {
 
     /// Hold what changed section where it was, and wake up when the hold (or the arrival highlight) ends.
     private func stepLinger(_ list: [WireConductorSession], first: Bool = false) {
-        linger.step(list, now: Date(), first: first, reduced: reduceMotion)
+        linger.step(list, now: Date(), first: first, reduced: AppMotion.policy == .quiet)
         lingerTimer?.cancel()
         guard let end = linger.nextEnd else { return }
         let wait = max(0.03, end.timeIntervalSinceNow + 0.02)
@@ -535,7 +538,7 @@ struct ConductorAgentsView: View {
             try? await Task.sleep(for: .seconds(wait))
             if Task.isCancelled { return }
             answerRest.changed()
-            withAnimation(sessions.contains(where: \.hasRequest) || reduceMotion ? nil : .smooth(duration: 0.28)) { stepLinger(sessions) }
+            withAnimation(sessions.contains(where: \.hasRequest) ? nil : AppMotion.animation(.navigation)) { stepLinger(sessions) }
         }
     }
 
@@ -551,7 +554,6 @@ struct ConductorAgentsView: View {
                  openRequest: { if let a = s.approval { Haptics.tap(); answering = RequestToAnswer(chatId: s.chatId, approval: a) } },
                  cue: pulse?.chatId == s.chatId ? pulse : nil,
                  fresh: fresh.contains(s.chatId),
-                 shiftFrom: shifted[s.chatId],
                  lingerTo: linger.lingers[s.chatId]?.to,
                  arrived: linger.arrived[s.chatId] != nil,
                  cleanupWord: ConductorCleanupWords.word(for: s, days: state?.cleanupDays, asks: state?.cleanupAsks == true),
@@ -670,7 +672,7 @@ struct ConductorAgentsView: View {
 
     /// The folded Stopped section: one quiet row, "STOPPED 6", a tap opens it.
     private var stoppedToggle: some View {
-        Button { withAnimation(.snappy(duration: 0.2)) { stoppedOpen = true }; Haptics.tap() } label: {
+        Button { withAnimation(AppMotion.animation(.change)) { stoppedOpen = true }; Haptics.tap() } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right").superFont(9, weight: .semibold)
                 Text("STOPPED").superFont(10.5, weight: .semibold).tracking(0.6)
@@ -700,7 +702,7 @@ struct ConductorAgentsView: View {
 
     /// The opened Stopped section's header: "STOPPED 6", a tap folds it again.
     private func stoppedHeader(_ n: Int) -> some View {
-        Button { withAnimation(.snappy(duration: 0.2)) { stoppedOpen = false }; Haptics.tap() } label: {
+        Button { withAnimation(AppMotion.animation(.change)) { stoppedOpen = false }; Haptics.tap() } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.down").superFont(9, weight: .semibold)
                 Text("STOPPED").superFont(10.5, weight: .semibold).tracking(0.6)
@@ -895,7 +897,7 @@ struct ConductorAgentsView: View {
 
     private func apply(_ next: WireConductorState) async {
         do {
-            // A new agent grows in; one whose status changed pops its dot and fades the old colour out.
+            // A new agent fades in; one whose status changed pops its dot (AgentRow.dot).
             let ids = Set(next.sessions.map(\.chatId))
             if let known {
                 let added = ids.subtracting(known)
@@ -905,18 +907,16 @@ struct ConductorAgentsView: View {
                 }
             }
             known = ids
-            for s in next.sessions {
-                if let before = statuses[s.chatId], before != s.status {
-                    shifted[s.chatId] = SessionLook.tint(forStatus: before)
-                    let id = s.chatId
-                    Task { try? await Task.sleep(for: .seconds(1)); shifted[id] = nil }
-                }
-                statuses[s.chatId] = s.status
-            }
             stepLinger(next.sessions, first: state == nil)
             let asking = sessions.contains(where: \.hasRequest) || next.sessions.contains(where: \.hasRequest)
             if next != state { answerRest.changed() }
-            if next != state { withAnimation(asking ? nil : .snappy(duration: 0.25)) { state = next } }
+            // Only for a card that came, left or changed section. Texts and percents change on nearly every poll, and an
+            // animated update of the whole list draws every card again and again for a quarter of a second.
+            func places(_ l: [WireConductorSession]) -> [String] { l.map { "\($0.chatId) \($0.status) \($0.group)" }.sorted() }
+            let moves = places(next.sessions) != places(state?.sessions ?? [])
+            let waits = scrolling.now && !moves && !asking && state != nil
+            scrolling.held = waits ? next : nil
+            if next != state, !waits { withAnimation(scrolling.now || asking || !moves ? nil : AppMotion.animation(.navigation)) { state = next } }
             error = nil
             // An agent that starts to need you taps the phone, as a chat that needs you does.
             let now = next.sessions.filter { $0.status == "needs-you" }.count
@@ -927,8 +927,10 @@ struct ConductorAgentsView: View {
                 if s.status == "closed" { filter = .closed }
                 try? await Task.sleep(for: .milliseconds(250))
                 pulse = AgentCue(chatId: cue)
+                // Over with: the card must not light up again on the way back out of the agent.
+                Task { try? await Task.sleep(for: .seconds(2.6)); pulse = nil }
                 // The pulse first, then the agent itself.
-                try? await Task.sleep(for: .milliseconds(reduceMotion ? 500 : 1300))
+                try? await Task.sleep(for: .milliseconds(AppMotion.policy == .quiet ? 500 : 1300))
                 // Left in the meantime (Back, another agent tapped): the cancelled sleep returned at once, and going
                 // inside anyway pushed the agent over wherever you had gone, with no agents list under it.
                 guard !Task.isCancelled else { return }
@@ -956,7 +958,7 @@ struct AgentFilterRow: View {
                 }
                 .padding(.leading, Spine.cardX).padding(.trailing, 14)
             }
-            .onChange(of: filter, initial: true) { _, f in withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(f, anchor: .center) } }
+            .onChange(of: filter, initial: true) { _, f in withAnimation(AppMotion.animation(.change)) { proxy.scrollTo(f, anchor: .center) } }
         }
         .padding(.bottom, 8)
         .background(alignment: .topLeading) { SpineLine().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5) }
@@ -964,7 +966,7 @@ struct AgentFilterRow: View {
 
     private func chip(_ f: AgentFilter) -> some View {
         let n = counts[f] ?? 0, on = filter == f
-        return Button { withAnimation(.snappy(duration: 0.2)) { filter = f }; Haptics.tap() } label: {
+        return Button { withAnimation(AppMotion.animation(.change)) { filter = f }; Haptics.tap() } label: {
             HStack(spacing: 5) {
                 Text(f.label).superFont(13, weight: on ? .semibold : .regular)
                 if n > 0 { Text("\(n)").superFont(12).monospacedDigit().foregroundStyle(f == .needs ? CD.needsYou : Theme.textTertiary) }
@@ -1072,12 +1074,10 @@ struct AgentRow: View {
     /// It asked in plain words: open it to write an answer of your own.
     var replyToAsk: () -> Void = {}
     var openRequest: () -> Void = {}
-    /// Pulse this card (the baton lands: a wire pulse, then a bloom).
+    /// Light this card up: the receipt that was tapped named it.
     var cue: AgentCue? = nil
-    /// Just started: the wire draws itself in and the card grows out of it.
+    /// Just started: it fades in.
     var fresh = false
-    /// The status colour it just left.
-    var shiftFrom: Color? = nil
     /// It changed section and waits a moment in the old one: where it goes (SectionLinger).
     var lingerTo: AgentGroup? = nil
     /// It just landed in its new section: a soft highlight.
@@ -1087,24 +1087,11 @@ struct AgentRow: View {
     /// A chip of its mini "running" row: open the agent.
     var openRunning: () -> Void = {}
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
-    @State private var cueStart: Date?
-    @State private var dotPop = false
-    @State private var glow = false
+    /// The receipt's highlight is on.
+    @State private var lit = false
 
     private static let shape = RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
-
-    /// The soft highlight the eye lands on when the card arrives (a fade on reduced motion).
-    @ViewBuilder private var arrivalGlow: some View {
-        if arrived {
-            Self.shape.stroke(CD.working.opacity(glow ? 0 : 0.55), lineWidth: 1.5)
-                .shadow(color: CD.working.opacity(glow ? 0 : 0.28), radius: 9)
-                .allowsHitTesting(false)
-                .onAppear { withAnimation(.easeOut(duration: Double(SectionLinger.arriveMs) / 1000)) { glow = true } }
-                .onDisappear { glow = false }
-        }
-    }
 
     var body: some View {
         let group = session.group
@@ -1158,53 +1145,56 @@ struct AgentRow: View {
         .shadow(color: .black.opacity(closed ? 0 : 0.06), radius: 1, y: 1)
         .shadow(color: .black.opacity(closed ? 0 : 0.10), radius: 7, y: 4)
         .opacity(closed ? 0.8 : lingerTo != nil ? 0.62 : 1)
-        .overlay { arrivalGlow }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: lingerTo)
+        .animation(AppMotion.animation(.change), value: lingerTo)
+        // It landed in its new section, or the tapped receipt named it.
+        .overlay { edge(CD.working.opacity(0.55), fill: 0, on: arrived) }
+        .overlay { edge(CD.cue, fill: 0.14, on: lit) }
         .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 10)
-        .background(alignment: .topLeading) { wire(working: working) }
-        .overlay { if let cueStart { CueLayer(start: cueStart, reduce: reduceMotion) } }
+        .background(alignment: .topLeading) { wire }
         .opacity(fresh && !appeared ? 0 : 1)
         .offset(y: fresh && !appeared ? -6 : 0)
-        .onAppear { if fresh { withAnimation(.easeOut(duration: 0.6).delay(0.2)) { appeared = true } } else { appeared = true } }
-        .onChange(of: cue) { _, c in
-            guard c != nil else { return }
-            cueStart = Date()
-            Task { try? await Task.sleep(for: .seconds(3.3)); cueStart = nil }
+        .onAppear { if fresh { withAnimation(AppMotion.animation(.navigation)) { appeared = true } } else { appeared = true } }
+        .task(id: cue) {
+            guard cue != nil else { return }
+            // Not before the list has scrolled there: a light that comes on while everything moves is not seen.
+            try? await Task.sleep(for: .seconds(AppMotion.policy == .full ? AppMotion.Pace.navigation.rawValue : 0))
+            lit = !Task.isCancelled
+            try? await Task.sleep(for: .seconds(2))
+            lit = false
         }
-        .onChange(of: shiftFrom) { _, f in
-            guard f != nil, !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.35)) { dotPop = true }
-            Task { try? await Task.sleep(for: .milliseconds(350)); withAnimation(.easeInOut(duration: 0.35)) { dotPop = false } }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: session.liveRunning.map(\.id))
+        .animation(AppMotion.animation(.change), value: session.liveRunning.map(\.id))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-row")
     }
 
-    // The spine and the elbow behind the card; a working card sends a light down its elbow into the dot.
-    private func wire(working: Bool) -> some View {
+    /// A ring of light on the card's own edge. It fades in and out; with the quiet policy it is there or it is not.
+    private func edge(_ color: Color, fill: Double, on: Bool) -> some View {
+        Self.shape.fill(color.opacity(fill))
+            .overlay(Self.shape.stroke(color, lineWidth: 1.5))
+            .opacity(on ? 1 : 0)
+            .animation(AppMotion.animation(.acknowledge), value: on)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    // The spine and the elbow behind the card.
+    private var wire: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 SpineLine(to: isLast ? Spine.dotY : nil).stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5)
                 ElbowShape().stroke(Theme.textTertiary.opacity(0.55), lineWidth: 1.5)
-                if working && !reduceMotion { FlowLight() }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .opacity(fresh && !appeared ? 0.3 : 1)
         }
     }
 
-    // Needs you: a soft amber breath until answered. Still, not breathing, with Reduce Motion.
+    // Needs you keeps a stable amber emphasis until answered.
     @ViewBuilder
     private func breath(needs: Bool) -> some View {
         if needs {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
-                let t = ctx.date.timeIntervalSinceReferenceDate
-                let o = reduceMotion ? 1 : 0.25 + 0.75 * (0.5 - 0.5 * cos(t / 2.8 * 2 * .pi))
-                Self.shape.fill(CD.needsYou.opacity(0.10))
-                    .overlay(Self.shape.stroke(CD.needsYou.opacity(0.38), lineWidth: 1))
-                    .opacity(o)
-            }
+            Self.shape.fill(CD.needsYou.opacity(0.10))
+                .overlay(Self.shape.stroke(CD.needsYou.opacity(0.38), lineWidth: 1))
         }
     }
 
@@ -1217,12 +1207,14 @@ struct AgentRow: View {
                 Circle().stroke(Theme.textTertiary, lineWidth: 1.5)
             } else {
                 Circle().fill(tint)
-                if let shiftFrom { Circle().fill(shiftFrom).opacity(dotPop ? 0 : 1) }
             }
         }
         .frame(width: 9, height: 9)
         .padding(3).background(Theme.content, in: Circle()).padding(-3)
-        .scaleEffect(dotPop ? 1.7 : 1)
+        // A new status: the dot turns to its colour and gives one small beat.
+        .animation(AppMotion.animation(.navigation), value: session.status)
+        .phaseAnimator(AppMotion.policy == .full ? [1, 1.6, 1] : [1], trigger: session.status) { $0.scaleEffect($1) }
+            animation: { _ in AppMotion.animation(.change) }
         .accessibilityHidden(true)
     }
 
@@ -1494,21 +1486,9 @@ struct RunningMiniRow: View {
     }
 }
 
-/// A small green ring that turns: a sub-agent at work. Still with Reduce Motion.
+/// A small green ring that turns: a sub-agent at work.
 private struct RunSpinner: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var turn = false
-    var body: some View {
-        Circle().trim(from: 0, to: 0.7)
-            .stroke(RunningMiniRow.green, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
-            .background(Circle().stroke(RunningMiniRow.green.opacity(0.25), lineWidth: 1.4))
-            .frame(width: 8, height: 8)
-            .rotationEffect(.degrees(turn ? 360 : 0))
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turn = true }
-            }
-    }
+    var body: some View { WorkingSign(look: .ring, color: RunningMiniRow.green, size: 9) }
 }
 
 /// The pill top right of a card: blue Working, green Done, grey Idle, amber Needs you (`.cd-pill`).
@@ -1568,7 +1548,7 @@ struct StatusPill: View {
                 .background(alignment: .leading) {
                     GeometryReader { g in
                         Rectangle().fill(tint.opacity(approx ? 0.16 : 0.26)).frame(width: g.size.width * pct)
-                            .animation(.easeOut(duration: 0.6), value: pct)
+                            .animation(AppMotion.animation(.change), value: pct)
                     }
                 }
                 .background(tint.opacity(0.14))
@@ -1594,73 +1574,9 @@ struct StatusPill: View {
 
 // MARK: - Motion
 
-/// A pulsing blue dot before a working agent's line (`.cr-live`).
+/// The blue dot before a working agent's line, breathing (`.cr-live`).
 struct LiveDot: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            Circle().fill(CD.working).frame(width: 6, height: 6)
-                .opacity(reduceMotion ? 1 : 0.35 + 0.65 * (0.5 - 0.5 * cos(t / 1.4 * 2 * .pi)))
-        }
-    }
-}
-
-/// Working: a small light runs down the elbow and into the dot (`.cr-flow`, 2.4 s).
-struct FlowLight: View {
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            let head = min(1, t * 1.25)
-            let on = t < 0.8
-            ElbowShape().trim(from: max(0, head - 0.22), to: head)
-                .stroke(CD.working, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .shadow(color: CD.working.opacity(0.7), radius: 3)
-                .opacity(on ? 1 : 0)
-        }
-    }
-}
-
-/// The baton landing: a pulse down the elbow into the dot, then the row blooms, holds a calm glow, fades (~3 s).
-/// With Reduce Motion there is no travel: the glow shows, and is taken away again.
-struct CueLayer: View {
-    let start: Date
-    let reduce: Bool
-
-    private func lerp(_ t: Double, _ k: [(Double, Double)]) -> Double {
-        guard let first = k.first, let last = k.last else { return 0 }
-        if t <= first.0 { return first.1 }
-        for i in 1..<k.count where t <= k[i].0 {
-            let (t0, v0) = k[i - 1], (t1, v1) = k[i]
-            return v0 + (v1 - v0) * (t - t0) / (t1 - t0)
-        }
-        return last.1
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60)) { ctx in
-            let e = ctx.date.timeIntervalSince(start)
-            let travel = min(1, max(0, e / 0.55))
-            let b = max(0, e - 0.55) / 3.1
-            let bloomO = reduce ? (e < 2.6 ? 1 : 0) : lerp(b, [(0, 0), (0.12, 1), (0.22, 1), (0.7, 0.75), (1, 0)])
-            let bloomS = reduce ? 1 : lerp(b, [(0, 0.97), (0.12, 1.015), (0.22, 1), (1, 1)])
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: Spine.radius, style: .continuous)
-                    .fill(CD.cue.opacity(0.10))
-                    .overlay(RoundedRectangle(cornerRadius: Spine.radius, style: .continuous).stroke(CD.cue.opacity(0.45), lineWidth: 1))
-                    .scaleEffect(bloomS).opacity(bloomO)
-                    .padding(.leading, Spine.cardX).padding(.trailing, 14).padding(.bottom, 10)
-                if !reduce && e < 0.7 {
-                    let p = ElbowShape().path(in: .zero).trimmedPath(from: 0, to: max(0.001, travel)).currentPoint ?? CGPoint(x: Spine.x, y: 0)
-                    Circle().fill(CD.cue).frame(width: 7, height: 7)
-                        .shadow(color: CD.cue, radius: 5)
-                        .position(p)
-                        .opacity(e < 0.5 ? 1 : max(0, 1 - (e - 0.5) / 0.2))
-                }
-            }
-            .allowsHitTesting(false)
-        }
-    }
+    var body: some View { WorkingSign(look: .dot, color: CD.working, size: 6) }
 }
 
 /// Up to three pictures an agent sent, as small thumbnails, and "+N" for the rest.

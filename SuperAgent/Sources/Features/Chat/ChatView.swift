@@ -297,7 +297,7 @@ struct ChatView: View {
             content
                 .onDrop(of: [AgentChips.dragType, .image], delegate: chatDrop(agents: true))
                 .overlay { if agentDropTargeted { agentDropHighlight } }
-                .animation(.easeOut(duration: 0.15), value: agentDropTargeted)
+                .animation(AppMotion.animation(.press), value: agentDropTargeted)
         } else {
             content
         }
@@ -320,7 +320,7 @@ struct ChatView: View {
             let chips = await AgentChips.load(providers)
             AgentChips.dragging = nil
             guard !chips.isEmpty else { return }
-            withAnimation(.snappy(duration: 0.25)) {
+            withAnimation(AppMotion.animation(.navigation)) {
                 for c in chips { droppedAgents = AgentChips.attach(droppedAgents, c) }
             }
             Haptics.tap()
@@ -348,7 +348,7 @@ struct ChatView: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.15), value: dropTargeted)
+            .animation(AppMotion.animation(.press), value: dropTargeted)
             .overlay(alignment: .topTrailing) {
                 if inSplitTile { cornerMore.padding(2) }
             }
@@ -699,7 +699,10 @@ struct ChatView: View {
                                 retry: { connection.retry(chatId: chat.id, id: msg.id) },
                                 discard: { connection.discard(chatId: chat.id, id: msg.id) },
                                 asNew: { connection.sendEditAsNew(chatId: chat.id, id: msg.id) })
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        // It rises into its place, in drawing only. When the Mac's own copy takes over, it is
+                        // simply that one: no fade out over the same words.
+                        .motionArrival(rise: 14)
+                        .transition(.identity)
                 }
                 workingTail
                 }
@@ -1029,7 +1032,7 @@ struct ChatView: View {
                     }
                 }
                 if regular {
-                    Button { withAnimation(.easeInOut(duration: 0.2)) { boardShown.toggle() } } label: {
+                    Button { withAnimation(AppMotion.animation(.change)) { boardShown.toggle() } } label: {
                         Label(boardShown ? "Hide Todo" : "Todo", systemImage: "square.grid.2x2")
                     }
                 } else if let openPanel {
@@ -1091,7 +1094,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             if let replyTarget {
                 ReplyBar(quote: replyTarget) {
-                    withAnimation(.easeOut(duration: 0.18)) { self.replyTarget = nil }
+                    withAnimation(AppMotion.animation(.change)) { self.replyTarget = nil }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -1478,7 +1481,7 @@ struct ChatView: View {
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     }
-                    .animation(.easeInOut(duration: 0.2), value: connection.state == .connected)
+                    .animation(AppMotion.animation(.change), value: connection.state == .connected)
                 }
             if let loop = liveLoop, !chatFloats, !squeezed { loopBar(loop) }
             if !backgroundTasks.isEmpty, !chatFloats, !squeezed { backgroundStrip }
@@ -1698,7 +1701,7 @@ struct ChatView: View {
         // for the full-screen sheet — in a column it takes the row to itself.
         BrowserMirror(connection: connection, chat: chat, compact: true,
                       onAttach: { data in if let a = Attachment(imageData: data) { attachments.append(a) } },
-                      onHide: { withAnimation(.easeOut(duration: 0.2)) { setPageHidden(true) } },
+                      onHide: { withAnimation(AppMotion.animation(.change)) { setPageHidden(true) } },
                       onExpand: { toggleTheater() },
                       expanded: theater,
                       paused: false)
@@ -1709,7 +1712,7 @@ struct ChatView: View {
     private var mirrorSim: some View {
         SimulatorMirror(connection: connection, chat: chat,
                         onAttach: { data in if let a = Attachment(imageData: data) { attachments.append(a) } },
-                        onHide: { withAnimation(.easeOut(duration: 0.2)) { setSimHidden(true) } },
+                        onHide: { withAnimation(AppMotion.animation(.change)) { setSimHidden(true) } },
                         onExpand: { toggleTheater() },
                         expanded: theater,
                         paused: false)
@@ -1736,7 +1739,7 @@ struct ChatView: View {
                       glyph: "globe", label: pageLabel,
                       closeLabel: "Close the page", keyboardUp: composerFocused,
                       onOpen: { composerFocused = false; theaterSim = false; enterTheater() },
-                      onClose: { withAnimation(.easeOut(duration: 0.2)) { setPageHidden(true) } }) {
+                      onClose: { withAnimation(AppMotion.animation(.change)) { setPageHidden(true) } }) {
                 BrowserMirror(connection: connection, chat: chat, compact: true, paused: false, pip: true,
                               onAspect: { a in if abs((pageAspect ?? 0) - a) > 0.02 { pageAspect = a } })
             }
@@ -1753,7 +1756,7 @@ struct ChatView: View {
                       // Its own corner, so it never lands on the page's card.
                       place: ".sim", start: pageShown ? .topLeading : .topTrailing,
                       onOpen: { composerFocused = false; theaterSim = true; enterTheater() },
-                      onClose: { withAnimation(.easeOut(duration: 0.2)) { setSimHidden(true) } }) {
+                      onClose: { withAnimation(AppMotion.animation(.change)) { setSimHidden(true) } }) {
                 SimulatorMirror(connection: connection, chat: chat, paused: false, pip: true,
                                 onAspect: { a in if abs((simAspect ?? 0) - a) > 0.02 { simAspect = a } })
             }
@@ -1830,7 +1833,7 @@ struct ChatView: View {
     /// Hold a message, tap Reply: the quote sits above the composer until the
     /// next message goes, or until you dismiss it.
     private func beginReply(_ quote: ReplyQuote) {
-        withAnimation(.easeOut(duration: 0.18)) { replyTarget = quote }
+        withAnimation(AppMotion.animation(.change)) { replyTarget = quote }
         composerFocused = true
         Haptics.tap()
     }
@@ -1932,7 +1935,7 @@ struct ChatView: View {
         // and each of those was written straight back into the composer. (The
         // composer also marks dictation spent; stopping it here is the source.)
         if fromComposer, dictation.listening { dictation.stop() }
-        withAnimation(.easeOut(duration: 0.2)) {
+        withAnimation(AppMotion.animation(.change)) {
             // The draft is the composer's now and it clears itself; here we only
             // clear what this view still owns.
             if fromComposer { attachments = [] }
@@ -1963,7 +1966,7 @@ struct ChatView: View {
                 Text(workspace.name).superFont(12).foregroundStyle(Theme.textTertiary)
                 Spacer()
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { boardShown = false }
+                    withAnimation(AppMotion.animation(.change)) { boardShown = false }
                 } label: {
                     Image(systemName: "xmark")
                         .superFont(12, weight: .semibold)
@@ -2003,7 +2006,7 @@ struct ChatView: View {
                             live: stream.active && !QuietTurns.mayBeQuiet(stream.text) ? stream.text : nil,
                             // Clear of the mirror's own button row.
                             bottomInset: 58) {
-            withAnimation(.easeInOut(duration: 0.22)) {
+            withAnimation(AppMotion.animation(.change)) {
                 theater = false
                 composerFocused = false
             }
@@ -2033,7 +2036,7 @@ struct ChatView: View {
 
     private func toggleTheater() {
         if theater {
-            withAnimation(.easeInOut(duration: 0.22)) { theater = false }
+            withAnimation(AppMotion.animation(.change)) { theater = false }
         } else {
             enterTheater()
         }
@@ -2042,7 +2045,7 @@ struct ChatView: View {
     /// Full screen, on a phone and an iPad alike: the picture in picture is
     /// small on both, and tapping it is how you get the page to work in.
     private func enterTheater() {
-        withAnimation(.easeInOut(duration: 0.22)) { theater = true }
+        withAnimation(AppMotion.animation(.change)) { theater = true }
     }
     /// The simulator gets the docked slot only when there is no page in it: two
     /// mirrors over one conversation on a phone leaves room for neither.
@@ -2118,7 +2121,7 @@ struct ChatView: View {
     /// full-screen mirror so you can type an address.
     private func togglePage() {
         if connection.browsers[chat.id]?.open == true {
-            withAnimation(.easeOut(duration: 0.2)) { setPageHidden(!pageHidden) }
+            withAnimation(AppMotion.animation(.change)) { setPageHidden(!pageHidden) }
         } else {
             showBrowserSheet = true
         }
@@ -2443,7 +2446,7 @@ struct ChatView: View {
         highlightRequest = true
         Task {
             try? await Task.sleep(for: .seconds(4))
-            withAnimation(.easeOut(duration: 0.6)) { highlightRequest = false }
+            highlightRequest = false
         }
         requestWanted = (named, Date().addingTimeInterval(10))
         showBuriedRequest()
@@ -2969,6 +2972,8 @@ private struct StreamingReply: View {
             if !stale {
                 if !body.isEmpty || parts.count == 1 {
                     AssistantBubble(text: body, streaming: true, arriving: !reduceMotion)
+                        // The bubble once, as it appears; never the words written into it.
+                        .motionArrival()
                 }
                 AskParts(parts: parts, holds: holds(), retry: retry) { c, picked in
                     choose(ChoicePick(picked: picked, messageId: "",
