@@ -158,6 +158,13 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(WorkActivityFollower.run(f, machineId: "m"), WorkActivityFollower.run(later, machineId: "m"))
         later.since = 9
         XCTAssertNotEqual(WorkActivityFollower.run(f, machineId: "m"), WorkActivityFollower.run(later, machineId: "m"))
+        // Nothing ran, an agent only waited: the same question stays away, its next one gets a card.
+        var waits = facts(1, 0)
+        waits.chat = "c"; waits.request = "r1"
+        var ready = waits; ready.ready = 3
+        XCTAssertEqual(WorkActivityFollower.run(waits, machineId: "m"), WorkActivityFollower.run(ready, machineId: "m"))
+        var next = waits; next.request = "r2"
+        XCTAssertNotEqual(WorkActivityFollower.run(waits, machineId: "m"), WorkActivityFollower.run(next, machineId: "m"))
     }
 
     /// The Mac ends a card that iOS is about to end (work-activity.ts `endMs`): over on any clock.
@@ -233,7 +240,7 @@ final class WorkActivityTests: XCTestCase {
         let card = WorkActivityAttributes(machineId: c.machine.id, key: WorkActivityAttributes.newKey(), startedAt: now)
         let f = await WorkActivityFollower.follow(Data([1, 2]), card, c)
         XCTAssertEqual(f?.working, 4)
-        XCTAssertEqual(mac.asked, ["activity.register", "activity.facts"])
+        XCTAssertEqual(mac.asked, ["activity.facts", "activity.register", "activity.facts"])
         XCTAssertEqual(mac.startedAt, ms, "The Mac ends the card before iOS does")
         XCTAssertEqual(WorkActivityFollower.followed, [c.machine.id])
     }
@@ -249,7 +256,7 @@ final class WorkActivityTests: XCTestCase {
             let card = WorkActivityAttributes(machineId: c.machine.id, key: WorkActivityAttributes.newKey(), startedAt: now)
             let f = await WorkActivityFollower.follow(Data([1, 2]), card, c)
             XCTAssertNil(f)
-            XCTAssertEqual(mac.asked.last, "activity.forget", "It must not go on pushing times that mean nothing here")
+            XCTAssertFalse(mac.asked.contains("activity.register"), "It pushes at once when registered, with times that mean nothing here")
             XCTAssertTrue(WorkActivityFollower.followed.isEmpty)
         }
         let answered = now.addingTimeInterval(20)

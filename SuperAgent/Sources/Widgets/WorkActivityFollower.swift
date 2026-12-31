@@ -99,9 +99,10 @@ enum WorkActivityFollower {
         return last
     }
 
-    /// Dismissed stays dismissed while the same work runs, also across relaunches.
+    /// Dismissed stays dismissed while the same work runs, also across relaunches. While an agent only waits, its
+    /// request is part of the name: the next one is something new.
     static func run(_ facts: WorkFacts, machineId: String) -> String {
-        "\(machineId)|\(facts.since.map { String(Int($0)) } ?? facts.chat ?? "")"
+        "\(machineId)|\(facts.since.map { String(Int($0)) } ?? [facts.chat, facts.working == 0 ? facts.request : nil].compactMap(\.self).joined(separator: "|"))"
     }
 
     static func update(_ app: AppState, snapshot: CompanionSummary) async {
@@ -130,7 +131,7 @@ enum WorkActivityFollower {
                 await show(facts, on: card.id, token: own.offClock ? nil : card.pushToken, card.attributes, connection: c)
                 return
             }
-            if !facts.idle { return await start(facts, machineId: machine.id, connection: c) }
+            if !facts.idle { return await start(facts, machineId: machine.id, connection: c, follows: c.workActivityOn && !own.offClock) }
         }
     }
 
@@ -160,7 +161,7 @@ enum WorkActivityFollower {
         ActivityContent(state: .init(f, key: key), staleDate: Date(timeIntervalSince1970: f.until / 1000))
     }
 
-    private static func start(_ facts: WorkFacts, machineId: String, connection c: Connection) async {
+    private static func start(_ facts: WorkFacts, machineId: String, connection c: Connection, follows: Bool) async {
         guard UIApplication.shared.applicationState == .active, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         // A card that is over but still lies on the Lock Screen makes room.
         for old in Card.activities.map(\.id) { await finish(old, with: nil, .immediate) }
@@ -168,7 +169,7 @@ enum WorkActivityFollower {
         guard last?.run != run else { return }
         let card = WorkActivityAttributes(machineId: machineId, key: WorkActivityAttributes.newKey(), startedAt: Date())
         let first = content(bounded(facts, macFollows: false), card.key)
-        let made = c.workActivityOn ? try? Card.request(attributes: card, content: first, pushType: .token) : nil
+        let made = follows ? try? Card.request(attributes: card, content: first, pushType: .token) : nil
         guard let id = (made ?? (try? Card.request(attributes: card, content: first, pushType: nil)))?.id else { return }
         last = LastCard(id: id, run: run, startedAt: card.startedAt)
         tokens?.cancel()
@@ -182,12 +183,10 @@ enum WorkActivityFollower {
     }
 
     /// A card's address is there: its Mac follows from now on. What it counts now, not what the card began with:
-    /// it may have pushed something newer already.
+    /// it may have pushed something newer already. The clock comes first: a Mac pushes as soon as it is registered.
     static func follow(_ token: Data, _ card: WorkActivityAttributes, _ c: Connection) async -> WorkFacts? {
-        guard await register(token, card, c) else { return nil }
-        let own = await ask(c)
-        if own.offClock { await forget(c) }
-        return own.facts
+        guard await !ask(c).offClock, await register(token, card, c) else { return nil }
+        return await ask(c).facts
     }
     private static func forget(_ c: Connection) async {
         guard followed.contains(c.machine.id), (try? await c.rpcData("activity.forget", .object([:]))) != nil else { return }
