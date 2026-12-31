@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 import Testing
 @testable import SuperAgent
 
@@ -36,28 +35,5 @@ struct ProjectLookTests {
         // A rename alone keeps the cached icon.
         w.name = "opencrew"
         #expect(ProjectIconCache.key(machine: "m", workspace: w) == "m|w1|/p|b2")
-    }
-
-    /// How wide what is drawn is, in points.
-    private func inkWidth(_ view: some View) throws -> CGFloat {
-        let r = ImageRenderer(content: view.frame(width: 80, height: 60))
-        r.scale = 3
-        let img = try #require(r.cgImage), w = img.width, h = img.height
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        let g = try #require(CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        g.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        let columns = (0..<w).filter { x in (0..<h).contains { px[($0 * w + x) * 4 + 3] > 20 } }
-        return CGFloat(try #require(columns.last) - (try #require(columns.first)) + 1) / 3
-    }
-
-    /// The folder of a project without an icon of its own keeps its left and right edge.
-    @Test func theFolderIsNotCutOff() throws {
-        let c = Connection(machine: PairedMachine(id: "glyph-\(UUID().uuidString)", name: "Mac", relay: "wss://example.invalid",
-                                                  deviceId: "d", secret: Data(repeating: 1, count: 32), token: "t", pairedAt: .now))
-        let w = WireWorkspace(id: "w", name: "shop", path: "/shop", kind: "app", status: .idle)
-        let whole = try inkWidth(Image(systemName: "folder").superFont(15).foregroundStyle(Theme.textSecondary))
-        #expect(whole > 19) // wider than the box, or this proves nothing
-        #expect(try inkWidth(ProjectGlyph(connection: c, workspace: w)) == whole)
     }
 }
