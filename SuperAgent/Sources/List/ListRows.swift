@@ -324,7 +324,8 @@ struct ProjectGlyph: View {
         }
         .superFont(size.map { $0 * 0.55 } ?? 15).foregroundStyle(Theme.textSecondary)
         .frame(width: box, height: box)
-        .clipShape(RoundedRectangle(cornerRadius: size == nil ? 0 : 8, style: .continuous))
+        // Only the tile is cut to its corners. A symbol is wider than the small box (the folder by 2 pt): it lost its sides.
+        .clipShape(size == nil ? AnyShape(Rectangle().inset(by: -8)) : AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)))
         .task(id: key) {
             guard !workspace.isBrowser, !workspace.isComputer else { return }
             let c = connection, ws = workspace
