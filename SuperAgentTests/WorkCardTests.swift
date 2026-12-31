@@ -45,6 +45,19 @@ final class WorkCardTests: XCTestCase {
         r.scale = 3 // as the iPhones have it; at 1 every line is rounded up
         return try XCTUnwrap(r.uiImage).size.height
     }
+    /// The rule itself: fonts measure differently from one iOS to the next (155 points on one simulator, 172 on another).
+    func testNoLineUnderFiguresOnTheirOwnLine() {
+        var clocks = 0
+        for f in WorkSamples.rich(titles: false) + WorkSamples.rich(titles: true) {
+            let g = WorkGlance(f, machineId: "m", stale: false, now: Date())
+            for size in DynamicTypeSize.allCases where size > .xxLarge && g.timer != nil && !g.figures.isEmpty {
+                clocks += 1
+                XCTAssertTrue(WorkSummary.lines(g, size, island: false).isEmpty, "\(g.headline), \(size)")
+            }
+            XCTAssertEqual(WorkSummary.lines(g, .large, island: false), g.lines, "Untouched at the usual size")
+        }
+        XCTAssertGreaterThan(clocks, 0)
+    }
     func testNothingIsCutOff() throws {
         var tallest: CGFloat = 0
         for size in DynamicTypeSize.allCases {
@@ -53,7 +66,7 @@ final class WorkCardTests: XCTestCase {
                 older.more = nil
                 for (i, f) in (WorkSamples.rich(titles: titles) + [older]).enumerated() {
                     let g = WorkGlance(f, machineId: "m", stale: false, now: Date())
-                    for width in [343.0, 371, 408] {
+                    for width in [320.0, 330, 343, 371, 408] { // narrower than any iPhone: wider digits or an AM/PM clock wrap there as well
                         let h = try height(WorkActivityView(glance: g).frame(width: width), size)
                         XCTAssertLessThanOrEqual(h, 160, "sample \(i), titles \(titles), \(size), \(width) wide")
                         tallest = max(tallest, h)

@@ -113,15 +113,19 @@ struct WorkSummary: View {
     var look: CardLook
     var island = false
     @Environment(\.dynamicTypeSize) private var textSize
-    /// iOS cuts a card and the open Island off at 160 points, so larger text gets fewer lines (WorkCardHeightTests).
+    /// iOS cuts a card and the open Island off at 160 points, so larger text gets fewer lines (WorkCardTests).
     static func room(_ size: DynamicTypeSize, island: Bool) -> Int {
         if island { return size <= .large ? 1 : 0 }
         return size <= .large ? 3 : size <= .xLarge ? 2 : size <= .xxxLarge ? 1 : 0
     }
+    /// The lines there is room for. Above xxLarge the figures stand on a line of their own under a running clock or
+    /// steps, and with the tiles or the bar that is all the 160 points hold.
+    static func lines(_ glance: WorkGlance, _ size: DynamicTypeSize, island: Bool) -> [WorkGlance.Line] {
+        if size > .xxLarge, !glance.figures.isEmpty, glance.timer != nil || glance.progress != nil { return [] }
+        return Array(glance.lines.prefix(room(size, island: island)))
+    }
     var body: some View {
-        // Steps, the figures below and a line are more than the 160 points at the largest ordinary size.
-        let full = glance.progress != nil && textSize > .xxLarge
-        let lines = full ? [] : Array(glance.lines.prefix(Self.room(textSize, island: island)))
+        let lines = Self.lines(glance, textSize, island: island)
         let bar = !textSize.isAccessibilitySize && (glance.strip != nil || glance.progress != nil)
         if bar || !lines.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
@@ -206,7 +210,7 @@ struct WorkActivityView: View {
         let look = CardLook(dark: scheme == .dark || dimmed)
         let asks = glance.phase == .needsYou
         let tall = glance.strip != nil || glance.progress != nil || !glance.lines.isEmpty
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 14) {
                 MarkWithState(glance: glance, size: textSize.isAccessibilitySize ? 34 : tall ? 38 : 42, look: look, behind: look.ground)
                 WorkRow(glance: glance, look: look)
