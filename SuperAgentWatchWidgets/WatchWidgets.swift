@@ -21,6 +21,7 @@ struct WatchProvider: TimelineProvider {
 struct WatchCountView: View {
     let entry: WatchEntry
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var rendering
     private var fresh: Bool {
         !entry.summary.machines.isEmpty && entry.summary.machines.allSatisfy { $0.isFresh(at: entry.date) }
     }
@@ -29,7 +30,9 @@ struct WatchCountView: View {
             switch family {
             case .accessoryCircular:
                 VStack(spacing: 0) {
-                    Image(systemName: fresh ? "bubble.left" : "clock")
+                    // An old count is no count: a clock and a dash, never the mark.
+                    if fresh { SuperagentMark(size: 17, cutOut: rendering != .fullColor).widgetAccentable() }
+                    else { Image(systemName: "clock") }
                     Text(fresh ? "\(entry.summary.needsYouCount)" : "—").font(.title2.bold())
                 }
             case .accessoryInline:

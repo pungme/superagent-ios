@@ -42,7 +42,7 @@ struct WatchHome: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                         Text(store.summary.machines.isEmpty ? "Welcome" : (!fresh ? "Last known: \(store.summary.needsYouCount)" : (store.summary.needsYouCount == 0 ? "All quiet" : "\(store.summary.needsYouCount) \(store.summary.needsYouCount == 1 ? "needs" : "need") you")))
-                            .font(.headline).foregroundStyle(!fresh ? Color.secondary : (store.summary.needsYouCount == 0 ? .green : .orange))
+                            .font(.headline).foregroundStyle(!fresh ? Color.secondary : (store.summary.needsYouCount == 0 ? CardLook.done : CardLook(dark: true).ask))
                         if store.summary.machines.isEmpty { Text("Open iPhone to connect").font(.footnote) }
                         else { Text("As of \(WatchDates.label(store.summary.watchObservedAt))").font(.footnote).foregroundStyle(.secondary) }
                         }
@@ -119,8 +119,9 @@ extension CompanionSummary.WorkState {
     var word: String {
         switch self { case .needsYou: "Needs you"; case .working: "Working"; case .ready: "Ready to check"; case .done: "Done"; case .waiting: "Waiting" }
     }
+    /// The Live Activity card's colours; the Watch is always dark. The card has none of its own for "Ready to check".
     var tint: Color {
-        switch self { case .needsYou: .orange; case .working: .cyan; case .ready: .mint; case .done: .green; case .waiting: .secondary }
+        switch self { case .needsYou: CardLook(dark: true).ask; case .working: CardLook.working; case .ready, .done: CardLook.done; case .waiting: .secondary }
     }
 }
 struct WatchAgent: View {
@@ -224,7 +225,7 @@ private struct WatchLeaveDemo: View {
     var body: some View {
         if store.demo {
             Button { store.leaveDemo() } label: { Label("Leave demo", systemImage: "xmark.circle") }
-                .tint(.orange).foregroundStyle(.orange)
+                .tint(CardLook(dark: true).ask).foregroundStyle(CardLook(dark: true).ask)
         }
     }
 }

@@ -194,6 +194,9 @@ targets:
       - SuperAgentWatch
       - WatchShared
       - Shared/CompanionSummary.swift
+      # The Live Activity card's mark and colours.
+      - Shared/SuperagentMark.swift
+      - Shared/AppIconColour.swift
     info:
       path: SuperAgentWatch/Info.plist
       properties:
@@ -222,6 +225,9 @@ targets:
       - SuperAgentWatchWidgets
       - WatchShared
       - Shared/CompanionSummary.swift
+      # The Live Activity card's mark and colours.
+      - Shared/SuperagentMark.swift
+      - Shared/AppIconColour.swift
     info:
       path: SuperAgentWatchWidgets/Info.plist
       properties:

@@ -32,7 +32,12 @@ enum AppIconColour: String, CaseIterable, Identifiable {
     static let markSide = 0.303, markCorner = 0.083
 
     private static let key = "appIcon.colour"
+    #if os(watchOS)
+    /// The Watch app has the shipped icon only, and nothing of the phone's app group.
+    private static var defaults: UserDefaults? { nil }
+    #else
     private static var defaults: UserDefaults? { UserDefaults(suiteName: ShareInbox.groupId) }
+    #endif
 
     /// The icon in use, as the app last saw it.
     static var kept: AppIconColour {

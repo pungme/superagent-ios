@@ -148,10 +148,7 @@ struct SummaryWidgetView: View {
         let project = machine.projects.first { $0.id == item.projectId }
         let detail = [p.titlesShown ? project?.name : nil, p.detail(item)].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 9) {
-            Image(systemName: symbol(item.state))
-                .font(.subheadline).frame(width: 28, height: 28)
-                .foregroundStyle(item.state == .needsYou ? accentNeeds : .primary)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
+            stateTile(item.state).foregroundStyle(item.state == .needsYou ? accentNeeds : .primary)
             VStack(alignment: .leading, spacing: 1) {
                 // Already a generic sentence unless the person chose titles.
                 Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1).privacySensitive(p.titlesShown)
@@ -226,20 +223,24 @@ struct SummaryWidgetView: View {
         if !needs, family == .systemMedium, let waiting = groups.first(where: { $0.item.state == .needsYou }) { return [waiting] }
         return Array(groups.prefix(1))
     }
-    private func symbol(_ state: CompanionSummary.WorkState) -> String {
+    /// Work in progress wears the app's mark; the other states have a sign.
+    @ViewBuilder private func stateTile(_ state: CompanionSummary.WorkState) -> some View {
         switch state {
-        case .needsYou: "hand.raised"
-        case .working: "sparkles"
-        case .ready, .done: "checkmark"
-        case .waiting: "clock"
+        case .working: SuperagentMark(size: 28, cutOut: rendering != .fullColor).widgetAccentable()
+        case .needsYou: signTile("hand.raised")
+        case .ready, .done: signTile("checkmark")
+        case .waiting: signTile("clock")
         }
+    }
+    private func signTile(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.subheadline).frame(width: 28, height: 28)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
     }
     private func groupView(_ group: SummaryPresentation.Group, _ room: Room) -> some View {
         HStack(spacing: 9) {
             if family != .systemSmall {
-                Image(systemName: symbol(group.item.state))
-                    .font(.subheadline).frame(width: 28, height: 28)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8)).widgetAccentable()
+                stateTile(group.item.state)
             }
             VStack(alignment: .leading, spacing: family == .systemSmall ? 0 : 2) {
                 Text(group.text).font((family == .systemSmall ? Font.footnote : .subheadline).weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
