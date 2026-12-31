@@ -1,9 +1,21 @@
-What to test (with Superagent 2.1.38-beta.17 on the Mac):
-- Start work on your Mac and open the iPhone app: a card appears on the Lock Screen and in the Dynamic Island. It says still working, needs you, or finished, with counts only.
-- Leave the app. Your Mac keeps the card up to date. When the Mac sleeps or Superagent quits, the card says so.
-- With an older Superagent on the Mac, the card says "Last seen" two minutes after you leave the app.
-- Tap the card or a widget: the app opens at what needs you. Nothing can be approved from the card or a widget.
-- Add the widgets "Needs you" and "Agents" to the Home Screen. "Needs you" also fits the Lock Screen. They show the last sync with your Mac.
-- Settings, Widgets & Live Activity: turn the Live Activity off, or show agent titles in widgets. Titles are off at first.
+What to test. Points marked (Mac) need a newer Superagent on the Mac than 2.1.38-beta.17.
 
-Known: the Live Activity has not been tried on a real iPhone before this build. A card can only start while the app is open, and ends after eight hours at most. With several Macs it follows one.
+New: Apple Watch app
+- Open Superagent on your Watch: it shows how many agents need you, and the agents of each project. Add "Needs you" to a watch face or the Smart Stack.
+- (Mac) Choose Talk to Conductor or an agent, say or type a message, read it again, then send it. Until the Mac is updated, the Watch says "Open on iPhone" instead.
+- Questions and approvals stay on the iPhone. A message from the Watch never counts as your yes: a release, a merge or a deletion still asks you on the Mac or iPhone.
+
+New: update the Mac from the iPhone or iPad (Mac)
+- Settings, Update: check for updates, see the download, then "Restart and update". Working agents stop and carry on after the restart.
+
+New: your own agents on iPhone and iPad (Mac)
+- "Your agents" in the project list opens the agents you made on your Mac. Add something, then look for it on the Mac.
+- Try it with the Mac offline too: what you add is kept and saved when the Mac is back. Agents from other people open only on the Mac.
+
+New: decisions one by one (Mac)
+- When several things wait for you, tap "One by one" and answer them in turn. Something answered on the Mac meanwhile must not be answered again here.
+
+New: one search
+- The Search icon and the search box above the projects open the same search, ready to type. It finds chats, projects, actions and what was said.
+
+Known: the Watch app has not been tried on a real Watch before this build. Please check that sending works, that text is hidden when your wrist is down, and that the count is right. The count is only as fresh as the time shown next to it.
