@@ -59,18 +59,32 @@ struct WorkFacts: Codable, Hashable, Sendable {
 /// The card in words: is Superagent still working? One place for the Lock Screen and every Island size.
 struct WorkGlance: Equatable {
     enum Phase: Equatable { case working, needsYou, finished, away, lastSeen }
+    /// A number with its word, on the card's right: "4 to check". What the headline does not already say.
+    struct Figure: Equatable {
+        var value: String
+        var label: String
+        var text: String { "\(value) \(label)" }
+    }
     var phase: Phase
     var headline: String
-    var detail: String
-    /// Compact Island: how many, and the state in a word.
-    var count: String?
+    /// The quiet line under it; nil while the running clock says enough.
+    var note: String?
+    var figures: [Figure] = []
+    /// Compact Island: the state in a word or number.
     var word: String
-    var symbol: String
     /// Runs by itself, so it ends where the Mac's word ends: nothing keeps moving on old facts.
     var timer: ClosedRange<Date>?
-    /// "As of 10:14", for states that are true now.
+    /// "10:14", for states that are true now.
     var asOf: String?
     var url: URL
+
+    /// The figures as words, where there is no room for them on the right.
+    var detail: String { figures.map(\.text).joined(separator: " · ") }
+    /// The numbers are old: they are drawn quietly and in the past tense.
+    var old: Bool { phase == .away || phase == .lastSeen }
+    var spoken: String {
+        (["Superagent", headline, note] + figures.map(\.text) + [asOf.map { "as of \($0)" }]).compactMap { $0 }.joined(separator: ", ")
+    }
 
     init(_ state: WorkActivityAttributes.ContentState, _ card: WorkActivityAttributes, stale: Bool, now: Date = Date()) {
         self.init(state.opened(with: card.key), machineId: card.machineId, stale: stale, now: now)
@@ -91,32 +105,35 @@ struct WorkGlance: Equatable {
         url = link.url!
 
         guard let f = facts else {
-            (phase, headline, detail, word, symbol) = (.lastSeen, "Open to check", "No news from your Mac", "Check", "clock.arrow.circlepath")
+            (phase, headline, note, word) = (.lastSeen, "Open to check", "No news from your Mac", "Check")
             return
         }
-        let ready = f.ready > 0 ? "\(f.ready) ready to check" : nil
+        // The app's own word for it, in the sidebar and the Conductor's counts.
+        let ready: [Figure] = f.ready > 0 ? [.init(value: "\(f.ready)", label: "to check")] : []
         // What it did when last heard of, in the past tense.
-        let then = f.needsYou > 0 ? "\(f.needsYou) needed you" : f.working > 0 ? "\(f.working) \(f.working == 1 ? "was" : "were") working" : "All finished"
+        let then: [Figure] = f.needsYou > 0 ? [.init(value: "\(f.needsYou)", label: "needed you")]
+            : f.working > 0 ? [.init(value: "\(f.working)", label: f.working == 1 ? "was working" : "were working")] : []
         if f.away == true {
-            (phase, headline, detail, word, symbol) = (.away, "Mac away", "Last seen \(clock(f.at)) · \(then)", "Away", "moon.zzz.fill")
+            (phase, headline, note, word) = (.away, "Mac away", "Last seen \(clock(f.at))", "Away")
+            figures = then
         } else if stale || now >= date(f.until) {
-            (phase, headline, detail, word, symbol) = (.lastSeen, "Last seen \(clock(f.at))", "\(then) · Open to check", clock(f.at), "clock.arrow.circlepath")
+            (phase, headline, note, word) = (.lastSeen, "Last seen \(clock(f.at))", "Open for the latest", clock(f.at))
+            figures = then
         } else if f.needsYou > 0 {
-            (phase, headline, word, symbol) = (.needsYou, "\(agents(f.needsYou)) \(f.needsYou == 1 ? "needs" : "need") you", "Needs you", "hand.raised.fill")
-            detail = f.working > 0 ? "\(f.working) still working" : ready ?? "Nothing else is running"
-            count = "\(f.needsYou)"
-            asOf = "As of \(clock(f.at))"
+            (phase, headline, note, word) = (.needsYou, "\(agents(f.needsYou)) \(f.needsYou == 1 ? "needs" : "need") you", "Open to answer", "Needs you")
+            figures = (f.working > 0 ? [.init(value: "\(f.working)", label: "working")] : []) + ready
+            asOf = clock(f.at)
         } else if f.working > 0 {
-            (phase, headline, word, symbol) = (.working, "Still working", "Working", "gearshape.2.fill")
-            let steps = f.done.flatMap { d in f.total.map { "\(d) of \($0) steps" } }
-            detail = [agents(f.working), steps ?? ready].compactMap { $0 }.joined(separator: " · ")
-            count = "\(f.working)"
-            asOf = "As of \(clock(f.at))"
+            (phase, headline, word) = (.working, "\(agents(f.working)) working", "\(f.working)")
+            if let done = f.done, let total = f.total { figures = [.init(value: "\(done)/\(total)", label: "steps")] }
+            figures += ready
+            asOf = clock(f.at)
             if let since = f.since, since < f.until { timer = date(since)...date(f.until) }
         } else {
-            (phase, headline, word, symbol) = (.finished, "Finished \(clock(f.finishedAt ?? f.at))", "Done", "checkmark.circle.fill")
-            detail = ready ?? "Nothing is running"
-            asOf = "As of \(clock(f.at))"
+            (phase, headline, word) = (.finished, "Finished \(clock(f.finishedAt ?? f.at))", "Done")
+            note = f.ready > 0 ? "Open to check" : "Nothing is running"
+            figures = ready
+            asOf = clock(f.at)
         }
     }
 }

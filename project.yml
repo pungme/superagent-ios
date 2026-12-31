@@ -193,6 +193,10 @@ targets:
       - Shared/SummaryPresentation.swift
       - Shared/SummaryRoute.swift
       - Shared/WorkActivityAttributes.swift
+      # The app's mark in the icon colour the phone wears (kept in the app group ShareInbox names).
+      - Shared/SuperagentMark.swift
+      - Shared/AppIconColour.swift
+      - Shared/ShareInbox.swift
     info:
       path: SuperAgentWidgets/Info.plist
       properties:

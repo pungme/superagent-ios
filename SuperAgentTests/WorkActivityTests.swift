@@ -22,7 +22,7 @@ final class WorkActivityTests: XCTestCase {
         f.since = ms - 600_000
         let g = glance(f)
         XCTAssertEqual(g.phase, .working)
-        XCTAssertEqual([g.headline, g.detail, g.word, g.count], ["Still working", "3 agents · 4 ready to check", "Working", "3"])
+        XCTAssertEqual([g.headline, g.detail, g.word, g.asOf], ["3 agents working", "4 to check", "3", clock(f.at)])
         // The clock runs by itself, so it has to end where the Mac's word does.
         XCTAssertEqual(g.timer?.lowerBound, Date(timeIntervalSince1970: f.since! / 1000))
         XCTAssertEqual(g.timer?.upperBound, Date(timeIntervalSince1970: f.until / 1000))
@@ -30,13 +30,14 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertNil(glance(f).timer, "Not known: no time is invented")
         var one = facts(0, 1, 4)
         one.done = 3; one.total = 7
-        XCTAssertEqual(glance(one).detail, "1 agent · 3 of 7 steps")
+        XCTAssertEqual([glance(one).headline, glance(one).detail], ["1 agent working", "3/7 steps · 4 to check"])
     }
     func testNeedsYouWinsAndSaysWhetherTheRestGoesOn() {
         XCTAssertEqual(glance(facts(1, 2)).headline, "1 agent needs you")
-        XCTAssertEqual(glance(facts(1, 2)).detail, "2 still working")
+        XCTAssertEqual(glance(facts(1, 2, 4)).detail, "2 working · 4 to check")
+        XCTAssertEqual(glance(facts(1, 2)).note, "Open to answer")
         XCTAssertEqual(glance(facts(2, 0)).headline, "2 agents need you")
-        XCTAssertEqual(glance(facts(2, 0)).detail, "Nothing else is running")
+        XCTAssertTrue(glance(facts(2, 0)).figures.isEmpty)
         XCTAssertNil(glance(facts(1, 2)).timer)
     }
     func testFinished() {
@@ -44,7 +45,9 @@ final class WorkActivityTests: XCTestCase {
         f.finishedAt = ms - 300_000
         XCTAssertEqual(glance(f).phase, .finished)
         XCTAssertEqual(glance(f).headline, "Finished \(clock(ms - 300_000))")
-        XCTAssertEqual(glance(f).detail, "Nothing is running")
+        XCTAssertEqual(glance(f).note, "Nothing is running")
+        f.ready = 2
+        XCTAssertEqual([glance(f).note, glance(f).detail], ["Open to check", "2 to check"])
         XCTAssertEqual(glance(f).word, "Done")
     }
     func testOldNewsIsLastSeenNeverWorking() {
@@ -54,9 +57,11 @@ final class WorkActivityTests: XCTestCase {
         for g in [glance(f, stale: true), glance(f, at: now.addingTimeInterval(600))] {
             XCTAssertEqual(g.phase, .lastSeen)
             XCTAssertEqual(g.headline, "Last seen \(clock(f.at))")
-            XCTAssertEqual(g.detail, "3 were working · Open to check")
+            XCTAssertEqual([g.note, g.detail], ["Open for the latest", "3 were working"])
             XCTAssertNil(g.timer)
-            XCTAssertNil(g.count)
+            XCTAssertNil(g.asOf)
+            XCTAssertTrue(g.old)
+            XCTAssertEqual(g.spoken, "Superagent, Last seen \(clock(f.at)), Open for the latest, 3 were working")
         }
         XCTAssertEqual(glance(nil).headline, "Open to check")
     }
@@ -65,7 +70,7 @@ final class WorkActivityTests: XCTestCase {
         f.away = true
         f.since = ms - 600_000
         let g = glance(f)
-        XCTAssertEqual([g.headline, g.detail, g.word], ["Mac away", "Last seen \(clock(f.at)) · 1 was working", "Away"])
+        XCTAssertEqual([g.headline, g.note, g.detail, g.word], ["Mac away", "Last seen \(clock(f.at))", "1 was working", "Away"])
         XCTAssertNil(g.timer)
         XCTAssertEqual(glance(f, stale: true).phase, .away)
     }
@@ -98,8 +103,8 @@ final class WorkActivityTests: XCTestCase {
         let state = try JSONDecoder().decode(WorkActivityAttributes.ContentState.self, from: forged)
         for at in [now, now.addingTimeInterval(86_400)] {
             let g = WorkGlance(state, card, stale: false, now: at)
-            XCTAssertEqual([g.headline, g.detail, g.word], ["Open to check", "No news from your Mac", "Check"])
-            XCTAssertNil(g.count)
+            XCTAssertEqual([g.headline, g.note, g.word], ["Open to check", "No news from your Mac", "Check"])
+            XCTAssertTrue(g.figures.isEmpty)
             XCTAssertNil(g.timer)
             XCTAssertEqual(g.url.absoluteString, "superagent://summary?machine=mac")
         }
@@ -173,7 +178,7 @@ final class WorkActivityTests: XCTestCase {
         f.since = ms - 8 * 3_600_000; f.until = 0
         for at in [now, now.addingTimeInterval(-60)] {
             let g = glance(f, at: at)
-            XCTAssertEqual([g.headline, g.detail], ["Last seen \(clock(f.at))", "2 were working · Open to check"])
+            XCTAssertEqual([g.headline, g.detail], ["Last seen \(clock(f.at))", "2 were working"])
             XCTAssertNil(g.timer)
         }
     }

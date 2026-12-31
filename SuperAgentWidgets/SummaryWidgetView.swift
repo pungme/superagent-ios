@@ -14,6 +14,7 @@ struct SummaryWidgetView: View {
     @Environment(\.widgetFamily) private var systemFamily
     private var family: WidgetFamily { previewFamily ?? systemFamily }
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.widgetRenderingMode) private var rendering
     @Environment(\.dynamicTypeSize) private var textSize
     private var p: SummaryPresentation { entry.presentation }
     private var widgetBackground: Color {
@@ -23,8 +24,7 @@ struct SummaryWidgetView: View {
         Color(nsColor: .windowBackgroundColor)
         #endif
     }
-    private var accentNeeds: Color { colorScheme == .dark ? .orange : Color(red: 0.62, green: 0.28, blue: 0.03) }
-    private var accent: Color { needs ? accentNeeds : .blue }
+    private var accentNeeds: Color { CardLook(dark: colorScheme == .dark).ask }
     private var isAccessory: Bool {
         #if os(iOS)
         [.accessoryCircular, .accessoryRectangular, .accessoryInline].contains(family)
@@ -62,12 +62,13 @@ struct SummaryWidgetView: View {
         EmptyView()
         #endif
     }
+    /// The app's mark and what the widget is about, as the Live Activity begins.
     private var header: some View {
-        HStack {
-            Label(needs ? "Needs you" : "Agents", systemImage: needs ? "hand.raised.fill" : "sparkles")
-                .font(.caption.weight(.semibold)).foregroundStyle(accent).widgetAccentable()
+        HStack(spacing: 6) {
+            SuperagentMark(size: 18, cutOut: rendering != .fullColor).widgetAccentable()
+            Text(needs ? "Needs you" : "Agents").font(.caption.weight(.semibold))
+                .foregroundStyle(needs && p.fresh && count > 0 ? AnyShapeStyle(CardLook(dark: colorScheme == .dark).ask) : AnyShapeStyle(.primary))
             Spacer(minLength: 0)
-            if family != .systemSmall { Text("SUPERAGENT").font(.system(size: 9, weight: .semibold, design: .rounded)).foregroundStyle(.secondary) }
         }
     }
     /// The large widget: how many of each, then one row per agent. The number of rows follows the
