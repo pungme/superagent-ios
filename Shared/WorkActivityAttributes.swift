@@ -82,8 +82,10 @@ struct WorkGlance: Equatable {
     var detail: String { figures.map(\.text).joined(separator: " · ") }
     /// The numbers are old: they are drawn quietly and in the past tense.
     var old: Bool { phase == .away || phase == .lastSeen }
+    /// For VoiceOver. The running clock as its start: it stays true, and is not read out every second.
     var spoken: String {
-        (["Superagent", headline, note] + figures.map(\.text) + [asOf.map { "as of \($0)" }]).compactMap { $0 }.joined(separator: ", ")
+        let since = timer.map { "since \($0.lowerBound.formatted(date: .omitted, time: .shortened))" }
+        return (["Superagent", headline, since, note] + figures.map(\.text) + [asOf.map { "as of \($0)" }]).compactMap { $0 }.joined(separator: ", ")
     }
 
     init(_ state: WorkActivityAttributes.ContentState, _ card: WorkActivityAttributes, stale: Bool, now: Date = Date()) {

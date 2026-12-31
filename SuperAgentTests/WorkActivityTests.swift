@@ -26,7 +26,10 @@ final class WorkActivityTests: XCTestCase {
         // The clock runs by itself, so it has to end where the Mac's word does.
         XCTAssertEqual(g.timer?.lowerBound, Date(timeIntervalSince1970: f.since! / 1000))
         XCTAssertEqual(g.timer?.upperBound, Date(timeIntervalSince1970: f.until / 1000))
+        // VoiceOver hears since when, not every second.
+        XCTAssertEqual(g.spoken, "Superagent, 3 agents working, since \(clock(f.since!)), 4 to check, as of \(clock(f.at))")
         f.since = nil
+        XCTAssertEqual(glance(f).spoken, "Superagent, 3 agents working, 4 to check, as of \(clock(f.at))")
         XCTAssertNil(glance(f).timer, "Not known: no time is invented")
         var one = facts(0, 1, 4)
         one.done = 3; one.total = 7
