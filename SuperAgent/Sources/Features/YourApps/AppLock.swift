@@ -29,7 +29,7 @@ enum AppLock {
 
     enum Failure: LocalizedError {
         case rules, notLocked
-        var errorDescription: String? { "This app was not opened, because it could not be shut off from the internet." }
+        var errorDescription: String? { "This agent was not opened, because it could not be shut off from the internet." }
     }
 
     private static var list: WKContentRuleList?

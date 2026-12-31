@@ -13,7 +13,7 @@ struct YourAppsRow: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "square.grid.2x2").superFont(15).foregroundStyle(Theme.textSecondary).frame(width: 22)
-                        Text("Your apps").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
+                        Text("Your agents").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
                     }
@@ -61,7 +61,7 @@ struct YourAppsView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.panel)
-                .navigationTitle("Your apps")
+                .navigationTitle("Your agents")
                 .navigationBarTitleDisplayMode(.inline)
                 // Also on the way back from an app: it can be gone from the Mac by then.
                 .onAppear { Task { await apps.load() } }
@@ -74,11 +74,11 @@ struct YourAppsView: View {
     @ViewBuilder
     private var content: some View {
         if apps.list == nil {
-            if !apps.reachable { note("Your Mac is offline", "Your apps are on your Mac. They show here once it is connected.") }
-            else if let f = apps.failed { note("Could not load your apps", f) { Task { await apps.load() } } }
+            if !apps.reachable { note("Your Mac is offline", "Your agents are on your Mac. They show here once it is connected.") }
+            else if let f = apps.failed { note("Could not load your agents", f) { Task { await apps.load() } } }
             else { ProgressView() }
         } else if apps.shown.isEmpty, apps.lost.isEmpty {
-            note("No apps here yet", "Apps you make in Superagent on your Mac open here." + (others.map { "\n" + $0 } ?? ""))
+            note("No agents here yet", "Agents you make in Superagent on your Mac open here." + (others.map { "\n" + $0 } ?? ""))
         } else {
             list
         }
@@ -87,7 +87,7 @@ struct YourAppsView: View {
     private var list: some View {
         List {
             if !apps.reachable {
-                Text("Your Mac is offline. Apps you opened on this \(device) before still work.")
+                Text("Your Mac is offline. Agents you opened on this \(device) before still work.")
                     .superFont(13).foregroundStyle(Theme.textSecondary).listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             Section {
@@ -118,7 +118,7 @@ struct YourAppsView: View {
 
     private var others: String? {
         guard let n = apps.list?.others, n > 0 else { return nil }
-        return n == 1 ? "1 app from someone else opens only on your Mac." : "\(n) apps from other people open only on your Mac."
+        return n == 1 ? "1 agent from someone else opens only on your Mac." : "\(n) agents from other people open only on your Mac."
     }
 
     private var lostSection: some View {
@@ -136,7 +136,7 @@ struct YourAppsView: View {
         } header: {
             Text("Only on this \(device)").textCase(nil)
         } footer: {
-            Text("These apps were deleted on your Mac or open only there now. What you added here last never reached them. Copy it before you remove it.").superFont(12.5).foregroundStyle(Theme.textSecondary)
+            Text("These agents were deleted on your Mac or open only there now. What you added here last never reached them. Copy it before you remove it.").superFont(12.5).foregroundStyle(Theme.textSecondary)
         }
         .listRowBackground(Theme.card)
         .confirmationDialog("Remove what was not saved?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -170,11 +170,11 @@ struct AppScreen: View {
             notice
             ZStack {
                 Theme.content
-                if session.stopped { note("This app keeps stopping", "What you added is kept.") { session.showSaved() } }
+                if session.stopped { note("This agent keeps stopping", "What you added is kept.") { session.showSaved() } }
                 else if let page { LockedPageView(page: page) }
                 else if let why = notLocked { note("Not opened", why) }
                 else if session.canShow { ProgressView() }
-                else if let why = session.cannotOpen { note("This app did not open", why) { Task { await session.check() } } }
+                else if let why = session.cannotOpen { note("This agent did not open", why) { Task { await session.check() } } }
                 else if !apps.reachable { note("Your Mac is offline", "\(app.name) was not opened on this \(device) before. It opens once your Mac is connected.") }
                 else { ProgressView() }
             }
@@ -254,14 +254,14 @@ struct AppScreen: View {
                 Button("Keep this \(device)'s") { Task { await session.settle(.phones) } }
                 Button("Keep the Mac's") { Task { await session.settle(.macs) } }
             }
-        case .full: bar("Not saved. This app is full: it can keep 5 MB. Remove something in it first.") {}
+        case .full: bar("Not saved. This agent is full: it can keep 5 MB. Remove something in it first.") {}
         case .notSaved(let why): bar("Not saved on your Mac. It is kept on this \(device). \(why)") {}
         case .gone(let why): bar(session.isUnsaved ? "Not saved. \(why) What you added is kept on this \(device)." : why) {}
         case .unreadable(let why): bar(why) {}
-        case .phoneFull: bar("Not saved. This \(device) has no room left. Do not close the app, and free some space.") {}
+        case .phoneFull: bar("Not saved. This \(device) has no room left. Keep this open, and free some space.") {}
         case nil:
             if session.somethingLost {
-                bar("Something you just entered was not saved, though the app may still show it.") {
+                bar("Something you just entered was not saved, though the agent may still show it.") {
                     Button("Show what is saved") { session.showSaved() }
                 }
             } else if !apps.reachable, session.canShow {

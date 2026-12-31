@@ -173,7 +173,7 @@ final class AppSession: Identifiable {
                 if a.full == true { takeBack(); trouble = .full; return }
                 tries += 1
                 if a.unsaved == true { trouble = .notSaved("Your Mac could not write it to its disk. Free some space there.") }
-                else if tries > 3 { trouble = .notSaved("The app on your Mac does not answer. It is tried again.") }
+                else if tries > 3 { trouble = .notSaved("The agent on your Mac does not answer. It is tried again.") }
             } catch let e as RpcError where e != .notConnected && ["not-found", "unavailable", "bad-params"].contains(e.code) {
                 trouble = .gone(e.message)
                 return
@@ -306,7 +306,7 @@ final class AppSession: Identifiable {
                 var d = o.data.text.map { Data($0.utf8) }
                 if d == nil { d = try await pieces(o.data.bytes, o.data.rev, path: nil) }
                 guard let d else { continue }
-                guard let read = Entries(object: d) else { throw RpcError(code: Self.unreadable, message: "What this app keeps cannot be read on this device. It still opens on your Mac.") }
+                guard let read = Entries(object: d) else { throw RpcError(code: Self.unreadable, message: "What this agent keeps cannot be read on this device. It still opens on your Mac.") }
                 data = read
             }
             return Fetched(page: o.page, files: o.files.map { File(path: $0.path, type: $0.type, hash: $0.hash) }, rev: o.data.rev, data: data)

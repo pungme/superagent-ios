@@ -84,7 +84,7 @@ final class DemoApps: AppsLink {
     private func answer(_ method: String, _ p: [String: JSONValue]) throws -> Data {
         if method == "apps.list" { return try JSONEncoder().encode(WireAppList(apps: kept.map(\.app), others: others)) }
         guard let i = kept.firstIndex(where: { $0.app.id == p["id"]?.stringValue }) else {
-            throw RpcError(code: "not-found", message: "This app is not on your Mac any more.")
+            throw RpcError(code: "not-found", message: "This agent is not on your Mac any more.")
         }
         let page = Data(kept[i].page.utf8), data = Self.object(kept[i].data), rev = appHash(Raw(data))
         switch method {

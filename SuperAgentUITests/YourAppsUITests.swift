@@ -1,6 +1,6 @@
 import XCTest
 
-/// "Your apps" with a stand-in Mac: the list, an app open and used by a finger, and what is said when it is not saved.
+/// "Your agents" with a stand-in Mac: the list, an app open and used by a finger, and what is said when it is not saved.
 /// Pictures: TEST_RUNNER_APPS_SHOTS=<dir>. A hostile page under a finger: TEST_RUNNER_APPS_PAGE=<page.html>.
 @MainActor
 final class YourAppsUITests: XCTestCase {
@@ -17,7 +17,7 @@ final class YourAppsUITests: XCTestCase {
     }
     private func openList() {
         row.tap()
-        XCTAssertTrue(app.navigationBars["Your apps"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Your agents"].waitForExistence(timeout: 5))
     }
     private func openFreezer() {
         app.staticTexts["Freezer"].firstMatch.tap()
@@ -87,7 +87,7 @@ final class YourAppsUITests: XCTestCase {
         XCTAssertTrue(status("Not saved on your Mac yet"))
         shoot("offline-added-\(word)")
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(says("Apps you opened on this"))
+        XCTAssertTrue(says("Agents you opened on this"))
         app.staticTexts["Habits"].firstMatch.tap()
         XCTAssertTrue(says("was not opened on this"))
         shoot("offline-first-time-\(word)")
@@ -134,14 +134,14 @@ final class YourAppsUITests: XCTestCase {
         launch(["-appsStops"], look: look)
         openList()
         app.staticTexts["Freezer"].firstMatch.tap()
-        XCTAssertTrue(says("This app keeps stopping", 20))
+        XCTAssertTrue(says("This agent keeps stopping", 20))
         XCTAssertTrue(app.buttons["Try again"].exists)
         shoot("stops-\(word)")
     }
     func testKeepsStoppingLight() { stops(.light, "light") }
     func testKeepsStoppingDark() { stops(.dark, "dark") }
 
-    /// The way in the note to App Review, word for word: Try the demo, Your apps (iPhone: Projects tab; iPad: sidebar), Freezer.
+    /// The way in the note to App Review, word for word: Try the demo, Your agents (iPhone: Projects tab; iPad: sidebar), Freezer.
     func testTheWayForAppReview() {
         continueAfterFailure = false
         XCUIDevice.shared.appearance = .light
@@ -213,7 +213,7 @@ final class YourAppsUITests: XCTestCase {
     func testNoAppsYet() {
         launch(["-appsNone"])
         openList()
-        XCTAssertTrue(says("No apps here yet"))
+        XCTAssertTrue(says("No agents here yet"))
         shoot("none-light")
     }
     func testAnOlderMacShowsNothingOfIt() {
