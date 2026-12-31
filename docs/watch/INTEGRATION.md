@@ -42,6 +42,7 @@ Commands:
 - Commands run by other programs than those above (`nix-shell --run`, `pwsh -c`, `expect`, `awk`'s `system()`), or started by opening a file (`open x.command`).
 - `gh repo archive`, `gh repo sync --force`, `rclone`, `psql -f`, `pm2`, `systemd-run`, `brew uninstall`.
 - `git push` goes by the branch's name. When Git is set up so that a branch with another name pushes to main (`push.default=upstream` or `remote.<name>.push` in the settings, with a branch that follows `origin/main`), a plain push is not asked about. Setting that in the same command, before a push of the current branch by its name, is.
+- Writing into Git's own files or giving it settings as variables, in the same command as a push, is asked about, but not in every spelling: `dd of=.git/HEAD`, `.GIT/HEAD`, a path only known when it runs (`$G/HEAD`, `$(git rev-parse --git-dir)/HEAD`), replacing the `.git` file itself, and `env GIT_CONFIG_GLOBAL=... git push` pass.
 - A program it does not know by name (a company's own deploy tool, `docker compose up`, `ansible`), or a compiled one, is not asked about.
 - Python, Node and other languages are searched for known words only. A name put together while it runs, or a script such a program starts, is not seen.
 - A script that was already there before the turn may delete: builds and tests clean up after themselves. Its releases, deploys, merges and pushes are seen.
