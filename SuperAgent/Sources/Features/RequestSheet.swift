@@ -34,6 +34,9 @@ struct RequestToAnswer: Identifiable, Hashable {
         (self.chatId, requestId, toolName, words) = (chatId, ask.id, nil, ask.title)
     }
 
+    /// Use of a key or a login: the Mac's own copy by its id is about these.
+    var isSecure: Bool { ["__run_with_key", "__sign_in"].contains { (toolName ?? "").hasSuffix($0) } }
+
     /// The key box: a key is pasted on the Mac only.
     var isKeyBox: Bool { (toolName ?? "").hasSuffix("__ask_for_key") || requestId.hasPrefix("key-") }
 }
@@ -105,6 +108,8 @@ struct RequestSheet: View {
     @State private var answerRest = AnswerRest()
     @State private var walk: DecisionWalk
     @State private var moving: Task<Void, Never>?
+    /// For one alone: what stands over it once it is over. Several say it under each.
+    @State private var title = RequestStanding.waiting.title
 
     init(connection: Connection, request: RequestToAnswer) {
         self.connection = connection
@@ -138,7 +143,8 @@ struct RequestSheet: View {
             .transaction { $0.animation = nil }
             .background(Theme.content)
             // In the title, so nothing below it moves when the link drops.
-            .navigationTitle(connection.state == .connected ? "Waiting for you" : "Not connected to your Mac")
+            .navigationTitle(connection.state != .connected ? "Not connected to your Mac" : several ? "Waiting for you" : title)
+            .onPreferenceChange(RequestTitle.self) { title = $0 ?? RequestStanding.waiting.title }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -149,16 +155,10 @@ struct RequestSheet: View {
         }
         .accessibilityIdentifier("request-sheet")
         .task { await follow() }
-        // The keyboard of the chat under it would cover the answers. A chat that is only just opening takes it up to
-        // half a second late (ChatView.focusForKeyboard).
-        .task {
-            for wait in [0, 250, 450] {
-                try? await Task.sleep(for: .milliseconds(wait))
-                if Task.isCancelled { return }
-                KeyboardRoom.dismiss()
-            }
-        }
-        .onDisappear { moving?.cancel() }
+        // The keyboard of the chat under it would cover the answers. Once: a chat that is only just opening leaves it
+        // alone while this is up (ChatView.focusForKeyboard).
+        .onAppear { KeyboardRoom.sheetCame() }
+        .onDisappear { KeyboardRoom.sheetWent(); moving?.cancel() }
     }
 
     // MARK: Where the person is
@@ -297,11 +297,7 @@ struct RequestSheet: View {
 
     /// What became of it while it was on screen. Out of time is said on the card.
     static func settled(_ end: ApprovalStates.End?) -> String? {
-        switch end?.outcome {
-        case .approved: "Already answered: allowed."
-        case .denied: "Already answered: not allowed."
-        default: nil
-        }
+        RequestStanding.of(end).line()
     }
 
     private func settle(_ d: Decision, _ text: String) {
@@ -432,6 +428,12 @@ private struct QuestionStep<Who: View>: View {
     }
 }
 
+/// What became of the one request on the sheet, for the sheet's title.
+struct RequestTitle: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) { value = value ?? nextValue() }
+}
+
 /// The whole request with its answers, or one line that says why it cannot be answered here. It used to be left to
 /// the agent's chat, which opens at its end: nothing there once the agent had gone on (2026-12-30).
 struct RequestCard: View {
@@ -440,19 +442,42 @@ struct RequestCard: View {
     /// Answered here, in the words that stand on the sheet for a moment.
     let answered: (String) -> Void
     @State private var ask: SecureAsk?
-    @State private var states = ApprovalStates()
+    /// The card's own time ran out by this device's clock; for the id it was about.
+    @State private var clockOver = false
+    /// The Mac said that it no longer waits for this one (its place in the chat: an id may come again).
+    @State private var refused: Int?
+    /// "Show again" on an ordinary permission: the id it waits under now.
+    @State private var newId: String?
     @State private var problem: String?
+    /// A key's or a login's: the Mac holds no such request (`problem` says so).
+    @State private var gone = false
+    /// Looked for, and not in the chat on this device. Nobody knows here whether it waits.
+    @State private var notHere = false
     /// "Show again" was tapped: the new card takes this one's place when it comes.
     @State private var shownAgain = false
     @Environment(\.answerRest) private var answerRest
 
     /// Ordinary permissions also open by their exact ID (a widget, the Watch): their existing card keeps its guard.
-    private var normalRequest: WireEvent? {
-        events.last { event in
-            if case let .approval(id, _, _, _, _, _, _, _) = event.data { return id == request.requestId }
-            return false
+    private var normalRequest: WireEvent? { OpenRequest.plain(newId ?? request.requestId, in: events) }
+
+    /// Always from the events as they are now. Kept apart it was only brought up to date when the newest event changed,
+    /// so a request that landed anywhere else stood there without its buttons.
+    private var states: ApprovalStates { ApprovalStates(events) }
+
+    /// nil while the request itself is not here yet.
+    private var standing: RequestStanding? {
+        if let e = normalRequest, case let .approval(id, _, _, _, _, _, _, _) = e.data {
+            return .of(states.end(id, e.seq), clockOver: clockOver, refused: refused == e.seq)
         }
+        return ask.map { .of(states.ended[$0.id], clockOver: clockOver) }
     }
+    private var until: Date {
+        if case let .approval(_, _, _, _, expiresAt, _, _, _) = normalRequest?.data, expiresAt > 0 {
+            return Date(timeIntervalSince1970: expiresAt / 1000)
+        }
+        return normalRequest == nil ? ask?.expires ?? .distantFuture : .distantFuture
+    }
+    private var over: Bool { standing.map { $0 != .waiting } ?? gone }
 
     private var linked: Bool { connection.state == .connected }
     private var events: [WireEvent] { connection.transcripts[request.chatId]?.events ?? [] }
@@ -469,8 +494,8 @@ struct RequestCard: View {
                                   shownAgain = true
                                   do { try await connection.askAgain(id: ask.id) } catch { shownAgain = false; throw error }
                               })
-                    .id(ask.id)
-                if let line = RequestSheet.settled(states.ended[ask.id]) { said(line) }
+                    .id(ask)
+                if let line = standing?.line() { said(line) }
             } else {
                 if !request.words.isEmpty {
                     Text(request.words).superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
@@ -488,11 +513,15 @@ struct RequestCard: View {
                 }
             }
         }
-        .onChange(of: ask?.id) { answerRest?.changed() }
+        .onChange(of: ask) { answerRest?.changed() }
         // Its end, answered on the Mac or out of time, comes with the chat's events.
         .onAppear { connection.subscribe(chatId: request.chatId) }
         .onDisappear { connection.unsubscribe(chatId: request.chatId) }
-        .onChange(of: events.last?.seq, initial: true) { look() }
+        .onChange(of: states, initial: true) { look() }
+        .modifier(RequestClock(until: until, over: $clockOver))
+        // What led here still says that it waits (a widget, the Live Activity): it hears otherwise now.
+        .onChange(of: over || notHere, initial: true) { if over || notHere { CompanionSummaryPublisher.shared.readAgain() } }
+        .preference(key: RequestTitle.self, value: standing == nil && notHere ? "Not on this device" : (standing ?? (gone ? .gone : .waiting)).title)
         .task(id: linked) { await fetch() }
     }
 
@@ -500,21 +529,31 @@ struct RequestCard: View {
     private func normalCard(_ event: WireEvent) -> some View {
         if case let .approval(id, toolName, preview, kind, expiresAt, line, risk, why) = event.data {
             ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk, why: why,
-                         expiresAt: expiresAt, pending: states.open.contains(id), end: states.ended[id],
+                         expiresAt: expiresAt, pending: standing == .waiting, end: states.end(id, event.seq), seq: event.seq,
                          answer: { id, approve, turn in
+                             // Another request has the id by now: that one was not read.
+                             guard connection.isStillAsked(event) else { return }
                              Task {
                                  do {
                                      try await connection.answerApproval(id: id, approve: approve, trustRest: turn)
+                                     CompanionSummaryPublisher.shared.readAgain()
                                      answered(!approve ? "Not allowed" : turn ? "Allowed for this turn" : "Allowed")
-                                 } catch { problem = error.localizedDescription }
+                                 } catch let e as RpcError where e.code == "gone" { refused = event.seq }
+                                 catch { problem = error.localizedDescription }
                              }
-                         }, again: { try await connection.askAgain(id: id) }, verify: {
+                         }, again: {
+                             // Before the call: the Mac sends the new card ahead of its reply.
+                             shownAgain = true
+                             do { try await connection.askAgain(id: id) } catch { shownAgain = false; throw error }
+                         }, verify: {
                              let result = await FaceID.confirm(connection: connection, reason: "Let an agent use your Mac")
                              guard case .ok = result else { return false }
                              connection.noteFaceIdChecked(id)
                              return true
                          })
-            if let problem { said(problem) }
+                .id(event.seq)
+            if let line = standing?.line(handoff: kind == "handoff") { said(line) }
+            else if let problem, standing == .waiting { said(problem) }
         }
     }
 
@@ -525,12 +564,19 @@ struct RequestCard: View {
     }
 
     private func look() {
-        states = ApprovalStates(events)
-        if let old = ask {
+        // The fetch by id knows keys and logins only: its "no longer waiting" is not about a permission that is here.
+        if normalRequest != nil { problem = nil; gone = false; notHere = false }
+        if normalRequest != nil, shownAgain {
+            if let new = OpenRequest.plainAgain(newId ?? request.requestId, in: events) { newId = new; shownAgain = false }
+        } else if let old = ask, let found = OpenRequest.card(old.id, in: events), found != old {
+            // Another request under the same id (a stable Mac that started anew).
+            ask = found
+        } else if let old = ask {
             if shownAgain, let new = OpenRequest.again(old, in: events) { ask = new; shownAgain = false }
         } else if let found = OpenRequest.card(request.requestId, in: events) {
             ask = found
             problem = nil
+            notHere = false
         }
     }
 
@@ -542,13 +588,31 @@ struct RequestCard: View {
             return
         }
         guard ask == nil, normalRequest == nil, linked else { return }
+        if notHere { (problem, notHere) = (nil, false) }
         if (connection.info?.approvals ?? 0) >= 2 {
-            do { let got = try await connection.secureCard(id: request.requestId); if ask == nil { ask = got } }
-            catch let e as RpcError where e.code == "gone" || (e.code == "unavailable" && e != .notConnected) { if ask == nil { problem = e.message } }
-            catch { if linked, ask == nil { problem = "The request did not come through. Close this and try again, or answer it on your Mac." } }
-            return
+            do {
+                let got = try await connection.secureCard(id: request.requestId)
+                if ask == nil { ask = got }
+                return
+            } catch let e as RpcError where e.code == "gone" {
+                // It knows keys and logins only. Of any other request it says the same, waiting or not.
+                if request.isSecure {
+                    if ask == nil, normalRequest == nil { problem = e.message; gone = true }
+                    return
+                }
+            } catch let e as RpcError where e.code == "unavailable" && e != .notConnected {
+                if ask == nil, normalRequest == nil { problem = e.message }
+                return
+            } catch {
+                if linked, ask == nil, normalRequest == nil { problem = "The request did not come through. Close this and try again, or answer it on your Mac." }
+                return
+            }
         }
-        try? await Task.sleep(for: .seconds(8))
-        if !Task.isCancelled, linked, ask == nil { problem = "This request is no longer in the chat on this device. Answer it on your Mac." }
+        var search = RequestSearch(events.last?.seq)
+        while !search.isOver(events.last?.seq) {
+            try? await Task.sleep(for: .milliseconds(500))
+            if Task.isCancelled || ask != nil || normalRequest != nil { return }
+        }
+        if linked { problem = RequestSearch.notHere; notHere = true }
     }
 }

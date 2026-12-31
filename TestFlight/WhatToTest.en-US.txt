@@ -15,6 +15,9 @@ New: your own agents on iPhone and iPad (Mac)
 New: decisions one by one (Mac)
 - When several things wait for you, tap "One by one" and answer them in turn. Something answered on the Mac meanwhile must not be answered again here.
 
+Fixed: the "Waiting for you" sheet
+- It always shows Allow and Deny while a request waits, or says why the request is over. Open one from a notification, a widget or the chat.
+
 New: one search
 - The Search icon and the search box above the projects open the same search, ready to type. It finds chats, projects, actions and what was said.
 

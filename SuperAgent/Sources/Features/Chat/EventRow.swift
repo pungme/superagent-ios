@@ -554,12 +554,18 @@ struct EventRow: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 6)
         case let .secureAsk(ask, _):
-            SecureAskCard(ask: ask, states: approvals,
+            SecureAskCard(ask: ask, states: approvals, seq: event.seq,
                           answer: { try await connection.answerSecure(ask, approve: $0) },
                           again: { try await connection.askAgain(id: ask.id) })
         case let .approval(id, toolName, preview, kind, expiresAt, line, risk, why):
             ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk, why: why,
-                         expiresAt: expiresAt, pending: approvals.open.contains(id), end: approvals.ended[id], answer: answer,
+                         expiresAt: expiresAt, pending: approvals.waits(id, event.seq), end: approvals.end(id, event.seq),
+                         seq: event.seq, newest: approvals.isNewest(id, event.seq),
+                         answer: { id, approve, turn in
+                             // Face ID took its time, and another request has the id by now: that one was not read.
+                             guard connection.isStillAsked(event) else { return }
+                             answer(id, approve, turn)
+                         },
                          again: { try await connection.askAgain(id: id) },
                          verify: {
                              // Letting an agent use the Mac's mouse and keyboard: Face ID
@@ -882,6 +888,10 @@ struct ApprovalCard: View {
     /// Not answered yet, as far as the conversation says.
     let pending: Bool
     var end: ApprovalStates.End? = nil
+    /// Its place in the chat. A stable Mac gives an id again after each start (ApprovalStates): the half second that
+    /// a new card takes no tap is this request's, and an older card's place is its own.
+    var seq = 0
+    var newest = true
     /// Id, yes or no, and whether the yes is for the rest of the turn.
     let answer: (String, Bool, Bool) -> Void
     var again: () async throws -> Void = {}
@@ -898,7 +908,7 @@ struct ApprovalCard: View {
 
     var body: some View {
         Group { if kind == "handoff" { handoff } else { approval } }
-            .modifier(AnswerPlace(rest: rest, key: id, request: waiting ? id : nil))
+            .modifier(AnswerPlace(rest: rest, key: newest ? id : "\(id)@\(seq)", request: waiting ? "\(id)@\(seq)" : nil))
             #if DEBUG
             .background { if TapWatch.arrive != nil { TapWatch.Mark(id: id) } }
             #endif
@@ -917,6 +927,10 @@ struct ApprovalCard: View {
             && !["run_with_key", "sign_in", "ask_for_key"].contains { toolName.hasSuffix("__\($0)") }
     }
 
+    private var overLine: some View {
+        ExpiredLine(again: end?.again == true ? again : nil, withdrawn: end?.withdrawn == true)
+    }
+
     private var handoff: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("The agent needs you", systemImage: "hand.raised")
@@ -929,6 +943,8 @@ struct ApprovalCard: View {
                     Button { decide(true) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                 }
+            } else if expired {
+                overLine
             }
         }
         .padding(12)
@@ -985,7 +1001,7 @@ struct ApprovalCard: View {
                         .accessibilityIdentifier("approval-mac-only")
                 }
             } else if expired {
-                ExpiredLine(again: end?.again == true ? again : nil)
+                overLine
             }
         }
         .padding(12)

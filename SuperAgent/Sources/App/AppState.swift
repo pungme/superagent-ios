@@ -73,6 +73,9 @@ final class AppState {
         // a layout you cannot check.
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-openChat"), i + 1 < args.count { openChatId = args[i + 1] }
+        #if DEBUG
+        HarnessPlainAsk.start(self, c)
+        #endif
         // `-tapNotification <id>`: a notification about that conversation is
         // tapped a few seconds in, as the simulator cannot be sent a real one
         // without notification permission.
