@@ -891,6 +891,12 @@ struct RelayUsage: Sendable, Equatable {
     var day: String
     var bytes: Int
     var limit: Int
+    /// "free" or "plus". Old relays send neither, which reads as free.
+    var tier: String = "free"
+    /// When the relay's Plus grant runs out (it sends this only for Plus).
+    var until: Date? = nil
+
+    var isPlus: Bool { tier == "plus" }
     var fraction: Double { limit > 0 ? min(1, Double(bytes) / Double(limit)) : 0 }
     /// From 80% on the Relay section says so, in place, instead of the day simply ending.
     var isNearLimit: Bool { fraction >= 0.8 }
@@ -905,9 +911,24 @@ struct RelayUsage: Sendable, Equatable {
             : "\(n / 1_000_000) MB"
     }
 
-    /// What the footer says.
+    /// Off until a Plus product exists in App Store Connect. Copy that points at
+    /// Plus must not ship while there is nothing to buy: that is a dead end.
+    nonisolated(unsafe) static var plusForSale = false
+    /// `-openPlus` (debug builds): Settings opens with the Plus sheet up, for screenshots.
+    static var debugOpensPlus: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-openPlus")
+        #else
+        false
+        #endif
+    }
+
+    /// What the footer says. Plus users get no upsell; free users near the limit get the way out.
     var note: String {
-        if isOver { return "Today's \(Self.size(limit)) is used up, so your Mac is out of reach until midnight UTC." }
+        if isPlus { return "Superagent Plus. Resets at midnight UTC." }
+        let sell = Self.plusForSale
+        if isOver { return "Today's \(Self.size(limit)) is used up, so your Mac is out of reach until midnight UTC." + (sell ? " Plus raises it to 5 GB a day." : "") }
+        if isNearLimit && sell { return "Nearly used up. Plus raises the daily limit to 5 GB." }
         return "Resets at midnight UTC. Mirroring a page or the simulator is what spends it; everything else is tiny."
     }
 }

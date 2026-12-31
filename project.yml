@@ -33,6 +33,8 @@ targets:
         # com.apple.developer.private-cloud-compute entitlement: without it, iOS ends the app the
         # moment the PCC model is touched.
         SAPrivateCloudCompute: $(SA_PRIVATE_CLOUD_COMPUTE)
+        # Where the Plus verifier runs (https). Empty = Plus cannot be bought. It points at the relay Worker's /plus routes (deployed 2026-12-13).
+        PlusVerifierURL: "https://superagent-relay.superagent-relay.workers.dev/plus"
         # XcodeGen writes "1.0" / "1" here unless told otherwise, and CI
         # regenerates this file: every upload said 1.0, a closed train, and App
         # Store Connect refused builds 196-200. Take them from the settings above.
@@ -217,6 +219,8 @@ schemes:
         SuperAgentUITests: [test]
     run:
       config: Debug
+      # Local StoreKit testing for Plus. A real Apple product does not exist until it is created in App Store Connect.
+      storeKitConfiguration: SuperAgent/StoreKit/Plus.storekit
     test:
       config: Debug
       targets: [SuperAgentTests, SuperAgentUITests]
