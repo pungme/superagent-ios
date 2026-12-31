@@ -30,6 +30,27 @@ struct DecisionWalkTests {
         #expect(w.ended && w.answered == 3 && w.open.isEmpty)
     }
 
+    /// "Waiting for you" stands only over something that waits.
+    @Test func theTitleIsAboutTheOneOnScreen() {
+        let waits = "Waiting for you"
+        var w = walk([key(1), key(3), q(2)])
+        #expect(w.title(card: waits) == waits)
+        // The card knows better: its time ran out, or it is not on this device.
+        #expect(w.title(card: "Ran out of time") == "Ran out of time")
+        // Answered on the Mac while it was on screen.
+        w.sync(Decision.open([key(3), q(2)]))
+        #expect(w.current?.session.ticket == 1 && w.title(card: waits) == "No longer waiting")
+        w.goOn()
+        #expect(w.title(card: waits) == waits)
+        // Answered here, and looked at again.
+        w.settle(w.cur!, "Allowed")
+        #expect(w.title(card: waits) == "Already answered")
+        w.goOn(); w.putOff()
+        #expect(w.ended && w.title(card: waits) == waits, "the question kept for later still waits")
+        w.show(w.open[0]); w.settle(w.cur!, "Yes"); w.goOn()
+        #expect(w.ended && w.title(card: waits) == "Nothing waiting")
+    }
+
     @Test func laterBackAndClosingAnswerNothing() {
         var w = walk([key(1), q(2), go(3)])
         w.putOff(); #expect(w.current?.session.ticket == 2)
