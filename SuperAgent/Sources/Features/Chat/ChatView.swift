@@ -2028,6 +2028,9 @@ struct ChatView: View {
                 if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
                 // Gone already (Back straight away): not from off screen.
                 if !onScreen { return }
+                // A request stands over it, or is about to: the two took the cursor from each other, and iPadOS
+                // ended the app over it (2026-12-31).
+                if KeyboardRoom.away > 0 || app.summaryRequest != nil { return }
                 // Never out of a field the person is typing in.
                 if !composerFocused, !FirstResponder.isTyping { composerFocused = true }
             }

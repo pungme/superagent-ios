@@ -57,6 +57,9 @@ enum KeyboardRoom {
 }
 
 extension KeyboardRoom {
+    /// Request sheets on screen: no conversation takes the cursor under one.
+    @MainActor static var away = 0
+
     /// Put the keyboard away: whatever field holds it lets go.
     ///
     /// Going somewhere else (Back, a swipe back, another tab, another agent)

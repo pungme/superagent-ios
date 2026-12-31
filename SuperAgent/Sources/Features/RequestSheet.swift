@@ -152,16 +152,10 @@ struct RequestSheet: View {
         }
         .accessibilityIdentifier("request-sheet")
         .task { await follow() }
-        // The keyboard of the chat under it would cover the answers. A chat that is only just opening takes it up to
-        // half a second late (ChatView.focusForKeyboard).
-        .task {
-            for wait in [0, 250, 450] {
-                try? await Task.sleep(for: .milliseconds(wait))
-                if Task.isCancelled { return }
-                KeyboardRoom.dismiss()
-            }
-        }
-        .onDisappear { moving?.cancel() }
+        // The keyboard of the chat under it would cover the answers. Once: a chat that is only just opening leaves it
+        // alone while this is up (ChatView.focusForKeyboard).
+        .onAppear { KeyboardRoom.away += 1; KeyboardRoom.dismiss() }
+        .onDisappear { KeyboardRoom.away -= 1; moving?.cancel() }
     }
 
     // MARK: Where the person is
