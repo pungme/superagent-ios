@@ -143,7 +143,7 @@ struct WorkGlance: Equatable {
     /// For VoiceOver. The running clock as its start: it stays true, and is not read out every second.
     var spoken: String {
         let since = timer.map { "since \($0.lowerBound.formatted(date: .omitted, time: .shortened))" }
-        return (["Superagent", headline, since, note] + figures.map(\.text) + lines.map { "\($0.text) \($0.value)" } + [asOf.map { "as of \($0)" }])
+        return (["Superagent", headline, since, note] + figures.map(\.text) + lines.map { $0.value.isEmpty ? $0.text : "\($0.text) \($0.value)" } + [asOf.map { "as of \($0)" }])
             .compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -227,15 +227,20 @@ struct WorkGlance: Equatable {
             }
             return
         }
-        if f.needsYou > 0, let asked = more.asked {
+        // A time the Mac does not know is left out, not guessed.
+        if f.needsYou > 0 {
             let kinds = [(more.questions ?? 0, "question"), (more.permissions ?? 0, "permission")]
                 .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
-            lines.append(.init(state: .needsYou, text: kinds.isEmpty ? "Waiting for you" : kinds.joined(separator: ", "), value: "since \(time(asked))"))
+            if !kinds.isEmpty || more.asked != nil {
+                lines.append(.init(state: .needsYou, text: kinds.isEmpty ? "Waiting for you" : kinds.joined(separator: ", "),
+                                   value: more.asked.map { "since \(time($0))" } ?? ""))
+            }
         }
         // The clock at the top says it already when there is only that one.
-        if f.working > 1 || (f.working == 1 && f.needsYou > 0), let longest = more.longest {
-            let place = more.projects == 1 ? "At work in 1 project" : "At work in \(more.projects) projects"
-            lines.append(.init(state: .working, text: place, value: f.working == 1 ? "since \(time(longest))" : "longest since \(time(longest))", short: "since \(time(longest))"))
+        if f.working > 1 || (f.working == 1 && f.needsYou > 0), more.projects > 0 || more.longest != nil {
+            let place = more.projects == 0 ? "At work" : more.projects == 1 ? "At work in 1 project" : "At work in \(more.projects) projects"
+            let since = more.longest.map { "since \(time($0))" }
+            lines.append(.init(state: .working, text: place, value: since.map { f.working == 1 ? $0 : "longest \($0)" } ?? "", short: since))
         }
         // "Finished 10:05" is the headline then.
         if phase != .finished, let last = more.last { lines.append(.init(state: .finished, text: "Last finished", value: time(last))) }

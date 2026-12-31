@@ -119,7 +119,9 @@ struct WorkSummary: View {
         return size <= .large ? 3 : size <= .xLarge ? 2 : size <= .xxxLarge ? 1 : 0
     }
     var body: some View {
-        let lines = Array(glance.lines.prefix(Self.room(textSize, island: island)))
+        // Steps, the figures below and a line are more than the 160 points at the largest ordinary size.
+        let full = glance.progress != nil && textSize > .xxLarge
+        let lines = full ? [] : Array(glance.lines.prefix(Self.room(textSize, island: island)))
         let bar = !textSize.isAccessibilitySize && (glance.strip != nil || glance.progress != nil)
         if bar || !lines.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
@@ -211,7 +213,7 @@ struct WorkActivityView: View {
             }
             WorkSummary(glance: glance, look: look)
         }
-        .padding(.horizontal, 16).padding(.vertical, tall ? 13 : 15)
+        .padding(.horizontal, 16).padding(.vertical, tall || textSize.isAccessibilitySize ? 13 : 15)
         .background { if asks, !dimmed { look.askEdge.opacity(look.dark ? 0.07 : 0.09) } }
         .overlay(alignment: .leading) {
             if asks {

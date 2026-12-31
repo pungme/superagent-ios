@@ -14,7 +14,7 @@ struct WidgetSettingsSection: View {
             Toggle("Show agent titles in widgets", isOn: $titles)
                 .onChange(of: titles) { _, _ in CompanionSummaryPublisher.shared.titlesChanged() }
         } header: { Text("Widgets & Live Activity") } footer: {
-            Text("The Live Activity starts while the app is open. Without titles it shows counts and times only.\n\nTitles can be the first words of your own message, and can be read while this device is locked. They stay off while Show Previews is set to Never in iOS Settings.")
+            Text("The Live Activity starts while the app is open. Without titles it shows counts and times only.\n\nTitles can be the first words of your own message, and can be read while this device is locked. When Show Previews is set to Never in iOS Settings, they go the next time you open Superagent.")
         }
         .listRowBackground(Theme.card)
     }

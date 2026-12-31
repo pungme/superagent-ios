@@ -26,6 +26,13 @@ enum WorkSamples {
                 .init(title: "Which photo goes on the poster?", state: "ask", at: ms - 2 * min),
                 .init(title: "Prepare the calendar for the next exhibition", state: "work", at: ms - 134 * min, done: 3, total: 7)])),
             facts(0, 0, 4, .init(projects: 0, last: ms - 6 * min, rows: [.init(title: "New ticket page", state: "done", at: ms - 6 * min)])),
+            // Few work, others wait elsewhere: the Mac counts one project at work.
+            facts(3, 1, 2, .init(projects: 1, questions: 2, permissions: 1, asked: ms - 9 * min, longest: ms - 48 * min, last: ms - 4 * min, rows: [
+                .init(title: "Which photo goes on the poster?", state: "ask", at: ms - 9 * min),
+                .init(title: "Two dates for the opening", state: "ask", at: ms - 5 * min),
+                .init(title: "New ticket page", state: "ask", at: ms - 2 * min)])),
+            facts(0, 1, 2, .init(projects: 1, longest: ms - 134 * min, last: ms - 21 * min, rows: [
+                .init(title: "Prepare the calendar for the next exhibition", state: "work", at: ms - 134 * min, done: 0, total: 7)]), done: 0, total: 7),
         ]
     }
 }
@@ -35,13 +42,16 @@ enum WorkSamples {
 final class WorkCardTests: XCTestCase {
     private func height(_ v: some View, _ size: DynamicTypeSize) throws -> CGFloat {
         let r = ImageRenderer(content: v.dynamicTypeSize(size).environment(\.colorScheme, .dark))
+        r.scale = 3 // as the iPhones have it; at 1 every line is rounded up
         return try XCTUnwrap(r.uiImage).size.height
     }
     func testNothingIsCutOff() throws {
         var tallest: CGFloat = 0
         for size in DynamicTypeSize.allCases {
             for titles in [false, true] {
-                for (i, f) in WorkSamples.rich(titles: titles).enumerated() {
+                var older = WorkSamples.rich(titles: titles)[2]
+                older.more = nil
+                for (i, f) in (WorkSamples.rich(titles: titles) + [older]).enumerated() {
                     let g = WorkGlance(f, machineId: "m", stale: false, now: Date())
                     for width in [343.0, 371, 408] {
                         let h = try height(WorkActivityView(glance: g).frame(width: width), size)

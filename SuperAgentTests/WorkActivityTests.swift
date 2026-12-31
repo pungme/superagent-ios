@@ -106,6 +106,16 @@ final class WorkActivityTests: XCTestCase {
         let bare = WorkSamples.rich(titles: true, now: now)[2].untitled
         XCTAssertFalse(String(decoding: try! JSONEncoder().encode(bare), as: UTF8.self).contains("poster"))
     }
+    func testAtWorkCountsWhereSomebodyWorksAndSaysNoTimeItDoesNotKnow() {
+        var f = WorkSamples.rich(titles: false, now: now)[4]
+        XCTAssertEqual(glance(f).lines.map(\.text), ["2 questions, 1 permission", "At work in 1 project", "Last finished"])
+        // After a gap the Mac knows who and how many, not since when.
+        f.more?.asked = nil; f.more?.longest = nil; f.more?.last = nil
+        XCTAssertEqual(glance(f).lines.map { [$0.text, $0.value] }, [["2 questions, 1 permission", ""], ["At work in 1 project", ""]])
+        XCTAssertTrue(glance(f).spoken.contains("2 questions, 1 permission, At work in 1 project, as of"))
+        f.more?.projects = 0
+        XCTAssertEqual(glance(f).lines.count, 1, "Nothing to add to the figure above")
+    }
     /// Off is the phone's word: a push from a Mac that has not heard of it still carries titles.
     func testSwitchedOffTheCardDrawsNoTitleWhateverThePushCarries() throws {
         let was = CardTitles.defaults?.object(forKey: CardTitles.key)
