@@ -58,7 +58,19 @@ enum KeyboardRoom {
 
 extension KeyboardRoom {
     /// Request sheets on screen: no conversation takes the cursor under one.
-    @MainActor static var away = 0
+    @MainActor private(set) static var away = 0
+    static let cameOver = Notification.Name("requestSheetCame"), leftIt = Notification.Name("requestSheetWent")
+
+    /// Said before the field lets go, so a chat knows that it had the cursor.
+    @MainActor static func sheetCame() {
+        if away == 0 { NotificationCenter.default.post(name: cameOver, object: nil) }
+        away += 1
+        dismiss()
+    }
+    @MainActor static func sheetWent() {
+        away = max(0, away - 1)
+        if away == 0 { NotificationCenter.default.post(name: leftIt, object: nil) }
+    }
 
     /// Put the keyboard away: whatever field holds it lets go.
     ///

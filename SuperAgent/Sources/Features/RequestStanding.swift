@@ -43,18 +43,51 @@ enum RequestStanding: Equatable, Sendable {
 }
 
 extension OpenRequest {
-    /// An ordinary permission by its exact id.
+    /// An ordinary permission by its exact id: the newest request of that id, unless that one is a key's or a login's.
     static func plain(_ id: String, in events: [WireEvent]) -> WireEvent? {
-        events.last { if case let .approval(a, _, _, _, _, _, _, _) = $0.data { a == id } else { false } }
+        for e in events.reversed() {
+            if case let .approval(a, _, _, _, _, _, _, _) = e.data, a == id { return e }
+            if case let .secureAsk(ask, _) = e.data, ask.id == id { return nil }
+        }
+        return nil
+    }
+
+    /// No later request has got this one's id.
+    static func isStillAsked(_ asked: WireEvent, in events: [WireEvent]) -> Bool {
+        guard case let .approval(id, _, _, _, _, _, _, _) = asked.data, let now = plain(id, in: events) else { return true }
+        return now.seq <= asked.seq
     }
 
     /// The id "Show again" gave an ordinary permission: the very same tool and command, newer, still waiting.
     static func plainAgain(_ id: String, in events: [WireEvent]) -> String? {
         guard let old = plain(id, in: events), case let .approval(_, tool, preview, _, _, _, _, _) = old.data else { return nil }
-        let open = ApprovalStates(events).open
+        let states = ApprovalStates(events)
         for e in events.reversed() where e.seq > old.seq {
-            if case let .approval(a, t, p, _, _, _, _, _) = e.data, a != id, t == tool, p == preview, open.contains(a) { return a }
+            if case let .approval(a, t, p, _, _, _, _, _) = e.data, a != id, t == tool, p == preview, states.waits(a, e.seq) { return a }
         }
         return nil
+    }
+}
+
+extension Connection {
+    func isStillAsked(_ asked: WireEvent) -> Bool {
+        OpenRequest.isStillAsked(asked, in: transcripts[asked.chatId]?.events ?? [])
+    }
+}
+
+/// How long the sheet looks for a request that this device does not hold. The Mac's own answer by id is about keys and
+/// logins only: for anything else its "no longer waiting" means nothing.
+struct RequestSearch {
+    static let least: TimeInterval = 8, quiet: TimeInterval = 3, most: TimeInterval = 30
+    static let notHere = "This request is not in the chat on this device. If it still waits, answer it on your Mac."
+    let since: Date
+    private var newest: Int?
+    private var moved: Date
+    init(_ newest: Int?, now: Date = .now) { (since, moved, self.newest) = (now, now, newest) }
+    /// `newest`: the last event held. The chat still comes in while that changes.
+    mutating func isOver(_ newest: Int?, now: Date = .now) -> Bool {
+        if newest != self.newest { (self.newest, moved) = (newest, now) }
+        let waited = now.timeIntervalSince(since)
+        return waited >= Self.most || (waited >= Self.least && now.timeIntervalSince(moved) >= Self.quiet)
     }
 }

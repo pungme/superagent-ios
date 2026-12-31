@@ -6,8 +6,8 @@ import Testing
 @MainActor
 struct RequestStandingTests {
     private let until = 1_000_000.0
-    private func ask(_ id: String, seq: Int, preview: String = "ls", tool: String = "Bash") -> WireEvent {
-        WireEvent(chatId: "c", seq: seq, ts: 0, data: .approval(id: id, toolName: tool, preview: preview, approvalKind: "permission",
+    private func ask(_ id: String, seq: Int, preview: String = "ls", tool: String = "Bash", at: Double = 0) -> WireEvent {
+        WireEvent(chatId: "c", seq: seq, ts: at, data: .approval(id: id, toolName: tool, preview: preview, approvalKind: "permission",
                                                                 expiresAt: until, line: nil, risk: nil))
     }
     private func end(_ id: String, _ outcome: ApprovalOutcome, seq: Int, at: Double = 500_000, again: Bool = false) -> WireEvent {
@@ -51,10 +51,74 @@ struct RequestStandingTests {
         #expect(standing("p", t.events) == .waiting)
     }
 
+    /// The end came first, but it was stamped after the request was made: it is this one's.
     @Test func overIsOverInAnyOrder() {
-        let s = ApprovalStates([end("p", .approved, seq: 1), ask("p", seq: 2), ask("q", seq: 3)])
+        let s = ApprovalStates([end("p", .approved, seq: 1, at: 500_000), ask("p", seq: 2, at: 400_000), ask("q", seq: 3, at: 400_000)])
         #expect(s.open == ["q"])
         #expect(s.ended["p"]?.outcome == .approved)
+    }
+
+    /// Macs up to 2.1.37 count from `gate-1` again after each start.
+    @Test func aNewRequestWithAnOldIdWaits() {
+        let old = ask("gate-1", seq: 1, preview: "ls", at: 100_000), new = ask("gate-1", seq: 9, preview: "rm -rf build", at: 700_000)
+        let events = [old, end("gate-1", .approved, seq: 2, at: 200_000), new]
+        let s = ApprovalStates(events)
+        #expect(s.waits("gate-1", 9))
+        #expect(standing("gate-1", events) == .waiting)
+        // The older card keeps its own end, and never gets buttons that would answer the newer one.
+        #expect(!s.waits("gate-1", 1))
+        #expect(s.end("gate-1", 1)?.outcome == .approved)
+        #expect(s.end("gate-1", 9) == nil)
+        #expect(OpenRequest.plain("gate-1", in: events)?.seq == 9)
+        #expect(!OpenRequest.isStillAsked(old, in: events))
+        #expect(OpenRequest.isStillAsked(new, in: events))
+        // The request itself is older than what this device holds: only its end is here, stamped before the new one.
+        #expect(ApprovalStates([end("gate-1", .approved, seq: 2, at: 200_000), new]).waits("gate-1", 9))
+        // And its own end ends it.
+        let over = ApprovalStates(events + [end("gate-1", .denied, seq: 10, at: 800_000)])
+        #expect(over.open.isEmpty)
+        #expect(over.end("gate-1", 9)?.outcome == .denied)
+        #expect(over.end("gate-1", 1)?.outcome == .approved)
+    }
+
+    /// The Mac was quit while it waited: nothing ended it, and the id went to another.
+    @Test func oneThatLostItsIdIsNoLongerNeeded() {
+        let s = ApprovalStates([ask("gate-1", seq: 1, at: 100_000), ask("gate-1", seq: 5, preview: "make", at: 700_000)])
+        #expect(!s.waits("gate-1", 1))
+        #expect(s.end("gate-1", 1) == .init(outcome: .expired, again: false, withdrawn: true))
+        #expect(s.waits("gate-1", 5))
+    }
+
+    @Test func showAgainNeverTakesAnOlderRequestOfTheSameId() {
+        let events = [ask("p", seq: 1), end("p", .expired, seq: 2, again: true), ask("q", seq: 3), end("q", .denied, seq: 4),
+                      ask("q", seq: 5, preview: "rm -rf /", at: 900_000)]
+        #expect(OpenRequest.plainAgain("p", in: events) == nil)
+    }
+
+    @Test func theMacsWordByIdIsAboutKeysAndLoginsOnly() {
+        func request(_ tool: String?) -> RequestToAnswer { .init(chatId: "c", approval: .init(requestId: "r", preview: "", toolName: tool)) }
+        #expect(!request(nil).isSecure)
+        #expect(!request("Bash").isSecure)
+        #expect(request("mcp__cove-browser__run_with_key").isSecure)
+        #expect(request("mcp__cove-browser__sign_in").isSecure)
+    }
+
+    @Test func itIsLookedForWhileTheChatComesIn() {
+        let t = Date(timeIntervalSince1970: 1_000)
+        var s = RequestSearch(1, now: t)
+        let over = [(1, 5.0), (40, 8), (80, 10), (80, 13), (99, 30)].map { s.isOver($0.0, now: t + $0.1) }
+        #expect(over == [false, false, false, true, true])
+    }
+
+    /// Answered, and the app is left at once: drawn anew inside the 30 s, one time.
+    @Test func anAnswerRedrawsTheWidgetOnce() {
+        let t = Date(timeIntervalSince1970: 1_000)
+        var r = WidgetRedraw()
+        let before = [0.0, 5].map { r.isDue(now: t + $0, changed: false) }
+        r.asked = true
+        let after = [6.0, 7, 36].map { r.isDue(now: t + $0, changed: false) }
+        #expect(before == [true, false])
+        #expect(after == [true, false, true])
     }
 
     @Test func shownAgainOnlyForTheSameToolAndCommand() {

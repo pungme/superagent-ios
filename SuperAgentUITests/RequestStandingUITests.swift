@@ -49,9 +49,48 @@ final class RequestStandingUITests: XCTestCase {
     /// It lands under events that were there already, five seconds after the sheet's own chat.
     func testOneThatLandsInAHoleHasItsButtons() {
         open("late")
+        XCTAssertTrue(app.descendants(matching: .any)["request-loading"].firstMatch.waitForExistence(timeout: 2), "still being looked for")
+        XCTAssertFalse(app.navigationBars["No longer waiting"].exists)
+        XCTAssertFalse(app.staticTexts["request-line"].exists)
         XCTAssertTrue(allow.waitForExistence(timeout: 12) && allow.isHittable && deny.isHittable)
         title("Waiting for you")
         shot("late")
+    }
+    /// Not here: nobody knows whether it waits, so nothing says that it is over.
+    func testOneThatIsNotOnThisDeviceSaysSo() {
+        open("never")
+        title("Waiting for you")
+        XCTAssertTrue(app.navigationBars["Not on this device"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["request-line"].firstMatch.label.contains("answer it on your Mac"))
+        shot("not-on-this-device")
+    }
+    /// A stable Mac gives its ids again after each start.
+    func testANewRequestWithAnOldIdHasItsButtons() {
+        open("reused")
+        title("Waiting for you")
+        XCTAssertTrue(allow.waitForExistence(timeout: 5) && allow.isHittable)
+        shot("reused-id")
+        app.buttons["request-close"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["request-close"].firstMatch.waitForNonExistence(timeout: 6))
+        sleep(1)
+        shot("reused-id-chat")
+        XCTAssertEqual(app.buttons.matching(identifier: "Allow").count, 1, "the older card has no buttons")
+    }
+    /// iPad with a keyboard: the sheet takes the cursor, and the chat has it again afterwards. Several times, as the two
+    /// once ended the app between them.
+    func testTheCursorComesBackAfterTheSheet() {
+        for _ in 0..<3 {
+            app.launchArguments = ["-sidebarHarness", "-hardwareKeyboard", "-plainAsk", "waiting"]
+            app.launch()
+            let close = app.buttons["request-close"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 20))
+            sleep(1)
+            let typing = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true"))
+            XCTAssertEqual(typing.count, 0)
+            close.tap()
+            XCTAssertTrue(typing.firstMatch.waitForExistence(timeout: 6))
+            XCTAssertEqual(app.state, .runningForeground)
+        }
     }
     func testAnsweredElsewhere() {
         open("allowed")

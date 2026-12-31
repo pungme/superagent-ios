@@ -123,6 +123,8 @@ struct ExpiredLine: View {
 struct SecureAskCard: View {
     let ask: SecureAsk
     let states: ApprovalStates
+    /// Its place in the chat, where an older card may carry the same id.
+    var seq: Int? = nil
     /// Face ID, sign, send. Throws what to say.
     let answer: (Bool) async throws -> Void
     let again: () async throws -> Void
@@ -135,7 +137,7 @@ struct SecureAskCard: View {
     @State private var busy = false
     @State private var problem: String?
 
-    private var end: ApprovalStates.End? { states.ended[ask.id] }
+    private var end: ApprovalStates.End? { seq.map { states.end(ask.id, $0) } ?? states.ended[ask.id] }
     private var pending: Bool { end == nil && !over }
 
     var body: some View {
@@ -192,7 +194,7 @@ struct SecureAskCard: View {
         .background(Theme.needsYou.opacity(pending ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(pending ? 0.5 : 0.15)))
         .modifier(RequestGlow(on: highlight && pending))
-        .modifier(AnswerPlace(rest: rest, key: ask.id, request: pending ? ask.id : nil))
+        .modifier(AnswerPlace(rest: rest, key: seq.map { states.isNewest(ask.id, $0) } == false ? "\(ask.id)@\(seq!)" : ask.id, request: pending ? "\(ask.id)@\(ask.expiresAt)" : nil))
         #if DEBUG
         .background { if TapWatch.arrive != nil { TapWatch.Mark(id: ask.id) } }
         #endif

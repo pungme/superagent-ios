@@ -150,6 +150,8 @@ struct ChatView: View {
     @State private var showBranches = false
     @State private var creating = false
     @FocusState private var composerFocused: Bool
+    /// A request sheet took the cursor, or it was up when the chat wanted it: back once the sheet has gone.
+    @State private var cursorOwed = false
     /// Seen once already: coming back to it (Back from an agent) is not
     /// opening it, and does not call the keyboard up again.
     @State private var openedOnce = false
@@ -1561,6 +1563,13 @@ struct ChatView: View {
             // then, the cursor stays where it is (it was taking an alert's note mid-word).
             if onScreen, !FirstResponder.isTyping { focusForKeyboard() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: KeyboardRoom.cameOver)) { _ in if composerFocused { cursorOwed = true } }
+        // Gone, not going: nothing else is after the cursor now. Only with a hardware keyboard, as when a chat opens.
+        .onReceive(NotificationCenter.default.publisher(for: KeyboardRoom.leftIt)) { _ in
+            guard cursorOwed else { return }
+            cursorOwed = false
+            if onScreen, !FirstResponder.isTyping { focusForKeyboard() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in
             hardwareKeyboardAttached = KeyboardRoom.hardwareAttached
         }
@@ -2030,7 +2039,7 @@ struct ChatView: View {
                 if !onScreen { return }
                 // A request stands over it, or is about to: the two took the cursor from each other, and iPadOS
                 // ended the app over it (2026-12-31).
-                if KeyboardRoom.away > 0 || app.summaryRequest != nil { return }
+                if KeyboardRoom.away > 0 || app.summaryRequest != nil { cursorOwed = true; return }
                 // Never out of a field the person is typing in.
                 if !composerFocused, !FirstResponder.isTyping { composerFocused = true }
             }

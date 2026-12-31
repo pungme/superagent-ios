@@ -3,7 +3,8 @@ import Foundation
 
 /// `-plainAsk <how>` (debug builds): an ordinary permission in the made-up Mac's conversation `c1`, opened the way a
 /// widget or the Live Activity opens it (`openSummaryURL`). `how`: waiting, long, allowed, denied, withdrawn, expired,
-/// again, refused (the Mac no longer takes the answer), late (it lands in a hole, under events that were there already).
+/// again, refused (the Mac no longer takes the answer), late (it lands in a hole, under events that were there already),
+/// never (it is not in the chat on this device), reused (an older, answered request had the same id).
 @MainActor
 enum HarnessPlainAsk {
     static let id = "plain-1"
@@ -30,6 +31,11 @@ enum HarnessPlainAsk {
             t.lastSeq += 1
             return WireEvent(chatId: "c1", seq: t.lastSeq, ts: at, data: d)
         }
+        if how == "reused" {
+            t.events.append(event(.approval(id: id, toolName: "Bash", preview: "echo the older one", approvalKind: "permission", expiresAt: now - 3_000_000,
+                                            line: "Wants to run: echo the older one", risk: nil), at: now - 3_600_000))
+            t.events.append(event(.approvalEnd(id: id, outcome: .approved, by: .desktop), at: now - 3_590_000))
+        }
         let ask = event(.approval(id: id, toolName: "Bash", preview: script, approvalKind: "permission", expiresAt: until,
                                   line: how == "long" ? "Wants to run: echo step 1 of the made-up check and 39 more" : "Wants to run: cat Config/App.example.xcconfig and 7 more",
                                   risk: nil))
@@ -39,7 +45,7 @@ enum HarnessPlainAsk {
                 try? await Task.sleep(for: .seconds(5))
                 _ = c.transcripts["c1"]?.fillHole(ask)
             }
-        } else {
+        } else if how != "never" {
             t.events.append(ask)
         }
         switch how {

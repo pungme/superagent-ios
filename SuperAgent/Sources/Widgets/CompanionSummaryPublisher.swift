@@ -9,7 +9,7 @@ final class CompanionSummaryPublisher {
     private var polling: Task<Void, Never>?
     private var generation = 0
     private var lastPayload: CompanionSummary?
-    private var lastReload = Date.distantPast
+    private var redraw = WidgetRedraw()
     private weak var app: AppState?
     static let activityKey = "widgets.liveActivityEnabled"
     static var activityEnabled: Bool {
@@ -36,7 +36,11 @@ final class CompanionSummaryPublisher {
         }
     }
     /// Something a widget or the Live Activity may still show as waiting is over: read the Mac now, not in 45 s.
-    func readAgain() { if let app, polling != nil { start(app) } }
+    func readAgain() {
+        guard let app, polling != nil else { return }
+        redraw.asked = true
+        start(app)
+    }
     func stop() { generation += 1; polling?.cancel(); polling = nil }
 
     func remove(machineId: String) {
@@ -101,10 +105,7 @@ final class CompanionSummaryPublisher {
         do { try CompanionSummaryStore.save(snapshot) } catch { return }
         // Foreground writes refresh the file; reload requests are throttled to the polling cadence.
         let connectionChanged = lastPayload?.machines.map(\.connection) != snapshot.machines.map(\.connection)
-        if Date().timeIntervalSince(lastReload) >= 30 || lastPayload == nil || connectionChanged {
-            WidgetCenter.shared.reloadAllTimelines()
-            lastReload = Date()
-        }
+        if redraw.isDue(now: Date(), changed: lastPayload == nil || connectionChanged) { WidgetCenter.shared.reloadAllTimelines() }
         lastPayload = snapshot
         NotificationCenter.default.post(name: CompanionSummary.didChange, object: snapshot)
         await WorkActivityFollower.update(app, snapshot: snapshot)
@@ -113,11 +114,23 @@ final class CompanionSummaryPublisher {
     /// Off takes the titles away at once; on reads them again from the Mac.
     func titlesChanged() {
         lastPayload = nil
-        lastReload = .distantPast
+        redraw = WidgetRedraw()
         if let app { start(app) }
     }
     func settingsChanged() async {
         if !Self.activityEnabled { await WorkActivityFollower.end(app, immediate: true) }
         else if let app, let lastPayload { WorkActivityFollower.forgetRun(); await WorkActivityFollower.update(app, snapshot: lastPayload) }
+    }
+}
+
+/// When the widgets are drawn anew: at most every 30 s, but at once, and one time, after an answer. The app is often left
+/// right then, and a widget that still says "waiting" may stand for 15 minutes.
+struct WidgetRedraw {
+    var asked = false
+    private var last = Date.distantPast
+    mutating func isDue(now: Date, changed: Bool) -> Bool {
+        guard asked || changed || now.timeIntervalSince(last) >= 30 else { return false }
+        (asked, last) = (false, now)
+        return true
     }
 }
