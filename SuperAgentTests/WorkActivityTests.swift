@@ -1,3 +1,4 @@
+import ActivityKit
 import CryptoKit
 import XCTest
 @testable import SuperAgent
@@ -157,5 +158,110 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(WorkActivityFollower.run(f, machineId: "m"), WorkActivityFollower.run(later, machineId: "m"))
         later.since = 9
         XCTAssertNotEqual(WorkActivityFollower.run(f, machineId: "m"), WorkActivityFollower.run(later, machineId: "m"))
+        // Nothing ran, an agent only waited: the same question stays away, its next one gets a card.
+        var waits = facts(1, 0)
+        waits.chat = "c"; waits.request = "r1"
+        var ready = waits; ready.ready = 3
+        XCTAssertEqual(WorkActivityFollower.run(waits, machineId: "m"), WorkActivityFollower.run(ready, machineId: "m"))
+        var next = waits; next.request = "r2"
+        XCTAssertNotEqual(WorkActivityFollower.run(waits, machineId: "m"), WorkActivityFollower.run(next, machineId: "m"))
+    }
+
+    /// The Mac ends a card that iOS is about to end (work-activity.ts `endMs`): over on any clock.
+    func testTheMacsLastWordOnALongCardReadsLastSeen() {
+        var f = facts(0, 2)
+        f.since = ms - 8 * 3_600_000; f.until = 0
+        for at in [now, now.addingTimeInterval(-60)] {
+            let g = glance(f, at: at)
+            XCTAssertEqual([g.headline, g.detail], ["Last seen \(clock(f.at))", "2 were working · Open to check"])
+            XCTAssertNil(g.timer)
+        }
+    }
+    func testOnlyACardThePersonSwipedAwayStaysAway() {
+        let card = WorkActivityFollower.LastCard(id: "a", run: "m|5", startedAt: now)
+        func after(_ s: ActivityState?, hours: Double) -> WorkActivityFollower.LastCard? {
+            WorkActivityFollower.remembered(card, state: s, now: now.addingTimeInterval(hours * 3600))
+        }
+        XCTAssertEqual(after(.active, hours: 1), card)
+        XCTAssertEqual(after(.stale, hours: 1), card)
+        // Ended by iOS or the Mac, still on the Lock Screen: the same work gets a new one.
+        XCTAssertNil(after(.ended, hours: 1))
+        XCTAssertNil(after(.ended, hours: 8.5))
+        // Swiped away, also when that is only seen at the next launch.
+        XCTAssertEqual(after(.dismissed, hours: 1)?.dismissed, true)
+        XCTAssertEqual(after(nil, hours: 1)?.dismissed, true)
+        // Ended after its eight hours and taken off the Lock Screen by iOS.
+        XCTAssertNil(after(nil, hours: 8))
+        XCTAssertNil(after(.dismissed, hours: 12))
+        // Known to be swiped away: that holds past the eight hours.
+        XCTAssertEqual(WorkActivityFollower.remembered(after(nil, hours: 1), state: nil, now: now.addingTimeInterval(9 * 3600))?.dismissed, true)
+        XCTAssertNil(WorkActivityFollower.remembered(nil, state: nil, now: now))
+    }
+    func testTheLastCardIsKeptAcrossLaunches() {
+        let was = WorkActivityFollower.last
+        defer { WorkActivityFollower.last = was }
+        let card = WorkActivityFollower.LastCard(id: "a", run: "m|5", startedAt: now, dismissed: true)
+        WorkActivityFollower.last = card
+        XCTAssertEqual(WorkActivityFollower.last, card)
+        WorkActivityFollower.forgetRun()
+        XCTAssertNil(WorkActivityFollower.last)
+    }
+
+    /// A Mac played frame by frame: `ahead` is how far its clock runs before this phone's.
+    private final class Mac {
+        var asked: [String] = []
+        var startedAt: Double?
+        var working = 1
+        var ahead: Double = 0
+    }
+    private func connection(_ mac: Mac) async -> Connection {
+        let c = Connection(machine: PairedMachine(id: "work-\(UUID().uuidString)", name: "Mac", relay: "wss://example.invalid",
+                                                  deviceId: "d", secret: Data(repeating: 7, count: 32), token: "t", pairedAt: .now))
+        c.frameHook = { [weak c] frame in
+            guard case let .req(id, method, params) = frame, method.hasPrefix("activity.") else { return }
+            mac.asked.append(method)
+            if case let .object(o)? = params, case let .number(n)? = o["startedAt"] { mac.startedAt = n }
+            // More began to work between the card's start and its registration.
+            if method == "activity.register" { mac.working = 4 }
+            let at = (Date().timeIntervalSince1970 + mac.ahead) * 1000
+            let f = WorkFacts(needsYou: 0, working: mac.working, ready: 0, at: at, until: at + 600_000)
+            let data = method == "activity.facts" ? try! JSONEncoder().encode(f) : Data("{}".utf8)
+            Task { @MainActor in c?._applyForTests(.res(id: id, result: .success(data))) }
+        }
+        c._applyForTests(.welcome(machine: WireMachine(name: "Mac", appVersion: "2.1.38", protocolVersion: 1, remoteControl: nil,
+                                                       conductor: 17, workActivity: 1), tree: [], chats: []))
+        try? await Task.sleep(for: .milliseconds(40))
+        return c
+    }
+    func testAnAddressBringsTheMacsNewestWordNotTheCardsFirst() async {
+        WorkActivityFollower.followed = []
+        defer { WorkActivityFollower.followed = [] }
+        let mac = Mac(), c = await connection(mac)
+        let card = WorkActivityAttributes(machineId: c.machine.id, key: WorkActivityAttributes.newKey(), startedAt: now)
+        let f = await WorkActivityFollower.follow(Data([1, 2]), card, c)
+        XCTAssertEqual(f?.working, 4)
+        XCTAssertEqual(mac.asked, ["activity.facts", "activity.register", "activity.facts"])
+        XCTAssertEqual(mac.startedAt, ms, "The Mac ends the card before iOS does")
+        XCTAssertEqual(WorkActivityFollower.followed, [c.machine.id])
+    }
+    func testAMacWhoseClockIsOffDoesNotFollow() async {
+        WorkActivityFollower.followed = []
+        defer { WorkActivityFollower.followed = [] }
+        for ahead in [3600.0, -3600] {
+            let mac = Mac(), c = await connection(mac)
+            mac.ahead = ahead
+            let own = await WorkActivityFollower.ask(c)
+            XCTAssertNil(own.facts)
+            XCTAssertTrue(own.offClock)
+            let card = WorkActivityAttributes(machineId: c.machine.id, key: WorkActivityAttributes.newKey(), startedAt: now)
+            let f = await WorkActivityFollower.follow(Data([1, 2]), card, c)
+            XCTAssertNil(f)
+            XCTAssertFalse(mac.asked.contains("activity.register"), "It pushes at once when registered, with times that mean nothing here")
+            XCTAssertTrue(WorkActivityFollower.followed.isEmpty)
+        }
+        let answered = now.addingTimeInterval(20)
+        XCTAssertTrue(WorkActivityFollower.inStep(ms - 59_000, asked: now, answered: answered))
+        XCTAssertTrue(WorkActivityFollower.inStep(ms + 79_000, asked: now, answered: answered), "A slow answer is not a wrong clock")
+        XCTAssertFalse(WorkActivityFollower.inStep(ms + 81_000, asked: now, answered: answered))
     }
 }

@@ -25,7 +25,6 @@ struct SettingsView: View {
         NavigationStack {
             ScrollViewReader { proxy in
             List {
-                WidgetSettingsSection()
                 Section("Appearance") {
                     // The same seven as the desktop, so one product, one pink. The accent colours the app;
                     // the icon is a choice of its own below (2026-12-23), as on the Mac.
@@ -98,6 +97,7 @@ struct SettingsView: View {
                 // Every section on the one card colour: these four fell back to the system's grouped colour, a
                 // near-black beside the grey of Appearance and Dictation in dark mode.
                 .listRowBackground(Theme.card)
+                WidgetSettingsSection()
                 if let c = app.connections[app.selectedMachineId ?? ""] {
                     MacSettingsSections(connection: c)
                     // Its row is among the Mac's own settings above, where the Mac answers for those.
