@@ -41,6 +41,8 @@ final class AppState {
         // app starts, to profile a heavy one without tapping through to it.
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-openRealChat"), i + 1 < args.count { openChatId = args[i + 1] }
+        // `-firstScreenHarness`: as on a phone with no Mac paired. What is paired stays stored, and is not dialled.
+        if args.contains("-firstScreenHarness") { self.machines = []; selectedMachineId = nil }
         #endif
     }
 

@@ -96,7 +96,7 @@ struct SidebarView: View {
     private var flatProjects: [WireWorkspace] { connection.flatProjects }
 
     var body: some View {
-        sheetsAndAlerts(listView)
+        sheetsAndAlerts(listView.modifier(YourAppsLayer(connection: connection)))
             .sheet(item: $removePreview) { p in
                 RemoveConductorSheet(preview: p) { await removeConductor(p) }
             }
@@ -376,6 +376,7 @@ struct SidebarView: View {
                 searchSection
             } else {
                 updateSection
+                YourAppsRow(connection: connection)
                 conductorSection
                 splitsSection
                 pinnedShortcutsSection
