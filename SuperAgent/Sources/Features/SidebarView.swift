@@ -30,6 +30,8 @@ struct SidebarView: View {
     /// The iPad: open all of a Mac split's conversations as windows. nil on the
     /// phone, where a split opens as a grid.
     var openSplit: ((WireSplit, [WireChat]) -> Void)? = nil
+    /// Show Settings, for the "update is ready" row.
+    var openSettings: () -> Void = {}
     @Environment(AppState.self) private var app
 
     /// The column's width: what its bar has room for.
@@ -109,6 +111,13 @@ struct SidebarView: View {
                 }
             }
             .task(id: connection.visibleChats.count) { await pollConductors() }
+        // The Mac downloads by itself every so often: ask now and then, so the notice shows without a visit to Settings.
+        .task(id: "\(connection.state == .connected) \(connection.macSettingsLevel)") {
+            while connection.state == .connected, !Task.isCancelled {
+                await connection.loadUpdate()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
             .confirmationDialog("Start Conductor on…", isPresented: $startingConductor, titleVisibility: .visible) {
                 ForEach(conductorCandidates) { ws in Button(ws.name) { startConductor(in: ws) } }
                 Button("Cancel", role: .cancel) {}
@@ -186,6 +195,37 @@ struct SidebarView: View {
                 if next != conductors { conductors = next }
             }
             try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
+    /// A downloaded Superagent update on the Mac. It leads to Settings, where the restart is asked about.
+    @ViewBuilder
+    private var updateSection: some View {
+        let s = connection.macSettingsState
+        if connection.macSettingsLevel >= 1, s.restarting == nil, let v = s.update?.ready {
+            Section {
+                Button {
+                    Haptics.tap()
+                    s.showUpdate = true
+                    openSettings()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.down.circle").superFont(15).foregroundStyle(Theme.accent).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Update ready").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
+                            Text("Superagent \(v) on your Mac").superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.hoverPlain)
+                .listRowBackground(rowBackground(false))
+                // The same column as the rows under it (see conductorEntryRow).
+                .listRowInsets(EdgeInsets(top: 2, leading: 26, bottom: 2, trailing: 12))
+                .accessibilityIdentifier("sidebar-update")
+            }
         }
     }
 
@@ -335,6 +375,7 @@ struct SidebarView: View {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchSection
             } else {
+                updateSection
                 conductorSection
                 splitsSection
                 pinnedShortcutsSection

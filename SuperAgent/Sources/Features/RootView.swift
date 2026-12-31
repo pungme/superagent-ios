@@ -16,6 +16,8 @@ struct RootView: View {
     @Environment(AppState.self) private var app
     @State private var showPair = false
     @State private var showSettings = RootView.startsInSettings
+    /// The Settings tab starts over at its first page when this changes.
+    @State private var settingsStart = 0
     /// A pairing link opened from outside (AirDrop, Messages, a tapped QR) skips the scanner.
     @State private var incomingPair: PairPayload?
     @State private var path = NavigationPath()
@@ -280,7 +282,7 @@ extension RootView {
                     destinations(
                         SidebarView(connection: c, path: $projectsPath,
                                     open: { projectsPath.append($0) }, openId: nil,
-                                    showsSearch: Self.phoneSearch),
+                                    showsSearch: Self.phoneSearch, openSettings: { settingsStart += 1; tab = .settings }),
                         c, $projectsPath
                     )
                 }
@@ -308,6 +310,7 @@ extension RootView {
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 SettingsView(showsDone: false, onPair: { showPair = true })
+                    .id(settingsStart)
             }
         }
     }
@@ -334,7 +337,8 @@ extension RootView {
                     // The Mac's own from here on, when all of it is on screen; else a copy.
                     c.sharedSplitId = SplitLink.fits(split, shown: chats.count) ? split.id : nil
                     focusedTile = 0
-                }
+                },
+                openSettings: { showSettings = true }
             )
             .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
             .toolbar { settingsButton }

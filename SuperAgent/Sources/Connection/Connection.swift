@@ -266,7 +266,11 @@ final class Connection {
     private(set) var state: State = .idle {
         // Into the freeze log: a screen that looks frozen is often one waiting
         // on a connection, with the main thread perfectly free.
-        didSet { Connection.trail?("connection \(state)") }
+        didSet {
+            Connection.trail?("connection \(state)")
+            // A restart for an update shows as the link going away (see `loadUpdate`).
+            if state != .connected { macSettingsState.restarting?.dropped = true }
+        }
     }
     var info: WireMachine?
     /// This link has reached the Mac at least once since the app started: a
@@ -3677,6 +3681,8 @@ extension Connection {
         }
         if args.contains("-plusForSale") { RelayUsage.plusForSale = true }
         #if DEBUG
+        // `-macUpdate ready`: a Mac whose Superagent update stands there (UpdateHarness).
+        defer { c.seedHarnessUpdate() }
         // `-macLists 1`: a Mac that answers package C (ListsHarness); without it, one from before.
         // `-macHistory 1`: package B (HistoryHarness). First, so it runs last: the lists' harness sets the packages anew.
         defer { if let n = arg("-macHistory").flatMap(Int.init) { c.seedHarnessHistory(level: n) } }
