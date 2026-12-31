@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class AppState {
-    private(set) var machines: [PairedMachine] = MachineStore.load()
+    private(set) var machines: [PairedMachine]
     private(set) var connections: [String: Connection] = [:]
     /// Remembered, so the app reopens on the Mac you last picked rather than
     /// whichever was paired first.
@@ -32,7 +32,8 @@ final class AppState {
         machines.first { $0.id == selectedMachineId } ?? machines.first
     }
 
-    init() {
+    init(machines: [PairedMachine] = MachineStore.load()) {
+        self.machines = machines
         let saved = UserDefaults.standard.string(forKey: "selectedMachine")
         selectedMachineId = machines.contains { $0.id == saved } ? saved : machines.first?.id
         #if DEBUG
@@ -94,9 +95,11 @@ final class AppState {
     /// Back to the Welcome screen: the demo's made-up Mac goes, nothing was saved for it.
     func leaveDemo(_ machine: PairedMachine) {
         guard machine.id == "harness" else { return }
+        CompanionSummaryPublisher.shared.remove(machineId: machine.id)
         connections[machine.id] = nil
         machines.removeAll { $0.id == machine.id }
         selectedMachineId = machines.first?.id
+        if !machines.isEmpty { CompanionSummaryPublisher.shared.start(self) }
     }
 
     func connection(for machine: PairedMachine) -> Connection {
@@ -110,6 +113,7 @@ final class AppState {
     // MARK: Foreground / background
 
     func becameActive() {
+        CompanionSummaryPublisher.shared.start(self)
         // Notifications only make sense once a Mac is paired — ask then, not on first launch.
         // Not for the harness: it is a made-up Mac, and the prompt lands over
         // whatever is being looked at.
@@ -127,6 +131,7 @@ final class AppState {
     }
 
     func wentToBackground() {
+        CompanionSummaryPublisher.shared.stop()
         for c in connections.values {
             c.lendList()
             c.reportPresence(active: false)
@@ -152,14 +157,17 @@ final class AppState {
     }
 
     func remove(_ machine: PairedMachine) {
+        let last = WorkActivityFollower.farewell(to: machine.id)
         // Retired first, so nothing it still finishes writes into the folder taken away below.
-        connections[machine.id]?.retire()
+        connections[machine.id]?.retire(saying: last)
         connections[machine.id] = nil
         MachineStore.remove(id: machine.id)
         OfflineCache.remove(machine.id)
         ShareSnapshot.remove(machineId: machine.id)
+        CompanionSummaryPublisher.shared.remove(machineId: machine.id)
         machines = MachineStore.load()
         if selectedMachineId == machine.id { selectedMachineId = machines.first?.id }
+        if !machines.isEmpty { CompanionSummaryPublisher.shared.start(self) }
     }
 
     /// A notification was tapped: switch to that Mac and remember where to go.
@@ -167,6 +175,8 @@ final class AppState {
     /// An agent opened from its Needs you card: its conversation shows the open request (the
     /// question or the permission) at once, highlighted. Cleared by the chat once shown.
     var focusRequestChatId: String?
+    var summaryRequest: RequestToAnswer?
+    var summaryOverviewOpens = 0
     /// Which request that is, when it was named. Set before `focusRequestChatId`, each time.
     var focusRequestId: String?
     /// Bumped when a connection's chat list changes, so a pending push open can retry.

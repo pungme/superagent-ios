@@ -383,6 +383,8 @@ final class Connection {
         load: { [weak self, id = machine.id] in id == "harness" ? self?.harnessPrompts?.keptBefore : OfflineCache.load(id, "prompts", as: PromptLibrary.Kept.self) },
         store: { [id = machine.id] in if id != "harness" { OfflineCache.save(id, "prompts", $0) } })
     @ObservationIgnored var harnessPrompts: PromptHarnessMac?
+    /// This Mac keeps the Live Activity current while the app is closed.
+    var workActivityOn: Bool { (info?.workActivity ?? 0) >= 1 }
     /// A Mac from before the library leaves it out: no button, no menu entry, and nothing asked.
     var promptLibraryOn: Bool { (info?.promptLibrary ?? 0) >= 1 }
     #endif
@@ -1027,9 +1029,14 @@ final class Connection {
 
     /// For good: this Mac is being unpaired, or paired again and served by a new connection. Whatever
     /// it still finishes no longer touches the disk.
-    func retire() {
+    /// `last` still goes out when the Mac can hear it; its answer is not read, and nothing waits for it.
+    func retire(saying last: ClientFrame? = nil) {
         unsentStore = nil
         for t in transcriptSaves.values { t.cancel() }
+        if let last, state == .connected, let text = sealed(last) {
+            transport?.sendLast(text)
+            transport = nil
+        }
         disconnect()
     }
 
@@ -1534,9 +1541,12 @@ final class Connection {
         if let hook = frameHook { hook(frame); return }
         // Not before the Mac has proved itself (what matters is said again after the welcome).
         if route == .sameWiFi, !direct.ready { return }
-        guard let transport, let json = try? JSONEncoder().encode(frame), let text = String(data: json, encoding: .utf8) else { return }
-        guard let sealed = try? sealer.seal(text) else { return }
-        transport.send(sealed)
+        guard let transport, let text = sealed(frame) else { return }
+        transport.send(text)
+    }
+    private func sealed(_ frame: ClientFrame) -> String? {
+        guard let json = try? JSONEncoder().encode(frame), let text = String(data: json, encoding: .utf8) else { return nil }
+        return try? sealer.seal(text)
     }
 
     /// A view showing this chat appeared. Every call is matched by one

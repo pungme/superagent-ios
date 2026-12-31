@@ -40,6 +40,7 @@ targets:
         # Store Connect refused builds 196-200. Take them from the settings above.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSSupportsLiveActivities: true
         UILaunchScreen:
           UIColorName: LaunchBackground
         # The phone stays portrait: a landscape chat is a keyboard and two lines
@@ -101,6 +102,8 @@ targets:
       - target: SuperAgentShare
         embed: true
       - target: SuperAgentNotify
+        embed: true
+      - target: SuperAgentWidgets
         embed: true
   # The share sheet's "Superagent" row: message field, session picker, and a
   # live send over the relay. Falls back to the app-group inbox only when the
@@ -179,6 +182,35 @@ targets:
         PRODUCT_NAME: SuperAgentNotify
         CODE_SIGN_ENTITLEMENTS: SuperAgentNotify/SuperAgentNotify.entitlements
         SWIFT_STRICT_CONCURRENCY: complete
+  # Widgets and the Live Activity (#795): the only new bundle ID, on the app group the app already has.
+  SuperAgentWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - SuperAgentWidgets
+      - Shared/CompanionSummary.swift
+      - Shared/CompanionSummaryStore.swift
+      - Shared/SummaryPresentation.swift
+      - Shared/SummaryRoute.swift
+      - Shared/WorkActivityAttributes.swift
+    info:
+      path: SuperAgentWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Superagent
+        # Must match the app's version, or the upload is refused (see above).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.widgets
+        CODE_SIGN_ENTITLEMENTS: SuperAgentWidgets/SuperAgentWidgets.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+  # End widgets #795.
+
   SuperAgentTests:
     type: bundle.unit-test
     platform: iOS

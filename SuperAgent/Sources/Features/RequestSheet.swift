@@ -2,12 +2,13 @@ import SwiftUI
 
 /// A key's or a login's request to put before the person, wherever they are.
 struct RequestToAnswer: Identifiable, Hashable {
+    var machineId: String? = nil
     let chatId: String
     let requestId: String
     var toolName: String?
     /// What the card that led here said, until the request itself is there.
     var words: String = ""
-    var id: String { requestId }
+    var id: String { machineId.map { $0 + ":" + requestId } ?? requestId }
 
     init(chatId: String, approval a: WireConductorSession.Approval) {
         (self.chatId, requestId, toolName, words) = (chatId, a.requestId, a.toolName, a.words)
@@ -90,6 +91,14 @@ struct RequestSheet: View {
     /// A tap that was on its way when the card came, or when another took its place, answers nothing.
     @State private var answerRest = AnswerRest()
 
+    /// Ordinary permissions also open by their exact ID; their existing card keeps its guard.
+    private var normalRequest: WireEvent? {
+        events.last { event in
+            if case let .approval(id, _, _, _, _, _, _) = event.data { return id == request.requestId }
+            return false
+        }
+    }
+
     private var linked: Bool { connection.state == .connected }
     private var events: [WireEvent] { connection.transcripts[request.chatId]?.events ?? [] }
 
@@ -97,7 +106,9 @@ struct RequestSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let ask {
+                    if let normalRequest {
+                        normalCard(normalRequest)
+                    } else if let ask {
                         SecureAskCard(ask: ask, states: states,
                                       answer: { try await connection.answerSecure(ask, approve: $0); dismiss() },
                                       again: {
@@ -149,6 +160,26 @@ struct RequestSheet: View {
         .task(id: linked) { await fetch() }
     }
 
+    @ViewBuilder
+    private func normalCard(_ event: WireEvent) -> some View {
+        if case let .approval(id, toolName, preview, kind, expiresAt, line, risk) = event.data {
+            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk,
+                         expiresAt: expiresAt, pending: states.open.contains(id), end: states.ended[id],
+                         answer: { id, approve, turn in
+                             Task {
+                                 do { try await connection.answerApproval(id: id, approve: approve, trustRest: turn); dismiss() }
+                                 catch { problem = error.localizedDescription }
+                             }
+                         }, again: { try await connection.askAgain(id: id) }, verify: {
+                             let result = await FaceID.confirm(connection: connection, reason: "Let an agent use your Mac")
+                             guard case .ok = result else { return false }
+                             connection.noteFaceIdChecked(id)
+                             return true
+                         })
+            if let problem { said(problem) }
+        }
+    }
+
     private func said(_ line: String) -> some View {
         Text(line).superFont(14).foregroundStyle(Theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -181,7 +212,7 @@ struct RequestSheet: View {
             problem = "A key can only be pasted on your Mac: the box is open there, in this agent's chat."
             return
         }
-        guard ask == nil, linked else { return }
+        guard ask == nil, normalRequest == nil, linked else { return }
         if (connection.info?.approvals ?? 0) >= 2 {
             do { let got = try await connection.secureCard(id: request.requestId); if ask == nil { ask = got } }
             catch let e as RpcError where e.code == "gone" || (e.code == "unavailable" && e != .notConnected) { if ask == nil { problem = e.message } }
