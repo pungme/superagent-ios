@@ -41,20 +41,18 @@ struct SuperAgentWidgets: WidgetBundle {
     SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17, stale: true))
 }
 
-private let sampleActivity = WorkActivityAttributes(startedAt: Date().addingTimeInterval(-600))
-private let sampleActivityState = WorkActivityAttributes.ContentState(
-    needsYou: 1, working: 12, ready: 4, observedAt: Date(), completedSteps: 3, totalSteps: 7,
-    route: URL(string: "superagent://summary?machine=sample-mac&chat=sample-chat-0"))
+private let sampleActivity = WorkActivityAttributes(machineId: "sample-mac", key: Data(count: 32), startedAt: Date())
+private let sampleStates = SummaryFixtures.work().map { WorkActivityAttributes.ContentState(facts: $0) }
 
 #Preview("Activity", as: .content, using: sampleActivity) { WorkActivityWidget() } contentStates: {
-    sampleActivityState
+    sampleStates[0]; sampleStates[1]; sampleStates[2]; sampleStates[3]; sampleStates[4]
 }
 #Preview("Island expanded", as: .dynamicIsland(.expanded), using: sampleActivity) { WorkActivityWidget() } contentStates: {
-    sampleActivityState
+    sampleStates[0]; sampleStates[1]; sampleStates[2]; sampleStates[3]; sampleStates[4]
 }
 #Preview("Island compact", as: .dynamicIsland(.compact), using: sampleActivity) { WorkActivityWidget() } contentStates: {
-    sampleActivityState
+    sampleStates[0]; sampleStates[1]; sampleStates[2]; sampleStates[3]; sampleStates[4]
 }
 #Preview("Island minimal", as: .dynamicIsland(.minimal), using: sampleActivity) { WorkActivityWidget() } contentStates: {
-    sampleActivityState
+    sampleStates[0]; sampleStates[1]; sampleStates[2]; sampleStates[3]; sampleStates[4]
 }

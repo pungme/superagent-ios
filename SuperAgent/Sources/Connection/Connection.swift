@@ -384,6 +384,7 @@ final class Connection {
         store: { [id = machine.id] in if id != "harness" { OfflineCache.save(id, "prompts", $0) } })
     @ObservationIgnored var harnessPrompts: PromptHarnessMac?
     /// A Mac from before the library leaves it out: no button, no menu entry, and nothing asked.
+    var workActivityOn: Bool { (info?.workActivity ?? 0) >= 1 }
     var promptLibraryOn: Bool { (info?.promptLibrary ?? 0) >= 1 }
     #endif
     /// The phone work packages' own state, each in its Connection+<Name>.swift.

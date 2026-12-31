@@ -1,4 +1,3 @@
-import ActivityKit
 import Foundation
 import UIKit
 import UserNotifications
@@ -12,7 +11,6 @@ final class CompanionSummaryPublisher {
     private var lastPayload: CompanionSummary?
     private var lastReload = Date.distantPast
     private weak var app: AppState?
-    private let runKey = "widgets.lastAutomaticRun"
     static let activityKey = "widgets.liveActivityEnabled"
     static var activityEnabled: Bool {
         UserDefaults.standard.object(forKey: activityKey) as? Bool ?? true
@@ -42,12 +40,12 @@ final class CompanionSummaryPublisher {
     func remove(machineId: String) {
         // In-flight RPCs may complete after unpair; generation prevents writing them back.
         stop()
-        UserDefaults.standard.removeObject(forKey: runKey)
+        WorkActivityFollower.forgetRun()
         try? CompanionSummaryStore.remove(machineId: machineId)
         lastPayload = nil
         NotificationCenter.default.post(name: CompanionSummary.didChange, object: CompanionSummaryStore.load())
         WidgetCenter.shared.reloadAllTimelines()
-        Task { await endActivities(immediate: true) }
+        Task { await WorkActivityFollower.end(app, immediate: true) }
     }
 
     private func refresh(_ app: AppState, generation expected: Int) async {
@@ -67,7 +65,7 @@ final class CompanionSummaryPublisher {
         }
         guard !machines.isEmpty else {
             lastPayload = nil
-            await endActivities(immediate: true)
+            await WorkActivityFollower.end(app, immediate: true)
             return
         }
         for machine in machines {
@@ -107,7 +105,7 @@ final class CompanionSummaryPublisher {
         }
         lastPayload = snapshot
         NotificationCenter.default.post(name: CompanionSummary.didChange, object: snapshot)
-        await updateActivity(snapshot)
+        await WorkActivityFollower.update(app, snapshot: snapshot)
     }
 
     /// Off takes the titles away at once; on reads them again from the Mac.
@@ -117,52 +115,7 @@ final class CompanionSummaryPublisher {
         if let app { start(app) }
     }
     func settingsChanged() async {
-        if !Self.activityEnabled { await endActivities(immediate: true) }
-        else if let lastPayload { UserDefaults.standard.removeObject(forKey: runKey); await updateActivity(lastPayload) }
-    }
-    private func updateActivity(_ snapshot: CompanionSummary) async {
-        guard Self.activityEnabled else { await endActivities(immediate: true); return }
-        // Partial / failed reads never announce completion.
-        guard !snapshot.machines.isEmpty, snapshot.machines.allSatisfy({ $0.isFresh(at: Date()) }) else { return }
-        let items = snapshot.machines.flatMap(\.items)
-        let working = items.filter { $0.state == .working }
-        let needs = items.filter { $0.state == .needsYou }
-        let target = snapshot.machines.lazy.compactMap { m -> URL? in
-            guard let item = m.items.first(where: { $0.state == .needsYou }) ?? m.items.first(where: { $0.state == .working }) else { return nil }
-            return CompanionSummary.route(machineId: m.id, item: item)
-        }.first
-        let progress = working.count == 1 ? working.first : nil
-        let state = WorkActivityAttributes.ContentState(needsYou: needs.count, working: working.count,
-            ready: items.filter { $0.state == .ready }.count, observedAt: snapshot.generatedAt,
-            completedSteps: progress?.completedSteps, totalSteps: progress?.totalSteps, route: target)
-        let content = ActivityContent(state: state, staleDate: snapshot.generatedAt.addingTimeInterval(120))
-        if working.isEmpty && needs.isEmpty {
-            UserDefaults.standard.removeObject(forKey: runKey)
-            await endActivities(immediate: false)
-            return
-        }
-        let run = snapshot.machines.flatMap { m in
-            m.items.filter { $0.state == .working || $0.state == .needsYou }
-                .map { SummaryPresentation.key(m.id, $0.id) }
-        }.sorted().joined(separator: "|")
-        let activities = Activity<WorkActivityAttributes>.activities
-        if let activity = activities.first {
-            await activity.update(content)
-            for duplicate in activities.dropFirst() { await duplicate.end(nil, dismissalPolicy: .immediate) }
-        } else if UIApplication.shared.applicationState == .active, ActivityAuthorizationInfo().areActivitiesEnabled {
-            // A dismissed activity stays dismissed for this set of work, including across relaunches.
-            guard UserDefaults.standard.string(forKey: runKey) != run else { return }
-            if (try? Activity.request(attributes: WorkActivityAttributes(startedAt: Date()), content: content, pushType: nil)) != nil {
-                UserDefaults.standard.set(run, forKey: runKey)
-            }
-        }
-    }
-    private func endActivities(immediate: Bool) async {
-        for activity in Activity<WorkActivityAttributes>.activities {
-            var state = activity.content.state
-            state.ended = true; state.working = 0; state.needsYou = 0
-            await activity.end(ActivityContent(state: state, staleDate: nil),
-                               dismissalPolicy: immediate ? .immediate : .after(Date().addingTimeInterval(60)))
-        }
+        if !Self.activityEnabled { await WorkActivityFollower.end(app, immediate: true) }
+        else if let app, let lastPayload { WorkActivityFollower.forgetRun(); await WorkActivityFollower.update(app, snapshot: lastPayload) }
     }
 }
