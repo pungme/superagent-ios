@@ -63,7 +63,8 @@ final class OpenToAnswerTests: XCTestCase {
         XCTAssertTrue(app.buttons["secure-allow"].firstMatch.isHittable)
         sleep(1)
         app.buttons["secure-deny"].firstMatch.tap()
-        XCTAssertTrue(any("request-sheet").waitForNonExistence(timeout: 6))
+        // Answered: the sheet closes, or goes on to the next that waits.
+        XCTAssertTrue(app.buttons["secure-deny"].firstMatch.waitForNonExistence(timeout: 6))
     }
 
     func testOneThatIsOverSaysSo() {

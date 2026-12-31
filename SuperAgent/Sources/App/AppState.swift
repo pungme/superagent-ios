@@ -89,8 +89,11 @@ final class AppState {
 
     /// `-buriedKey`: the notification is about a request; `-tapNamed <id>` names it, as a newer Mac does.
     private static func harnessPush(_ chatId: String, _ args: [String]) -> [String: Any] {
-        var sa: [String: Any] = ["kind": args.contains("-buriedKey") || args.contains("-watchCard") ? "approval" : "done", "chatId": chatId]
+        var sa: [String: Any] = ["kind": "done", "chatId": chatId]
+        #if DEBUG
+        if args.contains("-buriedKey") || args.contains("-watchCard") { sa["kind"] = "approval" }
         if let i = args.firstIndex(of: "-tapNamed"), i + 1 < args.count { sa["approvalId"] = args[i + 1] }
+        #endif
         return sa
     }
 
