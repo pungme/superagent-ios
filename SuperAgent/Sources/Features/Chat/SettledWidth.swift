@@ -17,8 +17,14 @@ final class SettledWidth {
     @ObservationIgnored private var column: CGFloat = 0
     @ObservationIgnored private var waiting: Task<Void, Never>?
 
-    /// Called from inside a layout pass, so nothing on screen may change here: `value` moves on a later turn.
-    func measured(_ width: CGFloat) {
+    /// Layout can run on SwiftUI's AsyncRenderer. Send only the measured value
+    /// to the main queue, in arrival order, without touching actor-owned state
+    /// or changing the view during the layout pass (even when it runs on main).
+    nonisolated func measured(_ width: CGFloat) {
+        DispatchQueue.main.async { [weak self] in self?.settle(width) }
+    }
+
+    private func settle(_ width: CGFloat) {
         let w = width.rounded()
         guard w > 0, w != column else { return }
         column = w
@@ -52,7 +58,7 @@ struct SettledWidthLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let column = bounds.width
-        MainActor.assumeIsolated { width.measured(column) }
+        width.measured(column)
         subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: childProposal(column))
     }
 }

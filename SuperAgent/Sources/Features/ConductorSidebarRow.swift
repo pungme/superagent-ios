@@ -372,21 +372,25 @@ private struct BusyDot: View {
 /// The Conductor's mark: a root with three agents branching off it (the Mac's `ConductorMark`, 12 × 12).
 struct ConductorMark: View {
     var body: some View {
-        Canvas { ctx, size in
-            let k = size.width / 12
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
-            func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
-                ctx.fill(Path(ellipseIn: CGRect(x: (x - r) * k, y: (y - r) * k, width: 2 * r * k, height: 2 * r * k)), with: .foreground)
-            }
-            dot(2.4, 6, 1.7)
-            var p = Path()
-            p.move(to: pt(4.1, 6)); p.addLine(to: pt(8.7, 6))
-            p.move(to: pt(5.5, 6)); p.addCurve(to: pt(8.7, 2.6), control1: pt(5.5, 3.4), control2: pt(6.5, 2.6))
-            p.move(to: pt(5.5, 6)); p.addCurve(to: pt(8.7, 9.4), control1: pt(5.5, 8.6), control2: pt(6.5, 9.4))
-            ctx.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 1.1 * k, lineCap: .round))
-            dot(10.1, 2.6, 1.1); dot(10.1, 6, 1.1); dot(10.1, 9.4, 1.1)
+        Canvas(renderer: Self.draw)
+            .accessibilityHidden(true)
+    }
+
+    // Canvas can draw on SwiftUI's AsyncRenderer. It only needs its context
+    // and size; creating the callback in body would inherit MainActor.
+    nonisolated static func draw(_ ctx: inout GraphicsContext, _ size: CGSize) {
+        let k = size.width / 12
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
+        func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
+            ctx.fill(Path(ellipseIn: CGRect(x: (x - r) * k, y: (y - r) * k, width: 2 * r * k, height: 2 * r * k)), with: .foreground)
         }
-        .accessibilityHidden(true)
+        dot(2.4, 6, 1.7)
+        var p = Path()
+        p.move(to: pt(4.1, 6)); p.addLine(to: pt(8.7, 6))
+        p.move(to: pt(5.5, 6)); p.addCurve(to: pt(8.7, 2.6), control1: pt(5.5, 3.4), control2: pt(6.5, 2.6))
+        p.move(to: pt(5.5, 6)); p.addCurve(to: pt(8.7, 9.4), control1: pt(5.5, 8.6), control2: pt(6.5, 9.4))
+        ctx.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 1.1 * k, lineCap: .round))
+        dot(10.1, 2.6, 1.1); dot(10.1, 6, 1.1); dot(10.1, 9.4, 1.1)
     }
 }
 
