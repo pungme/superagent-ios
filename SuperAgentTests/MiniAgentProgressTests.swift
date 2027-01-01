@@ -70,6 +70,7 @@ struct MiniAgentProgressTests {
                 let column = MiniAgentsColumn(state: state, open: { _ in }, showAll: {})
                     .environment(\.dynamicTypeSize, size).ignoresSafeArea()
                 let host = UIHostingController(rootView: column)
+                host.safeAreaRegions = [] // the Duo's side inset pushed the column out of its own picture
                 let width = host.sizeThatFits(in: CGSize(width: 1000, height: 1100)).width
                 #expect(width >= MiniAgents.columnWidth)
                 let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
