@@ -106,8 +106,11 @@ final class DecisionsUITests: XCTestCase {
     /// and the Mac calls it harmless (review of fadb55d: a force push stood hidden behind a soft summary).
     func testATechnicalQuestionInPlainWords() {
         open(["-decisionPlain"], pictures: true)
-        let plain = any("ask-plain"), details = app.buttons["ask-plain-details"].firstMatch, original = any("ask-original")
-        let options = app.buttons.matching(identifier: "ask-option")
+        // Looked up each time, and only on the sheet: beside it an iPad shows the agents list.
+        var plain: XCUIElement { inSheet("ask-plain").firstMatch }
+        var details: XCUIElement { inSheet("ask-plain-details").firstMatch }
+        var original: XCUIElement { inSheet("ask-original").firstMatch }
+        var options: XCUIElementQuery { inSheet("ask-option") }
         func next(_ want: String) {
             app.buttons["decision-later"].firstMatch.tap()
             XCTAssertEqual(count, want)
@@ -125,7 +128,7 @@ final class DecisionsUITests: XCTestCase {
         details.tap()
         sleep(1)
         XCTAssertGreaterThan(original.frame.height, small + 10)
-        XCTAssertLessThanOrEqual(original.frame.maxX, app.frame.maxX)
+        XCTAssertLessThanOrEqual(original.frame.maxX, sheet.frame.maxX)
         shot("plain-2-all")
         XCTAssertEqual(count, "Decision 1 of 4", "looking answers nothing")
         next("Decision 2 of 4")
