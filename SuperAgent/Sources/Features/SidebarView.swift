@@ -481,7 +481,8 @@ struct SidebarView: View {
             if asSidebar {
                 sidebarActions
             } else {
-                // The phone's tab bar has Search and Settings of its own.
+                // The phone's tab bar has Search and Settings of its own: no search here but for `-phoneSearch` (RootView).
+                searchAction
                 ToolbarItem(placement: .topBarTrailing) { newChatButton }
             }
         }
@@ -543,14 +544,7 @@ struct SidebarView: View {
     /// buttons it liked, the search too.
     @ToolbarContentBuilder
     private var sidebarActions: some ToolbarContent {
-        if let openSearch {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: openSearch) { Label("Search every conversation", systemImage: "magnifyingglass") }
-                    .accessibilityLabel("Search every conversation")
-                    .accessibilityIdentifier("sidebar-search")
-            }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        }
+        searchAction
         if foldsActions {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -563,6 +557,19 @@ struct SidebarView: View {
         } else {
             ToolbarItem(placement: .topBarTrailing) { newChatButton }
             ToolbarItem(placement: .topBarTrailing) { settingsButton }
+        }
+    }
+
+    /// Only where the sidebar was given a search to open.
+    @ToolbarContentBuilder
+    private var searchAction: some ToolbarContent {
+        if let openSearch {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: openSearch) { Label("Search every conversation", systemImage: "magnifyingglass") }
+                    .accessibilityLabel("Search every conversation")
+                    .accessibilityIdentifier("sidebar-search")
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
     }
 

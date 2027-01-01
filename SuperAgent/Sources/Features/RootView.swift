@@ -262,7 +262,7 @@ struct RootView: View {
 }
 
 extension RootView {
-    /// `-phoneSearch YES` (debug builds, SidebarPullUITests): the search box of the sidebar beside a chat on the phone's
+    /// `-phoneSearch YES` (debug builds, SidebarPullUITests): the search button of the sidebar beside a chat on the phone's
     /// Projects tab too, so an ordinary iPhone shows what an open iPhone Duo does. The phone itself has a Search tab.
     private static var phoneSearch: Bool {
         #if DEBUG
