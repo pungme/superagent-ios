@@ -225,7 +225,7 @@ struct Composer: View {
     @State private var found: [String] = []
 
     /// An edit carries words only.
-    private var editBlocked: Bool { editing != nil && (!attachments.isEmpty || !files.isEmpty || !agents.wrappedValue.isEmpty || photosLoading > 0) }
+    private var editBlocked: Bool { editing != nil && (!attachments.isEmpty || !files.isEmpty || !agents.wrappedValue.isEmpty || photosLoading + pastesLoading > 0) }
 
     private func noteMention() {
         let next = findFiles == nil || !focused.wrappedValue ? nil
@@ -687,13 +687,40 @@ struct Composer: View {
     }
 
     private func pasteImage() {
-        guard let image = UIPasteboard.general.image,
-              let data = image.jpegData(compressionQuality: 0.9),
-              let attachment = Attachment(imageData: data)
-        else { return }
-        attachments.append(attachment)
-        Haptics.tap()
+        // Never `UIPasteboard.general.image`: it holds the main thread until the picture is here (see PastedPicture).
+        #if DEBUG
+        let slow = ProcessInfo.processInfo.arguments.contains("-slowPaste")
+        let providers = slow ? [PastedPicture.slowForTesting()] : UIPasteboard.general.itemProviders
+        #else
+        let providers = UIPasteboard.general.itemProviders
+        #endif
+        pastesLoading += 1
+        Task { @MainActor in
+            let picture = await PastedPicture.load(providers)
+            pastesLoading -= 1
+            guard let picture else {
+                // The words stay in the box: a message meant to carry the picture does not go without it.
+                sendWhenPasted = false
+                Haptics.warning()
+                return
+            }
+            attachments.append(picture)
+            Haptics.tap()
+        }
     }
+
+    /// The last picture is in: the Send that waited for it goes now. From the view as it is,
+    /// not as it was when the paste began: an edit may have started in between.
+    private func pasteArrived() {
+        guard pastesLoading == 0, sendWhenPasted else { return }
+        sendWhenPasted = false
+        if editing == nil { submit() }
+    }
+
+    /// Pictures on their way from the clipboard; each shows a spinner chip, as a photo does.
+    @State private var pastesLoading = 0
+    /// Send was pressed while one was on its way: it goes with the picture, once that is here.
+    @State private var sendWhenPasted = false
 
     /// Counts what was sent, for the send mark's acknowledgement.
     @State private var sentFeedback = 0
@@ -704,6 +731,7 @@ struct Composer: View {
     /// assignment, so the words stayed while the message went. Guarded so it can
     /// never eat something typed in between.
     private func submit() {
+        if editing == nil, pastesLoading > 0 { sendWhenPasted = true; return }
         if editing != nil {
             // The box changes hands when the chat has taken it (`editChanged`); not taken, the words stay.
             if canSend { dictationSpent = true; onSend(draft) }
@@ -1181,10 +1209,10 @@ struct Composer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !agents.wrappedValue.isEmpty { agentRow }
-            if !attachments.isEmpty || photosLoading > 0 {
+            if !attachments.isEmpty || photosLoading + pastesLoading > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(0..<photosLoading, id: \.self) { _ in
+                        ForEach(0..<(photosLoading + pastesLoading), id: \.self) { _ in
                             ProgressView().frame(width: 64, height: 64)
                                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .accessibilityLabel("Loading photo")
@@ -1499,7 +1527,8 @@ struct Composer: View {
             proxy.size.width > 0 && proxy.size.width < Self.snugWidth
         } action: { if snug != $0 { snug = $0 } }
         .onAppear { loadDraft(); pasteboardHasImages = UIPasteboard.general.hasImages }
-        .onDisappear { saveDraft() }
+        .onDisappear { saveDraft(); sendWhenPasted = false }
+        .onChange(of: pastesLoading) { pasteArrived() }
         .sheet(isPresented: $showLibrary) {
             if let shown = library ?? opened {
                 PromptLibrarySheet(library: shown, connected: connected, macHasIt: library != nil, boxText: draft, insert: insertPrompt)
