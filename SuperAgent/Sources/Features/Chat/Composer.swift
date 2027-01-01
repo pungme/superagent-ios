@@ -174,7 +174,8 @@ struct Composer: View {
     /// back when the box is empty again. Never while a setting menu could be mid-use: only on text.
     private var showsLogo: Bool { !(tight && hasText) }
     /// Tight: Stop while the agent works and there is nothing to send; Send otherwise. Elsewhere both.
-    private var showsStop: Bool { working && !(tight && canSend) }
+    /// While a picture loads Send keeps its place: Stop must not come under a finger on its way there.
+    private var showsStop: Bool { working && !(tight && (canSend || pastesLoading > 0)) }
     private var showsSend: Bool { !(tight && showsStop) }
 
     /// The agent's logo in the box, with the usage limit as a ring round it.

@@ -49,7 +49,8 @@ enum ReturnKey {
 /// A key press is ahead of the text: UIKit puts letters in one by one through a
 /// queue of its own, and with fast typing the last ones are not in the field yet
 /// when Return is seen. Sent there, the message went without its end. So Return
-/// counts once the letters pressed before it are in (`ReturnInOrder`).
+/// counts once the letters pressed before it are in, and if one never comes the
+/// words stay in the box (`ReturnInOrder`).
 struct HardwareReturn: ViewModifier {
     @Binding var text: String
     @Binding var selection: TextSelection?
@@ -69,8 +70,10 @@ struct HardwareReturn: ViewModifier {
                 }
                 if let field = FirstResponder.current as? UITextView {
                     // Without the modifier itself: it holds `keys`, which holds this.
-                    keys.attach(to: field) { [text = $text, send = send, weak field] shift in
-                        if let field { Self.act(field, shift: shift, text: text, send: send) }
+                    keys.attach(to: field) { [text = $text, send = send] words in
+                        text.wrappedValue = words
+                        send(words)
+                        return text.wrappedValue.isEmpty
                     }
                 }
                 guard press.key == .return else { keys.typed(press); return .ignored }
@@ -78,21 +81,6 @@ struct HardwareReturn: ViewModifier {
                 keys.returned(shift: press.modifiers.contains(.shift), again: press.phase == .repeat)
                 return .handled
             }
-    }
-
-    /// Every letter pressed before this Return is in `field`.
-    private static func act(_ field: UITextView, shift: Bool, text: Binding<String>, send: (String) -> Void) {
-        switch ReturnKey.action(shift: shift, draft: field.text) {
-        case .newline:
-            if let at = field.selectedTextRange { field.replace(at, withText: "\n") }
-        case .send:
-            let words: String = field.text
-            text.wrappedValue = words
-            send(words)
-            // Gone from UIKit's side as well, before the next letter comes: that one starts the next message.
-            if text.wrappedValue.isEmpty { field.text = "" }
-        case .ignore: break
-        }
     }
 
     /// No UIKit field to be found: at the press.
@@ -135,6 +123,14 @@ struct LettersOnTheWay {
             }
         }
 
+        /// A key that always leaves something in the text.
+        var isLetter: Bool {
+            switch self {
+            case .letter, .shifted: true
+            case .option, .deletion, .move: false
+            }
+        }
+
         func gave(_ shown: Character?) -> Bool {
             switch self {
             case .deletion, .move: return false
@@ -159,6 +155,9 @@ struct LettersOnTheWay {
         var text = ""
         var selection = NSRange(location: 0, length: 0)
 
+        /// The character before the cursor.
+        var before: Character? { (text as NSString).substring(to: min(selection.location, (text as NSString).length)).last }
+
         /// What the field is after `key`, and nothing else; nil when that is not certain.
         func after(_ key: Key) -> Field? {
             let text = text as NSString
@@ -181,59 +180,69 @@ struct LettersOnTheWay {
     /// The last change was not the next key's: autocorrection comes before the key it belongs to.
     private var unmatched = false
     /// Something changed that the keys do not account for to the letter (an accent, autocorrection, a paste, the app
-    /// itself): from then on nobody can say which letters are missing. Until the field has been still.
+    /// itself). From then on it goes by the letter before the cursor, until the field has been still.
     private(set) var unsure = false
-
-    /// The letters that are missing for certain, if the field has all it is going to get.
-    var certain: [Key] { unsure ? [] : Array(keys.prefix { $0.adds != nil }) }
 
     mutating func pressed(_ key: Key) { keys.append(key) }
     mutating func doubt() { unsure = true }
 
-    /// The field changed: how many keys that settles, and which letters before the one that came are missing for certain
-    /// (only with `dropped`: UIKit may have thrown some away).
-    ///
-    /// The whole text is compared. Where it is not exactly what the keys make of it, the count goes by the letter before
-    /// the cursor, which is good enough to know when a Return is due, and nothing is put back any more.
-    mutating func changed(from old: Field, to new: Field, dropped: Bool) -> (settled: Int, missing: [String]) {
+    /// What a change of the field settles: the keys it was, whether the text is exactly what they make of it, and
+    /// whether it shows that a letter before the one that came was lost.
+    struct Change { var taken: [Key] = [], exact = false, lost = false }
+
+    mutating func changed(from old: Field, to new: Field) -> Change {
         // An arrow with nowhere to go changes nothing, and this change is another key's.
-        let arrows = keys.prefix { $0 == .move }.count
-        keys.removeFirst(arrows)
-        guard !keys.isEmpty else { unsure = true; return (arrows, []) }
+        let arrows = take(keys.prefix { $0 == .move }.count)
+        guard !keys.isEmpty else { unsure = true; return Change(taken: arrows) }
         if !unsure {
             var field = old
             for (at, key) in keys.enumerated() {
                 guard let next = field.after(key) else { break }
                 field = next
-                if field == new { return (arrows + take(at + 1), []) }
+                if field == new { return Change(taken: arrows + take(at + 1), exact: true) }
             }
-            if dropped, let at = keys.firstIndex(where: { $0.adds != nil && old.after($0) == new }) {
-                let missing = keys[..<at].compactMap(\.adds)
-                if missing.count == at { return (arrows + take(at + 1), missing) }
+            if let at = keys.firstIndex(where: { $0.adds != nil && old.after($0) == new }) {
+                let lost = missing(at, in: old)
+                if !lost { unsure = true }
+                return Change(taken: arrows + take(at + 1), lost: lost)
             }
         }
         unsure = true
         let text = new.text as NSString
-        let before = text.substring(to: min(new.selection.location, text.length)).last
-        let shorter = text.length < (old.text as NSString).length
         // Nor does a deletion with nothing to delete.
-        let idle = shorter ? 0 : keys.prefix { $0 == .deletion }.count
-        keys.removeFirst(idle)
-        guard let next = keys.first else { return (arrows + idle, []) }
+        let idle = text.length < (old.text as NSString).length ? [] : take(keys.prefix { $0 == .deletion }.count)
         var count = 0
-        if next == .deletion || next.gave(before) {
+        if let next = keys.first, next == .deletion || next.gave(new.before) {
             count = 1
-        } else if let at = keys.firstIndex(where: { $0 != .option && $0.gave(before) }), dropped || (unmatched && at == 1) {
-            count = at + 1
+        } else if unmatched, keys.count > 1, keys[1] != .option, keys[1].gave(new.before) {
+            count = 2
         }
+        let settled = take(count)
         unmatched = count == 0
-        return (arrows + idle + take(count), [])
+        return Change(taken: arrows + idle + settled)
     }
 
-    private mutating func take(_ count: Int) -> Int {
-        if count > 0 { unmatched = false }
-        keys.removeFirst(count)
-        return count
+    /// Whether one of the first `count` keys is not in `field`, which has got all it is going to get.
+    func missing(_ count: Int, in field: Field) -> Bool {
+        let left = keys.prefix(count)
+        if !unsure {
+            return left.contains { $0.isLetter || ($0 == .deletion && field.after($0) != field) }
+        }
+        // An accent or a correction can leave a key uncounted that is there all the same: then it ends the text.
+        var text = (field.text as NSString).substring(to: min(field.selection.location, (field.text as NSString).length))
+        for key in left.reversed() where key != .option {
+            guard key.isLetter else { return false }
+            guard key.gave(text.last) else { return true }
+            text.removeLast()
+        }
+        return false
+    }
+
+    @discardableResult mutating func take(_ count: Int) -> [Key] {
+        let taken = Array(keys.prefix(count))
+        if !taken.isEmpty { unmatched = false }
+        keys.removeFirst(taken.count)
+        return taken
     }
 
     /// The cursor moved and the text stayed.
@@ -250,13 +259,16 @@ struct LettersOnTheWay {
 /// Holds each Return back until the letters pressed before it are in the field, and keeps the field's cursor meanwhile.
 ///
 /// SwiftUI ends the editing when Return is let go, also when the press was handled, and with it go the letters still in
-/// UIKit's queue. The field says no to that (`StayingDelegate`). UIKit can drop some of them all the same: the ones that
-/// never come are put in from the keys pressed, if the whole text shows for certain which they are. In doubt nothing is.
+/// UIKit's queue. The field says no to that (`StayingDelegate`), but UIKit can drop some of them all the same. Nothing
+/// is made up for them: a message known to be cut is not sent, its words stay in the box to be seen, and the next
+/// Return sends them as they are.
 @MainActor final class ReturnInOrder {
     private var letters = LettersOnTheWay()
     private var waiting: [(shift: Bool, letters: Int)] = []
     /// UIKit may have dropped letters that were on their way.
     private var dropped = false
+    /// Letters are missing from what is in the field: the next Return is held, once.
+    private var cut = false
     /// The field at its last change.
     private var known = LettersOnTheWay.Field()
     private var editing = false
@@ -265,14 +277,15 @@ struct LettersOnTheWay {
     private weak var field: UITextView?
     private var observer: (any NSObjectProtocol)?
     private let stay = StayingDelegate()
-    private var act: (Bool) -> Void = { _ in }
+    /// Sends the words; whether the box took them and is empty now.
+    private var send: (String) -> Bool = { _ in false }
 
     var attached: Bool { field != nil && field === FirstResponder.current }
 
-    func attach(to field: UITextView, act: @escaping (Bool) -> Void) {
-        guard self.field !== field || field.delegate !== stay else { self.act = act; return }
+    func attach(to field: UITextView, send: @escaping (String) -> Bool) {
+        guard self.field !== field || field.delegate !== stay else { self.send = send; return }
         detach()
-        self.act = act
+        self.send = send
         self.field = field
         stay.original = field.delegate
         stay.refused = { [weak self] in self?.refusedToEnd() }
@@ -288,21 +301,28 @@ struct LettersOnTheWay {
         if let field, field.delegate === stay { field.delegate = stay.original }
         if let observer { NotificationCenter.default.removeObserver(observer) }
         stay.returnHeld = nil
-        observer = nil; field = nil; waiting = []
-        act = { _ in }
+        observer = nil; field = nil; waiting = []; cut = false
+        send = { _ in false }
         forget()
     }
 
     func typed(_ press: KeyPress) {
-        stay.returnHeld = nil
-        guard field != nil, press.modifiers.isDisjoint(with: [.command, .control]), let c = press.characters.first,
+        guard press.modifiers.isDisjoint(with: [.command, .control]), let c = press.characters.first,
               let code = c.unicodeScalars.first?.value else { return }
         let deletion = code == 0x7F || code == 0x08, arrow = (0xF700...0xF703).contains(code)
         guard deletion || arrow || (code >= 0x20 && !(0xF700...0xF8FF).contains(code)) else { return }
+        typed(deletion ? .deletion : arrow ? .move : !press.modifiers.isDisjoint(with: [.option, .capsLock]) ? .option
+            : press.modifiers.contains(.shift) ? .shifted(c) : .letter(c))
+    }
+
+    func typed(_ key: LettersOnTheWay.Key) {
+        guard field != nil else { return }
+        stay.returnHeld = nil
+        // Someone is putting it right.
+        if key == .deletion || key == .move { cut = false }
         // A key that added nothing (half an accent) is not waited for by a later Return.
         if isStill, waiting.isEmpty, !dropped { forget() }
-        letters.pressed(deletion ? .deletion : arrow ? .move : !press.modifiers.isDisjoint(with: [.option, .capsLock]) ? .option
-            : press.modifiers.contains(.shift) ? .shifted(c) : .letter(c))
+        letters.pressed(key)
         lastMoved = .now
     }
 
@@ -374,13 +394,20 @@ struct LettersOnTheWay {
         }
     }
 
+    /// The field is still: what was on its way has come, or never will.
     private func finish() {
-        // Changed by the app since (no notification of that): then it is not known what is missing.
-        let asKnown = field.map { Self.state(of: $0) == known && $0.markedTextRange == nil } ?? false
-        let missing = dropped && asKnown ? letters.certain.compactMap(\.adds) : []
+        // Changed by the app meanwhile (there is no notification of that): not what the person wrote.
+        if let field, !composes, field.text != known.text { cut = true }
+        while let first = waiting.first {
+            let count = min(first.letters, letters.keys.count)
+            if !composes, letters.missing(count, in: known) { cut = true }
+            letters.take(count)
+            waiting.removeFirst()
+            for i in waiting.indices { waiting[i].letters -= min(first.letters, waiting[i].letters) }
+            perform(first.shift)
+        }
+        if dropped, !composes, letters.missing(letters.keys.count, in: known) { cut = true }
         forget()
-        for letter in missing { put(letter); settle(1) }
-        settle(.max)
     }
 
     private static func state(of field: UITextView) -> LettersOnTheWay.Field {
@@ -396,23 +423,78 @@ struct LettersOnTheWay {
         guard now.text != old.text else { letters.doubt(); return }
         if composes { letters.changedByOne(); return }
         if field.markedTextRange != nil { letters.doubt() }
-        let came = letters.changed(from: old, to: now, dropped: dropped)
-        if came.missing.isEmpty {
-            settle(came.settled)
-        } else {
-            // The one that came belongs after the ones that did not: the field as it was, and then all in order.
-            let start = old.selection.location
-            let inserted = NSRange(location: start, length: now.selection.location - start)
-            let last = (now.text as NSString).substring(with: inserted)
-            edit { field in
-                field.selectedRange = inserted
-                if let at = field.selectedTextRange { field.replace(at, withText: (old.text as NSString).substring(with: old.selection)) }
-                field.selectedRange = old.selection
+        if !typedOn(from: old, to: now) {
+            let change = letters.changed(from: old, to: now)
+            if change.lost { cut = true }
+            if let first = waiting.first, first.letters < change.taken.count {
+                // Letters from both sides of a Return in one change.
+                if change.exact { replay(change.taken, from: old) } else { hold() }
+            } else {
+                settle(change.taken.count)
             }
-            settle(came.settled - came.missing.count - 1)
-            for letter in came.missing + [last] { put(letter); settle(1) }
         }
         if letters.keys.isEmpty { dropped = false }
+    }
+
+    /// The first letter after a Return that still waits, where an accent or a correction left the count behind: everything
+    /// before it was in the field already, so the Return was due there. False when it is not that.
+    private func typedOn(from old: LettersOnTheWay.Field, to new: LettersOnTheWay.Field) -> Bool {
+        guard letters.unsure, let first = waiting.first, letters.keys.indices.contains(first.letters), first.letters > 0,
+              letters.keys[first.letters].gave(new.before), !letters.missing(first.letters, in: old) else { return false }
+        let added = NSRange(location: old.selection.location, length: max(0, new.selection.location - old.selection.location))
+        let text = new.text as NSString
+        guard added.length > 0, NSMaxRange(added) <= text.length, !letters.keys[0].gave(new.before),
+              let letter = new.before, text.substring(with: added) == String(letter),
+              text.replacingCharacters(in: added, with: (old.text as NSString).substring(with: old.selection)) == old.text
+        else { hold(); return false }
+        letters.take(first.letters + 1)
+        replay([], from: old, then: letter)
+        return true
+    }
+
+    /// The field again from before the change, key by key, with each Return where it was pressed.
+    private func replay(_ keys: [LettersOnTheWay.Key], from old: LettersOnTheWay.Field, then rest: Character? = nil) {
+        var field = old
+        func due() {
+            while let first = waiting.first, first.letters == 0 {
+                waiting.removeFirst()
+                field = after(first.shift, in: field)
+            }
+        }
+        for key in keys {
+            field = field.after(key) ?? field
+            for i in waiting.indices { waiting[i].letters -= min(1, waiting[i].letters) }
+            due()
+        }
+        if let rest {
+            let passed = waiting.first?.letters ?? 0
+            for i in waiting.indices { waiting[i].letters -= passed }
+            due()
+            for i in waiting.indices { waiting[i].letters -= min(1, waiting[i].letters) }
+            field = field.after(.letter(rest)) ?? field
+            due()
+        }
+        show(field)
+    }
+
+    /// What Return makes of `field`.
+    private func after(_ shift: Bool, in field: LettersOnTheWay.Field) -> LettersOnTheWay.Field {
+        switch ReturnKey.action(shift: shift, draft: field.text) {
+        case .newline: return field.after(.letter("\n")) ?? field
+        case .ignore: return field
+        case .send:
+            if cut { hold(); return field }
+            editing = true
+            defer { editing = false }
+            return send(field.text) ? .init() : field
+        }
+    }
+
+    /// A message known to be cut, or nobody can say where it ends: it stays in the box. The next Return sends what is there.
+    private func hold() {
+        waiting = []
+        cut = false
+        Haptics.warning()
     }
 
     private func cursorMoved() {
@@ -420,14 +502,8 @@ struct LettersOnTheWay {
         known = Self.state(of: field)
         let arrows = letters.moved()
         // Moved by hand: where the letters still to come belong is not known.
-        if arrows == 0 { letters.doubt() }
+        if arrows == 0 { letters.doubt(); cut = false }
         settle(arrows)
-    }
-
-    private func put(_ letter: String) {
-        edit { field in
-            if let at = field.selectedTextRange { field.replace(at, withText: letter) }
-        }
     }
 
     private func edit(_ change: (UITextView) -> Void) {
@@ -461,11 +537,26 @@ struct LettersOnTheWay {
             // In Japanese and Chinese this Return was to confirm them, and the next one sends.
             if confirms { return }
         }
-        editing = true
-        act(shift)
-        editing = false
-        known = field.map(Self.state) ?? .init()
-        // Setting the field's text throws away what is on its way.
+        if shift {
+            edit { field in if let at = field.selectedTextRange { field.replace(at, withText: "\n") } }
+            mayHaveDropped()
+            return
+        }
+        guard let field else { return }
+        let now = Self.state(of: field), next = after(shift, in: now)
+        if next != now { show(next) }
+    }
+
+    /// Setting the field's text throws away what is on its way.
+    private func show(_ new: LettersOnTheWay.Field) {
+        edit { field in
+            if new.text.isEmpty {
+                field.text = ""
+            } else if let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument) {
+                field.replace(all, withText: new.text)
+                field.selectedRange = new.selection
+            }
+        }
         mayHaveDropped()
     }
 }
