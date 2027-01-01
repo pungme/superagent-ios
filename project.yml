@@ -298,6 +298,9 @@ targets:
     platform: iOS
     sources:
       - SuperAgentTests
+      # Exercise the extension model and views in the simulator test host.
+      - SuperAgentShare/ShareViewController.swift
+      - SuperAgentShare/PlacePicker.swift
       # The wire-format fixtures are owned by the desktop repo and copied here
       # (`make fixtures`) so a clone of this repo alone — Xcode Cloud — builds.
       - path: SuperAgentTests/Fixtures
@@ -305,6 +308,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SHARE_SHEET_TESTS"
         # The app's product is renamed above; the test host must follow it.
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SuperAgent - Companion.app/SuperAgent - Companion"
         BUNDLE_LOADER: "$(TEST_HOST)"
