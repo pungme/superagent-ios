@@ -47,11 +47,12 @@ final class CompanionSummaryPublisher {
         // In-flight RPCs may complete after unpair; generation prevents writing them back.
         stop()
         WorkActivityFollower.forgetRun()
+        CardKeys.forget(machineId: machineId)
         try? CompanionSummaryStore.remove(machineId: machineId)
         lastPayload = nil
         NotificationCenter.default.post(name: CompanionSummary.didChange, object: CompanionSummaryStore.load())
         WidgetCenter.shared.reloadAllTimelines()
-        Task { await WorkActivityFollower.end(app, immediate: true) }
+        Task { await WorkActivityFollower.end(app, immediate: true, off: false) }
     }
 
     private func refresh(_ app: AppState, generation expected: Int) async {

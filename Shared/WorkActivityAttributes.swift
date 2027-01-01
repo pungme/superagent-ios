@@ -15,12 +15,68 @@ struct WorkActivityAttributes: ActivityAttributes {
         init(_ facts: WorkFacts, key: Data) { sealed = facts.seal(key) }
         func opened(with key: Data) -> WorkFacts? { sealed.flatMap { WorkFacts.open($0, key: key) } }
     }
-    /// The one Mac this card is about.
-    var machineId: String
-    var key: Data
+    /// The one Mac this card is about, and the key its state opens with. Empty when this phone no longer knows them.
+    var machineId: String { mac ?? ready.flatMap(CardKeys.find)?.machineId ?? "" }
+    var key: Data { own ?? ready.flatMap(CardKeys.find)?.key ?? Data() }
     var startedAt: Date
+    /// Set when the Mac started this card with a push. Attributes of a push can be read by the relay and Apple, so
+    /// they only name the key (`CardKeys`), which the Mac was given over the encrypted link beforehand.
+    private(set) var ready: String?
+    private var mac: String?
+    private var own: Data?
+    private enum CodingKeys: String, CodingKey { case mac = "machineId", own = "key", startedAt, ready }
+
+    /// A card the app starts.
+    init(machineId: String, key: Data, startedAt: Date) { (mac, own, self.startedAt) = (machineId, key, startedAt) }
+    /// A card as a push starts it.
+    init(ready: String, startedAt: Date) { (self.ready, self.startedAt) = (ready, startedAt) }
 
     static func newKey() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
+}
+
+/// The keys of cards a Mac may start while the app is closed: one for a Mac, made here. In the app group and not in
+/// the Keychain, because the card is drawn by the widget extension, and iOS is reported to keep the Keychain from it then.
+enum CardKeys {
+    struct Entry: Codable, Equatable, Sendable {
+        var id: String
+        var machineId: String
+        var key: Data
+    }
+    private static var url: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.pungme.superagent.ios")?
+            .appendingPathComponent("card-keys-v1.json")
+    }
+    /// Nil: it cannot be read now (the phone was not unlocked since it started), which is not the same as empty.
+    private static func load() -> [Entry]? {
+        guard let url else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    }
+    static func save(_ all: [Entry]) -> Bool {
+        guard var url else { return false }
+        guard !all.isEmpty else { return (try? FileManager.default.removeItem(at: url)) != nil }
+        guard let data = try? JSONEncoder().encode(all),
+              (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil else { return false }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        return true
+    }
+    static var readable: Bool { load() != nil }
+    static func find(_ id: String) -> Entry? { load()?.first { $0.id == id } }
+    /// The same one until it is forgotten: a start that is on its way must still find it. Only the app calls this.
+    static func entry(for machineId: String) -> Entry? {
+        guard let all = load() else { return nil }
+        if let known = all.first(where: { $0.machineId == machineId }) { return known }
+        let new = Entry(id: UUID().uuidString, machineId: machineId, key: WorkActivityAttributes.newKey())
+        return save(all + [new]) ? new : nil
+    }
+    static func forget(machineId: String) {
+        guard let all = load(), all.contains(where: { $0.machineId == machineId }) else { return }
+        _ = save(all.filter { $0.machineId != machineId })
+    }
+    static func forgetAll() { if load()?.isEmpty == false { _ = save([]) } }
 }
 
 /// What the Mac counted, and how long its word is good. Times in ms since 1970, as the Mac writes them.
