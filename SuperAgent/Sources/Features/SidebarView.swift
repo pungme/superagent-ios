@@ -503,17 +503,28 @@ struct SidebarView: View {
     }
 
     private func statusLine(_ look: SidebarBar.Status) -> some View {
-        HStack(spacing: look == .full ? 8 : 6) {
+        HStack(spacing: look == .short ? 6 : 8) {
             if look.words {
                 ConnectionPill(state: connection.state, everConnected: connection.everConnected, short: look != .full)
             } else {
-                Circle().fill(ConnectionPill.color(for: connection.state)).frame(width: 8, height: 8)
+                // No room for one more thing here: at larger text it would fold the gear into iOS's ⋯. On the same
+                // Wi-Fi the dot itself is the Wi-Fi symbol, in the dot's colour and the dot's space.
+                let wifi = MacLinkLine.showsWiFi(state: connection.state, route: connection.route)
+                Circle().fill(ConnectionPill.color(for: connection.state)).opacity(wifi ? 0 : 1).frame(width: 8, height: 8)
+                    .overlay {
+                        if wifi {
+                            Image(systemName: "wifi").font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(ConnectionPill.color(for: connection.state)).fixedSize()
+                        }
+                    }
+                    .transaction { $0.animation = nil }
                     .accessibilityElement()
-                    .accessibilityLabel(ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
+                    .accessibilityLabel(wifi ? "Connected on the same Wi-Fi"
+                                        : ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
             }
-            if connection.state == .connected { MacBatteryBadge(battery: connection.battery, percent: look.percent) }
+            if connection.state == .connected { MacBatteryBadge(battery: connection.battery, percent: look != .least) }
             // Last, so the room it keeps while hidden (through the relay) is not a hole in the middle.
-            if look.wifi { SameWiFiIndicator(state: connection.state, route: connection.route) }
+            if look.words { SameWiFiIndicator(state: connection.state, route: connection.route) }
         }
     }
 
@@ -1493,13 +1504,10 @@ enum SidebarBar {
     static let gap: CGFloat = 12
 
     /// What the status says, the most first: the first that fits whole is shown.
+    /// The same-Wi-Fi icon has a place of its own only beside the words; without them the dot turns into it.
     enum Status: CaseIterable {
-        case full, short, dot, least, bare
+        case full, short, dot, least
         var words: Bool { self == .full || self == .short }
-        var percent: Bool { words || self == .dot }
-        /// The narrowest bar has no room for the same-Wi-Fi icon beside the battery: it would run under the search.
-        /// Settings still says it in words.
-        var wifi: Bool { self != .bare }
     }
 
     /// New chat and Settings in a ⋯. An open iPhone Duo keeps both buttons down to its narrowest column: folded away

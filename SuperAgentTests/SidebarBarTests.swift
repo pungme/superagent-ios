@@ -31,12 +31,6 @@ struct SidebarBarTests {
         #expect(SidebarBar.statusRoom(column: 280, lead: 120, folded: false) == 8)
     }
 
-    /// Each status says no more than the one before it, and the last leaves out the same-Wi-Fi icon's room too.
-    @Test func wifiIconGivesWayLast() {
-        #expect(SidebarBar.Status.allCases.map(\.percent) == [true, true, true, false, false])
-        #expect(SidebarBar.Status.allCases.map(\.wifi) == [true, true, true, true, false])
-    }
-
     @Test func shortWordsForANarrowBar() {
         #expect(ConnectionPill.shortLabel(for: .connected) == "Live")
         #expect(ConnectionPill.shortLabel(for: .connecting, everConnected: true) == "Connecting")
