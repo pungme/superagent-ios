@@ -150,6 +150,7 @@ enum WorkActivityFollower {
         if facts.idle && !follows {
             var last = facts
             last.until = facts.at + word
+            last.mac = nil // nobody corrects it any more: nothing "online"
             self.last = nil
             await finish(id, with: self.content(last, card.key), .after(Date().addingTimeInterval(1800)))
         } else { await put(content, on: id) }

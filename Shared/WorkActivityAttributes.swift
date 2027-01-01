@@ -43,7 +43,19 @@ struct WorkFacts: Codable, Hashable, Sendable {
     var more: More?
     /// Only when nothing runs and nobody asks. An older Mac does not send it: the card says "Finished" as before.
     var rest: Rest?
+    /// The computer itself, as of `at`. It is there only while the Mac will speak again. An older Mac does not send it.
+    var mac: Mac?
 
+    struct Mac: Codable, Hashable, Sendable {
+        /// Missing: this Mac has none, or did not read it lately.
+        var battery: Battery?
+    }
+    struct Battery: Codable, Hashable, Sendable {
+        var percent: Int
+        var pluggedIn: Bool
+        /// The work may soon stop. The Mac pushes at the same number (LOW_BATTERY in work-activity.ts).
+        var low: Bool { percent <= 20 && !pluggedIn }
+    }
     struct Rest: Codable, Hashable, Sendable {
         /// Agents that wait for something other than the person.
         var waits: Int
@@ -123,6 +135,18 @@ struct WorkGlance: Equatable {
         var asks = 0, working = 0, ready = 0
         var total: Int { asks + working + ready }
     }
+    /// The computer: is it on, how old is that news, and its battery.
+    struct Computer: Equatable {
+        /// When it last spoke. Nil: it is not heard from any more, and the battery is the one of then.
+        var heard: Date?
+        var battery: WorkFacts.Battery?
+        var low: Bool { heard != nil && battery?.low == true }
+        var spoken: String {
+            let level = battery.map { "battery \($0.percent) percent\($0.pluggedIn ? ", on the charger" : $0.low ? ", low, not charging" : "")" }
+            guard let heard else { return level.map { "when last seen \($0)" } ?? "" }
+            return ["Mac online at \(heard.formatted(date: .omitted, time: .shortened))", level].compactMap(\.self).joined(separator: ", ")
+        }
+    }
     var phase: Phase
     var headline: String
     /// The quiet line under it; nil while the running clock says enough.
@@ -140,6 +164,8 @@ struct WorkGlance: Equatable {
     var strip: Strip?
     /// The steps of the only agent at work, 0...1.
     var progress: Double?
+    /// Nil with an older Mac, for a card that is over, and for a Mac with no battery that is not heard from.
+    var computer: Computer?
 
     /// The figures as words, where there is no room for them on the right.
     var detail: String { figures.map(\.text).joined(separator: " · ") }
@@ -153,7 +179,7 @@ struct WorkGlance: Equatable {
     /// For VoiceOver. The running clock as its start: it stays true, and is not read out every second.
     var spoken: String {
         let since = timer.map { "since \($0.lowerBound.formatted(date: .omitted, time: .shortened))" }
-        return (["Superagent", headline, since, note] + figures.map(\.text) + lines.map { $0.value.isEmpty ? $0.text : "\($0.text) \($0.value)" } + [asOf.map { "as of \($0)" }])
+        return (["Superagent", headline, since, note] + figures.map(\.text) + lines.map { $0.value.isEmpty ? $0.text : "\($0.text) \($0.value)" } + [asOf.map { "as of \($0)" }, computer?.spoken])
             .compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -217,6 +243,13 @@ struct WorkGlance: Equatable {
             note = f.ready > 0 ? "Open to check" : "Nothing is running"
             figures = ready
             asOf = clock(f.at)
+        }
+        if let mac = f.mac {
+            if !old {
+                // It says how old the news is, and counts on by itself: the same time twice would be one too many.
+                computer = .init(heard: min(date(f.at), now), battery: mac.battery)
+                asOf = nil
+            } else if mac.battery != nil { computer = .init(battery: mac.battery) }
         }
         if !old, let more = f.more { tell(f, more, now: now) }
     }

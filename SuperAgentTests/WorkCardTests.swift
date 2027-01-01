@@ -12,6 +12,10 @@ enum WorkSamples {
                       more: .init(projects: 0, last: ms - 25 * min), rest: $0)
         }
     }
+    /// The computer: on battery, charging, low, without one.
+    static let macs: [WorkFacts.Mac] = [.init(battery: .init(percent: 64, pluggedIn: false)), .init(battery: .init(percent: 100, pluggedIn: true)),
+                                        .init(battery: .init(percent: 12, pluggedIn: false)), .init()]
+    static func with(_ mac: WorkFacts.Mac?, _ f: WorkFacts) -> WorkFacts { var f = f; f.mac = mac; return f }
     /// The taller card: one agent, a few, many, with and without titles.
     static func rich(titles: Bool, now: Date = Date()) -> [WorkFacts] {
         let ms = now.timeIntervalSince1970 * 1000, min = 60_000.0
@@ -66,17 +70,33 @@ final class WorkCardTests: XCTestCase {
         }
         XCTAssertGreaterThan(clocks, 0)
     }
+    /// The open Island cannot be drawn in a test. With the computer's line it is never taller than without.
+    func testTheIslandIsNotTallerWithTheComputer() throws {
+        for size in DynamicTypeSize.allCases {
+            for f in WorkSamples.rich(titles: false) + WorkSamples.rich(titles: true) where f.needsYou + f.working > 0 {
+                let h = try [nil, WorkSamples.macs[2]].map { mac in
+                    let g = WorkGlance(WorkSamples.with(mac, f), machineId: "m", stale: false, now: Date()), look = CardLook(dark: true)
+                    return try height(VStack(alignment: .leading, spacing: 7) { WorkRow(glance: g, look: look, island: true); WorkSummary(glance: g, look: look, island: true) }.frame(width: 340), size)
+                }
+                XCTAssertLessThanOrEqual(h[1], h[0] + 0.5, "\(size), \(f.working) working")
+            }
+        }
+    }
     func testNothingIsCutOff() throws {
         var tallest: CGFloat = 0
         for size in DynamicTypeSize.allCases {
-            for titles in [false, true] {
+            for (titles, mac) in [(false, nil), (true, nil), (false, WorkSamples.macs[2]), (true, WorkSamples.macs[2])] {
                 var older = WorkSamples.rich(titles: titles)[2]
                 older.more = nil
-                for (i, f) in (WorkSamples.rich(titles: titles) + [older] + WorkSamples.rest()).enumerated() {
-                    let g = WorkGlance(f, machineId: "m", stale: false, now: Date())
+                var away = older
+                away.away = true
+                var seen = older
+                seen.until = 0
+                for (i, f) in (WorkSamples.rich(titles: titles) + [older, away, seen] + WorkSamples.rest()).enumerated() {
+                    let g = WorkGlance(WorkSamples.with(mac, f), machineId: "m", stale: false, now: Date())
                     for width in [320.0, 330, 343, 371, 408] { // narrower than any iPhone: wider digits or an AM/PM clock wrap there as well
                         let h = try height(WorkActivityView(glance: g).frame(width: width), size)
-                        XCTAssertLessThanOrEqual(h, 160, "sample \(i), titles \(titles), \(size), \(width) wide")
+                        XCTAssertLessThanOrEqual(h, 160, "sample \(i), titles \(titles), Mac \(mac != nil), \(size), \(width) wide")
                         tallest = max(tallest, h)
                     }
                 }

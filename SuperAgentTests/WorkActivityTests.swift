@@ -193,9 +193,58 @@ final class WorkActivityTests: XCTestCase {
         f.away = nil; f.more = nil
         XCTAssertTrue(glance(f).lines.isEmpty); XCTAssertNil(glance(f).strip)
     }
+    func testTheComputerIsOnlineOnlyWhileItsWordIsFresh() {
+        let mac = WorkFacts.Mac(battery: .init(percent: 64, pluggedIn: false))
+        for f in [facts(0, 3, 4), facts(1, 2), facts(0, 0)] + WorkSamples.rest(now: now) {
+            let f = WorkSamples.with(mac, f), heard = Date(timeIntervalSince1970: f.at / 1000)
+            let g = glance(f)
+            XCTAssertEqual(g.computer, .init(heard: heard, battery: mac.battery))
+            XCTAssertNil(g.asOf, "Said once: in the computer's line, which counts on by itself")
+            XCTAssertTrue(g.spoken.hasSuffix("Mac online at \(clock(f.at)), battery 64 percent"), g.spoken)
+            // The same card one moment before and after the Mac's word ends, and when iOS says it is stale.
+            let end = Date(timeIntervalSince1970: f.until / 1000)
+            XCTAssertNotNil(glance(f, at: end.addingTimeInterval(-1)).computer?.heard)
+            for old in [glance(f, at: end), glance(f, stale: true)] {
+                XCTAssertEqual(old.headline, "Last seen \(clock(f.at))")
+                XCTAssertEqual(old.computer, .init(battery: mac.battery))
+                XCTAssertFalse(old.spoken.contains("online"))
+                XCTAssertTrue(old.spoken.hasSuffix("when last seen battery 64 percent"), old.spoken)
+            }
+        }
+        var away = WorkSamples.with(mac, facts(0, 3))
+        away.away = true
+        XCTAssertEqual(glance(away).computer, .init(battery: mac.battery))
+        XCTAssertFalse(glance(away).spoken.contains("online"))
+        // A Mac whose clock runs a little ahead: never news from the future.
+        var ahead = WorkSamples.with(mac, facts(0, 3))
+        ahead.at = ms + 30_000
+        XCTAssertEqual(glance(ahead).computer?.heard, now)
+    }
+    func testLowIsSaidOnlyNowAndOnlyWithoutTheCharger() {
+        func low(_ percent: Int, _ pluggedIn: Bool, stale: Bool = false) -> Bool? {
+            glance(WorkSamples.with(.init(battery: .init(percent: percent, pluggedIn: pluggedIn)), facts(0, 1)), stale: stale).computer?.low
+        }
+        XCTAssertEqual([low(20, false), low(21, false), low(5, true), low(5, false, stale: true)], [true, false, false, false])
+    }
+    func testNoBatteryAndOlderMac() {
+        let desktop = WorkSamples.with(.init(), facts(0, 3))
+        XCTAssertEqual(glance(desktop).computer, .init(heard: Date(timeIntervalSince1970: desktop.at / 1000)))
+        XCTAssertFalse(glance(desktop).spoken.contains("battery"))
+        XCTAssertNil(glance(desktop, stale: true).computer, "Nothing to say of it")
+        // An older Mac, or the last word on a card: as before, with the time of the news.
+        XCTAssertNil(glance(facts(0, 3)).computer)
+        XCTAssertEqual(glance(facts(0, 3)).asOf, clock(facts(0, 3).at))
+    }
+    /// The app on the phone may be the older one: it reads what it knows (WorkFacts as of 1.0.20).
+    func testAnOlderAppReadsANewMac() throws {
+        struct Older: Decodable { var needsYou: Int, working: Int, ready: Int, at: Double, until: Double; var more: WorkFacts.More?; var rest: WorkFacts.Rest? }
+        let f = WorkSamples.with(WorkSamples.macs[0], WorkSamples.rich(titles: false)[1])
+        XCTAssertEqual(try JSONDecoder().decode(Older.self, from: JSONEncoder().encode(f)).working, 5)
+    }
+
     /// The Mac's own bytes (superagent-desktop fixtures/companion/work-activity.json), as Apple delivers them.
     func testOpensWhatTheMacSealed() throws {
-        for name in ["work-activity", "work-activity-more", "work-activity-rest"] { try opens(name) }
+        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac"] { try opens(name) }
     }
     private func opens(_ name: String) throws {
         struct Vector: Decodable { var key: Data; var facts: WorkFacts; var sealed: String }

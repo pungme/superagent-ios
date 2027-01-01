@@ -20,10 +20,7 @@ struct WorkActivityWidget: Widget {
                     }.padding(.leading, 11).padding(.top, 3).accessibilityHidden(true) // clear of the Island's curve
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if let asOf = glance.asOf {
-                        Text("As of \(asOf)").font(.footnote).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                            .foregroundStyle(CardLook(dark: true).quiet).frame(minHeight: 22).padding(.trailing, 11).padding(.top, 3).accessibilityHidden(true)
-                    }
+                    IslandAsOf(glance: glance)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 7) {
