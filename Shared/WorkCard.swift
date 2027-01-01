@@ -8,7 +8,7 @@ extension WorkGlance {
         case .working: CardLook.working
         case .needsYou: CardLook(dark: true).askEdge
         case .finished: CardLook.done
-        case .quiet, .away, .lastSeen: CardLook.idle
+        case .quiet, .offline, .lastSeen: CardLook.idle
         }
     }
 }
@@ -100,8 +100,8 @@ struct WorkRow: View {
         // A running clock asks for all the width there is; this is what it is given at least.
         // The largest text leaves three lines in all: the computer's is then worth more than how long it has run.
         let full = !island && figuresBelow && textSize.isAccessibilitySize && glance.computer != nil && !glance.figures.isEmpty
-        // "Mac away" has its time only there.
-        let time = glance.phase == .away
+        // "Mac offline" has its time only there.
+        let time = glance.phase == .offline
         if !full || time, glance.timer != nil || glance.note != nil || (glance.asOf != nil && !island) {
             WorkLine(glance: glance, island: island).foregroundStyle(look.quiet)
                 .frame(minWidth: 0, idealWidth: island || glance.computer != nil ? 90 : glance.timer == nil ? 110 : 150, maxWidth: .infinity, alignment: .leading)
@@ -221,7 +221,7 @@ struct WorkProgress: View {
 }
 
 /// The computer at the foot of the card: on, how fresh that is, and its battery. The age counts on by itself, without
-/// a push; when the Mac's word ends, iOS draws the card anew and "Last seen" takes its place.
+/// a push; when the Mac's word ends, iOS draws the card anew and "Mac offline" takes its place.
 struct ComputerLine: View {
     var computer: WorkGlance.Computer
     var look: CardLook

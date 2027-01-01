@@ -75,7 +75,7 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(glance(f, stale: true).headline, "Last seen \(clock(f.at))")
         XCTAssertTrue(glance(f, stale: true).lines.isEmpty)
         f.away = true
-        XCTAssertEqual(glance(f).headline, "Mac away")
+        XCTAssertEqual(glance(f).headline, "Mac offline")
         XCTAssertTrue(glance(f).lines.isEmpty)
         f.away = nil; f.needsYou = 1
         XCTAssertEqual(glance(f).phase, .needsYou)
@@ -113,9 +113,9 @@ final class WorkActivityTests: XCTestCase {
         f.away = true
         f.since = ms - 600_000
         let g = glance(f)
-        XCTAssertEqual([g.headline, g.note, g.detail, g.word], ["Mac away", "Last seen \(clock(f.at))", "1 was working", "Away"])
+        XCTAssertEqual([g.headline, g.note, g.detail, g.word], ["Mac offline", "Last seen \(clock(f.at))", "1 was working", "Offline"])
         XCTAssertNil(g.timer)
-        XCTAssertEqual(glance(f, stale: true).phase, .away)
+        XCTAssertEqual(glance(f, stale: true).phase, .offline)
     }
     func testTapOpensTheRequest() {
         var f = facts(1, 0)
@@ -205,7 +205,8 @@ final class WorkActivityTests: XCTestCase {
             let end = Date(timeIntervalSince1970: f.until / 1000)
             XCTAssertNotNil(glance(f, at: end.addingTimeInterval(-1)).computer?.heard)
             for old in [glance(f, at: end), glance(f, stale: true)] {
-                XCTAssertEqual(old.headline, "Last seen \(clock(f.at))")
+                XCTAssertEqual([old.headline, old.note, old.word], ["Mac offline", "Last seen \(clock(f.at))", "Offline"])
+                XCTAssertTrue(old.spoken.hasPrefix("Superagent, Mac offline, Last seen \(clock(f.at))"), old.spoken)
                 XCTAssertEqual(old.computer, .init(battery: mac.battery))
                 XCTAssertFalse(old.spoken.contains("online"))
                 XCTAssertTrue(old.spoken.hasSuffix("when last seen battery 64 percent"), old.spoken)
@@ -219,6 +220,17 @@ final class WorkActivityTests: XCTestCase {
         var ahead = WorkSamples.with(mac, facts(0, 3))
         ahead.at = ms + 30_000
         XCTAssertEqual(glance(ahead).computer?.heard, now)
+    }
+    /// "Offline" needs a Mac that was going to speak again. Without that the card only knows when it last heard something.
+    func testOfflineIsNotSaidOfAMacThatOnlyStoppedFollowing() {
+        let f = WorkSamples.with(WorkSamples.macs[0], facts(0, 3))
+        XCTAssertEqual(WorkActivityFollower.bounded(f, macFollows: true), f)
+        let alone = WorkActivityFollower.bounded(f, macFollows: false)
+        for g in [glance(alone, at: now.addingTimeInterval(300)), glance(facts(0, 3), stale: true)] {
+            XCTAssertEqual(g.phase, .lastSeen)
+            XCTAssertEqual(g.headline, "Last seen \(clock(f.at))")
+            XCTAssertFalse(g.spoken.localizedCaseInsensitiveContains("offline"))
+        }
     }
     func testLowIsSaidOnlyNowAndOnlyWithoutTheCharger() {
         func low(_ percent: Int, _ pluggedIn: Bool, stale: Bool = false) -> Bool? {

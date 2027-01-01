@@ -80,7 +80,10 @@ enum WorkActivityFollower {
     /// The Mac's own word stands only as long as somebody will renew it.
     static func bounded(_ facts: WorkFacts, macFollows: Bool) -> WorkFacts {
         var f = facts
-        if !macFollows { f.until = min(f.until, f.at + alone) }
+        if !macFollows {
+            f.until = min(f.until, f.at + alone)
+            f.mac = nil // it goes quiet because nobody renews it, not because the Mac is offline
+        }
         return f
     }
 
