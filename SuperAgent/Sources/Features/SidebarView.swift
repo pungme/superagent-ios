@@ -521,8 +521,9 @@ struct SidebarView: View {
                     .accessibilityElement()
                     .accessibilityLabel(ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
             }
-            SameWiFiIndicator(state: connection.state, route: connection.route)
             if connection.state == .connected, roomyBar || barWidth >= 310 { MacBatteryBadge(battery: connection.battery) }
+            // Last, so the room it keeps while hidden (through the relay) is not a hole in the middle.
+            SameWiFiIndicator(state: connection.state, route: connection.route)
         }
         .fixedSize()
     }
