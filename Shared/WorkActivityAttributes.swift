@@ -373,7 +373,9 @@ struct WorkGlance: Equatable {
         var headline = "", were = "", short = ""
         var known = false
         init(_ f: WorkFacts) {
-            let n = f.needsYou, q = f.more?.questions ?? 0, a = f.more?.permissions ?? 0, s = f.more?.signIns ?? 0
+            // As the project counts (`ByProject.checked`): nothing so large that adding it up fails.
+            func real(_ n: Int?) -> Int { min(max(0, n ?? 0), WorkFacts.ByProject.most) }
+            let n = f.needsYou, q = real(f.more?.questions), a = real(f.more?.permissions), s = real(f.more?.signIns)
             func some(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
             let whole = "\(n) waiting for you"
             let parts = [(q, "question"), (a, "approval"), (s, "sign-in")].filter { $0.0 > 0 }.map { some($0.0, $0.1) }

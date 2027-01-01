@@ -122,6 +122,22 @@ final class SummaryOverviewTests: XCTestCase {
         XCTAssertEqual([sum?.needsYou, sum?.ready, sum?.rest?.waits, sum?.more?.questions], [5, 2, 0, 5], "nothing is taken off the other Mac")
         XCTAssertEqual(overview([machine()], ["mac": f], key: SummaryPresentation.key("mac", "p2")).facts?.working, 2)
     }
+    /// The card's own words (#913, F1): the parts of what waits are added up when a card is drawn.
+    func testImpossiblePartsDoNotStopTheCard() {
+        func card(_ q: Int?, _ a: Int?, _ s: Int?, needs: Int = 5) -> WorkGlance {
+            var f = facts(10, needs); f.more = .init(projects: 2, questions: q, permissions: a, signIns: s)
+            return .init(f, machineId: "mac", stale: false, now: now)
+        }
+        for v in [Int.max, .min, -1] {
+            XCTAssertEqual(card(v, v, v).headline, "5 waiting for you")
+            XCTAssertEqual(card(v, v, nil).headline, "5 waiting for you")
+        }
+        XCTAssertEqual(card(6, -1, nil).headline, "5 waiting for you", "not 6 less 1")
+        XCTAssertEqual(card(5, 0, nil).headline, "5 questions for you")
+        XCTAssertEqual(card(3, 2, nil).headline, "3 questions, 2 approvals")
+        XCTAssertEqual(card(3, 1, 1).headline, "3 questions, 1 approval, 1 sign-in")
+        XCTAssertEqual(card(9_999, nil, nil, needs: 9_999).headline, "9999 questions for you")
+    }
     func testOneProjectOnly() {
         let key = SummaryPresentation.key("mac", "p1")
         XCTAssertEqual(overview([machine()], ["mac": facts()], key: key).facts?.working, 9)
