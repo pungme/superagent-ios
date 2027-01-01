@@ -1,22 +1,22 @@
-What to test in 1.0.20
-Install Superagent 2.1.39-beta.1 on the Mac, then open the iPhone app while work is running to start the Live Activity.
+What to test in 1.0.21
 
-- Check the taller card on the Lock Screen and the expanded Dynamic Island. It should show the counts and a short summary without clipped text.
-- In Settings → Widgets & Live Activity, confirm agent titles start off. Turn “Show agent titles in the Live Activity” on, then off again. Titles should disappear when switched off. Titles can be read while the phone is locked.
-- Try one running agent, several agents, and more than 17 agents. Compare the counts with the Mac; the card should make clear when some agents are not listed.
-- Check running work, an unanswered question, an approval, work waiting for CI, a stopped agent, an error, and genuinely finished work. Waiting or stopped work must not be described as finished.
-- Check the Mac’s status and battery against the Mac. Disconnect it: the card should say “Mac offline”. Reconnect it and confirm the status updates. Old information should not look like a current update.
-- Check light and dark appearance, larger text, and VoiceOver. Counts, times, summary and status should remain understandable.
-- With an older Mac, check that the smaller card still works.
+This build also contains everything from 1.0.20: the taller Live Activity, the Liquid Glass message box, and the share sheet that opens on the list. Use the newest Superagent beta on the Mac.
 
-Use non-private sample titles for screenshots. Do not include project names or private messages in feedback attachments.
+New on iPad
+- Conductor: when something waits for your answer, it now stands above the message box of the Conductor's chat, also with the agents beside it. Answer one there. With several waiting, the card should say how many.
+- Quick search (⌘K on a keyboard): pick a chat, and the cursor should be in its message box so you can type at once. The list has even spacing, and its headings should never be cut off.
+- Sidebar: search is a round button at the top right, and the top is tidier. Try it in portrait, landscape and with larger text.
+- Narrow Agents column: the card of a working agent shows its progress in %.
 
-- With more than one Conductor, the share sheet opens on the list first.
+New on iPhone and iPad
+- Allow is always on the right, and "Allow for this turn" never takes its place. Check a request in a chat, in the agents list and in an opened agent.
+- A Wi-Fi sign shows when the phone or iPad reaches the Mac over the same Wi-Fi. It should go away when you leave that Wi-Fi.
+- Start session now works for a project in another workspace. If a start fails, the app should say so.
+- Live Activity: a card that disappeared by itself should come back when you open the app while agents are working. A card you swiped away stays away for about two hours for the same work.
+- After a crash or a freeze, reports reach your Mac more reliably. Copy Report in Settings has the newest ones first.
 
-- Try the new Liquid Glass message box with the keyboard open and closed, larger text, attachments, and Save for later.
+Please also check
+- Conversations and the Conductor list keep drawing normally while you scroll and resize.
+- Light and dark appearance, larger text, and VoiceOver.
 
-- Check that conversations and the Conductor list keep drawing normally while scrolling and resizing. This build includes a fix for a likely drawing-thread crash.
-
-Known limitations in this build
-- Start session may still do nothing for a project in another workspace.
-- A Live Activity that disappeared may not come back by itself.
+Use sample titles for screenshots. Do not include project names or private messages in feedback.
