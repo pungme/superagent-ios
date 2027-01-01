@@ -68,6 +68,8 @@ struct AgentCue: Equatable { var chatId: String; var token = UUID() }
 struct ConductorAgentsView: View {
     /// The Conductor's chat is on screen beside this list: its cards can be dragged onto it.
     @Environment(\.conductorChatBeside) private var dragToChat
+    /// Read along by the chat beside it: this list's poll serves both.
+    @Environment(\.conductorFeed) private var feed
     let connection: Connection
     let workspace: WireWorkspace
     /// Open with this agent pulsed (a receipt in Main was tapped).
@@ -903,6 +905,7 @@ struct ConductorAgentsView: View {
     private func load() async {
         do {
             let next = try await connection.conductorState(workspaceId: workspace.id)
+            feed?.note(next, for: workspace.id)
             await apply(next)
         } catch {
             if state == nil { self.error = "Could not load the agents." }
