@@ -345,7 +345,6 @@ extension RootView {
                 openSettings: { showSettings = true }
             )
             .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
-            .toolbar { settingsButton }
             // Stepped aside, the column sits off the window's left edge (or leaves the hierarchy).
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxX > 40 } action: { sidebarShown = $0 }
             .onDisappear { sidebarShown = false }

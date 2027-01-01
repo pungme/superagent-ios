@@ -80,7 +80,7 @@ final class IPadConductorPaneUITests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 5) && row.isHittable, "sidebar back by hand (\(round))")
             row.tapConductorRow()
             sleep(2)
-            XCTAssertFalse(app.staticTexts["Search every conversation"].exists && app.staticTexts["Search every conversation"].isHittable,
+            XCTAssertFalse(app.buttons["sidebar-search"].exists && app.buttons["sidebar-search"].isHittable,
                            "re-picking the Conductor steps the sidebar aside again (\(round))")
             XCTAssertTrue(chat.exists && chat.isHittable, "the chat is on screen")
         }

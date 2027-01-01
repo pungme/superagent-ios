@@ -161,7 +161,7 @@ struct PlacePicker: View {
                             showAgents: { page = .agents(c) })
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 3, leading: asSidebar ? 10 : 16, bottom: 3, trailing: asSidebar ? 10 : 12))
+                        .listRowInsets(EdgeInsets(top: 3, leading: SidebarGrid.edge, bottom: 3, trailing: SidebarGrid.edge))
                         .accessibilityHint("Sends to the Conductor")
                         .accessibilityIdentifier("conductor-row")
                     }
@@ -295,7 +295,7 @@ struct PlacePicker: View {
             }
         }
         .listRowBackground(ground(isChosen(root?.id)))
-        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
+        .listRowInsets(EdgeInsets(top: 0, leading: SidebarGrid.edge, bottom: 0, trailing: SidebarGrid.edge))
 
         if hasTree, !folded {
             ForEach(branches, id: \.tree.path) { b in
@@ -318,7 +318,7 @@ struct PlacePicker: View {
     private func chatRow(_ connection: Connection, _ chat: WireChat, project: String?, compact: Bool = false) -> some View {
         Button { choose(connection.place(of: chat)) } label: { SidebarChatLabel(connection: connection, chat: chat, project: project, compact: compact) }
             .buttonStyle(.hoverPlain)
-            .listRowInsets(.leading, compact ? 16 : nil)
+            .listRowInsets(.leading, SidebarGrid.edge)
             .listRowBackground(ground(isChosen(chat.id)))
             .accessibilityIdentifier("share-chat")
     }
