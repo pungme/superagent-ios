@@ -1941,25 +1941,19 @@ final class Connection {
     /// which compiles this file without it): a breadcrumb per event, and the
     /// reports waiting for the Mac.
     nonisolated(unsafe) static var trail: ((String) -> Void)?
-    nonisolated(unsafe) static var pendingDiagnostics: (() -> [(url: URL, kind: String, id: String)])?
-    nonisolated(unsafe) static var removeDiagnostic: ((URL) -> Void)?
-    nonisolated(unsafe) static var markDiagnosticSent: ((URL) -> Void)?
+    nonisolated(unsafe) static var diagnosticsDirectory: URL?
 
-    /// Hand the Mac what this phone wrote down about its own freezes (see
-    /// PhoneDiagnostics), oldest first; each is removed once the Mac has it.
-    /// A Mac too old to take them says no, and they wait for a newer one.
+    /// Drain newest first in the background, once acknowledged by the Mac.
     func uploadDiagnostics() async {
-        guard let pending = Connection.pendingDiagnostics, let remove = Connection.removeDiagnostic else { return }
-        for r in pending() {
-            guard let body = try? String(contentsOf: r.url, encoding: .utf8) else { remove(r.url); continue }
+        guard let directory = Connection.diagnosticsDirectory else { return }
+        await DiagnosticDelivery.shared.upload(from: directory) { [weak self] kind, id, body in
+            guard let self else { throw CancellationError() }
             do {
-                _ = try await rpc("diagnostics.report", .object([
-                    "kind": .string(r.kind), "id": .string(r.id), "body": .string(body)
+                _ = try await self.rpc("diagnostics.report", .object([
+                    "kind": .string(kind), "id": .string(id), "body": .string(body)
                 ]))
-                // Kept, marked as sent, for Copy Report on the phone.
-                Connection.markDiagnosticSent?(r.url)
-            } catch {
-                return
+            } catch let error as RpcError where error.code == "bad-params" {
+                throw DiagnosticDelivery.Failure.rejected
             }
         }
     }
