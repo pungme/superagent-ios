@@ -73,6 +73,7 @@ struct DecisionBar: View, Equatable {
     /// The message box stands alone under a page in full screen.
     let hidden: Bool
     @State private var answering: RequestToAnswer?
+    @Environment(\.dynamicTypeSize) private var type
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.connection === b.connection && a.workspace == b.workspace && a.feed === b.feed
@@ -107,8 +108,11 @@ struct DecisionBar: View, Equatable {
     }
 
     private func card(_ line: Line) -> some View {
-        Button { open(line) } label: {
-            HStack(spacing: 10) {
+        // The largest text in a narrow column: heading and button side by side made the whole chat wider than its column,
+        // cut off on both sides (2027-01-01, iPad upright). The button goes under the words, and the heading wraps.
+        let tall = type.isAccessibilitySize && !slim
+        return Button { open(line) } label: {
+            (tall ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))) {
                 if slim {
                     Circle().fill(CD.needsYou).frame(width: 7, height: 7)
                     // The words give way, the count never ("12" cut to "1…" would lie): it has its own text, and with larger
@@ -123,16 +127,17 @@ struct DecisionBar: View, Equatable {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Circle().fill(CD.needsYou).frame(width: 7, height: 7)
-                            Text(line.heading).superFont(12, weight: .semibold).foregroundStyle(CD.needsYou).lineLimit(1).fixedSize()
-                            Text([line.ref, line.title].compactMap { $0 }.joined(separator: " "))
-                                .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                            Text(line.heading).superFont(12, weight: .semibold).foregroundStyle(CD.needsYou)
+                                .lineLimit(tall ? 2 : 1).fixedSize(horizontal: !tall, vertical: true)
+                            if !tall { Text([line.ref, line.title].compactMap { $0 }.joined(separator: " "))
+                                .superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1) }
                         }
                         Text(line.words).superFont(13.5, weight: .medium).foregroundStyle(Theme.textPrimary)
                             .lineLimit(2).multilineTextAlignment(.leading)
                         if let risk = line.risk { CarefulTag(risk: risk) }
                     }
                 }
-                Spacer(minLength: 0)
+                if !tall { Spacer(minLength: 0) }
                 Text(line.button).superFont(13, weight: .semibold).foregroundStyle(Theme.content).lineLimit(1).fixedSize()
                     .padding(.horizontal, 12).frame(minHeight: slim ? 28 : 32)
                     .background(Theme.textPrimary, in: Capsule())
