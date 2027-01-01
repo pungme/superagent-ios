@@ -333,7 +333,7 @@ struct ChatView: View {
     }
 
     var body: some View {
-        events(sheets(chrome))
+        events(sheets(OwnStack { chrome }))
             // Drop a picture anywhere on the conversation: it joins the message being written, as on the Mac.
             // Agent cards land on the chat itself (`agentDropZone`).
             .onDrop(of: [.image], delegate: chatDrop(agents: false))
@@ -388,7 +388,7 @@ struct ChatView: View {
                 ZStack(alignment: .topLeading) {
                     HStack(spacing: 0) {
                         Color.clear.frame(width: paneWidth + 18)
-                        conversation
+                        OwnStack { conversation }
                     }
                     mirror.frame(width: livePane).frame(maxHeight: .infinity)
                     sideDivider.frame(maxHeight: .infinity).offset(x: livePane)
@@ -413,7 +413,7 @@ struct ChatView: View {
                         .frame(maxHeight: .infinity)
                         .overlay(alignment: .bottomTrailing) { floatingChat }
                 }
-                conversation
+                OwnStack { conversation }
             }
         }
             .background(Theme.content)
@@ -1117,7 +1117,7 @@ struct ChatView: View {
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            composerBar
+            OwnStack { composerBar }
         }
     }
 
@@ -1409,7 +1409,7 @@ struct ChatView: View {
                                     header: stripHeader)
                         .equatable()
                 }
-                agentDropZone(conversationColumn)
+                agentDropZone(OwnStack { conversationColumn })
             }
             // Under a page or simulator in full screen only the message box is left of it: it takes no more room than that.
             .frame(maxWidth: .infinity, maxHeight: chatFloats ? nil : .infinity, alignment: .top)
@@ -1467,7 +1467,7 @@ struct ChatView: View {
             // so it is not repeated there.
             // Collapsed rather than removed while typing over a page, so the
             // scroll position is still there when the keyboard goes away.
-            transcript(proxyless: true)
+            OwnStack { transcript(proxyless: true) }
                 // The dock reserves scroll space, but messages must still draw
                 // under its material. Clip the whole conversation below instead
                 // of clipping the scroll view at the dock's top edge.
@@ -1506,7 +1506,7 @@ struct ChatView: View {
                                 slim: squeezed || (columnHeight > 0 && columnHeight < 380), hidden: chatFloats)
                         .equatable()
                 }
-                composer.padding(.bottom, regular ? 6 + stripCover : 0)
+                OwnStack { composer }.padding(.bottom, regular ? 6 + stripCover : 0)
             }
         }
         .mask(alignment: .top) {
