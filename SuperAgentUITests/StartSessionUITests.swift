@@ -50,8 +50,8 @@ final class StartSessionUITests: XCTestCase {
             XCTAssertTrue(app.composerField.waitForExistence(timeout: 15), "the session opens even though the old Mac ignored spaceId")
             shot(app, "session-open-\(dark ? "dark" : "light")")
             // Back to the list, where the chat covers it. Beside the chat (an iPad) the list is there
-            // already, and the bar's first button is its search.
-            if !sidebarIsBesideChat(app) { app.navigationBars.buttons.firstMatch.tap() }
+            // already. By its name: on a folded Duo the bar's first button is the chat's title.
+            if !sidebarIsBesideChat(app) { app.buttons["BackButton"].firstMatch.tap() }
             let switcher = app.buttons["space-switcher"]
             XCTAssertTrue(switcher.waitForExistence(timeout: 10))
             XCTAssertTrue(switcher.label.contains("WePush"))
