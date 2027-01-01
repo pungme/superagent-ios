@@ -111,13 +111,13 @@ struct CommandPalette: View {
                 .contentMargins(.bottom, PaletteSpace.end, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately)
                 .onChange(of: selected) { _, now in
-                    guard items.indices.contains(now) else { return }
+                    // Only a row the arrows chose: back to the first by a new query is no move.
+                    guard selectedID != nil, items.indices.contains(now) else { return }
                     withAnimation(.easeOut(duration: 0.12)) { scroller.scrollTo(items[now].id) }
                 }
-                // The selection may already be the first row, so a list scrolled by hand needs telling.
-                .onChange(of: query) { _, _ in
-                    if let first = items.first { scroller.scrollTo(first.id, anchor: .top) }
-                }
+                // A new query is a new list, so it starts at its top, also after a scroll by hand. Not by scrollTo: iOS
+                // held on to that and went back to the top when the keyboard returned (2027-01-01).
+                .id(query)
             }
         }
         .background(Theme.panel)
