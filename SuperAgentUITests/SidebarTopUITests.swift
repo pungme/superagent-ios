@@ -161,16 +161,26 @@ final class SidebarTopUITests: XCTestCase {
     func testRowsShareTheirEdges() throws {
         let app = try launch()
         // A list row's element is the whole cell: what is seen is measured by the words, the badge and the buttons in it.
-        func text(_ name: String) -> CGRect { app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", name)).firstMatch.frame }
-        let space = app.buttons["space-switcher"].frame, row = app.buttons["your-apps"].firstMatch
-        let headings = ["Chats", "Projects"].map { ($0, text($0)) }
-        let badge = app.descendants(matching: .any).matching(identifier: "sidebar-conductor-needs").firstMatch.frame
-        print("SIDEBARTOP edges: space \(space) agents \(row.frame) needs \(badge) headings \(headings)")
-        for (name, f) in headings where !f.isEmpty { XCTAssertEqual(f.minX, space.minX, accuracy: 1.5, "\(name) starts where the workspace does") }
-        XCTAssertFalse(headings.allSatisfy { $0.1.isEmpty }, "a heading was measured")
-        if !badge.isEmpty { XCTAssertEqual(row.frame.maxX - badge.maxX, space.minX - row.frame.minX, accuracy: 1.5, "the badge ends as far in as the rows start") }
-        for f in [space, row.frame] { XCTAssertGreaterThanOrEqual(f.height, 44, "a full touch target") }
+        // Many projects push a heading below the list's end, where it does not exist yet: scroll to it.
+        func text(_ name: String) -> CGRect {
+            let all = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", name))
+            // Today, in the other column, has words of the same name.
+            let seen = { all.allElementsBoundByIndex.map(\.frame).first { $0.minX < 280 && !$0.isEmpty } }
+            for _ in 0..<15 {
+                if let f = seen() { return f }
+                app.collectionViews.firstMatch.swipeUp()
+            }
+            return .zero
+        }
         shot("rows")
+        let space = app.buttons["space-switcher"].frame, row = app.buttons["your-apps"].firstMatch.frame
+        let needs = app.descendants(matching: .any).matching(identifier: "sidebar-conductor-needs").firstMatch
+        let badge = needs.exists ? needs.frame : .zero
+        let headings = ["Chats", "Projects"].map { ($0, text($0)) }
+        print("SIDEBARTOP edges: space \(space) agents \(row) needs \(badge) headings \(headings)")
+        for (name, f) in headings { XCTAssertEqual(f.minX, space.minX, accuracy: 1.5, "\(name) starts where the workspace does") }
+        if !badge.isEmpty { XCTAssertEqual(row.maxX - badge.maxX, space.minX - row.minX, accuracy: 1.5, "the badge ends as far in as the rows start") }
+        for f in [space, row] { XCTAssertGreaterThanOrEqual(f.height, 44, "a full touch target") }
     }
 
     /// The button opens ⌘K's search, ready to type, and closing it leaves the sidebar as it was.
