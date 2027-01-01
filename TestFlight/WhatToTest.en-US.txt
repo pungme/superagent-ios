@@ -1,41 +1,18 @@
-What to test. Points marked (Mac) need a newer Superagent on the Mac than 2.1.38-beta.17.
+What to test in 1.0.20
+Install Superagent 2.1.39-beta.1 on the Mac, then open the iPhone app while work is running to start the Live Activity.
 
-New: Apple Watch app
-- Open Superagent on your Watch: it shows how many agents need you, and the agents of each project. Add "Needs you" to a watch face or the Smart Stack.
-- (Mac) Choose Talk to Conductor or an agent, say or type a message, read it again, then send it. Until the Mac is updated, the Watch says "Open on iPhone" instead.
-- Questions and approvals stay on the iPhone. When a message from the Watch starts work, Superagent asks you on the Mac or iPhone before the releases, merges and deletions it recognises. It does not recognise every one.
+- Check the taller card on the Lock Screen and the expanded Dynamic Island. It should show the counts and a short summary without clipped text.
+- In Settings → Widgets & Live Activity, confirm agent titles start off. Turn “Show agent titles in the Live Activity” on, then off again. Titles should disappear when switched off. Titles can be read while the phone is locked.
+- Try one running agent, several agents, and more than 17 agents. Compare the counts with the Mac; the card should make clear when some agents are not listed.
+- Check running work, an unanswered question, an approval, work waiting for CI, a stopped agent, an error, and genuinely finished work. Waiting or stopped work must not be described as finished.
+- Check the Mac’s status and battery against the Mac. Disconnect it: the card should say “Mac offline”. Reconnect it and confirm the status updates. Old information should not look like a current update.
+- Check light and dark appearance, larger text, and VoiceOver. Counts, times, summary and status should remain understandable.
+- With an older Mac, check that the smaller card still works.
 
-New: update the Mac from the iPhone or iPad (Mac)
-- Settings, Update: check for updates, see the download, then "Restart and update". Working agents stop and carry on after the restart.
-
-New: your own agents on iPhone and iPad (Mac)
-- "Your agents" in the project list opens the agents you made on your Mac. Add something, then look for it on the Mac.
-- Try it with the Mac offline too: what you add is kept and saved when the Mac is back. Agents from other people open only on the Mac.
-
-New: decisions one by one (Mac)
-- When several things wait for you, tap "One by one" and answer them in turn. Something answered on the Mac meanwhile must not be answered again here.
-
-Fixed: the "Waiting for you" sheet
-- It always shows Allow and Deny while a request waits, or says why the request is over. Open one from a notification, a widget or the chat.
-
-New: one search
-- The Search icon and the search box above the projects open the same search, ready to type. It finds chats, projects, actions and what was said.
-
-The Live Activity and widgets
-- The card on the Lock Screen and in the Dynamic Island has Superagent's own mark and colours. The bold line says the state: agents working, needs you, finished, or last seen. The numbers on the right say the rest.
-- Look at it in light and dark, on the always-on display and with larger text. Is anything cut off or hard to read?
-- "Last seen" means the numbers are old. They then say "were working".
-- Start work on your Mac and open the iPhone app: a card appears on the Lock Screen and in the Dynamic Island. It says still working, needs you, or finished, with counts only.
-- Leave the app. Your Mac keeps the card up to date. When the Mac sleeps or Superagent quits, the card says so.
-- With an older Superagent on the Mac, the card says "Last seen" two minutes after you leave the app.
-- Tap the card or a widget: the app opens at what needs you. Nothing can be approved from the card or a widget.
-- Add the widgets "Needs you" and "Agents" to the Home Screen. "Needs you" also fits the Lock Screen. They show the last sync with your Mac.
-- Settings, Widgets & Live Activity: turn the Live Activity off, or show agent titles in widgets. Titles are off at first.
-
-Known
-- The Watch app has not been tried on a real Watch before this build. Please check that sending works, that text is hidden when your wrist is down, and that the count is right. The count is only as fresh as the time shown next to it.
-- The Live Activity's look has been checked on a simulator only. A card can only start while the app is open, and ends after eight hours at most. With several Macs it follows one.
+Use non-private sample titles for screenshots. Do not include project names or private messages in feedback attachments.
 
 - With more than one Conductor, the share sheet opens on the list first.
 
 - Try the new Liquid Glass message box with the keyboard open and closed, larger text, attachments, and Save for later.
+
+- Check that conversations and the Conductor list keep drawing normally while scrolling and resizing. This build includes a fix for a likely drawing-thread crash.
