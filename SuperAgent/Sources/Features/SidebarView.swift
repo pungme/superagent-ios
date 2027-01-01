@@ -1367,15 +1367,7 @@ struct SidebarView: View {
     /// it is asking to work on it, and landing on an empty list with a
     /// "+ New chat" to press is a step nobody wanted.
     private func startFirstChat(in workspaceId: String) async throws {
-        guard let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == workspaceId })
-        else { return }
-        if let existing = connection.visibleChats.first(where: { $0.workspaceId == workspaceId }) {
-            open(existing)
-            return
-        }
-        let chatId = try await connection.createChat(workspaceId: workspaceId, root: true)
-        if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
-        else { openProject(ws) }
+        open(try await connection.firstChat(in: workspaceId))
     }
 
     /// newTab(): a browser project in the tabs group, opened at once.
@@ -1383,16 +1375,10 @@ struct SidebarView: View {
         Task {
             await run {
                 let id = try await connection.createBrowserTab()
-                guard let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == id }) else { return }
-                // A new tab is asking for a conversation — it is the whole point
-                // of the button — so this one makes it. Opening an existing
-                // project never does.
-                if let c = connection.visibleChats.first(where: { $0.workspaceId == ws.id }) {
-                    open(c)
-                    return
+                guard let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == id }) else {
+                    throw RpcError(code: "not-found", message: "The Mac did not return the new tab. Try again.")
                 }
-                let chatId = try await connection.createChat(workspaceId: ws.id, root: true)
-                if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
+                open(try await connection.firstChat(in: ws.id))
             }
         }
     }
@@ -1438,7 +1424,7 @@ struct SidebarView: View {
         Task {
             await run {
                 let chatId = try await connection.createChat(workspaceId: ws.id)
-                if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
+                open(try connection.chatToOpen(chatId))
             }
         }
     }
@@ -1477,7 +1463,10 @@ struct SidebarView: View {
     }
 
     private func run(_ work: () async throws -> Void) async {
-        guard !busy else { return }
+        guard !busy else {
+            self.error = "Another action is still waiting for the Mac. Try again in a moment."
+            return
+        }
         busy = true
         defer { busy = false }
         do { try await work(); Haptics.tap() } catch { self.error = error.localizedDescription; Haptics.warning() }
