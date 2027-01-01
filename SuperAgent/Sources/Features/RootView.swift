@@ -156,7 +156,6 @@ struct RootView: View {
                     .opacity(0).frame(width: 0, height: 0)
                     .accessibilityHidden(true)
                 ShortcutKeys(act: shortcutActs)
-                CursorCatcher().frame(width: 0, height: 0)
             }
         }
         // A phone gets a sheet. An iPad gets a card over the window, there
@@ -184,7 +183,7 @@ struct RootView: View {
             }
         }
         .animation(nil, value: showPalette)
-        .onChange(of: showPalette) { _, open in if !open { CursorHandOver.shared.closed() } }
+        .onChange(of: showPalette) { _, open in if !open { CursorHandOver.shared.closed(inSheet: width != .regular) } }
         // -palette (or -tab search): open on it, for a test to look at.
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
