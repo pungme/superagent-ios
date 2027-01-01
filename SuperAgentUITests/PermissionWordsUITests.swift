@@ -1,7 +1,7 @@
 import XCTest
 
 /// A permission request reads the same wherever it shows, and the same as on the Mac
-/// (2026-12-01, "why is the CTA different???"): **Allow** first, then **Deny**, never "Approve".
+/// (2026-12-01, "why is the CTA different???"): **Deny**, then **Allow** on the right (2027-01-01), never "Approve".
 /// The places: the Conductor chat's card, the agents list, an opened agent, and a chat's own
 /// approval card. `SHOTS_DIR` keeps the screenshots, light and dark.
 @MainActor
@@ -23,7 +23,7 @@ final class PermissionWordsUITests: XCTestCase {
         XCTAssertTrue(allow.waitForExistence(timeout: 8), "\(place): an Allow button")
         XCTAssertTrue(deny.exists, "\(place): a Deny button")
         let a = allow.frame, d = deny.frame
-        XCTAssertTrue(a.minX < d.minX || a.maxY <= d.minY, "\(place): Allow comes before Deny (\(a) vs \(d))")
+        XCTAssertTrue(d.maxX <= a.minX + 1, "\(place): Allow is right of Deny (\(a) vs \(d))")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Approve'")).firstMatch.exists,
                        "\(place): no Approve anywhere")
     }
@@ -68,7 +68,7 @@ final class PermissionWordsUITests: XCTestCase {
             XCTAssertTrue(listAllow.waitForExistence(timeout: 10), "an agent in the list asks")
             XCTAssertEqual(listAllow.label, "Allow")
             let listDeny = app.descendants(matching: .any).matching(identifier: "agent-deny").firstMatch
-            XCTAssertLessThan(listAllow.frame.minX, listDeny.frame.minX, "agents list: Allow first")
+            XCTAssertLessThan(listDeny.frame.minX, listAllow.frame.minX, "agents list: Allow on the right")
             sleep(1)
             shot(app, "perm-agents-\(tag)")
 
@@ -83,7 +83,7 @@ final class PermissionWordsUITests: XCTestCase {
             if openAllow.waitForExistence(timeout: 6) {
                 XCTAssertEqual(openAllow.label, "Allow")
                 let openDeny = app.descendants(matching: .any).matching(identifier: "agent-open-deny").firstMatch
-                XCTAssertLessThan(openAllow.frame.minX, openDeny.frame.minX, "opened agent: Allow first")
+                XCTAssertLessThan(openDeny.frame.minX, openAllow.frame.minX, "opened agent: Allow on the right")
                 sleep(1)
                 shot(app, "perm-agent-open-\(tag)")
             } else {

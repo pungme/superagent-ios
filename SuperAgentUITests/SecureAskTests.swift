@@ -20,6 +20,7 @@ final class SecureAskTests: XCTestCase {
         XCTAssertTrue(find(app.buttons["secure-allow"], app))
         XCTAssertEqual(app.buttons["secure-allow"].label, "Allow once")
         XCTAssertEqual(app.buttons["secure-deny"].label, "Don’t allow")
+        XCTAssertLessThan(app.buttons["secure-deny"].frame.maxX, app.buttons["secure-allow"].frame.minX + 1, "Allow on the right")
         let command = app.staticTexts["command-text"].label
         XCTAssertTrue(command.contains("auth can-i --list"))
         XCTAssertTrue(command.contains("get secrets -o name"), "the whole command, to its last line")

@@ -937,9 +937,10 @@ struct ApprovalCard: View {
                 .superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
             Text(preview).superFont(14).foregroundStyle(Theme.textPrimary)
             if waiting {
-                HStack(spacing: 8) {
+                AnswerRow {
                     Button { decide(false) } label: { Text("Skip").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered)
+                } yes: {
                     Button { decide(true) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                 }
@@ -950,6 +951,36 @@ struct ApprovalCard: View {
         .padding(12)
         .background(Theme.needsYou.opacity(waiting ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(waiting ? 0.5 : 0.15)))
+    }
+
+    private var allowButton: some View {
+        Button {
+            guard rest?.takesAnswer(id) != false else { return }
+            Task {
+                if Self.isMacOnly(toolName) { guard await verify() else { return } }
+                answer(id, true, false)
+            }
+        } label: {
+            Label("Allow", systemImage: Self.isMacOnly(toolName) ? "faceid" : "checkmark")
+                .labelStyle(.titleOnly).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
+    }
+
+    private var denyButton: some View {
+        Button { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+            .buttonStyle(.bordered).tint(Theme.danger)
+    }
+
+    private var turnButton: some View {
+        Button { decide(true, turn: true) } label: {
+            Text("Allow for this turn").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
+                .lineLimit(1).padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Allows this and anything else the check would stop until the agent's turn ends")
+        .accessibilityIdentifier("approval-turn")
     }
 
     private var approval: some View {
@@ -968,30 +999,11 @@ struct ApprovalCard: View {
             }
             CommandBox(text: preview)
             if waiting {
-                // Allow first, then Deny: the Mac's words and order wherever a permission shows.
-                HStack(spacing: 8) {
-                    Button {
-                        guard rest?.takesAnswer(id) != false else { return }
-                        Task {
-                            if Self.isMacOnly(toolName) { guard await verify() else { return } }
-                            answer(id, true, false)
-                        }
-                    } label: {
-                        Label("Allow", systemImage: Self.isMacOnly(toolName) ? "faceid" : "checkmark")
-                            .labelStyle(.titleOnly).frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
-                    Button { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered).tint(Theme.danger)
-                }
+                // Allow on the right, here as on the Mac.
                 if Self.offersTurn(kind: kind, toolName: toolName, why: why) {
-                    Button { decide(true, turn: true) } label: {
-                        Text("Allow for this turn").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
-                            .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Allows this and anything else the check would stop until the agent's turn ends")
-                    .accessibilityIdentifier("approval-turn")
+                    AnswerRow { denyButton } wider: { turnButton } yes: { allowButton }
+                } else {
+                    AnswerRow { denyButton } yes: { allowButton }
                 }
                 // Control of the Mac's mouse and keyboard: this phone's Face ID
                 // comes first, and ⌥Esc at the Mac stops it at any time.
