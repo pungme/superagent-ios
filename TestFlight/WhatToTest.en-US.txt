@@ -37,3 +37,5 @@ Known
 - The Live Activity's look has been checked on a simulator only. A card can only start while the app is open, and ends after eight hours at most. With several Macs it follows one.
 
 - With more than one Conductor, the share sheet opens on the list first.
+
+- Try the new Liquid Glass message box with the keyboard open and closed, larger text, attachments, and Save for later.
