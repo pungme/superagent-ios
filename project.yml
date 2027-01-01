@@ -13,7 +13,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.1.1"
+    MARKETING_VERSION: "1.1.2"
     CURRENT_PROJECT_VERSION: "272"
     DEVELOPMENT_TEAM: TNNFV3EQZN   # set your own team id to build for a device
 targets:
