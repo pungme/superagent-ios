@@ -55,6 +55,19 @@ final class CursorHandOverTests: XCTestCase {
         XCTAssertFalse(field.isFirstResponder)
     }
 
+    func testAHeldShortcutCountsOnce() {
+        var key = HeldKey()
+        let t = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(key.isNew(at: t))
+        // Held: the first repeat after 0.4 s, then one every 0.1 s, as measured.
+        for i in 0...30 { XCTAssertFalse(key.isNew(at: t + 0.4 + Double(i) * 0.1)) }
+        XCTAssertTrue(key.isNew(at: t + 5), "pressed again")
+        // The search took a second to draw, then the repeat came.
+        key.saw(at: t + 6)
+        XCTAssertFalse(key.isNew(at: t + 6.1))
+        XCTAssertTrue(key.isNew(at: t + 7))
+    }
+
     func testWhatIsTypedWaitsAndReturnDoesNothing() {
         let field = CursorHandOver.Catcher()
         XCTAssertFalse(field.textFieldShouldReturn(field))

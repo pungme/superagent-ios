@@ -209,6 +209,21 @@ final class CursorHandOver {
     }
 }
 
+/// A shortcut that opens and closes the same thing, told from its own repeats: iOS repeats a key that is held, and one
+/// let go of while the app was busy drawing. ⌘K's search opened and was gone again.
+struct HeldKey {
+    /// Longer than iOS waits before the first repeat.
+    static let gap: TimeInterval = 0.6
+    private var last = Date.distantPast
+
+    mutating func saw(at now: Date) { last = now }
+    /// Pressed anew? Every repeat starts the wait again, however long the key is down.
+    mutating func isNew(at now: Date) -> Bool {
+        defer { last = now }
+        return now.timeIntervalSince(last) > Self.gap
+    }
+}
+
 /// A conversation that takes the cursor when ⌘K leads to it, also when it was already on screen.
 struct TakesCursor: ViewModifier {
     let chatId: String
