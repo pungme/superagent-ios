@@ -343,16 +343,19 @@ struct ConductorSummary: View {
                             .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
                     }
                 } else {
-                HStack(spacing: 8) {
-                Button { answer(s, true) } label: {
-                    Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
-                        .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
-                }
+                AnswerRow {
                 Button { answer(s, false) } label: {
                     Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal, 14).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
                 }
+                } yes: {
+                Button { answer(s, true) } label: {
+                    Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
+                        .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
                 }
+                }
+                // Under the words on a narrow card: on the right there too.
+                .frame(maxWidth: tight ? .infinity : nil, alignment: .trailing)
                 }
             }
             .buttonStyle(.plain)

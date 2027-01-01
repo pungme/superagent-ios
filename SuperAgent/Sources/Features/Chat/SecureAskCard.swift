@@ -160,7 +160,11 @@ struct SecureAskCard: View {
             if pending {
                 Text(ask.note).superFont(12).foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
+                AnswerRow {
+                    Button { send(false) } label: { Text("Don’t allow").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).tint(Theme.danger)
+                        .accessibilityIdentifier("secure-deny")
+                } yes: {
                     Button { send(true) } label: {
                         Label("Allow once", systemImage: check == "Touch ID" ? "touchid" : check == "Face ID" ? "faceid" : "lock")
                             .frame(maxWidth: .infinity)
@@ -168,9 +172,6 @@ struct SecureAskCard: View {
                     .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                     .disabled(!read)
                     .accessibilityIdentifier("secure-allow")
-                    Button { send(false) } label: { Text("Don’t allow").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered).tint(Theme.danger)
-                        .accessibilityIdentifier("secure-deny")
                 }
                 .disabled(busy)
                 if !read {
