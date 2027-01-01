@@ -751,6 +751,10 @@ struct ChoicesView: View {
     var dismiss: (() -> Void)? = nil
     /// The Conductor's small card: a description is one line, cleanly cut, and the rows are tighter.
     var compact = false
+    /// Each option's own picture, by its place (nil: none). It stands over the button and answers nothing.
+    var media: ((Int) -> AskOptionPicture)? = nil
+    /// They are phone screens or sheets: two fit beside each other on a phone.
+    var tallMedia = false
     @State private var picked: Set<String> = []
     @Environment(\.highlightRequest) private var highlight
 
@@ -763,7 +767,16 @@ struct ChoicesView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
             }
-            ForEach(choices.options, id: \.label) { opt in option(opt) }
+            if media != nil {
+                let n = choices.options.count
+                ViewThatFits(in: .horizontal) {
+                    if n <= 4 { withPictures(columns: n) }
+                    if n > 2 { withPictures(columns: 2) }
+                    withPictures(columns: 1)
+                }
+            } else {
+                ForEach(choices.options, id: \.label) { opt in option(opt) }
+            }
             if choices.multiple && done == nil {
                 // The one thing left to do once the boxes are ticked, so it
                 // looks like it: as plain text under the options it read as a
@@ -814,6 +827,24 @@ struct ChoicesView: View {
         .modifier(RequestGlow(on: highlight && done == nil))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ask-block")
+    }
+
+    /// The options under their pictures, as many beside each other as can still be judged.
+    private func withPictures(columns: Int) -> some View {
+        let all = Array(choices.options.enumerated()), least: CGFloat = columns == 1 ? 0 : tallMedia ? 140 : 220
+        return Grid(alignment: .top, horizontalSpacing: 10, verticalSpacing: 12) {
+            ForEach(Array(stride(from: 0, to: all.count, by: columns)), id: \.self) { start in
+                GridRow {
+                    ForEach(all[start..<min(start + columns, all.count)], id: \.element.label) { i, opt in
+                        VStack(spacing: 6) {
+                            media?(i)
+                            option(opt)
+                        }
+                        .frame(minWidth: least, idealWidth: least, maxWidth: .infinity)
+                    }
+                }
+            }
+        }
     }
 
     private func send(_ labels: [String]) {

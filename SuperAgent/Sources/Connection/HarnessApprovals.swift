@@ -161,11 +161,41 @@ enum HarnessApprovals {
                           options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
         var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
         late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
+        if args.contains("-decisionPictures") { return pictured(one).filter { !over.contains($0.chatId) } }
         let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 6 ? [late] : [])
         return all.filter { s in
             if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 6 { return false }
             return !over.contains(s.approval?.requestId ?? s.chatId)
         }
+    }
+
+    /// `-decisionPictures`: two long sheets that show all four options, a phone's screen for each of four, a wide picture
+    /// for each of two, and a question without any. The pictures as a Mac sends them, so an older build can be asked too.
+    private static func pictured(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
+        typealias O = WireConductorSession.Ask.Option
+        let four = [O(label: "A: Projects", hint: "Every busy project with its icon, name and what happens in it. Recommended."),
+                    O(label: "B: Who asks first", hint: "The project that waits longest, big, then the others as icons"),
+                    O(label: "C: Progress", hint: "Two jobs with progress bars"),
+                    O(label: "D: The day in numbers", hint: "Waiting, working, finished today, with icons and no names")]
+        func ask(_ id: String, _ title: String, _ n: Int, ago: Double, _ question: String, _ options: [O], _ pictures: String) -> WireConductorSession {
+            var s = one(id, title, n, ago, "design")
+            s.askAt = began.timeIntervalSince1970 * 1000 - ago * 60_000
+            s.ask = .init(question: question, multiple: false, options: options, next: "I build the one you pick.")
+            s.askImages = try? JSONDecoder().decode([WireConductorSession.AskImage].self, from: Data(pictures.utf8))
+            return s
+        }
+        let each = four.enumerated().map { i, o in
+            #"{"src":"/harness/phone-\#(i + 1).png","alt":"\#(o.label)","option":\#(i),"w":1206,"h":2622}"#
+        }
+        return [
+            ask("p1", "Lock Screen card", 231, ago: 20, "Which version of the card should I build?", four,
+                #"[{"src":"/harness/sheet-1.png","alt":"A to D, dark","w":1791,"h":3718},{"src":"/harness/sheet-2.png","alt":"A to D, light","w":1791,"h":3718}]"#),
+            ask("p2", "Lock Screen card, drawn", 232, ago: 15, "Which version of the card should I build?", four, "[\(each.joined(separator: ","))]"),
+            ask("p3", "Pricing page header", 233, ago: 10, "Which header should the pricing page get?",
+                [O(label: "The short one", hint: "One line, no picture"), O(label: "The tall one", hint: "With the picture")],
+                #"[{"src":"/harness/wide-1.png","alt":"The short one","option":0,"w":1440,"h":900},{"src":"/harness/wide-2.png","alt":"The tall one","option":1,"w":1440,"h":900}]"#),
+            ask("p4", "Export folder", 234, ago: 5, "Keep the old exports?", [O(label: "Keep"), O(label: "Not now")], "[]"),
+        ]
     }
 
     /// `-decisionFeed`: the whole list, as a Mac at level 18 sends it: the four, an older command of the second agent

@@ -1674,6 +1674,8 @@ struct AskPictures: View {
 
     private var alive: [WireConductorSession.AskImage] { images.filter { !gone.contains($0.src) } }
     private var captions: Bool { alive.contains { !($0.alt ?? "").isEmpty } }
+    /// One tall picture, and every tile of the row is as high.
+    private var tall: Bool { alive.contains(where: \.tall) }
 
     var body: some View {
         let list = alive
@@ -1702,7 +1704,7 @@ struct AskPictures: View {
                     Text("+\(list.count - shown) more").superFont(13, weight: .semibold)
                         .foregroundStyle(Theme.textSecondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .aspectRatio(16 / 10, contentMode: .fit)
+                        .modifier(AskTileShape(tall: tall))
                         .background(Theme.hover, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -1728,8 +1730,8 @@ struct AskPictures: View {
 
     private func tile(_ im: WireConductorSession.AskImage, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            AskPictureTile(connection: connection, workspaceId: workspaceId, chatId: chatId, src: im.src,
-                           alt: im.alt, gone: { gone.insert(im.src) }, tap: { open(at: index) })
+            AskPictureTile(connection: connection, workspaceId: workspaceId, chatId: chatId, im: im, tall: tall,
+                           gone: { gone.insert(im.src) }, tap: { open(at: index) })
             if captions {
                 Text(im.alt ?? " ").superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
@@ -1738,7 +1740,10 @@ struct AskPictures: View {
 
     /// The viewer on that picture, with every picture of the question to swipe through.
     private func open(at index: Int) {
-        let list = alive
+        Self.open(alive, at: index, connection: connection, workspaceId: workspaceId, chatId: chatId)
+    }
+
+    static func open(_ list: [WireConductorSession.AskImage], at index: Int, connection: Connection, workspaceId: String, chatId: String) {
         Task { @MainActor in
             var loaded: [UIImage] = []
             var at = 0
@@ -1753,12 +1758,41 @@ struct AskPictures: View {
     }
 }
 
+/// The tile's size, set before the picture is there: nothing moves under a finger when it arrives.
+private struct AskTileShape: ViewModifier {
+    let tall: Bool
+    func body(content: Content) -> some View {
+        if tall { content.frame(height: 300) } else { content.aspectRatio(16 / 10, contentMode: .fit) }
+    }
+}
+
+/// One option's own picture, over its button. A tap enlarges it and never answers; the viewer swipes on through the
+/// other options'. Gone from the Mac, it leaves the button alone.
+struct AskOptionPicture: View {
+    let connection: Connection
+    let workspaceId: String
+    let chatId: String
+    /// Every option's, in order.
+    let images: [WireConductorSession.AskImage]
+    let index: Int
+    @State private var gone = false
+
+    var body: some View {
+        if !gone {
+            AskPictureTile(connection: connection, workspaceId: workspaceId, chatId: chatId, im: images[index],
+                           tall: images.contains(where: \.tall), gone: { gone = true },
+                           tap: { AskPictures.open(images, at: index, connection: connection, workspaceId: workspaceId, chatId: chatId) })
+        }
+    }
+}
+
 private struct AskPictureTile: View {
     let connection: Connection
     let workspaceId: String
     let chatId: String
-    let src: String
-    let alt: String?
+    let im: WireConductorSession.AskImage
+    /// The height of its row's tiles.
+    let tall: Bool
     let gone: () -> Void
     let tap: () -> Void
     @State private var image: UIImage?
@@ -1768,23 +1802,31 @@ private struct AskPictureTile: View {
             ZStack {
                 // Opaque, and the tile's size set before the picture arrives: nothing moves when it loads.
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(image == nil ? Theme.hover : Theme.panel)
-                if let image {
+                if let image, im.tall {
+                    // As wide as the tile and from the top, so it can be read; the rest is a tap away.
+                    Color.clear.overlay(alignment: .top) { Image(uiImage: image).resizable().scaledToFill() }.clipped()
+                    Text("Tap to see all of it").superFont(12, weight: .medium).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).padding(.top, 26).padding(.bottom, 8)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom))
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                } else if let image {
                     Image(uiImage: image).resizable().scaledToFit()
                 } else {
                     ProgressView().controlSize(.small)
                 }
             }
             .frame(maxWidth: .infinity)
-            .aspectRatio(16 / 10, contentMode: .fit)
+            .modifier(AskTileShape(tall: tall))
+            .contentShape(Rectangle())
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(alt.map { "Picture: \($0)" } ?? "Picture the agent showed")
+        .accessibilityLabel(im.alt.map { "Picture: \($0)" } ?? "Picture the agent showed")
         .accessibilityHint("Opens it full screen")
         .accessibilityIdentifier("agent-ask-picture")
-        .task(id: src) {
-            if let d = await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: src),
+        .task(id: im.src) {
+            if let d = await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: im.src),
                let img = UIImage(data: d) { image = img } else { gone() }
         }
     }

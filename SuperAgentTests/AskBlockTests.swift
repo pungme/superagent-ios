@@ -142,6 +142,19 @@ struct AskBlockTests {
         #expect(s.normalized().status == "needs-you")
     }
 
+    /// A picture for each option, and how tall it is (2027-01-01): only when every option has one this phone can show.
+    @Test func picturesStandWithTheirOptions() throws {
+        func s(_ pictures: String) throws -> WireConductorSession {
+            try JSONDecoder().decode(WireConductorSession.self, from: Data(#"{"chatId":"c","title":"t","summary":"","status":"needs-you","updatedAt":1,"askImages":[\#(pictures)]}"#.utf8))
+        }
+        let both = try s(#"{"src":"/m/b.png","option":1,"w":1206,"h":2622},{"src":"/m/a.png","option":0,"w":1440,"h":900},{"src":"/m/all.png"}"#)
+        #expect(both.optionImages(2).mapValues(\.src) == [0: "/m/a.png", 1: "/m/b.png"])
+        #expect(both.localAskImages.map(\.tall) == [true, false, false])
+        #expect(both.optionImages(3).isEmpty)
+        #expect(try s(#"{"src":"https://x.test/a.png","option":0},{"src":"/m/b.png","option":1}"#).optionImages(2).isEmpty)
+        #expect(try s(#"{"src":"/m/a.png"},{"src":"/m/b.png"}"#).optionImages(2).isEmpty)
+    }
+
     /// The pictures shown with a question (2026-12-01): only the asking message's, with alt text;
     /// web addresses are left to the Mac; an older Mac sends none.
     @Test func decodesTheQuestionsPictures() throws {

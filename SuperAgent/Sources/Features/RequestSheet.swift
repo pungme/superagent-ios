@@ -375,11 +375,18 @@ private struct QuestionStep<Who: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             who
-            if let project, !s.localAskImages.isEmpty {
-                AskPictures(connection: connection, workspaceId: project.id, chatId: s.chatId, images: s.localAskImages)
+            let own = project == nil ? [:] : s.optionImages(choices.options.count)
+            let above = own.isEmpty ? s.localAskImages : s.localAskImages.filter { $0.option == nil }
+            if let project, !above.isEmpty {
+                AskPictures(connection: connection, workspaceId: project.id, chatId: s.chatId, images: above)
             }
             ChoicesView(choices: choices, shown: AskShown(hold: hold),
-                        retry: { connection.retryAsk(chatId: s.chatId, choices: choices) }, choose: send)
+                        retry: { connection.retryAsk(chatId: s.chatId, choices: choices) }, choose: send,
+                        media: own.isEmpty ? nil : { i in
+                            AskOptionPicture(connection: connection, workspaceId: project?.id ?? "", chatId: s.chatId,
+                                             images: own.keys.sorted().compactMap { own[$0] }, index: i)
+                        },
+                        tallMedia: own.values.contains(where: \.tall))
             if hold == nil, !over { other }
             if !over, let next = s.ask?.next, !next.isEmpty {
                 Text(next).superFont(12.5).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)

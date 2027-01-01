@@ -78,6 +78,49 @@ final class DecisionsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Deny"].firstMatch.waitForExistence(timeout: 4), "what was kept for later still waits")
     }
 
+    /// Questions about something to look at (2027-01-01, "images should be attached no?"): pictures above the options or
+    /// each with its own; a tap enlarges and answers nothing. `TEST_RUNNER_ONLY_DRAW=1` for an older build.
+    func testQuestionsWithPictures() {
+        open(["-decisionPictures"], pictures: true)
+        let old = env["ONLY_DRAW"] == "1", pics = app.buttons.matching(identifier: "agent-ask-picture")
+        func next(_ want: String) {
+            app.buttons["decision-later"].firstMatch.tap()
+            XCTAssertEqual(count, want)
+            sleep(2)
+        }
+        XCTAssertEqual(count, "Decision 1 of 4")
+        XCTAssertTrue(pics.firstMatch.waitForExistence(timeout: 8))
+        sleep(2)
+        shot("pictures-1-sheets")
+        if !old {
+            XCTAssertTrue(app.buttons.matching(identifier: "ask-option").firstMatch.isHittable, "the options stay in reach")
+            pics.firstMatch.tap()
+            sleep(2)
+            shot("pictures-2-enlarged")
+            app.buttons["Close"].firstMatch.tap()
+            sleep(1)
+            XCTAssertEqual(count, "Decision 1 of 4", "looking answers nothing")
+        }
+        next("Decision 2 of 4")
+        shot("pictures-3-each-option")
+        if !old {
+            XCTAssertEqual(pics.count, 4)
+            let first = app.buttons.matching(identifier: "ask-option").firstMatch.frame, its = pics.firstMatch.frame
+            XCTAssertEqual(first.minX, its.minX, accuracy: 1)
+            XCTAssertEqual(first.width, its.width, accuracy: 1)
+            XCTAssertLessThan(first.minY - its.maxY, 12, "the option stands right under its picture")
+            XCTAssertLessThanOrEqual(pics.element(boundBy: 3).frame.maxX, app.frame.maxX)
+        }
+        next("Decision 3 of 4")
+        shot("pictures-4-two-wide")
+        next("Decision 4 of 4")
+        XCTAssertEqual(pics.count, 0, "no picture of another question")
+        app.buttons["decision-back"].firstMatch.tap()
+        sleep(1)
+        app.reveal(app.buttons.matching(identifier: "ask-option").element(boundBy: 1)).tap()
+        XCTAssertTrue(app.staticTexts["Keep the old exports?"].waitForExistence(timeout: 6), "a tap on the option answers")
+    }
+
     /// Something new while one is on screen, and one the Mac answered: neither moves what the person looks at.
     func testNothingTakesThePlaceOfTheOneOnScreen() {
         open(["-decisionLate", "-decisionElsewhere"])
