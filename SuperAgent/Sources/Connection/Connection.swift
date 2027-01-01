@@ -865,6 +865,7 @@ final class Connection {
 
     func loadAccounts(chatId: String? = nil) async {
         #if DEBUG
+        if machine.id == "harness", ProcessInfo.processInfo.arguments.contains("-composerStudy"), accounts[chatId ?? ""] != nil { return }
         if machine.id == "harness" { accounts[chatId ?? ""] = Self.harnessAccounts(current: accounts[chatId ?? ""]?.current); return }
         #endif
         let params: JSONValue = chatId.map { .object(["chatId": .string($0)]) } ?? .object([:])
@@ -1511,6 +1512,22 @@ extension Connection {
                                     deviceId: "harness-device", secret: Data(repeating: 7, count: 32),
                                     token: "harness", pairedAt: .now)
         let c = Connection(machine: machine)
+        if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+            c.state = .connected
+            c.chats = (0..<18).map { index in
+                WireChat(id: index == 0 ? chatId : "study-\(index)", workspaceId: "w",
+                         title: "Sample conversation \(index + 1)", updatedAt: 0,
+                         live: index == 0 && !ProcessInfo.processInfo.arguments.contains("-studyIdle"), preview: nil)
+            }
+            var choices = harnessAccounts(current: nil)
+            choices.claude = choices.claude.enumerated().map { index, account in
+                var account = account
+                account.name = ["Personal", "Work", "Secondary"][index]
+                account.detail = "Sample account"
+                return account
+            }
+            c.accounts[chatId] = choices
+        }
         var t = Transcript()
         var seq = 0
         let now = Date().timeIntervalSince1970 * 1000
@@ -1534,6 +1551,23 @@ extension Connection {
             for e in real { _ = t.apply(e) }
             seq = t.lastSeq
         }
+        if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+            // A readable fictional tail also makes the UI checks self-contained
+            // on CI, where there is deliberately no private store export.
+            let end: [WireEventData] = [
+                .user(id: "study-user", text: "Please review the layout on a narrow screen, including long replies and attachments.", images: [], from: .ios, replyTo: nil),
+                .assistant(id: "study-assistant", text: "The message stays readable, and the controls keep their space.\n\n- Attach and dictate are on the left.\n- Stop and send stay together.\n- Settings continue horizontally.\n\nThe conversation scrolls beneath the floating dock."),
+                .tool(id: "study-tool", name: "Read", detail: "Sources/Layout.swift", task: nil),
+                .toolResult(toolId: "study-tool", ok: false, summary: "The sample file is unavailable. The draft stays here so you can try again.", images: [])
+            ]
+            for data in end {
+                seq += 1
+                t.events.append(WireEvent(chatId: chatId, seq: seq, ts: now, data: data))
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+            print("[composer-study] loaded \(t.events.count) events; \(c.chats.count) chats")
+        }
         t.lastSeq = max(t.lastSeq, seq)
         // Delivered after the view appears, the way the Mac's replay actually
         // arrives. Handing the transcript over before first layout hid the
@@ -1544,6 +1578,12 @@ extension Connection {
             // sends one `event` frame per event and the phone appends them as
             // they arrive. Handing the whole transcript over in one assignment
             // is not the same thing, and hid the bug this harness exists for.
+            // Static layout comparisons reuse the full transcript. The default
+            // harness still tests incremental arrival, separately.
+            if ProcessInfo.processInfo.arguments.contains("-studySnapshot") {
+                c.transcripts[chatId] = t
+                return
+            }
             var live = Transcript()
             var i = 0
             while i < t.events.count {
@@ -1553,6 +1593,10 @@ extension Connection {
                 i = end
                 try? await Task.sleep(for: .milliseconds(40))
             }
+            if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+                print("[composer-study] replay complete: \(live.events.count) events")
+            }
+
         }
         // Pretend the Mac has a page open for this chat, so the docked mirror
         // above the transcript can be exercised too.

@@ -1,16 +1,19 @@
 import PhotosUI
 import SwiftUI
 
-/// The desktop composer, sized for a thumb: attachments above, the field with
-/// a mic and a send button, and the Model / Mode pills underneath. Typing "/"
-/// opens the commands the agent reported for this session.
+/// A floating glass dock shared by iPhone and iPad. Attachments stay above,
+/// actions below the editor, and settings scroll inside the same surface.
 struct Composer: View {
     /// The round icon buttons hold a glyph that grows with the text size;
     /// the well has to grow with it or the glyph spills over the circle. It
     /// stops growing at 46 pt, and the glyphs stop at .accessibility1, because
-    /// past that the three wells eat the whole row and there is nowhere left to
-    /// type — the message field and the transcript keep scaling without them.
-    @ScaledMetric(relativeTo: .subheadline) private var wellMetric: CGFloat = 34
+    /// past that the action row would crowd on narrow phones. The editor and
+    /// transcript keep scaling without this cap.
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var settingsOverflow = false
+    @ScaledMetric(relativeTo: .subheadline) private var wellMetric: CGFloat = 44
     private var well: CGFloat { min(wellMetric, 46) }
 
     /// The draft lives HERE, not in ChatView, and that is the whole point.
@@ -61,6 +64,9 @@ struct Composer: View {
     /// (attachments, reply quote, delivery) and never touches the draft.
     let onSend: (String) -> Void
     let onStop: () -> Void
+    var onSaveForLater: ((String) async throws -> Void)? = nil
+    @State private var saving = false
+    @State private var saveError: String?
     /// "Send when it's done": held on the Mac, not here — see `Connection.queueSend`.
     /// ChatView owns the RPC call and the resulting list; this view only shows it.
     let heldSends: [HeldSend]
@@ -261,6 +267,8 @@ struct Composer: View {
                             Text("sends when done").superFont(11).foregroundStyle(Theme.textTertiary)
                             Button { onCancelQueue(m.id) } label: {
                                 Image(systemName: "xmark.circle.fill").superFont(13).foregroundStyle(Theme.textTertiary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -277,7 +285,7 @@ struct Composer: View {
                         ForEach(matchingCommands, id: \.self) { c in
                             Button { draft = "/\(c) "; Haptics.tap() } label: {
                                 Text("/" + c).superFont(12.5, weight: .medium, design: .monospaced)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .padding(.horizontal, 10).frame(minHeight: 44)
                                     .background(Theme.accentSoft, in: Capsule())
                             }
                             .buttonStyle(.plain).foregroundStyle(Theme.textPrimary)
@@ -300,8 +308,11 @@ struct Composer: View {
                                 Button { files.removeAll { $0.id == f.id } } label: {
                                     Image(systemName: "xmark.circle.fill").superFont(13)
                                         .foregroundStyle(Theme.textTertiary)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Remove " + f.name)
                             }
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -321,46 +332,25 @@ struct Composer: View {
                                 Button { attachments.removeAll { $0.id == a.id } } label: {
                                     Image(systemName: "xmark.circle.fill").superFont(16)
                                         .foregroundStyle(.white, .black.opacity(0.6))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
-                                .offset(x: 5, y: -5)
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove image")
                             }
                         }
                     }
                     .padding(.horizontal, 12)
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    Button(action: pasteImage) {
-                        Label("Paste Image", systemImage: "doc.on.clipboard")
-                    }
-                    .disabled(!UIPasteboard.general.hasImages)
-                    Button { showPhotoPicker = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
-                    Button { showFilePicker = true } label: { Label("Choose a File", systemImage: "doc") }
-                } label: {
-                    Image(systemName: "plus").superFont(15, weight: .semibold)
-                        .frame(width: well, height: well)
-                        .background(Theme.accentSoft, in: Circle())
-                }
-                .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
-                .accessibilityLabel("Attach")
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems,
-                              maxSelectionCount: 10, matching: .images)
-                .fileImporter(isPresented: $showFilePicker,
-                              allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                    guard case let .success(urls) = result else { return }
-                    for url in urls.prefix(4) {
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        guard let data = try? Data(contentsOf: url), data.count <= 25 * 1024 * 1024 else { continue }
-                        files.append(PickedFile(name: url.lastPathComponent, data: data))
-                    }
-                }
-
-                HStack(alignment: .bottom, spacing: 6) {
-                    TextField(dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, axis: .vertical)
-                        .lineLimit(1...6)
+            GlassEffectContainer(spacing: 10) {
+                VStack(spacing: 2) {
+                    HStack(alignment: .top, spacing: 6) {
+                        if !typeSize.isAccessibilitySize { usageMark }
+                    TextField("Message \(providerName)…", text: $draft,
+                              prompt: Text(dictation.listening ? "Listening…" : "Message \(providerName)…")
+                                .foregroundStyle(Theme.textSecondary), axis: .vertical)
+                        .lineLimit(1...(typeSize.isAccessibilitySize ? 10 : 6))
                         .superFont(15.5)
                         .textFieldStyle(.plain)
                         // Off, not just spellcheck: on iPadOS with a hardware
@@ -382,26 +372,61 @@ struct Composer: View {
                             submit()
                             return .handled
                         }
-                        .padding(.leading, 12).padding(.vertical, 9)
+                        .padding(.horizontal, 6).padding(.vertical, 10)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("composer-field")
+                        if !typeSize.isAccessibilitySize { saveButton }
+                    }
+                    HStack(spacing: typeSize.isAccessibilitySize ? 0 : 4) {
+                        if typeSize.isAccessibilitySize { usageMark }
+                Menu {
+                    Button(action: pasteImage) {
+                        Label("Paste Image", systemImage: "doc.on.clipboard")
+                    }
+                    .disabled(!UIPasteboard.general.hasImages)
+                    Button { showPhotoPicker = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
+                    Button { showFilePicker = true } label: { Label("Choose a File", systemImage: "doc") }
+                } label: {
+                    Image(systemName: "plus").superFont(15, weight: .semibold)
+                        .frame(width: well, height: well)
+                            .contentShape(Rectangle())
+                        .background(Theme.accentSoft, in: Circle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
+                .accessibilityLabel("Attach")
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems,
+                              maxSelectionCount: 10, matching: .images)
+                .fileImporter(isPresented: $showFilePicker,
+                              allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                    guard case let .success(urls) = result else { return }
+                    for url in urls.prefix(4) {
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        guard let data = try? Data(contentsOf: url), data.count <= 25 * 1024 * 1024 else { continue }
+                        files.append(PickedFile(name: url.lastPathComponent, data: data))
+                    }
+                }
+
                     Button {
                         Task { if dictation.listening { dictation.stop() } else { await dictation.start() } }
                     } label: {
                         Image(systemName: dictation.listening ? "waveform.circle.fill" : "mic")
                             .superFont(15, weight: .medium)
-                            .foregroundStyle(dictation.listening ? Theme.danger : Theme.textTertiary)
+                            .foregroundStyle(dictation.listening ? Theme.danger : Theme.textSecondary)
                             .frame(width: well, height: well)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(dictation.listening ? "Stop dictation" : "Dictate")
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                }
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.border))
-
+                        Spacer(minLength: 0)
+                        if typeSize.isAccessibilitySize { saveButton }
                 if working {
                     Button(action: onStop) {
                         Image(systemName: "stop.fill").superFont(13, weight: .bold)
                             .frame(width: well, height: well)
+                            .contentShape(Rectangle())
                             .background(Theme.accentSoft, in: Circle())
                     }
                     .buttonStyle(.plain).foregroundStyle(Theme.textPrimary)
@@ -415,8 +440,9 @@ struct Composer: View {
                 } label: {
                     Image(systemName: "arrow.up").superFont(15, weight: .bold)
                         .frame(width: well, height: well)
-                        .background(canSend ? Theme.accent : Theme.accentSoft, in: Circle())
-                        .foregroundStyle(canSend ? Theme.accentFg : Theme.textTertiary)
+                            .contentShape(Rectangle())
+                        .background(canSend ? (colorScheme == .dark ? Color.white : Color.black) : Theme.accentSoft, in: Circle())
+                        .foregroundStyle(canSend ? (colorScheme == .dark ? Color.black : Color.white) : Theme.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
@@ -445,9 +471,122 @@ struct Composer: View {
                         .offset(y: -(well + 8))
                     }
                 }
+                    }
+                    settingsStrip
+                }
+                .padding(10)
+                .modifier(ComposerGlass(reduceTransparency: opaqueSurface))
             }
             .padding(.horizontal, 12)
+            if let e = dictation.error {
+                Text(e).superFont(12).foregroundStyle(Theme.danger)
+                    .padding(.horizontal, 16).accessibilityLabel("Dictation: " + e)
+            }
+        }
+        .padding(.top, 8).padding(.bottom, 10)
+        .alert("Couldn’t save for later", isPresented: Binding(
+            get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+        )) { Button("OK", role: .cancel) { saveError = nil } }
+        message: { Text(saveError ?? "") }
+        .onAppear { loadDraft() }
+        .onDisappear { saveDraft() }
+        // Reused across a chat switch: keep the old chat's words, load the new
+        // chat's. (id is set on ChatView today, so this is belt-and-braces.)
+        .onChange(of: remoteDraft) { _, r in applyRemoteDraft(r) }
+        .onChange(of: chatID) { old, _ in
+            draftPush?.cancel()
+            let key = Self.draftKey(old)
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                UserDefaults.standard.removeObject(forKey: key)
+            } else {
+                UserDefaults.standard.set(draft, forKey: key)
+            }
+            draft = UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? ""
+        }
+        .onChange(of: draft) { _, _ in
+            saveDraft()
+            scheduleDraftPush()
+        }
+        .onChange(of: dictation.transcript) { _, t in
+            guard !dictationSpent else { return }
+            if !t.isEmpty { draft = t }
+        }
+        .onChange(of: dictation.listening) { _, on in if on { dictationSpent = false } }
+    }
 
+    @ViewBuilder
+    private var saveButton: some View {
+        if let onSaveForLater, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button {
+                let text = draft
+                let savingChat = chatID
+                saving = true
+                Task { @MainActor in
+                    defer { saving = false }
+                    do {
+                        try await onSaveForLater(text)
+                        // Never erase words typed while the save was in flight.
+                        if chatID == savingChat, draft == text {
+                            dictationSpent = true
+                            draft = ""
+                            saveDraft()
+                        }
+                        Haptics.success()
+                    } catch {
+                        if chatID == savingChat { saveError = error.localizedDescription }
+                    }
+                }
+            } label: {
+                Image(systemName: saving ? "ellipsis" : "bookmark")
+                    .superFont(17).frame(width: well, height: well)
+                            .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
+            .disabled(saving)
+            .accessibilityLabel("Save for later")
+            .accessibilityHint("Saves the text to this conversation on your Mac. Attachments stay here.")
+        }
+    }
+
+    private var opaqueSurface: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-studyOpaque") { return true }
+        #endif
+        return reduceTransparency
+    }
+
+    private var usageMark: some View {
+        let current = accounts.first(where: { $0.id == currentAccount }) ?? accounts.first
+        let percent = current?.fullest()
+        return Menu {
+            if let current {
+                Text(current.name)
+                ForEach(current.liveWindows(), id: \.label) { window in
+                    Text("\(window.label): \(window.percent)%")
+                }
+            } else {
+                Text("Usage not read yet")
+            }
+        } label: {
+            ZStack {
+                Circle().stroke(Theme.textTertiary.opacity(0.2), lineWidth: 2)
+                if let percent {
+                    Circle().trim(from: 0, to: CGFloat(min(100, max(0, percent))) / 100)
+                        .stroke(usageColour(percent), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                ProviderMark(provider: provider, size: 22)
+            }
+            .frame(width: 32, height: 32)
+            .frame(width: well, height: well)
+                            .contentShape(Rectangle())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(percent.map { "Account usage \($0) percent" } ?? "Account usage")
+    }
+
+    private var settingsStrip: some View {
             // Every pill belongs to the same strip. Memory used to sit outside
             // this ScrollView and stay pinned over Model/Mode on narrow phones.
             ScrollView(.horizontal, showsIndicators: false) {
@@ -472,7 +611,7 @@ struct Composer: View {
                         } icon: { Image("AntigravityMark").renderingMode(.template) }
                     }
                 } label: {
-                    ControlPill {
+                    ComposerPill {
                         HStack(spacing: 4) {
                             ProviderMark(provider: provider, size: 13)
                             // A conversation the Mac put on Antigravity says
@@ -499,7 +638,7 @@ struct Composer: View {
                             .disabled(a.needsAuth != nil)
                         }
                     } label: {
-                        ControlPill {
+                        ComposerPill {
                             HStack(spacing: 4) {
                                 Text("Account").foregroundStyle(Theme.textTertiary)
                                 Text(current.shortName)
@@ -533,7 +672,7 @@ struct Composer: View {
                         }
                     }
                 } label: {
-                    ControlPill { HStack(spacing: 4) { Text("Model").foregroundStyle(Theme.textTertiary); Text(modelPillLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                    ComposerPill { HStack(spacing: 4) { Text("Model").foregroundStyle(Theme.textTertiary); Text(modelPillLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                 }
                 Menu {
                     ForEach(Composer.modes, id: \.id) { m in
@@ -542,7 +681,7 @@ struct Composer: View {
                         }
                     }
                 } label: {
-                    ControlPill { HStack(spacing: 4) { Text("Mode").foregroundStyle(Theme.textTertiary); Text(Composer.modes.first { $0.id == mode }?.label ?? "Full"); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                    ComposerPill { HStack(spacing: 4) { Text("Mode").foregroundStyle(Theme.textTertiary); Text(Composer.modes.first { $0.id == mode }?.label ?? "Full"); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                 }
                 if let b = browserChoices, b.browsers.count > 1 {
                     Menu {
@@ -555,7 +694,7 @@ struct Composer: View {
                             }
                         }
                     } label: {
-                        ControlPill { HStack(spacing: 4) { Text("Browser").foregroundStyle(Theme.textTertiary); Text(b.currentName); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                        ComposerPill { HStack(spacing: 4) { Text("Browser").foregroundStyle(Theme.textTertiary); Text(b.currentName); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                     }
                     .accessibilityIdentifier("browser-pill")
                 }
@@ -585,37 +724,24 @@ struct Composer: View {
                 }
                 }
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .padding(.horizontal, 12)
-            if let e = dictation.error { Text(e).superFont(11).foregroundStyle(Theme.danger).lineLimit(1) }
-        }
-        .padding(.top, 8).padding(.bottom, 8)
-        .background(Theme.content)
-        .onAppear { loadDraft() }
-        .onDisappear { saveDraft() }
-        // Reused across a chat switch: keep the old chat's words, load the new
-        // chat's. (id is set on ChatView today, so this is belt-and-braces.)
-        .onChange(of: remoteDraft) { _, r in applyRemoteDraft(r) }
-        .onChange(of: chatID) { old, _ in
-            draftPush?.cancel()
-            let key = Self.draftKey(old)
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                UserDefaults.standard.removeObject(forKey: key)
-            } else {
-                UserDefaults.standard.set(draft, forKey: key)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.width > geometry.visibleRect.maxX + 4
+            } action: { _, more in settingsOverflow = more }
+            .overlay(alignment: .trailing) {
+                if settingsOverflow {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 20, height: 44)
+                        .background(.regularMaterial, in: Capsule())
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
-            draft = UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? ""
-        }
-        .onChange(of: draft) { _, _ in
-            saveDraft()
-            scheduleDraftPush()
-        }
-        .onChange(of: dictation.transcript) { _, t in
-            guard !dictationSpent else { return }
-            if !t.isEmpty { draft = t }
-        }
-        .onChange(of: dictation.listening) { _, on in if on { dictationSpent = false } }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+
     }
+
 }
 
 /// A file picked for the agent: kept whole until send, then uploaded to the
@@ -685,5 +811,30 @@ private struct SendMenu: View {
                 .onTapGesture(perform: onDismiss)
         )
         .fixedSize()
+    }
+}
+
+/// One material for the whole dock; opaque when the user requests less transparency.
+private struct ComposerGlass: ViewModifier {
+    let reduceTransparency: Bool
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(Theme.panel, in: RoundedRectangle(cornerRadius: 28))
+                .overlay(RoundedRectangle(cornerRadius: 28).stroke(Theme.border))
+        } else {
+            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28))
+        }
+    }
+}
+
+private struct ComposerPill<Label: View>: View {
+    @ViewBuilder let label: () -> Label
+    var body: some View {
+        label().superFont(12, weight: .medium)
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .background(Theme.textTertiary.opacity(0.08), in: Capsule())
+            .contentShape(Capsule())
     }
 }

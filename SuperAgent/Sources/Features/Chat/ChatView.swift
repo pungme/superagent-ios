@@ -256,6 +256,14 @@ struct ChatView: View {
         view
             .onAppear {
                 connection.subscribe(chatId: chat.id)
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-composerStudyAttachment"), attachments.isEmpty,
+                   let data = UIImage(systemName: "photo")?.pngData(),
+                   let attachment = Attachment(imageData: data) {
+                    attachments = [attachment]
+                    files = [PickedFile(name: "layout-notes.txt", data: Data("Sample attachment".utf8))]
+                }
+                #endif
                 rebuild()
                 loadHidden()
                 markRead()
@@ -620,6 +628,11 @@ struct ChatView: View {
             },
             onSend: { text in send(text: text) },
             onStop: { Task { try? await connection.interrupt(chatId: chat.id) } },
+            onSaveForLater: { text in
+                _ = try await connection.rpc("saved.add", .object([
+                    "chatId": .string(chat.id), "text": .string(text)
+                ]))
+            },
             heldSends: connection.transcripts[chat.id]?.heldSends ?? [],
             onQueue: { text in Task { try? await connection.queueSend(chatId: chat.id, text: text) } },
             onCancelQueue: { id in Task { try? await connection.cancelQueuedSend(chatId: chat.id, id: id) } },
@@ -721,8 +734,13 @@ struct ChatView: View {
             // Collapsed rather than removed while typing over a page, so the
             // scroll position is still there when the keyboard goes away.
             transcript(proxyless: true)
+                // The dock reserves scroll space, but messages must still draw
+                // under its material. Clip the whole conversation below instead
+                // of clipping the scroll view at the dock's top edge.
+                .scrollClipDisabled()
                 .frame(maxHeight: chatFloats ? 0 : .infinity)
-                .clipped()
+                .opacity(chatFloats ? 0 : 1)
+                .allowsHitTesting(!chatFloats)
                 // Folded away, it isn't there for VoiceOver either — the
                 // floating chat reads out instead.
                 .accessibilityHidden(chatFloats)
@@ -734,11 +752,15 @@ struct ChatView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-            if let loop = liveLoop, !chatFloats { loopBar(loop) }
-            if !backgroundTasks.isEmpty, !chatFloats { backgroundStrip }
-            Divider().overlay(Theme.border)
-            composer
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if let loop = liveLoop, !chatFloats { loopBar(loop) }
+                if !backgroundTasks.isEmpty, !chatFloats { backgroundStrip }
+                composer
+            }
+        }
+        .clipped()
         // See hardwareKeyboardAttached: with one connected, ignoring the
         // keyboard's safe area stops SwiftUI reserving room for a software
         // keyboard that was never going to appear. Empty edges is a no-op,
@@ -1474,8 +1496,26 @@ struct ChatHarness: View {
                 ProgressView()
             }
         }
-        .task { if connection == nil { connection = Connection.scrollHarness() } }
+        .frame(maxWidth: studyWidth)
+        .environment(\.dynamicTypeSize, studyLarge ? .accessibility1 : .large)
+        .task {
+            if connection == nil {
+                if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+                    let empty = ProcessInfo.processInfo.arguments.contains("-studyEmpty")
+                    UserDefaults.standard.set(empty ? "" : "Also can we make this part nicer?\nUse liquid glass maybe.\nCan you show me first\nhow it would look?", forKey: "draft:harness")
+                }
+                connection = Connection.scrollHarness()
+            }
+        }
     }
+
+    private var studyWidth: CGFloat? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-studyWidth"), i + 1 < args.count,
+              let width = Double(args[i + 1]) else { return nil }
+        return width
+    }
+    private var studyLarge: Bool { ProcessInfo.processInfo.arguments.contains("-studyLarge") }
 }
 #endif
 
