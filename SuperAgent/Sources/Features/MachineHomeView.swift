@@ -76,6 +76,8 @@ struct ConnectionPill: View {
     let state: Connection.State
     var everConnected = false
     var short = false
+    /// The dot is the Wi-Fi symbol, where there is no room for one of its own.
+    var wifi = false
     static func color(for state: Connection.State) -> Color {
         switch state { case .connected: Theme.working; case .connecting: Theme.needsYou; default: Theme.textTertiary }
     }
@@ -102,14 +104,18 @@ struct ConnectionPill: View {
     static let retryAfter: Duration = .seconds(6)
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
+            if wifi {
+                Image(systemName: "wifi").font(.system(size: 11, weight: .semibold)).foregroundStyle(color).fixedSize()
+            } else {
+                Circle().fill(color).frame(width: 7, height: 7)
+            }
             Text(short ? Self.shortLabel(for: state, everConnected: everConnected) : label)
                 .superFont(12, weight: .medium).foregroundStyle(Theme.textSecondary).lineLimit(1)
         }
         .padding(.horizontal, 9).padding(.vertical, 4)
         .background(Theme.accentSoft, in: Capsule())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
+        .accessibilityLabel(wifi ? "Connected on the same Wi-Fi" : label)
     }
     private var color: Color {
         switch state { case .connected: Theme.working; case .connecting: Theme.needsYou; default: Theme.textTertiary }

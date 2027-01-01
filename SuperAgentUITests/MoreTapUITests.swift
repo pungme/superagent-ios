@@ -144,6 +144,12 @@ final class MoreTapUITests: XCTestCase {
             print("MORETAP bar '\(b.label)' id='\(b.identifier)' \(b.frame)")
         }
         let gear = app.navigationBars.buttons["Settings"].firstMatch
+        let ours = app.buttons["sidebar-more"].firstMatch
+        if ours.exists {
+            // Beside the search the gear and New chat share a ⋯ of ours (2027-01-01): a finger on it finds both.
+            check(app, "bar-more", around: CGPoint(x: ours.frame.midX, y: ours.frame.midY), reach: 14, item: "Settings")
+            return
+        }
         if !folded { XCTAssertTrue(gear.exists && gear.frame.width > 20, "the gear is in the sidebar's bar, not folded into ⋯") }
         if !gear.exists {
             let dots = app.buttons.matching(NSPredicate(format: "label == 'More' AND identifier != 'chat-more'")).firstMatch

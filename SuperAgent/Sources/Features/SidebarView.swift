@@ -498,19 +498,22 @@ struct SidebarView: View {
             }
             .frame(width: SidebarBar.statusRoom(column: barWidth, lead: barLead, folded: foldsActions), alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX.rounded() } action: { statusX = $0 }
+            // In from the bar's own margin to the edge every row under it starts at.
+            .offset(x: max(0, SidebarGrid.edge - barLead))
         } else {
             statusLine(.full).fixedSize()
         }
     }
 
     private func statusLine(_ look: SidebarBar.Status) -> some View {
-        HStack(spacing: look == .short ? 6 : 8) {
+        // Short of the full line there is no room for one more thing: on the same Wi-Fi the dot itself is the Wi-Fi
+        // symbol, in the dot's colour and the dot's space.
+        let wifi = MacLinkLine.showsWiFi(state: connection.state, route: connection.route)
+        return HStack(spacing: look == .short ? 6 : 8) {
             if look.words {
-                ConnectionPill(state: connection.state, everConnected: connection.everConnected, short: look != .full)
+                ConnectionPill(state: connection.state, everConnected: connection.everConnected, short: look != .full,
+                               wifi: look == .short && wifi)
             } else {
-                // No room for one more thing here: at larger text it would fold the gear into iOS's ⋯. On the same
-                // Wi-Fi the dot itself is the Wi-Fi symbol, in the dot's colour and the dot's space.
-                let wifi = MacLinkLine.showsWiFi(state: connection.state, route: connection.route)
                 Circle().fill(ConnectionPill.color(for: connection.state)).opacity(wifi ? 0 : 1).frame(width: 8, height: 8)
                     .overlay {
                         if wifi {
@@ -525,7 +528,7 @@ struct SidebarView: View {
             }
             if connection.state == .connected { MacBatteryBadge(battery: connection.battery, percent: look != .least) }
             // Last, so the room it keeps while hidden (through the relay) is not a hole in the middle.
-            if look.words { SameWiFiIndicator(state: connection.state, route: connection.route) }
+            if look == .full { SameWiFiIndicator(state: connection.state, route: connection.route) }
         }
     }
 
@@ -536,7 +539,7 @@ struct SidebarView: View {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-crowdedBar") { return true }
         #endif
-        return SidebarBar.foldsActions(column: barWidth, phone: UIDevice.current.userInterfaceIdiom == .phone)
+        return SidebarBar.foldsActions(column: barWidth)
     }
 
     /// The sidebar's buttons, in one line with the system's own for the column. The search is always there by itself;
@@ -1517,15 +1520,15 @@ enum SidebarBar {
         var words: Bool { self == .full || self == .short }
     }
 
-    /// New chat and Settings in a ⋯. An open iPhone Duo keeps both buttons down to its narrowest column: folded away
-    /// there they read as gone (2026-12-25), and the status is a dot.
-    static func foldsActions(column: CGFloat, phone: Bool) -> Bool { column < (phone ? 270 : 320) }
+    /// New chat and Settings in a ⋯ of ours. Beside the search they fit only a wide column: at the usual 320 iOS folded
+    /// them into a ⋯ of its own (seen on an iPad, 2027-01-01), and the status had lost its words for nothing.
+    static func foldsActions(column: CGFloat) -> Bool { column < 380 }
 
     /// The search, then ⋯ or New chat and Settings in one capsule, then the system's button for the column.
     static func buttons(folded: Bool) -> CGFloat { button + gap + (folded ? button : 2 * button + 8) + gap + button }
 
     static func statusRoom(column: CGFloat, lead: CGFloat, folded: Bool) -> CGFloat {
-        max(8, column - lead - buttons(folded: folded) - margin - 8)
+        max(8, column - lead - buttons(folded: folded) - margin - gap)
     }
 }
 

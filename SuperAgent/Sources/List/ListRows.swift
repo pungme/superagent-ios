@@ -234,13 +234,14 @@ struct GroupHeaderLabel: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            if caret {
-                Image(systemName: "chevron.right").superFont(10, weight: .bold)
-                    .rotationEffect(.degrees(collapsed ? 0 : 90))
-                    .foregroundStyle(Theme.textTertiary).frame(width: 12)
-            }
             Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
                 .foregroundStyle(Theme.textSecondary)
+            // After the title, as in Chats and Conductor, so every heading starts at the same edge.
+            if caret {
+                Image(systemName: "chevron.right").superFont(10, weight: .semibold)
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    .foregroundStyle(Theme.textTertiary)
+            }
             Spacer(minLength: 0)
         }
         .frame(minHeight: 36)
