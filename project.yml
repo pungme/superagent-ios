@@ -13,7 +13,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.0.19"
+    MARKETING_VERSION: "1.0.21"
     CURRENT_PROJECT_VERSION: "272"
     DEVELOPMENT_TEAM: TNNFV3EQZN   # set your own team id to build for a device
 targets:
@@ -270,6 +270,7 @@ targets:
       - Shared/SummaryPresentation.swift
       - Shared/SummaryRoute.swift
       - Shared/WorkActivityAttributes.swift
+      - Shared/WorkCard.swift
       # The app's mark in the icon colour the phone wears (kept in the app group ShareInbox names).
       - Shared/SuperagentMark.swift
       - Shared/AppIconColour.swift
@@ -297,6 +298,9 @@ targets:
     platform: iOS
     sources:
       - SuperAgentTests
+      # Exercise the extension model and views in the simulator test host.
+      - SuperAgentShare/ShareViewController.swift
+      - SuperAgentShare/PlacePicker.swift
       # The wire-format fixtures are owned by the desktop repo and copied here
       # (`make fixtures`) so a clone of this repo alone — Xcode Cloud — builds.
       - path: SuperAgentTests/Fixtures
@@ -304,6 +308,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SHARE_SHEET_TESTS"
         # The app's product is renamed above; the test host must follow it.
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SuperAgent - Companion.app/SuperAgent - Companion"
         BUNDLE_LOADER: "$(TEST_HOST)"

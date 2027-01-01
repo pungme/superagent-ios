@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 /// a mic and a send button, and the Model / Mode pills underneath. Typing "/"
 /// opens the commands the agent reported for this session.
 struct Composer: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var moreSettings = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// In a split window the composer is the mini one (see `mini`): the
     /// pills fold into the agent's logo, as the Mac's composer does there.
@@ -17,8 +19,8 @@ struct Composer: View {
     /// stops growing at 46 pt, and the glyphs stop at .accessibility1, because
     /// past that the three wells eat the whole row and there is nowhere left to
     /// type — the message field and the transcript keep scaling without them.
-    @ScaledMetric(relativeTo: .subheadline) private var wellMetric: CGFloat = 34
-    private var well: CGFloat { min(wellMetric, 46) }
+    @ScaledMetric(relativeTo: .subheadline) private var wellMetric: CGFloat = 44
+    private var well: CGFloat { max(44, min(wellMetric, 46)) }
 
     /// The draft lives HERE, not in ChatView, and that is the whole point.
     /// When it lived on ChatView every keystroke re-evaluated the entire
@@ -164,7 +166,7 @@ struct Composer: View {
         compact || (sizeClass == .regular && narrow) || tight
     }
     /// Six of the largest lines pushed Send under the keyboard on a folded iPhone Duo.
-    private var mostLines: Int { typeSize.isAccessibilitySize ? 3 : 6 }
+    private var mostLines: Int { typeSize.isAccessibilitySize ? (focused.wrappedValue ? 3 : 10) : 6 }
     /// What the box measures its height on: the draft, or the placeholder; a last empty line counts.
     private var measuredDraft: String {
         draft.isEmpty ? "Message" : (draft.hasSuffix("\n") ? draft + " " : draft)
@@ -174,8 +176,8 @@ struct Composer: View {
     /// back when the box is empty again. Never while a setting menu could be mid-use: only on text.
     private var showsLogo: Bool { !(tight && hasText) }
     /// Tight: Stop while the agent works and there is nothing to send; Send otherwise. Elsewhere both.
-    private var showsStop: Bool { working && !(tight && canSend) }
-    private var showsSend: Bool { !(tight && showsStop) }
+    private var showsStop: Bool { working }
+    private var showsSend: Bool { true }
 
     /// The agent's logo in the box, with the usage limit as a ring round it.
     private func logoMark(highlighted: Bool) -> some View {
@@ -315,24 +317,22 @@ struct Composer: View {
     /// composer one line tall; with an iPad's room it wraps onto a second line
     /// as the Mac's does, instead of running off the edge with Mode cut in
     /// half and Browser and Memory out of sight.
-    @ViewBuilder
     private var pillRow: some View {
-        // One line, always: with the words ("Account admin@ 75%") when they fit, without them
-        // ("admin@ 75%") when they do not, and sideways-scrolling past that, with a fade at the
-        // edge so a pill is never sliced mid-word at the column's edge.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { pills() }
-            HStack(spacing: 8) { pills(labels: false) }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) { pills(labels: false) }.padding(.trailing, 20)
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .mask(HStack(spacing: 0) {
-                Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 20)
-            })
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) { pills() }.padding(.trailing, 22)
         }
-        .padding(.horizontal, 12)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .onScrollGeometryChange(for: Bool.self) { g in
+            g.contentSize.width > g.containerSize.width + g.contentOffset.x + 2
+        } action: { _, more in moreSettings = more }
+        .overlay(alignment: .trailing) {
+            if moreSettings {
+                Image(systemName: "chevron.right").superFont(11, weight: .semibold)
+                    .foregroundStyle(Theme.textPrimary).frame(width: 22, height: 44)
+                    .background(Theme.panel.opacity(0.94), in: Capsule())
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
     }
 
     private var agentName: String {
@@ -533,7 +533,7 @@ struct Composer: View {
                 Menu {
                     agentChoices
                 } label: {
-                    ControlPill {
+                    ComposerPill {
                         HStack(spacing: 4) {
                             ProviderMark(provider: provider, size: 13)
                             // A conversation the Mac put on Antigravity says
@@ -548,14 +548,14 @@ struct Composer: View {
                     Menu {
                         accountChoices(current)
                     } label: {
-                        ControlPill {
+                        ComposerPill {
                             HStack(spacing: 4) {
-                                if labels && !compact { Text("Account").foregroundStyle(Theme.textTertiary) }
+                                if labels && !compact { Text("Account").foregroundStyle(Theme.textPrimary) }
                                 Text(current.shortName)
                                 if let pct = current.fullest() {
                                     Text("\(pct)%").foregroundStyle(usageColour(pct)).monospacedDigit()
                                 } else {
-                                    Text("Usage unavailable").foregroundStyle(Theme.textTertiary)
+                                    Text("Usage unavailable").foregroundStyle(Theme.textPrimary)
                                 }
                                 Image(systemName: "chevron.down").superFont(9, weight: .bold)
                             }
@@ -566,19 +566,19 @@ struct Composer: View {
                 Menu {
                     modelChoices
                 } label: {
-                    ControlPill { HStack(spacing: 4) { if labels && !compact { Text("Model").foregroundStyle(Theme.textTertiary) }; Text(modelPillLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                    ComposerPill { HStack(spacing: 4) { if labels && !compact { Text("Model").foregroundStyle(Theme.textPrimary) }; Text(modelPillLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                 }
                 Menu {
                     modeChoices
                 } label: {
-                    ControlPill { HStack(spacing: 4) { if labels && !compact { Text("Mode").foregroundStyle(Theme.textTertiary) }; Text(modeLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                    ComposerPill { HStack(spacing: 4) { if labels && !compact { Text("Mode").foregroundStyle(Theme.textPrimary) }; Text(modeLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                 }
                 if answers != nil {
                     Menu {
                         answersChoices
                     } label: {
                         // "Off" alone says nothing, so this pill keeps its name in every width.
-                        ControlPill { HStack(spacing: 4) { Text("Answers").foregroundStyle(Theme.textTertiary); Text(answersLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                        ComposerPill { HStack(spacing: 4) { Text("Answers").foregroundStyle(Theme.textPrimary); Text(answersLabel); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                     }
                     .accessibilityIdentifier("answers-pill")
                 }
@@ -586,7 +586,7 @@ struct Composer: View {
                     Menu {
                         untilDoneChoices
                     } label: {
-                        ControlPill { HStack(spacing: 4) { Text("Until done").foregroundStyle(Theme.textTertiary); Text(untilDoneLabel).monospacedDigit(); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                        ComposerPill { HStack(spacing: 4) { Text("Until done").foregroundStyle(Theme.textPrimary); Text(untilDoneLabel).monospacedDigit(); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                     }
                     .accessibilityIdentifier("until-done-pill")
                 }
@@ -594,7 +594,7 @@ struct Composer: View {
                     Menu {
                         browserChoicesMenu(b)
                     } label: {
-                        ControlPill { HStack(spacing: 4) { if labels && !compact { Text("Browser").foregroundStyle(Theme.textTertiary) }; Text(b.currentName); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
+                        ComposerPill { HStack(spacing: 4) { if labels && !compact { Text("Browser").foregroundStyle(Theme.textPrimary) }; Text(b.currentName); Image(systemName: "chevron.down").superFont(9, weight: .bold) } }
                     }
                     .accessibilityIdentifier("browser-pill")
                 }
@@ -602,17 +602,17 @@ struct Composer: View {
                     // The desktop's Memory gauge, at pill size: how much of the
                     // context window the conversation is carrying.
                     HStack(spacing: 5) {
-                        if labels && !compact { Text("Memory").foregroundStyle(Theme.textTertiary) }
+                        if labels && !compact { Text("Memory").foregroundStyle(Theme.textPrimary) }
                         Capsule().fill(Theme.accentSoft)
                             .frame(width: 36, height: 4)
                             .overlay(alignment: .leading) {
                                 GeometryReader { geo in
                                     Capsule()
-                                        .fill(pct >= 75 ? Theme.needsYou : Theme.textSecondary)
+                                        .fill(pct >= 75 ? Theme.needsYou : Theme.textPrimary)
                                         .frame(width: geo.size.width * Double(pct) / 100)
                                 }
                             }
-                        Text("\(pct)%").foregroundStyle(Theme.textSecondary).monospacedDigit()
+                        Text("\(pct)%").foregroundStyle(Theme.textPrimary).monospacedDigit()
                     }
                     .superFont(12, weight: .medium)
                     .padding(.horizontal, 9).padding(.vertical, 5)
@@ -1104,6 +1104,24 @@ struct Composer: View {
         }
     }
 
+    private var opaqueDock: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-studyOpaque") { return true }
+        #endif
+        return reduceTransparency
+    }
+
+    private var dockLogo: some View {
+        Button { settingsOpen.toggle(); Haptics.tap() } label: {
+            logoMark(highlighted: settingsOpen).frame(width: well, height: well).contentShape(Rectangle())
+        }
+        .buttonStyle(.hoverPlain)
+        .help(agentDetails)
+        .accessibilityValue(limitFraction.map { "Usage limit \(Int($0 * 100)) percent" } ?? "")
+        .accessibilityLabel(settingsOpen ? "Hide agent, model and mode" : "Show agent, model and mode")
+        .accessibilityIdentifier("composer-settings")
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             if !heldSends.isEmpty {
@@ -1161,8 +1179,10 @@ struct Composer: View {
                                 Button { files.removeAll { $0.id == f.id } } label: {
                                     Image(systemName: "xmark.circle.fill").superFont(13)
                                         .foregroundStyle(Theme.textTertiary)
+                                        .frame(width: 44, height: 44).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.hoverPlain)
+                                .accessibilityLabel("Remove " + f.name)
                             }
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1198,12 +1218,11 @@ struct Composer: View {
                                     // the picture (it was the 16 pt glyph alone).
                                     Image(systemName: "xmark.circle.fill").superFont(16)
                                         .foregroundStyle(.white, .black.opacity(0.6))
-                                        .frame(width: 44, height: 44, alignment: .topTrailing)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("Remove photo")
-                                .offset(x: 5, y: -5)
+                                .accessibilityLabel("Remove image")
                             }
                             .transition(.scale(scale: 0.85).combined(with: .opacity))
                             .motionArrival()
@@ -1215,84 +1234,10 @@ struct Composer: View {
                     .padding(.top, 6)
                 }
             }
-            HStack(alignment: .bottom, spacing: closeRow ? 6 : 8) {
-                Menu {
-                    // Nearest the finger where the box has no button for it and the menu is too tall to show whole.
-                    if library != nil, typeSize.isAccessibilitySize {
-                        Button(action: openLibrary) { Label("Prompt Library", systemImage: "books.vertical") }
-                    }
-                    Button(action: pasteImage) {
-                        Label("Paste Image", systemImage: "doc.on.clipboard")
-                    }
-                    .disabled(!pasteboardHasImages)
-                    Button { showPhotoPicker = true } label: { Label("Photos & Videos", systemImage: "photo.on.rectangle") }
-                    Button { showFilePicker = true } label: { Label("Choose a File", systemImage: "doc") }
-                    Button { showSketch = true } label: { Label("Draw", systemImage: "pencil.and.scribble") }
-                    if library != nil, !typeSize.isAccessibilitySize {
-                        Divider()
-                        Button(action: openLibrary) { Label("Prompt Library", systemImage: "books.vertical") }
-                    }
-                } label: {
-                    Image(systemName: "plus").superFont(15, weight: .semibold)
-                        .frame(width: well, height: well)
-                        .background(Theme.accentSoft, in: Circle())
-                }
-                .buttonStyle(.hoverPlain).foregroundStyle(Theme.textSecondary)
-                .accessibilityLabel("Attach")
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems,
-                              maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
-                .fullScreenCover(isPresented: $showSketch) { SketchSheet(onDone: addSketch) }
-                .fileImporter(isPresented: $showFilePicker,
-                              allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                    guard case let .success(urls) = result else { return }
-                    for url in urls.prefix(4) {
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        guard let data = try? Data(contentsOf: url), data.count <= 25 * 1024 * 1024 else { continue }
-                        files.append(PickedFile(name: url.lastPathComponent, data: data))
-                    }
-                }
-
-                HStack(alignment: .bottom, spacing: 0) {
-                    if !showsLogo {
-                        // The logo stepped aside (tight, with text): only the field's own inset.
-                        Color.clear.frame(width: 8, height: well)
-                    } else if mini {
-                        // Mini (a split window, a narrow column): the logo is
-                        // the only control, and it opens every setting as a
-                        // menu instead of laying pills out under the box.
-                        Menu {
-                            settingsMenu
-                        } label: {
-                            logoMark(highlighted: false)
-                        }
-                        .menuOrder(.fixed)
-                        .buttonStyle(.hoverPlain)
-                        .help(agentDetails)
-                        .accessibilityValue(limitFraction.map { "Usage limit \(Int($0 * 100)) percent" } ?? "")
-                        .padding(.leading, 3)
-                        .accessibilityLabel("Agent, model and mode")
-                        .accessibilityIdentifier("composer-settings")
-                    } else {
-                        Button {
-                            settingsOpen.toggle()
-                            Haptics.tap()
-                        } label: {
-                            logoMark(highlighted: settingsOpen)
-                        }
-                        .buttonStyle(.hoverPlain)
-                        .help(agentDetails)
-                        .accessibilityValue(limitFraction.map { "Usage limit \(Int($0 * 100)) percent" } ?? "")
-                        .padding(.leading, 3)
-                        .accessibilityLabel(settingsOpen ? "Hide agent, model and mode" : "Show agent, model and mode")
-                        .accessibilityIdentifier("composer-settings")
-                    }
-                    // The box takes its height from the words themselves, set in the same font and
-                    // width, and the field lies over that. A vertical-axis field can keep an old
-                    // height when its text changes fast (typing on a narrow screen, dictation, a
-                    // restored draft), and its words then ran out over the box's edges (a folded
-                    // iPhone Duo, 2026-12-02); asking it for its ideal height was not enough.
+            GlassEffectContainer(spacing: 10) {
+                VStack(spacing: 2) {
+                    HStack(alignment: .top, spacing: 6) {
+                        if !typeSize.isAccessibilitySize { dockLogo }
                     Text(measuredDraft).superFont(15.5).lineLimit(1...mostLines)
                         // Its whole height, up to six lines: a Text gives way under a squeeze, and
                         // the box then stopped at three lines with the words scrolled inside.
@@ -1302,23 +1247,8 @@ struct Composer: View {
                         .accessibilityHidden(true)
                         // The words' height at the width they have without the bookmark beside them, whichever
                         // way it is now: so the answer cannot flip itself back and forth.
-                        .background(alignment: .topLeading) {
-                            Text(measuredDraft).superFont(15.5).lineLimit(1...4)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.trailing, hasText && !saveStacked ? -well : 0)
-                                .hidden()
-                                .accessibilityHidden(true)
-                                // The size, not a yes or no made from it: a draft restored as the chat opens measures
-                                // tall, short, tall within one frame, and the last yes never arrived.
-                                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                                    guard size.width > 0 else { return }
-                                    let stacked = size.height + 14 >= 2 * well
-                                    if saveStacked != stacked { saveStacked = stacked }
-                                }
-                        }
                         .overlay(alignment: .topLeading) {
-                        TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, selection: $selection, axis: .vertical)
+                        TextField(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…", text: $draft, selection: $selection, prompt: Text(dictation.preparing ? "Preparing speech…" : dictation.listening ? "Listening…" : "Message \(providerName)…").foregroundStyle(Theme.textSecondary), axis: .vertical)
                             .lineLimit(1...mostLines)
                             .superFont(15.5)
                             .textFieldStyle(.plain)
@@ -1378,13 +1308,53 @@ struct Composer: View {
                         // more lines grow from there.
                         // The words end where the bookmark's tap area begins (it reaches 10 pt past its well): a tap
                         // at the end of the text, to carry on typing, must never set it aside.
-                        .padding(.leading, 4).padding(.trailing, hasText ? max(6, 44 - well) : 6).padding(.vertical, 7)
+                        .padding(.horizontal, 6).padding(.vertical, 7)
                         .frame(minHeight: well, alignment: .center)
                         // A frame with only a least height gives way down to that, whatever is in it: short of room (an
                         // open iPhone Duo with its keyboard up) the words ran out over the box. The messages give way.
                         .fixedSize(horizontal: false, vertical: true)
-                    if hasText && !saveStacked && editing == nil { saveForLaterButton }
-                    if showsBooks { booksButton }
+                        if !typeSize.isAccessibilitySize && hasText && editing == nil { saveForLaterButton }
+                        if showsBooks { booksButton }
+                    }
+                    HStack(spacing: typeSize.isAccessibilitySize ? 0 : 4) {
+                        if typeSize.isAccessibilitySize { dockLogo }
+                Menu {
+                    // Nearest the finger where the box has no button for it and the menu is too tall to show whole.
+                    if library != nil, typeSize.isAccessibilitySize {
+                        Button(action: openLibrary) { Label("Prompt Library", systemImage: "books.vertical") }
+                    }
+                    Button(action: pasteImage) {
+                        Label("Paste Image", systemImage: "doc.on.clipboard")
+                    }
+                    .disabled(!pasteboardHasImages)
+                    Button { showPhotoPicker = true } label: { Label("Photos & Videos", systemImage: "photo.on.rectangle") }
+                    Button { showFilePicker = true } label: { Label("Choose a File", systemImage: "doc") }
+                    Button { showSketch = true } label: { Label("Draw", systemImage: "pencil.and.scribble") }
+                    if library != nil, !typeSize.isAccessibilitySize {
+                        Divider()
+                        Button(action: openLibrary) { Label("Prompt Library", systemImage: "books.vertical") }
+                    }
+                } label: {
+                    Image(systemName: "plus").superFont(15, weight: .semibold)
+                        .frame(width: well, height: well).contentShape(Rectangle())
+                        .background(Theme.accentSoft, in: Circle())
+                }
+                .buttonStyle(.hoverPlain).foregroundStyle(Theme.textSecondary)
+                .accessibilityLabel("Attach")
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems,
+                              maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+                .fullScreenCover(isPresented: $showSketch) { SketchSheet(onDone: addSketch) }
+                .fileImporter(isPresented: $showFilePicker,
+                              allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                    guard case let .success(urls) = result else { return }
+                    for url in urls.prefix(4) {
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        guard let data = try? Data(contentsOf: url), data.count <= 25 * 1024 * 1024 else { continue }
+                        files.append(PickedFile(name: url.lastPathComponent, data: data))
+                    }
+                }
                     Button {
                         // Tapping while the Mac tidies the words takes them as heard, now.
                         if dictation.polishing { dictation.skipPolish(); return }
@@ -1396,30 +1366,26 @@ struct Composer: View {
                             } else {
                                 Image(systemName: dictation.listening ? "waveform.circle.fill" : "mic")
                                     .superFont(15, weight: .medium)
-                                    .foregroundStyle(dictation.listening ? Theme.danger : Theme.textTertiary)
+                                    .foregroundStyle(dictation.listening ? Theme.danger : Theme.textSecondary)
                             }
                             // One soft ring at the instant of each cue, so a silent phone sees it too.
                             if let c = dictation.cue {
                                 DictationRing(cue: c).id(dictation.cueLog.count)
                             }
                         }
-                        .frame(width: well, height: well)
+                        .frame(width: well, height: well).contentShape(Rectangle())
                     }
                     .buttonStyle(.hoverPlain)
                     .accessibilityLabel(dictation.listening ? "Stop dictation" : dictation.polishing ? "Use the words as heard" : "Dictate")
                     .accessibilityValue(dictation.preparing ? "preparing" : dictation.polishing ? "polishing" : dictation.listening ? "listening" : "idle")
                     .accessibilityIdentifier("dictation-mic")
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    // After the mic's own label and name, or they would be the bookmark's too.
-                    .overlay { if hasText && saveStacked && editing == nil { saveForLaterButton.offset(y: -well) } }
-                }
-                .modifier(ComposerBox())
-                .animation(AppMotion.animation(.press), value: showsLogo)
-
+                        if typeSize.isAccessibilitySize && hasText && editing == nil { saveForLaterButton }
+                        Spacer(minLength: 0)
                 if showsStop {
                     Button(action: onStop) {
                         Image(systemName: "stop.fill").superFont(13, weight: .bold)
-                            .frame(width: well, height: well)
+                            .frame(width: well, height: well).contentShape(Rectangle())
                             .background(Theme.accentSoft, in: Circle())
                     }
                     .buttonStyle(.hoverPlain).foregroundStyle(Theme.textPrimary)
@@ -1432,7 +1398,7 @@ struct Composer: View {
                     if didLongPress { didLongPress = false; return }
                     submit()
                 } label: {
-                    ComposerSendMark(ready: canSend, well: well)
+                    ComposerSendMark(ready: canSend, well: well).contentShape(Rectangle())
                         .motionAcknowledgement(sentFeedback, radius: well / 2)
                 }
                 .buttonStyle(.hoverPlain)
@@ -1452,27 +1418,25 @@ struct Composer: View {
                         Haptics.tap()
                     }
                 )
-                .overlay(alignment: .bottomTrailing) {
-                    if sendMenu {
-                        SendMenu(
-                            onSave: { sendMenu = false; setAside() },
-                            onLater: { sendMenu = false; holdForLater() },
-                            onNow: { sendMenu = false; submit() },
-                            // Tight and working, Send stands where Stop was: Stop is in its menu.
-                            onStop: tight && working ? { sendMenu = false; onStop() } : nil,
-                            onDismiss: { sendMenu = false }
-                        )
-                        .offset(y: -(well + 8))
+                // The menu extends above a short dock. Publish it to the full chat
+                // column so safeAreaInset does not exclude its rows from hit testing.
+                .anchorPreference(key: ComposerSendMenuKey.self, value: .bounds) { anchor in
+                    sendMenu ? ComposerSendMenuPlacement(anchor: anchor, menu: AnyView(SendMenu(
+                        onSave: { sendMenu = false; setAside() },
+                        onLater: { sendMenu = false; holdForLater() },
+                        onNow: { sendMenu = false; submit() },
+                        onStop: tight && working ? { sendMenu = false; onStop() } : nil,
+                        onDismiss: { sendMenu = false }
+                    ))) : nil
+                }
+                }
                     }
+                    if settingsOpen { pillRow.transition(.opacity) }
                 }
-                }
+                .padding(10)
+                .modifier(ComposerGlass(reduceTransparency: opaqueDock))
             }
-            .padding(.horizontal, closeRow ? 8 : 12)
-
-            // Every pill belongs to the same strip. Memory used to sit outside
-            // this ScrollView and stay pinned over Model/Mode on narrow phones.
-            // Mini: never a row of pills under the box; they are in the logo's menu.
-            if settingsOpen && !mini { pillRow.transition(.opacity) }
+            .padding(.horizontal, 12)
             if let e = dictation.error { Text(e).superFont(11).foregroundStyle(Theme.danger).lineLimit(1) }
             if let u = dictation.undo, !dictationSpent, !dictation.listening { cleanedLine(u) }
             // UI tests read what cues fired from here (a launch with a test recording or scripted words only).
@@ -1487,7 +1451,6 @@ struct Composer: View {
         .animation(AppMotion.animation(.change), value: settingsOpen)
         .geometryGroup()
         .padding(.top, 8).padding(.bottom, 8)
-        .background(Theme.content)
         // Only an iPad folds to mini by width.
         .onGeometryChange(for: Bool.self) { proxy in
             sizeClass == .regular && proxy.size.width > 0 && proxy.size.width < Self.miniWidth
@@ -1978,5 +1941,42 @@ private struct MentionWatch: ViewModifier {
                 guard !Task.isCancelled else { return }
                 await find(q)
             }
+    }
+}
+
+/// One glass surface; a neutral local backing gives the labels contrast even over a white bubble in dark mode.
+private struct ComposerGlass: ViewModifier {
+    let reduceTransparency: Bool
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(Theme.panel, in: RoundedRectangle(cornerRadius: 28))
+                .overlay(RoundedRectangle(cornerRadius: 28).stroke(Theme.border))
+        } else {
+            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28))
+        }
+    }
+}
+private struct ComposerPill<Label: View>: View {
+    @ViewBuilder let label: () -> Label
+    var body: some View {
+        label().superFont(12, weight: .medium).foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 10).frame(minHeight: 44)
+            .background(Theme.panel.opacity(0.94), in: Capsule())
+            .overlay(Capsule().stroke(Theme.border))
+            .contentShape(Capsule())
+    }
+}
+
+
+/// The send menu draws and receives taps in the chat column, outside the dock's inset.
+struct ComposerSendMenuPlacement {
+    let anchor: Anchor<CGRect>
+    let menu: AnyView
+}
+
+struct ComposerSendMenuKey: PreferenceKey {
+    static var defaultValue: ComposerSendMenuPlacement? { nil }
+    static func reduce(value: inout ComposerSendMenuPlacement?, nextValue: () -> ComposerSendMenuPlacement?) {
+        value = nextValue() ?? value
     }
 }

@@ -1,3 +1,6 @@
+#if SHARE_SHEET_TESTS
+@testable import SuperAgent
+#endif
 import LinkPresentation
 import SwiftUI
 import UIKit
@@ -6,8 +9,9 @@ import UniformTypeIdentifiers
 /// "Superagent" in any app's share sheet: what you shared goes to a Conductor,
 /// an agent or any other chat, as if typed there, with pictures as pictures.
 ///
-/// One compact sheet: a preview of what is going, where it goes (the last
-/// place used; the picker is the app's own list), an optional note, and Send. Send delivers over the phone link right away.
+/// With multiple Conductors, choose from the app's own list first. Otherwise,
+/// start with the last place used. Then a compact sheet: preview, place, note,
+/// and Send. Send delivers over the phone link right away.
 /// What did not get through is kept, and the app sends it when it is next open
 /// with the Mac reachable. The sheet says which of the two it was, and why:
 /// "offline" only when the relay says the Mac is not there.
@@ -92,6 +96,7 @@ final class ShareModel {
     var phase: Phase = .composing
 
     let machines: [PairedMachine]
+    let listFirst: Bool
     /// The Mac whose list is shown, and the one it goes to.
     private(set) var connection: Connection?
     private(set) var target: SharePlace?
@@ -102,10 +107,10 @@ final class ShareModel {
     /// Kept already, when its first destination turned out to be deleted.
     private var kept: ShareInbox.Item?
 
-    init(items: [NSExtensionItem], close: @escaping () -> Void) {
+    init(items: [NSExtensionItem], machines: [PairedMachine] = MachineStore.load(), close: @escaping () -> Void) {
         self.items = items
         self.close = close
-        machines = MachineStore.load()
+        self.machines = machines
         // The list as the app last had it, one per paired Mac; only the chosen one's line is opened.
         let lists = machines.map { m in
             ListLook.borrow(m.id)
@@ -114,14 +119,10 @@ final class ShareModel {
             c.loadKeptList()
             return c
         }
-        let last = SharePlace.lastUsed
-        if let hit = lists.lazy.compactMap({ c in last.flatMap(c.place(id:)).map { (c, $0) } }).first {
-            (connection, target) = hit
-        } else if let hit = lists.compactMap({ c in c.busiestPlace().map { (c, $0) } }).max(by: { $0.1.at < $1.1.at }) {
-            (connection, target) = (hit.0, hit.1.place)
-        } else {
-            connection = lists.first { !$0.tree.isEmpty } ?? lists.first
-        }
+        let opening = ShareOpening(lists: lists, last: SharePlace.lastUsed)
+        listFirst = opening.listFirst
+        connection = opening.connection
+        target = opening.target
         kept = nil
         open()
         Task { await ingest() }
@@ -396,44 +397,65 @@ struct ShareSheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if model.machines.isEmpty {
-                    EmptyShareState(symbol: "macbook.and.iphone", title: "Pair your Mac first",
-                                    message: "Open Superagent on this phone and scan the code on your Mac. We'll keep this for you until then.",
-                                    action: "Keep for Later") { model.keepForLater() }
-                } else if !model.hasList {
-                    EmptyShareState(symbol: "list.bullet", title: "Open Superagent once",
-                                    message: "It has no list from your Mac yet. We'll keep this in Superagent and ask where it goes.",
-                                    action: "Keep for Later") { model.keepForLater() }
+                if model.listFirst {
+                    PlacePicker(model: model) { path = ["form"] }
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Cancel") { model.cancel() }.disabled(model.phase != .composing)
+                            }
+                        }
                 } else {
-                    form
+                    composer
                 }
             }
-            .navigationTitle("Superagent")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { model.cancel() }.disabled(model.phase != .composing)
+            .navigationDestination(for: String.self) { route in
+                if route == "form" {
+                    composer
+                } else {
+                    PlacePicker(model: model) { path = [] }
                 }
-                if model.hasList {
-                    ToolbarItem(placement: .confirmationAction) {
-                        // No spinner: Send only writes to the queue (a blink), and the toolbar's
-                        // cross-fade drew a spinner over the word. It dims until the result shows.
-                        Button { model.send() } label: { Text("Send").bold() }
-                        .disabled(!model.canSend)
-                        .accessibilityIdentifier("share-send")
-                    }
-                }
-            }
-            .overlay { ResultOverlay(model: model) }
-            .navigationDestination(for: String.self) { _ in
-                PlacePicker(model: model) { path = [] }
             }
             .onChange(of: path) { if path.isEmpty { model.settle() } }
             .onChange(of: model.phase) { old, new in
-                // "Choose Another Place": straight to the list.
-                if old == .ended(.gone), new == .composing { path = ["picker"] }
+                if old == .ended(.gone), new == .composing {
+                    path = model.listFirst ? [] : ["picker"]
+                }
             }
         }
+    }
+
+    private var composer: some View {
+        Group {
+            if model.machines.isEmpty {
+                EmptyShareState(symbol: "macbook.and.iphone", title: "Pair your Mac first",
+                                message: "Open Superagent on this phone and scan the code on your Mac. We'll keep this for you until then.",
+                                action: "Keep for Later") { model.keepForLater() }
+            } else if !model.hasList {
+                EmptyShareState(symbol: "list.bullet", title: "Open Superagent once",
+                                message: "It has no list from your Mac yet. We'll keep this in Superagent and ask where it goes.",
+                                action: "Keep for Later") { model.keepForLater() }
+            } else {
+                form
+            }
+        }
+        .navigationTitle("Superagent")
+        .navigationBarBackButtonHidden(model.phase != .composing)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { model.cancel() }.disabled(model.phase != .composing)
+            }
+            if model.hasList {
+                ToolbarItem(placement: .confirmationAction) {
+                    // No spinner: Send only writes to the queue (a blink), and the toolbar's
+                    // cross-fade drew a spinner over the word. It dims until the result shows.
+                    Button { model.send() } label: { Text("Send").bold() }
+                    .disabled(!model.canSend)
+                    .accessibilityIdentifier("share-send")
+                }
+            }
+        }
+        .overlay { ResultOverlay(model: model) }
     }
 
     private var form: some View {
@@ -443,19 +465,28 @@ struct ShareSheet: View {
                     .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
             }
             Section {
-                NavigationLink(value: "picker") {
-                    if let t = model.target, let c = model.connection {
-                        DestinationRow(connection: c, place: t)
-                    } else {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Choose where it goes").font(.body.weight(.semibold))
-                            if let gone = model.goneName {
-                                Text("\(gone) was deleted on your Mac.").font(.footnote).foregroundStyle(.secondary)
+                Button { path = model.listFirst ? [] : ["picker"] } label: {
+                    HStack {
+                        if let t = model.target, let c = model.connection {
+                            DestinationRow(connection: c, place: t)
+                        } else {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Choose where it goes").font(.body.weight(.semibold))
+                                if let gone = model.goneName {
+                                    Text("\(gone) was deleted on your Mac.").font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
+                            .padding(.vertical, 2)
                         }
-                        .padding(.vertical, 2)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("share-destination")
             } header: {
                 Text("To")

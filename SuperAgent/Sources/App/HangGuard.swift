@@ -53,9 +53,7 @@ final class HangGuard: @unchecked Sendable {
         UserDefaults.standard.set(true, forKey: Self.runningKey)
         MXMetricManager.shared.add(MetricKitSink.shared)
         Connection.trail = { [weak self] in self?.mark($0) }
-        Connection.pendingDiagnostics = { PhoneDiagnostics.pending() }
-        Connection.removeDiagnostic = { PhoneDiagnostics.remove($0) }
-        Connection.markDiagnosticSent = { PhoneDiagnostics.markSent($0) }
+        Connection.diagnosticsDirectory = PhoneDiagnostics.dir
         Connection.approvalPublicKey = { ApprovalKey.publicKey(machineId: $0) }
         Connection.approvalSign = { try await ApprovalKey.sign($0, machineId: $1, reason: $2) }
         StackSampler.start()
@@ -271,21 +269,6 @@ enum PhoneDiagnostics {
         return url
     }
 
-    /// Not yet on the Mac, oldest first.
-    static func pending() -> [(url: URL, kind: String, id: String)] {
-        files(sent: false).compactMap { url in
-            let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "__")
-            guard parts.count == 3 else { return nil }
-            return (url, parts[1], parts[2])
-        }
-    }
-
-    /// The Mac has it: kept (for Copy Report) but not sent again.
-    static func markSent(_ url: URL) {
-        let to = sentDir.appendingPathComponent(url.lastPathComponent)
-        try? FileManager.default.moveItem(at: url, to: to)
-    }
-
     static func remove(_ url: URL) { try? FileManager.default.removeItem(at: url) }
 
     private static var sentDir: URL {
@@ -304,20 +287,11 @@ enum PhoneDiagnostics {
 
     /// Reports from after `since`, newest first, as one text to paste.
     static func report(since: Double = 0, limit: Int = 300_000) -> String {
-        let all = (files(sent: true) + files(sent: false))
-            .filter { (Double($0.lastPathComponent.components(separatedBy: "__").first ?? "") ?? 0) / 1000 > since }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
         var out = "Superagent \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") "
             + "(\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?")), "
             + "\(ProcessInfo.processInfo.operatingSystemVersionString)\n"
         out += "\n--- now ---\n\(HangGuard.shared.live())\n"
-        for f in all {
-            guard let body = try? String(contentsOf: f, encoding: .utf8) else { continue }
-            let piece = "\n--- \(f.lastPathComponent.components(separatedBy: "__").dropFirst().first ?? "") ---\n\(body)\n"
-            if out.utf8.count + piece.utf8.count > limit { out += "\n(older reports left out)\n"; break }
-            out += piece
-        }
-        return out
+        return DiagnosticReports(directory: dir).report(since: since, header: out, limit: limit)
     }
 
     /// What went wrong since the app last asked, worth asking about: a crash, a

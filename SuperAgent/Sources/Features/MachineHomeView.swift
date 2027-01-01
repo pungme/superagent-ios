@@ -75,6 +75,7 @@ struct ProjectIcon: View {
 struct ConnectionPill: View {
     let state: Connection.State
     var everConnected = false
+    var short = false
     static func color(for state: Connection.State) -> Color {
         switch state { case .connected: Theme.working; case .connecting: Theme.needsYou; default: Theme.textTertiary }
     }
@@ -89,15 +90,26 @@ struct ConnectionPill: View {
         default: "Offline"
         }
     }
+    /// The same in a word or two, for a narrow bar; the list's foot says the whole of it (ConnectionFloat).
+    static func shortLabel(for state: Connection.State, everConnected: Bool = false) -> String {
+        switch state {
+        case .connecting: "Connecting"
+        case .quotaExhausted: "Relay limit"
+        default: label(for: state, everConnected: everConnected)
+        }
+    }
     /// How long "Connecting" may spin before Retry is offered beside it.
     static let retryAfter: Duration = .seconds(6)
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(label).superFont(12, weight: .medium).foregroundStyle(Theme.textSecondary)
+            Text(short ? Self.shortLabel(for: state, everConnected: everConnected) : label)
+                .superFont(12, weight: .medium).foregroundStyle(Theme.textSecondary).lineLimit(1)
         }
         .padding(.horizontal, 9).padding(.vertical, 4)
         .background(Theme.accentSoft, in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
     private var color: Color {
         switch state { case .connected: Theme.working; case .connecting: Theme.needsYou; default: Theme.textTertiary }

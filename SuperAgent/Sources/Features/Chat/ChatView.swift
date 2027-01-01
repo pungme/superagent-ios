@@ -17,6 +17,9 @@ struct ChatView: View {
     @Environment(\.conductorPaneBack) private var paneBack
     @Environment(\.sidebarBeside) private var sidebarBeside
     @Environment(\.agentsBeside) private var agentsBeside
+    @Environment(\.conductorFeed) private var sharedFeed
+    /// Without the agents list beside: what ConductorSummary last heard, for the decision card (DecisionBar).
+    @State private var ownFeed = ConductorFeed()
     @Environment(\.openAgentOnTop) private var openAgentOnTop
     /// Pushed on a stack (a phone, a folded Duo): there is somewhere to go Back to.
     @Environment(\.isPresented) private var isPresented
@@ -522,6 +525,14 @@ struct ChatView: View {
                 safeMode = HangGuard.recentHangs(in: chat.id) > 0
                 HangGuard.shared.setOpen(chat.id)
                 setUpHistory()
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-composerStudyAttachment"), attachments.isEmpty,
+                   let data = UIImage(systemName: "photo")?.pngData(),
+                   let attachment = Attachment(imageData: data) {
+                    attachments = [attachment]
+                    files = [PickedFile(name: "layout-notes.txt", data: Data("Sample attachment".utf8))]
+                }
+                #endif
                 rebuild()
                 loadHidden()
                 markRead()
@@ -1436,7 +1447,7 @@ struct ChatView: View {
                                  condensed: columnHeight > 0 && columnHeight < 380,
                                  // The navigation bar carries the card; a split tile has none, so there it stays.
                                  showsCard: inSplitTile,
-                                 onState: { conductorState = $0 },
+                                 onState: { conductorState = $0; ownFeed.note($0, for: workspace.id) },
                                  showAgents: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: $0)) })
             }
             // Attached but not on screen: say so, and offer it back. Without
@@ -1457,15 +1468,13 @@ struct ChatView: View {
             // Collapsed rather than removed while typing over a page, so the
             // scroll position is still there when the keyboard goes away.
             transcript(proxyless: true)
+                // The dock reserves scroll space, but messages must still draw
+                // under its material. Clip the whole conversation below instead
+                // of clipping the scroll view at the dock's top edge.
+                .scrollClipDisabled()
                 .frame(maxHeight: chatFloats ? 0 : .infinity)
-                .clipped()
-                // The conversation scrolls under a soft top edge, not a straight cut through a bubble.
-                .mask(alignment: .top) {
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
-                        Rectangle()
-                    }
-                }
+                .opacity(chatFloats ? 0 : 1)
+                .allowsHitTesting(!chatFloats)
                 // Folded away, it isn't there for VoiceOver either — the
                 // floating chat reads out instead.
                 .accessibilityHidden(chatFloats)
@@ -1485,19 +1494,36 @@ struct ChatView: View {
                     }
                     .animation(AppMotion.animation(.change), value: connection.state == .connected)
                 }
-            if let loop = liveLoop, !chatFloats, !squeezed { loopBar(loop) }
-            if !backgroundTasks.isEmpty, !chatFloats, !squeezed { backgroundStrip }
-            Divider().overlay(Theme.border)
-            composer
-                // An iPad sits the composer just clear of the home indicator
-                // rather than a whole home-indicator band above the edge: with
-                // a Magic Keyboard attached the indicator goes and its band
-                // stays, an empty strip under the pills.
-                .padding(.bottom, regular ? 6 + stripCover : 0)
-                // The room the composer stepped up by (a hardware keyboard's strip) and the band under it are the
-                // pane's own surface, drawn down to the screen's edge — not whatever sits behind the pane, which
-                // was the window's black (the iPad Conductor's left pane, 1.0.7).
-                .background(Theme.content, ignoresSafeAreaEdges: regular ? .bottom : [])
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if let loop = liveLoop, !chatFloats, !squeezed { loopBar(loop) }
+                if !backgroundTasks.isEmpty, !chatFloats, !squeezed { backgroundStrip }
+                // Right above the message box in every layout, also with the agents beside: there it is the only word of it.
+                if paneBack == nil, connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
+                    DecisionBar(connection: connection, workspace: workspace,
+                                feed: agentsBeside ? sharedFeed ?? ownFeed : ownFeed, listBeside: agentsBeside,
+                                slim: squeezed || (columnHeight > 0 && columnHeight < 380), hidden: chatFloats)
+                        .equatable()
+                }
+                composer.padding(.bottom, regular ? 6 + stripCover : 0)
+            }
+        }
+        .mask(alignment: .top) {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                Rectangle()
+            }
+        }
+        .overlayPreferenceValue(ComposerSendMenuKey.self) { placement in
+            if let placement {
+                GeometryReader { proxy in
+                    let button = proxy[placement.anchor]
+                    placement.menu.fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 230, height: 0, alignment: .bottom)
+                        .position(x: button.maxX - 115, y: button.minY - 8)
+                }
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { columnHeight = $1 }
         .ignoresSafeArea(.container, edges: regular ? .bottom : [])
@@ -1548,6 +1574,7 @@ struct ChatView: View {
             }
             #endif
         }
+        .modifier(TakesCursor(chatId: chat.id, onScreen: onScreen, focused: $composerFocused))
         // Leaving takes the cursor out of the box (the draft stays). A swipe
         // back let go of halfway never disappears, so it keeps the keyboard.
         .onDisappear {
@@ -2028,9 +2055,16 @@ struct ChatView: View {
     private func focusForKeyboard() {
         #if DEBUG
         // `-noKeyboard`: a conversation to look at (the store screenshots), not to type in.
-        if ProcessInfo.processInfo.arguments.contains("-noKeyboard") { return }
+        if ProcessInfo.processInfo.arguments.contains("-noKeyboard") || ProcessInfo.processInfo.arguments.contains("-composerStudy") { return }
         #endif
         guard KeyboardRoom.hardwareAttached || hardwareKeyboardAttached || keyboardStrip else { return }
+        // ⌘K is giving the cursor to a conversation: this one (TakesCursor) or the one beside it. Opened after it
+        // got there, this one is where the person went next.
+        let hand = CursorHandOver.shared
+        if hand.active {
+            guard hand.arrived, hand.target != chat.id else { return }
+            hand.stop()
+        }
         Task { @MainActor in
             // The composer may still be mounting as the conversation appears.
             for wait in [0, 120, 400] {
@@ -2588,8 +2622,27 @@ struct ChatHarness: View {
                 ProgressView()
             }
         }
-        .task { if connection == nil { connection = Connection.scrollHarness() } }
+        .frame(maxWidth: studyWidth)
+        .environment(\.dynamicTypeSize, studyLarge ? .accessibility1 : .large)
+        .task {
+            if connection == nil {
+                if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+                    UserDefaults.standard.set(true, forKey: "composer.settingsOpen")
+                    let empty = ProcessInfo.processInfo.arguments.contains("-studyEmpty")
+                    UserDefaults.standard.set(empty ? "" : "Also can we make this part nicer?\nUse liquid glass maybe.\nCan you show me first\nhow it would look?", forKey: "draft:harness")
+                }
+                connection = Connection.scrollHarness()
+            }
+        }
     }
+
+    private var studyWidth: CGFloat? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-studyWidth"), i + 1 < args.count,
+              let width = Double(args[i + 1]) else { return nil }
+        return width
+    }
+    private var studyLarge: Bool { ProcessInfo.processInfo.arguments.contains("-studyLarge") }
 }
 #endif
 
@@ -3059,10 +3112,11 @@ enum StreamPace {
 /// Whether some text field or text view has the keyboard now.
 @MainActor enum FirstResponder {
     private static weak var found: UIResponder?
-    static var isTyping: Bool {
+    static var isTyping: Bool { current is UITextInput }
+    static var current: UIResponder? {
         found = nil
         UIApplication.shared.sendAction(#selector(UIResponder.superagentCaptureFirstResponder), to: nil, from: nil, for: nil)
-        return found is UITextInput
+        return found
     }
     /// Scrolls the text view with the keyboard to what is selected in it. It does so by itself, but not once its
     /// own height has changed under it (a long prompt put in an empty box).

@@ -87,6 +87,8 @@ struct RootView: View {
     /// right pane: it goes back to the pane when the window widens again.
     @State private var narrowAgent: WireChat?
     @State private var agentsCue: String?
+    /// What the agents list last heard, for the Conductor's chat beside it.
+    @State private var conductorFeed = ConductorFeed()
     /// The split comes back after a relaunch, by its conversations' ids.
     @AppStorage("splitTileIds") private var savedTileIds = ""
     /// What was open comes back after a relaunch too: the tab, and the
@@ -142,6 +144,7 @@ struct RootView: View {
                 Button("Go to…") {
                     var instant = Transaction()
                     instant.disablesAnimations = true
+                    if !showPalette { CursorHandOver.shared.opened(byKey: true) }
                     withTransaction(instant) { showPalette.toggle() }
                 }
                     .keyboardShortcut("k", modifiers: .command)
@@ -153,6 +156,7 @@ struct RootView: View {
                     .opacity(0).frame(width: 0, height: 0)
                     .accessibilityHidden(true)
                 ShortcutKeys(act: shortcutActs)
+                CursorCatcher().frame(width: 0, height: 0)
             }
         }
         // A phone gets a sheet. An iPad gets a card over the window, there
@@ -180,6 +184,7 @@ struct RootView: View {
             }
         }
         .animation(nil, value: showPalette)
+        .onChange(of: showPalette) { _, open in if !open { CursorHandOver.shared.closed() } }
         // -palette (or -tab search): open on it, for a test to look at.
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
@@ -257,7 +262,7 @@ struct RootView: View {
 }
 
 extension RootView {
-    /// `-phoneSearch YES` (debug builds, SidebarPullUITests): the search box of the sidebar beside a chat on the phone's
+    /// `-phoneSearch YES` (debug builds, SidebarPullUITests): the search button of the sidebar beside a chat on the phone's
     /// Projects tab too, so an ordinary iPhone shows what an open iPhone Duo does. The phone itself has a Search tab.
     private static var phoneSearch: Bool {
         #if DEBUG
@@ -273,6 +278,7 @@ extension RootView {
     }
 
     private func openPalette() {
+        CursorHandOver.shared.opened(byKey: false)
         KeyboardRoom.dismiss()
         showPalette = true
     }
@@ -345,7 +351,6 @@ extension RootView {
                 openSettings: { showSettings = true }
             )
             .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
-            .toolbar { settingsButton }
             // Stepped aside, the column sits off the window's left edge (or leaves the hierarchy).
             .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxX > 40 } action: { sidebarShown = $0 }
             .onDisappear { sidebarShown = false }
@@ -588,6 +593,7 @@ extension RootView {
                     c, $path)
             }
             .environment(\.agentsBeside, true)
+            .environment(\.conductorFeed, conductorFeed)
             // A fixed share, not "at least 320": an agent's conversation opened on the right has a wider
             // natural width than the pane, and without a fixed left it pushed the Conductor chat off screen.
             .modifier(ConductorChatWidth(total: geo.size.width))
@@ -606,6 +612,7 @@ extension RootView {
                     c, $agentsPath)
             }
             .environment(\.conductorChatBeside, true)
+            .environment(\.conductorFeed, conductorFeed)
             .frame(minWidth: 320, maxWidth: .infinity)
             // Files, a file or another chat opened from inside the agent go on the agents' stack: shown over the
             // agent (it waits underneath and comes back with their Back), never pushed out of sight behind it.
@@ -1062,7 +1069,8 @@ extension RootView {
 
     /// Put a conversation on screen, in whichever shape the app is in.
     private func go(to candidate: WireChat) {
-        guard let c = currentConnection, let chat = c.selectDestination(chatId: candidate.id) else { return }
+        guard let c = currentConnection, let chat = c.selectDestination(chatId: candidate.id) else { CursorHandOver.shared.stop(); return }
+        CursorHandOver.shared.aim(at: chat.id)
         navigationRevision += 1
 
         if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c); return }
@@ -1218,6 +1226,7 @@ extension RootView {
         guard let chatId = app.openChatId, let machine = app.selected else { return }
         let c = app.connection(for: machine)
         guard let chat = c.chats.first(where: { $0.id == chatId }) else { return }
+        CursorHandOver.shared.aim(at: chat.id)
         if isAgent(c, chat) {
             // An agent's notification: the agent, with its agents list under it (on Today's stack, on a phone).
             openAgent(chat, c, tab: .activity)

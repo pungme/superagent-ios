@@ -48,6 +48,9 @@ struct CardLook: Equatable {
     var ask: Color { dark ? Color(red: 0.961, green: 0.753, blue: 0.290) : Color(red: 0.600, green: 0.390, blue: 0) }
     var askEdge: Color { dark ? Color(red: 0.961, green: 0.722, blue: 0.239) : Color(red: 0.910, green: 0.639, blue: 0.090) }
 
+    /// The Mac's battery runs low. MacAskSheet's red: Theme's is too pale on a light ground.
+    var danger: Color { dark ? Color(red: 1, green: 0.50, blue: 0.50) : Color(red: 0.74, green: 0.11, blue: 0.11) }
+
     static let working = Color(red: 0.357, green: 0.553, blue: 0.937)
     static let done = Color(red: 0.243, green: 0.812, blue: 0.557)
     static let idle = Color(red: 0.545, green: 0.561, blue: 0.600)

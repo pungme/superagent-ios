@@ -59,6 +59,8 @@ final class CompanionSummaryPublisher {
         let previews = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting
         let titles = Self.showsTitles(chosen: UserDefaults.standard.bool(forKey: Self.titlesKey), previews: previews)
         guard !Task.isCancelled, generation == expected else { return }
+        let onCard = Self.showsTitles(chosen: UserDefaults.standard.bool(forKey: WorkActivityFollower.titlesKey), previews: previews)
+        if onCard { WorkActivityFollower.titles = true } else { await WorkActivityFollower.hideTitles() }
         let saved = CompanionSummaryStore.load()
         var snapshot = saved.titled(titles)
         let machines = Self.published(app.machines)
@@ -121,6 +123,11 @@ final class CompanionSummaryPublisher {
     func titlesChanged() {
         lastPayload = nil
         redraw = WidgetRedraw()
+        if !UserDefaults.standard.bool(forKey: WorkActivityFollower.titlesKey) {
+            // Before anything waits: a push may be drawn in between.
+            WorkActivityFollower.titles = false
+            Task { await WorkActivityFollower.hideTitles() }
+        }
         if let app { start(app) }
     }
     func settingsChanged() async {

@@ -10,6 +10,47 @@ extension EnvironmentValues {
     @Entry var inSidebar: Bool = false
 }
 
+/// The columns every row of the list keeps, in points from its sides: the workspace, "Your agents", the headings,
+/// the Conductor cards, chats and projects all start at `edge`, their words at `text`, and end at `edge` from the right.
+enum SidebarGrid {
+    static let edge: CGFloat = 16
+    /// As wide as the workspace's badge: a tile fills it, a small glyph stands at its right behind its dot.
+    static let icon: CGFloat = 34
+    static let gap: CGFloat = 11
+    static let text: CGFloat = edge + icon + gap
+    /// The badge and the tiles grow with the text up to here; past it they would push the words away.
+    static let iconMax: CGFloat = 52
+}
+
+/// A row of the sidebar that opens a place of its own ("Your agents", "Update ready", "Start Conductor…"): its glyph on
+/// a tile under the workspace's badge, its words in the column of every other row, a chevron at the right edge.
+struct SidebarEntryLabel: View {
+    let icon: String
+    var tint: Color = Theme.textSecondary
+    let title: String
+    var detail: String? = nil
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = SidebarGrid.icon
+
+    var body: some View {
+        let side = min(tile, SidebarGrid.iconMax)
+        HStack(spacing: SidebarGrid.gap) {
+            RoundedRectangle(cornerRadius: side * 0.25, style: .continuous).fill(Theme.hover)
+                .frame(width: side, height: side)
+                .overlay { Image(systemName: icon).font(.system(size: side * 0.47)).foregroundStyle(tint) }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(2)
+                if let detail { Text(detail).superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2) }
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
+        }
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    static let insets = EdgeInsets(top: 1, leading: SidebarGrid.edge, bottom: 1, trailing: SidebarGrid.edge)
+}
+
 /// One conversation, the way a message thread reads: who it is with (the
 /// project), what was last said, when, and whether you have read it.
 struct SidebarChatLabel: View {
@@ -27,6 +68,8 @@ struct SidebarChatLabel: View {
             if !compact {
                 UnreadDot(on: connection.unread.isUnread(chat)).padding(.top, 5)
                 SearchHitGlyph(connection: connection, workspaceId: chat.workspaceId).padding(.top, 1)
+                    // Dot, glyph and this make the words start at SidebarGrid.text.
+                    .padding(.trailing, SidebarGrid.gap - 8)
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -115,8 +158,12 @@ struct ProjectRowLabel: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            StatusIndicator(status: ws.status).frame(width: 10)
-            ProjectGlyph(connection: connection, workspace: ws)
+            // Status and glyph fill the icon column, so the name starts at SidebarGrid.text.
+            HStack(spacing: 5) {
+                StatusIndicator(status: ws.status).frame(width: 10)
+                ProjectGlyph(connection: connection, workspace: ws)
+            }
+            .padding(.trailing, SidebarGrid.gap - 8)
             Text(ws.isBrowser ? (ws.host ?? ws.name) : ws.name)
                 .superFont(14.5, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
             Spacer(minLength: 6)
@@ -144,7 +191,8 @@ struct FoldCaret: View {
         Image(systemName: "chevron.right").superFont(11, weight: .semibold)
             .foregroundStyle(Theme.textTertiary)
             .rotationEffect(.degrees(folded ? 0 : 90))
-            .frame(width: 32, height: 40).contentShape(Rectangle())
+            // Its tip at the row's right edge, in line with the other arrows.
+            .frame(width: 32, height: 40, alignment: .trailing).contentShape(Rectangle())
     }
 }
 
@@ -200,7 +248,8 @@ struct GroupHeaderLabel: View {
     }
 }
 
-/// The Conductor section's heading: its mark, the caret, the count when folded, and who needs you.
+/// The Conductor section's heading: a heading like Chats and Projects, its mark after the title so the words of all of
+/// them start together; the caret, the count when folded, and who needs you at the right edge.
 struct ConductorHeaderLabel: View {
     let rows: [WireConductorOverview]
     let open: Bool
@@ -208,11 +257,11 @@ struct ConductorHeaderLabel: View {
     var body: some View {
         let needs = rows.reduce(0) { $0 + $1.needsYou }
         HStack(spacing: 6) {
-            ConductorMark().frame(width: 12, height: 12).foregroundStyle(Theme.textTertiary)
             Text("Conductor").font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
-                .foregroundStyle(Theme.textSecondary)
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
-                .rotationEffect(.degrees(open ? 0 : -90))
+                .foregroundStyle(Theme.textSecondary).lineLimit(1)
+            ConductorMark().frame(width: 12, height: 12).foregroundStyle(Theme.textTertiary)
+            Image(systemName: "chevron.right").superFont(10, weight: .semibold).foregroundStyle(Theme.textTertiary)
+                .rotationEffect(.degrees(open ? 90 : 0))
             if !open { Text("\(rows.count)").font(.footnote).monospacedDigit().foregroundStyle(Theme.textTertiary) }
             Spacer(minLength: 4)
             if needs > 0 { ConductorNeedsBadge(needs: needs) }
@@ -255,7 +304,7 @@ struct TreeRow<Content: View>: View {
             Rectangle().fill(Theme.border).frame(width: 8, height: 1).padding(.leading, 10)
             content()
                 .superFont(13).foregroundStyle(Theme.textSecondary)
-                .padding(.leading, 6).padding(.trailing, 8).padding(.vertical, 4)
+                .padding(.leading, SidebarGrid.text - 38 - 18).padding(.trailing, 8).padding(.vertical, 4)
         }
         .frame(minHeight: 34)
         .listRowInsets(EdgeInsets(top: 0, leading: 38, bottom: 0, trailing: 8))
@@ -347,6 +396,8 @@ struct SmallCapsHeader: View {
     var tint: Color? = nil
     /// Pulls the title up into the gap the system leaves above a List section. Outside a List there is no such gap: pass 0.
     var tuck: CGFloat = SectionHeaderTuck.top
+    /// A List's header height; 0 where the screen sets its own space around the title.
+    var minHeight: CGFloat = 36
     var body: some View {
         HStack(spacing: 6) {
             Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
@@ -355,7 +406,7 @@ struct SmallCapsHeader: View {
                 Text("\(count)").font(.footnote).monospacedDigit().foregroundStyle(tint?.opacity(0.8) ?? Theme.textTertiary)
             }
         }
-            .frame(minHeight: 36, alignment: .leading)
+            .frame(minHeight: minHeight, alignment: .leading)
             .padding(.top, tuck)
             .textCase(nil)
     }

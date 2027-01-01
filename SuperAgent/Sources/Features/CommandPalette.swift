@@ -23,6 +23,8 @@ struct CommandPalette: View {
     @State private var query = ""
     @State private var selectedID: String?
     @State private var didRun = false
+    /// One box for every icon, the search glyph too, as wide as ProjectGlyph's: the words beside them start on one line.
+    @ScaledMetric(relativeTo: .footnote) private var glyph: CGFloat = 19
     /// Every Conductor with its agents (`conductor.overview`), for Needs you, Conductors and Ask.
     @State private var conductors: [WireConductorOverview] = []
     /// What was said in any conversation (`chat.search`), under everything the names matched.
@@ -30,6 +32,8 @@ struct CommandPalette: View {
     @Environment(AppState.self) private var app
     @Environment(\.horizontalSizeClass) private var width
     @FocusState private var focused: Bool
+    /// A real on-screen keyboard is up, not a hardware one's strip.
+    @State private var softwareUp = false
 
     var body: some View {
         let listed = connection.listed
@@ -48,6 +52,7 @@ struct CommandPalette: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.textTertiary)
+                    .frame(width: glyph)
                 TextField(width == .regular ? "Go to a chat or project, or search what was said" : "Chats, projects, what was said", text: $query)
                     .superFont(16)
                     .textInputAutocapitalization(.never)
@@ -56,8 +61,10 @@ struct CommandPalette: View {
                     .submitLabel(.go)
                     .accessibilityIdentifier("palette-field")
                     .onSubmit { run(items, at: selected) }
-                    .onKeyPress(.downArrow) { move(1, items: items); return .handled }
-                    .onKeyPress(.upArrow) { move(-1, items: items); return .handled }
+                    // Only a hardware Return comes as a key press; it still submits.
+                    .onKeyPress(.return) { CursorHandOver.shared.keyUsed(); return .ignored }
+                    .onKeyPress(.downArrow) { CursorHandOver.shared.keyUsed(); move(1, items: items); return .handled }
+                    .onKeyPress(.upArrow) { CursorHandOver.shared.keyUsed(); move(-1, items: items); return .handled }
                     .onKeyPress(.escape) { closeNow(); return .handled }
                 // A finger's way out too: a phone has no Esc.
                 Button(action: closeNow) {
@@ -73,7 +80,7 @@ struct CommandPalette: View {
                 .accessibilityLabel("Close search")
                 .accessibilityIdentifier("palette-close")
             }
-            .padding(.horizontal, 16).padding(.vertical, 14)
+            .padding(.horizontal, PaletteSpace.edge).padding(.vertical, 14)
             Divider()
             ScrollViewReader { scroller in
                 ScrollView {
@@ -81,31 +88,44 @@ struct CommandPalette: View {
                         if items.isEmpty {
                             Text("Nothing matches “\(query)”")
                                 .superFont(13).foregroundStyle(Theme.textTertiary)
-                                .padding(16)
+                                .padding(PaletteSpace.edge)
                         }
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            if index == 0 || items[index - 1].section != item.section {
-                                SmallCapsHeader(title: item.section.rawValue, tuck: 0)
-                                    .padding(.horizontal, 16)
+                            // A section's first row carries its heading, so scrolling to the row shows both.
+                            VStack(alignment: .leading, spacing: 0) {
+                                if index == 0 || items[index - 1].section != item.section {
+                                    SmallCapsHeader(title: item.section.rawValue, tuck: 0, minHeight: 0)
+                                        .padding(.horizontal, PaletteSpace.edge)
+                                        .padding(.top, PaletteSpace.aboveHeading).padding(.bottom, PaletteSpace.belowHeading)
+                                }
+                                Button { run(item.action) } label: {
+                                    row(item, selected: index == selected)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            Button { run(item.action) } label: {
-                                row(item, selected: index == selected)
-                            }
-                            .buttonStyle(.plain)
                             .id(item.id)
                         }
                     }
-                    .padding(.bottom, 8)
                 }
+                // A margin, not padding: scrolling to the last row keeps it clear of the edge too.
+                .contentMargins(.bottom, PaletteSpace.end, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately)
                 .onChange(of: selected) { _, now in
                     guard items.indices.contains(now) else { return }
                     withAnimation(.easeOut(duration: 0.12)) { scroller.scrollTo(items[now].id) }
                 }
+                // The selection may already be the first row, so a list scrolled by hand needs telling.
+                .onChange(of: query) { _, _ in
+                    if let first = items.first { scroller.scrollTo(first.id, anchor: .top) }
+                }
             }
         }
         .background(Theme.panel)
         .onAppear { focused = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            softwareUp = KeyboardRoom.onScreen(frame: frame, screenHeight: (note.object as? UIScreen)?.bounds.height ?? UIScreen.main.bounds.height)
+        }
         .task {
             let rows = await connection.conductorOverviewAll()
             guard !Task.isCancelled else { return }
@@ -136,9 +156,9 @@ struct CommandPalette: View {
                     ProjectGlyph(connection: connection, workspace: ws)
                 } else {
                     Image(systemName: item.systemImage).superFont(14).foregroundStyle(Theme.textSecondary)
-                        .frame(width: 19, height: 19)
                 }
             }
+            .frame(width: glyph, height: glyph)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).superFont(14, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
                 if let sub = item.subtitle {
@@ -154,9 +174,10 @@ struct CommandPalette: View {
                 Image(systemName: "return").superFont(11).foregroundStyle(Theme.textTertiary)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, PaletteSpace.edge - PaletteSpace.highlight).padding(.vertical, 6)
+        .frame(minHeight: 44)
         .background(selected ? Theme.card : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .padding(.horizontal, 6)
+        .padding(.horizontal, PaletteSpace.highlight)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -185,6 +206,12 @@ struct CommandPalette: View {
     private func run(_ action: CommandPaletteModel.Action) {
         guard !didRun else { return }
         didRun = true
+        switch action {
+        case .chat, .project, .newChat, .newDraft, .ask, .said:
+            CursorHandOver.shared.picked(softwareUp: softwareUp, inSheet: width != .regular)
+        case .act(.stop): break
+        case .settings, .act: CursorHandOver.shared.forget()
+        }
         closeNow()
         switch action {
         case let .chat(chat): openChat(chat)
@@ -203,6 +230,19 @@ struct CommandPalette: View {
             if let chat = connection.chats.first(where: { $0.id == hit.chatId }) { openChat(chat) } else { app.openChatId = hit.chatId }
         }
     }
+}
+
+/// The palette's spacing, in one place.
+private enum PaletteSpace {
+    /// From the card's side to the search glyph, the headings, the icons and the words at the right.
+    static let edge: CGFloat = 16
+    /// From the card's side to the selected row's highlight.
+    static let highlight: CGFloat = 6
+    /// A heading belongs to the rows under it: more room above than below.
+    static let aboveHeading: CGFloat = 14
+    static let belowHeading: CGFloat = 6
+    /// Under the last row.
+    static let end: CGFloat = 8
 }
 
 /// What ⌘K can do besides going somewhere, as on the Mac: to the chat and the project on screen.

@@ -22,7 +22,7 @@ struct SidebarView: View {
     /// rather than read from the size class: a split view's sidebar column
     /// reports compact, the same as a phone, so it could not tell.
     var asSidebar = false
-    /// Open ⌘K's search from the box at the top. nil on the phone, whose tab bar has a Search of its own.
+    /// Open ⌘K's search from the button at the top right. nil on the phone, whose tab bar has a Search of its own.
     var openSearch: (() -> Void)? = nil
     /// The iPad's split view: put a conversation beside the one on screen.
     /// nil on the phone, which shows one conversation at a time.
@@ -34,8 +34,10 @@ struct SidebarView: View {
     var openSettings: () -> Void = {}
     @Environment(AppState.self) private var app
 
-    /// The column's width: what its bar has room for.
+    /// The column's width and left side, and where the bar's status starts, for what fits in the bar.
     @State private var barWidth: CGFloat = 0
+    @State private var columnX: CGFloat = 0
+    @State private var statusX: CGFloat = 0
     @State private var routines: [WireRoutine] = []
     /// Each project's Conductor: how many agents, who needs you. Looked at again every few seconds.
     /// Kept by the connection, of every workspace: the share sheet lists the same ones.
@@ -205,21 +207,11 @@ struct SidebarView: View {
                     s.showUpdate = true
                     openSettings()
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "arrow.down.circle").superFont(15).foregroundStyle(Theme.accent).frame(width: 22)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Update ready").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
-                            Text("Superagent \(v) on your Mac").superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
-                    }
-                    .frame(minHeight: 44).contentShape(Rectangle())
+                    SidebarEntryLabel(icon: "arrow.down.circle", tint: Theme.accent, title: "Update ready", detail: "Superagent \(v) on your Mac")
                 }
                 .buttonStyle(.hoverPlain)
                 .listRowBackground(rowBackground(false))
-                // The same column as the rows under it (see conductorEntryRow).
-                .listRowInsets(EdgeInsets(top: 2, leading: 26, bottom: 2, trailing: 12))
+                .listRowInsets(SidebarEntryLabel.insets)
                 .accessibilityIdentifier("sidebar-update")
             }
         }
@@ -262,23 +254,12 @@ struct SidebarView: View {
             default: connection.retryNow()
             }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: { if case .update = entry { return "arrow.down.circle" } else { return "square.stack.3d.up" } }())
-                    .superFont(15).foregroundStyle(Theme.textSecondary).frame(width: 22)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(line.title).superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(2)
-                    Text(line.detail).superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
-            }
-            .frame(minHeight: 44).contentShape(Rectangle())
+            SidebarEntryLabel(icon: { if case .update = entry { return "arrow.down.circle" } else { return "square.stack.3d.up" } }(),
+                              title: line.title, detail: line.detail)
         }
         .buttonStyle(.hoverPlain)
         .listRowBackground(rowBackground(false))
-        // The chat rows under it keep a 7 pt unread-dot column before their icon: room for it here too, so the
-        // icons and titles of every section line up.
-        .listRowInsets(EdgeInsets(top: 2, leading: 26, bottom: 2, trailing: 12))
+        .listRowInsets(SidebarEntryLabel.insets)
         .accessibilityIdentifier("conductor-entry")
     }
 
@@ -302,7 +283,7 @@ struct SidebarView: View {
                 remove: connection.canRemoveConductor ? { askRemoveConductor(c.workspaceId) } : nil)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 3, leading: asSidebar ? 10 : 16, bottom: 3, trailing: asSidebar ? 10 : 12))
+            .listRowInsets(EdgeInsets(top: 3, leading: SidebarGrid.edge, bottom: 3, trailing: SidebarGrid.edge))
             .accessibilityHint("Opens the Conductor chat")
             .accessibilityIdentifier("conductor-row")
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -338,6 +319,7 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain).textCase(nil)
         .padding(.top, SectionHeaderTuck.top)
+        .listRowInsets(EdgeInsets(top: 0, leading: SidebarGrid.edge, bottom: 0, trailing: SidebarGrid.edge))
         .accessibilityIdentifier("conductor-header")
         .accessibilityLabel("Conductor, \(conductorOpen ? "expanded" : "folded")\(needs > 0 ? ", \(needs) need you" : "")")
     }
@@ -422,11 +404,10 @@ struct SidebarView: View {
         // scrolled away with the list.
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                searchBox.padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
                 if connection.currentSpace != nil {
                     SpaceSwitcherRow(connection: connection) { work in Task { await run(work) } }
                         .background { if PullProbe.on { PullProbe.Mark() } }
-                        .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 6)
+                        .padding(.horizontal, SidebarGrid.edge).padding(.bottom, 3)
                 }
             }
             .background(Theme.panel)
@@ -445,7 +426,10 @@ struct SidebarView: View {
         // foot rode up with an iPad's keyboard and sat over the middle of the
         // list while the rows carried on under it.
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { barWidth = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
+            barWidth = f.width.rounded()
+            columnX = f.minX.rounded()
+        }
         .navigationTitle(connection.machine.name)
         // A large title needs a phone's width to breathe; in an iPad's sidebar
         // column it truncates the Mac's name to make room for itself. Keep the
@@ -494,47 +478,118 @@ struct SidebarView: View {
                 statusAndBattery
             }
             #endif
-            // Talk to the Mac without picking a project (or a group) first: a
-            // fresh conversation in Chats, opened straight away — the same as
-            // the compose button on the Mac's own Chats row.
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    if let c = computer { newChat(in: c) }
-                } label: {
-                    // A Label, not a bare picture: when the bar is short of room iOS folds its buttons into a ⋯ of
-                    // its own, and one with nothing to call them opens no menu at all (2026-12-25, an open Duo).
-                    Label("New chat", systemImage: "square.and.pencil")
-                }
-                .accessibilityLabel("New chat")
-                .disabled(computer == nil || connection.state != .connected || busy)
-            }
-        }
-    }
-
-    /// Whether it is live, and the Mac's battery beside it (a Mac with none shows only the first).
-    private var statusAndBattery: some View {
-        HStack(spacing: 8) {
-            if roomyBar {
-                ConnectionPill(state: connection.state, everConnected: connection.everConnected)
+            if asSidebar {
+                sidebarActions
             } else {
-                Circle().fill(ConnectionPill.color(for: connection.state)).frame(width: 8, height: 8)
-                    .accessibilityElement()
-                    .accessibilityLabel(ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
+                // The phone's tab bar has Search and Settings of its own: no search here but for `-phoneSearch` (RootView).
+                searchAction
+                ToolbarItem(placement: .topBarTrailing) { newChatButton }
             }
-            if connection.state == .connected, roomyBar || barWidth >= 310 { MacBatteryBadge(battery: connection.battery) }
         }
-        .fixedSize()
     }
 
-    /// Room in the bar for the words beside the gear and New chat. In an unfolded iPhone Duo's sidebar "Live" and the
-    /// battery took it, and iOS folded both buttons into a ⋯ that opened nothing (2026-12-25: "3 dot menu still not
-    /// working"). There the state is its dot, and the list's foot says anything but connected in words
-    /// (`ConnectionFloat`). An iPad's bar has room for all of it.
-    private var roomyBar: Bool {
+    /// Whether it is live, and the Mac's battery beside it (a Mac with none shows only the first). Beside a chat it gets
+    /// the room the buttons leave and says what fits whole in it: the buttons never give way (SidebarBar).
+    @ViewBuilder
+    private var statusAndBattery: some View {
+        if asSidebar {
+            ViewThatFits(in: .horizontal) {
+                ForEach(SidebarBar.Status.allCases, id: \.self) { statusLine($0) }
+            }
+            .frame(width: SidebarBar.statusRoom(column: barWidth, lead: barLead, folded: foldsActions), alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX.rounded() } action: { statusX = $0 }
+        } else {
+            statusLine(.full).fixedSize()
+        }
+    }
+
+    private func statusLine(_ look: SidebarBar.Status) -> some View {
+        HStack(spacing: look == .short ? 6 : 8) {
+            if look.words {
+                ConnectionPill(state: connection.state, everConnected: connection.everConnected, short: look != .full)
+            } else {
+                // No room for one more thing here: at larger text it would fold the gear into iOS's ⋯. On the same
+                // Wi-Fi the dot itself is the Wi-Fi symbol, in the dot's colour and the dot's space.
+                let wifi = MacLinkLine.showsWiFi(state: connection.state, route: connection.route)
+                Circle().fill(ConnectionPill.color(for: connection.state)).opacity(wifi ? 0 : 1).frame(width: 8, height: 8)
+                    .overlay {
+                        if wifi {
+                            Image(systemName: "wifi").font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(ConnectionPill.color(for: connection.state)).fixedSize()
+                        }
+                    }
+                    .transaction { $0.animation = nil }
+                    .accessibilityElement()
+                    .accessibilityLabel(wifi ? "Connected on the same Wi-Fi"
+                                        : ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
+            }
+            if connection.state == .connected { MacBatteryBadge(battery: connection.battery, percent: look != .least) }
+            // Last, so the room it keeps while hidden (through the relay) is not a hole in the middle.
+            if look.words { SameWiFiIndicator(state: connection.state, route: connection.route) }
+        }
+    }
+
+    /// What stands left of the status in the bar: a windowed iPad puts the window's own buttons there.
+    private var barLead: CGFloat { min(max(statusX - columnX, SidebarBar.margin), 120) }
+
+    private var foldsActions: Bool {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-crowdedBar") { return true }
         #endif
-        return !asSidebar || UIDevice.current.userInterfaceIdiom != .phone || barWidth >= 380
+        return SidebarBar.foldsActions(column: barWidth, phone: UIDevice.current.userInterfaceIdiom == .phone)
+    }
+
+    /// The sidebar's buttons, in one line with the system's own for the column. The search is always there by itself;
+    /// New chat and Settings share a ⋯ of ours where they do not fit beside it. Left to iOS, its own ⋯ took whichever
+    /// buttons it liked, the search too.
+    @ToolbarContentBuilder
+    private var sidebarActions: some ToolbarContent {
+        searchAction
+        if foldsActions {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    newChatButton
+                    settingsButton
+                } label: { Label("More", systemImage: "ellipsis") }
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("sidebar-more")
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) { newChatButton }
+            ToolbarItem(placement: .topBarTrailing) { settingsButton }
+        }
+    }
+
+    /// Only where the sidebar was given a search to open.
+    @ToolbarContentBuilder
+    private var searchAction: some ToolbarContent {
+        if let openSearch {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: openSearch) { Label("Search every conversation", systemImage: "magnifyingglass") }
+                    .accessibilityLabel("Search every conversation")
+                    .accessibilityIdentifier("sidebar-search")
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        }
+    }
+
+    private var settingsButton: some View {
+        Button { openSettings() } label: { Label("Settings", systemImage: "gearshape") }
+            .accessibilityLabel("Settings")
+    }
+
+    /// Talk to the Mac without picking a project (or a group) first: a fresh conversation in Chats, opened straight away,
+    /// the same as the compose button on the Mac's own Chats row.
+    private var newChatButton: some View {
+        Button {
+            if let c = computer { newChat(in: c) }
+        } label: {
+            // A Label, not a bare picture: in a menu, ours or the ⋯ iOS makes when a bar is short of room, one with
+            // nothing to call it opens no menu at all (2026-12-25, an open Duo).
+            Label("New chat", systemImage: "square.and.pencil")
+        }
+        .accessibilityLabel("New chat")
+        .disabled(computer == nil || connection.state != .connected || busy)
     }
 
     private var machineMenu: some View {
@@ -562,33 +617,6 @@ struct SidebarView: View {
             .foregroundStyle(Theme.textPrimary)
         }
         .accessibilityLabel("Switch Mac, currently \(connection.machine.name)")
-    }
-
-    /// Looks like a search box and opens ⌘K's search: names, actions and what was said, from one place.
-    @ViewBuilder
-    private var searchBox: some View {
-        if let openSearch {
-            Button(action: openSearch) {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass").superFont(15)
-                    Text(Self.searchPrompt(for: typeSize)).superFont(15).lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(Theme.textTertiary)
-                .padding(.horizontal, 12).frame(minHeight: 44)
-                .background(Theme.card, in: Capsule())
-                .overlay(Capsule().stroke(Theme.border, lineWidth: 0.5))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Search")
-            .accessibilityIdentifier("sidebar-search")
-        }
-    }
-
-    /// The shorter word where large text leaves no room for the sentence.
-    static func searchPrompt(for size: DynamicTypeSize) -> String {
-        size >= .xxLarge ? "Search" : "Search every conversation"
     }
 
     private func sheetsAndAlerts(_ view: some View) -> some View {
@@ -732,14 +760,14 @@ struct SidebarView: View {
             .accessibilityLabel("New tab")
             Button { addingTo = flatGroupRecord } label: {
                 Image(systemName: "folder.badge.plus").superFont(15, weight: .medium).foregroundStyle(Theme.textSecondary)
-                    .frame(width: 44, height: addTarget).contentShape(Rectangle())
+                    .frame(width: 44, height: addTarget, alignment: .trailing).contentShape(Rectangle())
             }
             .buttonStyle(.hoverPlain)
             .disabled(connection.state != .connected || flatGroupRecord == nil)
             .accessibilityLabel("Add a project")
         }
         .textCase(nil)
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 4))
+        .listRowInsets(EdgeInsets(top: 2, leading: SidebarGrid.edge, bottom: 2, trailing: SidebarGrid.edge))
     }
 
     @ViewBuilder
@@ -869,14 +897,14 @@ struct SidebarView: View {
                 if let c = computer { newChat(in: c) }
             } label: {
                 Image(systemName: "square.and.pencil").superFont(15, weight: .medium).foregroundStyle(Theme.textSecondary)
-                    .frame(width: 44, height: addTarget).contentShape(Rectangle())
+                    .frame(width: 44, height: addTarget, alignment: .trailing).contentShape(Rectangle())
             }
             .buttonStyle(.hoverPlain)
             .disabled(computer == nil || connection.state != .connected || busy)
             .accessibilityLabel("New chat in Chats")
         }
         .textCase(nil)
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 4))
+        .listRowInsets(EdgeInsets(top: 2, leading: SidebarGrid.edge, bottom: 2, trailing: SidebarGrid.edge))
     }
 
     /// One project group. Extracted for the same reason as `groupMenu`: the
@@ -942,14 +970,14 @@ struct SidebarView: View {
             .disabled(collapsedKey == nil)
             Button(action: add) {
                 Image(systemName: "plus").superFont(15, weight: .medium).foregroundStyle(Theme.textSecondary)
-                    .frame(width: 44, height: addTarget).contentShape(Rectangle())
+                    .frame(width: 44, height: addTarget, alignment: .trailing).contentShape(Rectangle())
             }
             .buttonStyle(.hoverPlain)
             .disabled(connection.state != .connected)
             .accessibilityLabel("Add to \(title)")
         }
         .textCase(nil)
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 4))
+        .listRowInsets(EdgeInsets(top: 2, leading: SidebarGrid.edge, bottom: 2, trailing: SidebarGrid.edge))
     }
 
     private var collapsed: Set<String> {
@@ -1043,7 +1071,8 @@ struct SidebarView: View {
         }
     }
 
-    private func smallCapsHeader(_ title: String) -> some View { SmallCapsHeader(title: title) }
+    private func smallCapsHeader(_ title: String) -> some View { SmallCapsHeader(title: title)
+        .listRowInsets(EdgeInsets(top: 0, leading: SidebarGrid.edge, bottom: 0, trailing: SidebarGrid.edge)) }
 
     /// One conversation, the way a message thread reads: who it is with (the
     /// project), what was last said, when, and whether you have read it.
@@ -1056,7 +1085,7 @@ struct SidebarView: View {
         // Drag it onto the conversation column to open it beside (iPad split).
         .draggable(chat.id)
         // Under the Chats label, which has the same inset (chatsHeader).
-        .listRowInsets(.leading, compact ? 16 : nil)
+        .listRowInsets(.leading, SidebarGrid.edge)
         // The row for the conversation on screen says so — with the sidebar
         // beside it, "which one am I in" is otherwise unanswerable.
         .listRowBackground(rowBackground(chat.id == openId))
@@ -1195,7 +1224,7 @@ struct SidebarView: View {
         }
         }
         .listRowBackground(rowBackground(chats.contains { $0.id == openId }))
-        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 12))
+        .listRowInsets(EdgeInsets(top: 0, leading: SidebarGrid.edge, bottom: 0, trailing: SidebarGrid.edge))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) { removing = ws } label: { Label("Remove", systemImage: "xmark") }
         }
@@ -1367,15 +1396,7 @@ struct SidebarView: View {
     /// it is asking to work on it, and landing on an empty list with a
     /// "+ New chat" to press is a step nobody wanted.
     private func startFirstChat(in workspaceId: String) async throws {
-        guard let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == workspaceId })
-        else { return }
-        if let existing = connection.visibleChats.first(where: { $0.workspaceId == workspaceId }) {
-            open(existing)
-            return
-        }
-        let chatId = try await connection.createChat(workspaceId: workspaceId, root: true)
-        if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
-        else { openProject(ws) }
+        open(try await connection.firstChat(in: workspaceId))
     }
 
     /// newTab(): a browser project in the tabs group, opened at once.
@@ -1383,16 +1404,10 @@ struct SidebarView: View {
         Task {
             await run {
                 let id = try await connection.createBrowserTab()
-                guard let ws = connection.visibleTree.flatMap(\.workspaces).first(where: { $0.id == id }) else { return }
-                // A new tab is asking for a conversation — it is the whole point
-                // of the button — so this one makes it. Opening an existing
-                // project never does.
-                if let c = connection.visibleChats.first(where: { $0.workspaceId == ws.id }) {
-                    open(c)
-                    return
+                guard let ws = connection.tree.flatMap(\.workspaces).first(where: { $0.id == id }) else {
+                    throw RpcError(code: "not-found", message: "The Mac did not return the new tab. Try again.")
                 }
-                let chatId = try await connection.createChat(workspaceId: ws.id, root: true)
-                if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
+                open(try await connection.firstChat(in: ws.id))
             }
         }
     }
@@ -1438,7 +1453,7 @@ struct SidebarView: View {
         Task {
             await run {
                 let chatId = try await connection.createChat(workspaceId: ws.id)
-                if let c = connection.visibleChats.first(where: { $0.id == chatId }) { open(c) }
+                open(try connection.chatToOpen(chatId))
             }
         }
     }
@@ -1477,10 +1492,40 @@ struct SidebarView: View {
     }
 
     private func run(_ work: () async throws -> Void) async {
-        guard !busy else { return }
+        guard !busy else {
+            self.error = "Another action is still waiting for the Mac. Try again in a moment."
+            return
+        }
         busy = true
         defer { busy = false }
         do { try await work(); Haptics.tap() } catch { self.error = error.localizedDescription; Haptics.warning() }
+    }
+}
+
+/// The sidebar's bar beside a chat, in points: what the buttons take and what is left for the status.
+enum SidebarBar {
+    /// The bar's own space at either side.
+    static let margin: CGFloat = 10
+    static let button: CGFloat = 44
+    /// Between two round buttons.
+    static let gap: CGFloat = 12
+
+    /// What the status says, the most first: the first that fits whole is shown.
+    /// The same-Wi-Fi icon has a place of its own only beside the words; without them the dot turns into it.
+    enum Status: CaseIterable {
+        case full, short, dot, least
+        var words: Bool { self == .full || self == .short }
+    }
+
+    /// New chat and Settings in a ⋯. An open iPhone Duo keeps both buttons down to its narrowest column: folded away
+    /// there they read as gone (2026-12-25), and the status is a dot.
+    static func foldsActions(column: CGFloat, phone: Bool) -> Bool { column < (phone ? 270 : 320) }
+
+    /// The search, then ⋯ or New chat and Settings in one capsule, then the system's button for the column.
+    static func buttons(folded: Bool) -> CGFloat { button + gap + (folded ? button : 2 * button + 8) + gap + button }
+
+    static func statusRoom(column: CGFloat, lead: CGFloat, folded: Bool) -> CGFloat {
+        max(8, column - lead - buttons(folded: folded) - margin - 8)
     }
 }
 
@@ -1588,14 +1633,15 @@ extension EnvironmentValues {
 /// charger) and the percent. Nothing for a Mac with no battery.
 struct MacBatteryBadge: View {
     let battery: WireBattery?
+    /// The number beside the glyph; VoiceOver says it either way.
+    var percent = true
 
     var body: some View {
         if let b = battery {
             HStack(spacing: 2) {
                 Image(systemName: symbol(b))
                     .symbolRenderingMode(.hierarchical)
-                Text("\(b.percent)%")
-                    .monospacedDigit()
+                if percent { Text("\(b.percent)%").monospacedDigit().lineLimit(1) }
             }
             .font(.caption.weight(.medium))
             .foregroundStyle(b.percent <= 20 && !b.pluggedIn ? Theme.danger : Theme.textSecondary)

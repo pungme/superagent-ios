@@ -27,8 +27,8 @@ final class MacOnlyApprovalTests: XCTestCase {
         for _ in 0..<5 where !approve.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(approve.exists)
         XCTAssertTrue(app.buttons["Deny"].exists)
-        // The Mac's words and order: Allow first, then Deny.
-        XCTAssertLessThan(approve.frame.minX, app.buttons["Deny"].frame.minX)
+        // The Mac’s words and order: Deny, then Allow on the right.
+        XCTAssertLessThan(app.buttons["Deny"].frame.minX, approve.frame.minX)
         XCTAssertFalse(app.buttons["Approve"].exists)
         XCTAssertFalse(app.staticTexts["approval-mac-only"].exists)
     }

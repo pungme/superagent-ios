@@ -107,3 +107,27 @@ extension Connection {
                 newest.filter { $0.conductor == "session" && !$0.isClosedSession && hit([$0.title ?? "", $0.ticket.map { "#\($0)" } ?? "", names[$0.workspaceId] ?? ""]) })
     }
 }
+
+/// A launch-time decision from every paired Mac's kept list, across all workspaces.
+/// Retain this value for the whole share: fresh lists must not change its navigation.
+@MainActor
+struct ShareOpening {
+    let listFirst: Bool
+    let connection: Connection?
+    let target: SharePlace?
+
+    init(lists: [Connection], last: String?) {
+        let conductors = Set(lists.flatMap { c in
+            let known = Set(c.tree.flatMap(\.workspaces).filter { !$0.isArchived }.map(\.id))
+            return c.chats.filter { $0.isConductorMain && !$0.isArchived && known.contains($0.workspaceId) }
+                .map { c.place(of: $0).id }
+        })
+        listFirst = conductors.count > 1
+        let previous = lists.lazy.compactMap { c in last.flatMap(c.place(id:)).map { (c, $0) } }.first
+        let busiest = lists.compactMap { c in c.busiestPlace().map { (c, $0) } }
+            .max { $0.1.at < $1.1.at }.map { ($0.0, $0.1.place) }
+        let preferred = previous ?? busiest
+        connection = preferred?.0 ?? lists.first { !$0.tree.isEmpty } ?? lists.first
+        target = listFirst ? nil : preferred?.1
+    }
+}

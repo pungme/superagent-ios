@@ -39,7 +39,7 @@ final class CardLookTests: XCTestCase {
         }
         for dark in [false, true] {
             let look = CardLook(dark: dark), ground = rgba(look.ground, dark: dark)
-            for word in [look.text, look.quiet, look.ask] {
+            for word in [look.text, look.quiet, look.ask, look.danger] {
                 XCTAssertGreaterThanOrEqual(contrast(word, ground, dark: dark), 4.5, "dark: \(dark)")
             }
         }

@@ -86,9 +86,27 @@ final class DecisionsUITests: XCTestCase {
         XCTAssertTrue(gone.label.contains("somewhere else"), gone.label)
         XCTAssertEqual(count, "Decision 1 of 5")
         XCTAssertFalse(app.buttons["secure-allow"].exists, "nothing left to tap")
-        shot("6-elsewhere")
+        XCTAssertTrue(app.navigationBars["No longer waiting"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.navigationBars["Waiting for you"].exists)
+        pictures = true
+        shot("over-on-the-mac")
         app.buttons["decision-next"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.navigationBars["Waiting for you"].waitForExistence(timeout: 3))
+        sleep(1)
+        shot("next-one-waits")
+        // Answered here, and looked at again.
+        let here = count
+        app.reveal(app.buttons["Allow"].firstMatch).tap()
+        let end = Date().addingTimeInterval(6)
+        while Date() < end, count == here { usleep(200_000) }
+        XCTAssertNotEqual(count, here, "goes on by itself")
+        XCTAssertTrue(app.navigationBars["Waiting for you"].waitForExistence(timeout: 3))
+        app.buttons["decision-back"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Already answered"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Allow"].firstMatch.isHittable)
+        sleep(1)
+        shot("answered-here")
     }
 
     /// A Mac that sends the whole list: the cards only lead to the sheet, which has every request of an agent and the

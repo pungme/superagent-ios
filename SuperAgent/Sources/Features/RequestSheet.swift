@@ -108,7 +108,7 @@ struct RequestSheet: View {
     @State private var answerRest = AnswerRest()
     @State private var walk: DecisionWalk
     @State private var moving: Task<Void, Never>?
-    /// For one alone: what stands over it once it is over. Several say it under each.
+    /// What the card on the sheet says of its request, for the title.
     @State private var title = RequestStanding.waiting.title
 
     init(connection: Connection, request: RequestToAnswer) {
@@ -143,7 +143,7 @@ struct RequestSheet: View {
             .transaction { $0.animation = nil }
             .background(Theme.content)
             // In the title, so nothing below it moves when the link drops.
-            .navigationTitle(connection.state != .connected ? "Not connected to your Mac" : several ? "Waiting for you" : title)
+            .navigationTitle(connection.state != .connected ? "Not connected to your Mac" : walk.title(card: title))
             .onPreferenceChange(RequestTitle.self) { title = $0 ?? RequestStanding.waiting.title }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

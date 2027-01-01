@@ -68,6 +68,8 @@ struct AgentCue: Equatable { var chatId: String; var token = UUID() }
 struct ConductorAgentsView: View {
     /// The Conductor's chat is on screen beside this list: its cards can be dragged onto it.
     @Environment(\.conductorChatBeside) private var dragToChat
+    /// Read along by the chat beside it: this list's poll serves both.
+    @Environment(\.conductorFeed) private var feed
     let connection: Connection
     let workspace: WireWorkspace
     /// Open with this agent pulsed (a receipt in Main was tapped).
@@ -903,6 +905,7 @@ struct ConductorAgentsView: View {
     private func load() async {
         do {
             let next = try await connection.conductorState(workspaceId: workspace.id)
+            feed?.note(next, for: workspace.id)
             await apply(next)
         } catch {
             if state == nil { self.error = "Could not load the agents." }
@@ -1335,7 +1338,7 @@ struct AgentRow: View {
     }
 
     // Needs you: a short human line, the command behind a toggle, Allow and Deny (the Mac's words
-    // and order: Allow first, filled; Deny outlined).
+    // and order: Deny outlined, then Allow, filled, on the right).
     @ViewBuilder private func turnButton(_ a: WireConductorSession.Approval) -> some View {
         if AgentApproval.offersTurn(a) {
             Button { answer(true, true) } label: {
@@ -1371,17 +1374,18 @@ struct AgentRow: View {
     }
 
     private var yesNo: some View {
-        HStack(spacing: 8) {
-            Button { answer(true, false) } label: {
-                Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText).lineLimit(1).fixedSize()
-                    .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
-            }
-            .accessibilityIdentifier("agent-approve")
+        AnswerRow {
             Button { answer(false, false) } label: {
                 Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize()
                     .padding(.horizontal, 16).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
             }
             .accessibilityIdentifier("agent-deny")
+        } yes: {
+            Button { answer(true, false) } label: {
+                Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 16).frame(minHeight: 34).background(CD.accent, in: Capsule())
+            }
+            .accessibilityIdentifier("agent-approve")
         }
         .buttonStyle(.plain)
     }
@@ -1398,8 +1402,8 @@ struct AgentRow: View {
                     .padding(8).background(Theme.panel, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.border))
             }
-            // Allow and Deny on the line where they fit; on a narrow card (iPad Slide Over) they go first on a line of
-            // their own and "Show command" under them, instead of breaking their words ("Allo / w", "Den / y").
+            // Allow and Deny on the line where they fit; on a narrow card (iPad Slide Over) they go last on a line of
+            // their own, on the right, and "Show command" above them, instead of breaking their words ("Allo / w", "Den / y").
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     commandToggle(human)
@@ -1408,8 +1412,8 @@ struct AgentRow: View {
                     approvalButtons(a)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    approvalButtons(a)
                     HStack(spacing: 12) { commandToggle(human); turnButton(a) }
+                    approvalButtons(a).frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .buttonStyle(.plain)
@@ -1847,7 +1851,7 @@ struct SessionInspectorSheet: View {
                             CommandBox(text: c)
                         }
                     }
-                    // Allow first, then Deny: the Mac's order and words everywhere a permission shows.
+                    // Deny, then Allow on the right: the Mac's order and words everywhere a permission shows.
                     if AgentApproval.opensChat(a) {
                         Button { answering = RequestToAnswer(chatId: session.chatId, approval: a) } label: {
                             Text("Open to answer").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
@@ -1855,17 +1859,18 @@ struct SessionInspectorSheet: View {
                         }
                         .buttonStyle(.plain)
                     } else {
-                    HStack(spacing: 8) {
-                        Button { answer(true) } label: {
-                            Text("Allow").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
-                                .background(CD.accent, in: Capsule())
-                        }
-                        .accessibilityIdentifier("agent-open-approve")
+                    AnswerRow {
                         Button { answer(false) } label: {
                             Text("Deny").superFont(14, weight: .semibold).frame(maxWidth: .infinity, minHeight: 38)
                                 .background(Theme.panel, in: Capsule())
                         }
                         .accessibilityIdentifier("agent-open-deny")
+                    } yes: {
+                        Button { answer(true) } label: {
+                            Text("Allow").superFont(14, weight: .semibold).foregroundStyle(CD.accentText).frame(maxWidth: .infinity, minHeight: 38)
+                                .background(CD.accent, in: Capsule())
+                        }
+                        .accessibilityIdentifier("agent-open-approve")
                     }
                     .buttonStyle(.plain)
                     }

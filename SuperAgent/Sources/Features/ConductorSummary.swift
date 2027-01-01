@@ -47,14 +47,11 @@ struct ConductorSummary: View {
         }
     }
 
-    /// The Mac sent the whole list: this only leads to it, and nothing is answered here.
+    /// The Mac sent the whole list: nothing of it is shown or answered here.
     private var points: Bool { state?.oneByOne == true }
     private var decisions: [Decision] { state.map(Decision.open) ?? [] }
-    /// Who the amber line speaks of. The Conductor's own question alone needs no line: it is right there in its chat.
-    private var waiting: [WireConductorSession] {
-        guard points else { return asking }
-        return decisions.contains { !$0.main } ? decisions.map(\.session) : []
-    }
+    /// Who the amber line here speaks of: an older Mac's. With the whole list it stands above the message box (DecisionBar).
+    private var waiting: [WireConductorSession] { points ? [] : asking }
 
     /// The header strip, the agent's title row with its ✕ and the "more waiting" line always stay
     /// in view; only the question and its options scroll (escalation), so a long question never
@@ -88,7 +85,7 @@ struct ConductorSummary: View {
         VStack(spacing: 8) {
             if state != nil {
                 if showsCard { card }
-                if !condensed && (points || !showsCard) && !waiting.isEmpty {
+                if !condensed && !showsCard && !waiting.isEmpty {
                     // The Conductor's page reads as the Conductor: who waits for you is one quiet line, never an
                     // agent's own Allow/Deny card on top of the chat (2026-12-13: it looked like landing in that agent).
                     // The tap goes through them one after another (2026-12-30).
@@ -343,16 +340,19 @@ struct ConductorSummary: View {
                             .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
                     }
                 } else {
-                HStack(spacing: 8) {
-                Button { answer(s, true) } label: {
-                    Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
-                        .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
-                }
+                AnswerRow {
                 Button { answer(s, false) } label: {
                     Text("Deny").superFont(13, weight: .semibold).foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal, 14).frame(minHeight: 34).overlay(Capsule().stroke(Theme.borderStrong))
                 }
+                } yes: {
+                Button { answer(s, true) } label: {
+                    Text("Allow").superFont(13, weight: .semibold).foregroundStyle(CD.accentText)
+                        .padding(.horizontal, 14).frame(minHeight: 34).background(CD.accent, in: Capsule())
                 }
+                }
+                // Under the words on a narrow card: on the right there too.
+                .frame(maxWidth: tight ? .infinity : nil, alignment: .trailing)
                 }
             }
             .buttonStyle(.plain)

@@ -58,15 +58,15 @@ extension Color {
 struct SpaceProfileLabel: View {
     let connection: Connection
     let current: WireSpace
-    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = SidebarGrid.icon
 
     static func count(_ n: Int) -> String {
         n == 0 ? "No projects yet" : "\(n) \(n == 1 ? "project" : "projects")"
     }
 
     var body: some View {
-        HStack(spacing: 11) {
-            SpaceBadge(icon: current.icon, name: current.name, size: min(badge, 52), isDefault: current.id == "default")
+        HStack(spacing: SidebarGrid.gap) {
+            SpaceBadge(icon: current.icon, name: current.name, size: min(badge, SidebarGrid.iconMax), isDefault: current.id == "default")
                 // The app icon is dark on a dark sidebar: a hairline keeps its edge.
                 .overlay(Circle().strokeBorder(Theme.border, lineWidth: 0.5))
             VStack(alignment: .leading, spacing: 1) {
@@ -79,7 +79,7 @@ struct SpaceProfileLabel: View {
             }
         }
         .padding(.trailing, 10)
-        .frame(minWidth: 140, minHeight: 48, alignment: .leading)
+        .frame(minWidth: 140, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
