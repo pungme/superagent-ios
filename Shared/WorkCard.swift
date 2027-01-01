@@ -220,44 +220,60 @@ struct WorkProgress: View {
     }
 }
 
-/// The computer at the foot of the card: on, how fresh that is, and its battery. The age counts on by itself, without
-/// a push; when the Mac's word ends, iOS draws the card anew and "Mac offline" takes its place.
+/// The computer at the foot of the card: on, how fresh that is, how busy, and its battery. The age counts on by itself,
+/// without a push; when the Mac's word ends, iOS draws the card anew and "Mac offline" takes its place.
 struct ComputerLine: View {
     var computer: WorkGlance.Computer
     var look: CardLook
     var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: computer.battery == nil ? "desktopcomputer" : "laptopcomputer").font(.system(size: 11, weight: .medium)).frame(width: 12)
+        Group {
             if let heard = computer.heard {
                 ViewThatFits(in: .horizontal) {
-                    age("Mac online · updated ", heard)
-                    age("Mac online · ", heard)
-                    age("Online · ", heard)
-                    words("Online · ", heard).minimumScaleFactor(0.6)
+                    row { age("Mac online · updated ", heard) }
+                    row { age("Mac online · ", heard) }
+                    row { age("Online · ", heard) }
+                    if computer.cpu != nil {
+                        // The age stands for "online" then, and it stays whole: it says how old the number is.
+                        row { age("", heard) }
+                        row(tight: true) { age("", heard) }
+                        // Largest text and a low battery: whole at the usual size. Left to shrink by itself it is cut off.
+                        row(tight: true) { age("", heard).font(.footnote).dynamicTypeSize(.large) }
+                    } else {
+                        row { words("Online · ", heard).minimumScaleFactor(0.6) }
+                    }
                 }
             } else {
-                ViewThatFits(in: .horizontal) { Text("Battery when last seen"); Text("Battery then") }
+                row { ViewThatFits(in: .horizontal) { Text("Battery when last seen"); Text("Battery then") } }
             }
-            Spacer(minLength: 6)
-            if let b = computer.battery { level(b) }
         }
         .font(.footnote).monospacedDigit().lineLimit(1).foregroundStyle(look.quiet)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge) // larger, and the age has no room beside the battery
         .accessibilityHidden(true)
     }
-    /// Room is kept for the longest it can become: it grows from "now" without the card being laid out again.
+    private func row(tight: Bool = false, @ViewBuilder _ text: () -> some View) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: computer.battery == nil ? "desktopcomputer" : "laptopcomputer").font(.system(size: 11, weight: .medium)).frame(width: 12)
+            text()
+            Spacer(minLength: computer.cpu == nil ? 6 : 0)
+            if let cpu = computer.cpu { Text("CPU \(cpu)%").fontWeight(.medium).fixedSize() }
+            if let b = computer.battery { level(b, tight: tight && computer.cpu != nil) }
+        }
+    }
+    /// Room is kept for the longest it can become: it grows from "now" without the card being laid out again. At ten
+    /// minutes the Mac's word has ended.
     private func age(_ text: String, _ heard: Date) -> some View {
-        Text(text + "10 minutes ago").hidden().overlay(alignment: .leading) { words(text, heard).minimumScaleFactor(0.8) }
+        Text(text + "9 minutes ago").hidden().overlay(alignment: .leading) { words(text, heard).minimumScaleFactor(0.8) }
     }
     private func words(_ text: String, _ heard: Date) -> some View {
         (Text(text) + Text(.currentDate, format: .reference(to: heard, allowedFields: [.minute, .hour], maxFieldCount: 1, thresholdField: .day)))
             .environment(\.locale, Locale(identifier: "en_US"))
     }
-    private func level(_ b: WorkFacts.Battery) -> some View {
+    /// Tight: its sign alone, or only the words when it is low.
+    private func level(_ b: WorkFacts.Battery, tight: Bool) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: b.symbol).symbolRenderingMode(.hierarchical)
+            if !tight || !computer.low { Image(systemName: b.symbol).symbolRenderingMode(.hierarchical) }
             // A word with the colour: a colour alone does not reach everybody.
-            Text(computer.low ? "Low \(b.percent)%" : "\(b.percent)%").fontWeight(computer.low ? .semibold : .medium)
+            if !tight || computer.low { Text(computer.low ? "Low \(b.percent)%" : "\(b.percent)%").fontWeight(computer.low ? .semibold : .medium) }
         }
         .fixedSize().foregroundStyle(computer.low ? look.danger : look.quiet)
         .padding(.horizontal, computer.low ? 7 : 0)
@@ -318,9 +334,12 @@ struct IslandAsOf: View {
     var glance: WorkGlance
     @Environment(\.dynamicTypeSize) private var textSize
     var body: some View {
-        let heard = WorkSummary.computer(glance, textSize, island: true) == nil ? glance.computer?.heard : nil
-        if let asOf = glance.asOf ?? heard?.formatted(date: .omitted, time: .shortened) {
-            Text("As of \(asOf)").font(.footnote).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        let computer = WorkSummary.computer(glance, textSize, island: true) == nil ? glance.computer : nil
+        if let asOf = glance.asOf ?? computer?.heard?.formatted(date: .omitted, time: .shortened) {
+            ViewThatFits(in: .horizontal) {
+                if let cpu = computer?.cpu { Text("CPU \(cpu)% · as of \(asOf)") }
+                Text("As of \(asOf)")
+            }.font(.footnote).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(CardLook(dark: true).quiet).frame(minHeight: 22).padding(.trailing, 11).padding(.top, 3).accessibilityHidden(true)
         }
     }

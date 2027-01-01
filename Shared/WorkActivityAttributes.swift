@@ -118,6 +118,9 @@ struct WorkFacts: Codable, Hashable, Sendable {
     struct Mac: Codable, Hashable, Sendable {
         /// Missing: this Mac has none, or did not read it lately.
         var battery: Battery?
+        /// How busy it is, all cores together, in percent: the half minute before `at`. Only while something runs; an
+        /// older Mac does not send it.
+        var cpu: Int?
     }
     struct Battery: Codable, Hashable, Sendable {
         var percent: Int
@@ -209,11 +212,13 @@ struct WorkGlance: Equatable {
         /// When it last spoke. Nil: it is not heard from any more, and the battery is the one of then.
         var heard: Date?
         var battery: WorkFacts.Battery?
+        /// Never with old news: what it was says nothing about now.
+        var cpu: Int?
         var low: Bool { heard != nil && battery?.low == true }
         var spoken: String {
             let level = battery.map { "battery \($0.percent) percent\($0.pluggedIn ? ", on the charger" : $0.low ? ", low, not charging" : "")" }
             guard let heard else { return level.map { "when last seen \($0)" } ?? "" }
-            return ["Mac online at \(heard.formatted(date: .omitted, time: .shortened))", level].compactMap(\.self).joined(separator: ", ")
+            return ["Mac online at \(heard.formatted(date: .omitted, time: .shortened))", cpu.map { "Mac CPU \($0) percent" }, level].compactMap(\.self).joined(separator: ", ")
         }
     }
     var phase: Phase
@@ -319,7 +324,7 @@ struct WorkGlance: Equatable {
         if let mac = f.mac {
             if !old {
                 // It says how old the news is, and counts on by itself: the same time twice would be one too many.
-                computer = .init(heard: min(date(f.at), now), battery: mac.battery)
+                computer = .init(heard: min(date(f.at), now), battery: mac.battery, cpu: mac.cpu.map { min(100, max(0, $0)) })
                 asOf = nil
             } else if mac.battery != nil { computer = .init(battery: mac.battery) }
         }

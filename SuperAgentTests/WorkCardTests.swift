@@ -15,6 +15,8 @@ enum WorkSamples {
     /// The computer: on battery, charging, low, without one.
     static let macs: [WorkFacts.Mac] = [.init(battery: .init(percent: 64, pluggedIn: false)), .init(battery: .init(percent: 100, pluggedIn: true)),
                                         .init(battery: .init(percent: 12, pluggedIn: false)), .init()]
+    /// Everything at its widest on the computer's line.
+    static let busy = WorkFacts.Mac(battery: .init(percent: 12, pluggedIn: false), cpu: 100)
     static func with(_ mac: WorkFacts.Mac?, _ f: WorkFacts) -> WorkFacts { var f = f; f.mac = mac; return f }
     /// The taller card: one agent, a few, many, with and without titles.
     static func rich(titles: Bool, now: Date = Date()) -> [WorkFacts] {
@@ -74,18 +76,19 @@ final class WorkCardTests: XCTestCase {
     func testTheIslandIsNotTallerWithTheComputer() throws {
         for size in DynamicTypeSize.allCases {
             for f in WorkSamples.rich(titles: false) + WorkSamples.rich(titles: true) where f.needsYou + f.working > 0 {
-                let h = try [nil, WorkSamples.macs[2]].map { mac in
+                let h = try [nil, WorkSamples.macs[2], WorkSamples.busy].map { mac in
                     let g = WorkGlance(WorkSamples.with(mac, f), machineId: "m", stale: false, now: Date()), look = CardLook(dark: true)
                     return try height(VStack(alignment: .leading, spacing: 7) { WorkRow(glance: g, look: look, island: true); WorkSummary(glance: g, look: look, island: true) }.frame(width: 340), size)
                 }
                 XCTAssertLessThanOrEqual(h[1], h[0] + 0.5, "\(size), \(f.working) working")
+                XCTAssertLessThanOrEqual(h[2], h[1] + 0.5, "With the CPU: \(size), \(f.working) working")
             }
         }
     }
     func testNothingIsCutOff() throws {
         var tallest: CGFloat = 0
         for size in DynamicTypeSize.allCases {
-            for (titles, mac) in [(false, nil), (true, nil), (false, WorkSamples.macs[2]), (true, WorkSamples.macs[2])] {
+            for (titles, mac) in [(false, nil), (true, nil), (false, WorkSamples.macs[2]), (true, WorkSamples.macs[2]), (false, WorkSamples.busy)] {
                 var older = WorkSamples.rich(titles: titles)[2]
                 older.more = nil
                 var away = older

@@ -221,6 +221,24 @@ final class WorkActivityTests: XCTestCase {
         ahead.at = ms + 30_000
         XCTAssertEqual(glance(ahead).computer?.heard, now)
     }
+    func testTheCPUIsSaidOnlyWhileItIsNews() {
+        let mac = WorkFacts.Mac(battery: .init(percent: 64, pluggedIn: false), cpu: 42)
+        for f in [facts(0, 3, 4), facts(1, 2)] {
+            let f = WorkSamples.with(mac, f), g = glance(f), end = Date(timeIntervalSince1970: f.until / 1000)
+            XCTAssertEqual(g.computer?.cpu, 42)
+            XCTAssertTrue(g.spoken.hasSuffix("Mac online at \(clock(f.at)), Mac CPU 42 percent, battery 64 percent"), g.spoken)
+            XCTAssertFalse(g.word.contains("42"), "The small Island keeps its count")
+            var away = f
+            away.away = true
+            for old in [glance(f, at: end), glance(f, stale: true), glance(away), glance(WorkActivityFollower.bounded(f, macFollows: false))] {
+                XCTAssertNil(old.computer?.cpu)
+                XCTAssertFalse(old.spoken.contains("CPU"), old.spoken)
+            }
+        }
+        // An older Mac, and numbers that cannot be.
+        XCTAssertFalse(glance(WorkSamples.with(WorkSamples.macs[0], facts(0, 3))).spoken.contains("CPU"))
+        XCTAssertEqual([-3, 250].map { glance(WorkSamples.with(.init(cpu: $0), facts(0, 3))).computer?.cpu }, [0, 100])
+    }
     /// "Offline" needs a Mac that was going to speak again. Without that the card only knows when it last heard something.
     func testOfflineIsNotSaidOfAMacThatOnlyStoppedFollowing() {
         let f = WorkSamples.with(WorkSamples.macs[0], facts(0, 3))
@@ -256,7 +274,7 @@ final class WorkActivityTests: XCTestCase {
 
     /// The Mac's own bytes (superagent-desktop fixtures/companion/work-activity.json), as Apple delivers them.
     func testOpensWhatTheMacSealed() throws {
-        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac"] { try opens(name) }
+        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac", "work-activity-cpu"] { try opens(name) }
     }
     private func opens(_ name: String) throws {
         struct Vector: Decodable { var key: Data; var facts: WorkFacts; var sealed: String }
