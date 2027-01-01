@@ -1,12 +1,11 @@
 import Foundation
 
-/// The share sheet's picture of the world: every paired Mac's projects and
-/// chats, written by the app whenever the Mac speaks, read by the extension
-/// to draw its picker instantly — even offline, even before any connection.
-///
-/// A snapshot, deliberately: the extension must never need a round-trip to
-/// show the picker. Slightly stale beats a spinner in someone else's app.
-/// Compiled into BOTH targets; Foundation only.
+/// The older, shorter list the app leaves in the app group: every paired Mac's
+/// projects and chats, written whenever the Mac speaks. The notification
+/// extension reads a project's name here, and the share sheet starts from it
+/// after an update until the app has run once (Connection.loadKeptList); from
+/// then on the sheet's list is the app's own (OfflineCache).
+/// Compiled into every target; Foundation only.
 enum ShareSnapshot {
     struct Chat: Codable, Identifiable, Hashable {
         var id: String
@@ -14,17 +13,35 @@ enum ShareSnapshot {
         var title: String?
         var updatedAt: Double
         var pinned: Bool? = nil
+        /// "main" for a project's Conductor chat, "session" for one of its agents; nil otherwise.
+        var conductor: String? = nil
     }
 
     struct Workspace: Codable, Identifiable, Hashable {
         var id: String
         var name: String
         var groupId: String? = nil
+        /// The Mac's workspace ("Space") this project is filed in; nil from an older Mac.
+        var spaceId: String? = nil
+        /// "browser", "desktop" or a folder kind; the picker draws a globe or a Mac for the first two.
+        var kind: String? = nil
     }
 
     struct Group: Codable, Identifiable, Hashable {
         var id: String
         var name: String
+    }
+
+    /// One of the Mac's workspaces (work, hobby…), with the picture the app's switcher shows.
+    struct Space: Codable, Identifiable, Hashable {
+        var id: String
+        var name: String
+        var position: Int = 0
+        /// "neutral" | "letters" | "image"
+        var iconKind: String = "neutral"
+        var iconText: String? = nil
+        var iconColor: String? = nil
+        var iconDataUri: String? = nil
     }
 
     struct Machine: Codable, Identifiable, Hashable {
@@ -33,6 +50,7 @@ enum ShareSnapshot {
         var workspaces: [Workspace]
         var chats: [Chat]
         var groups: [Group]? = nil
+        var spaces: [Space]? = nil
     }
 
     private static var url: URL? {

@@ -36,6 +36,9 @@ final class Unread {
     /// You are looking at it now, so it is read up to here.
     func markSeen(_ chat: WireChat) { record(chat.id, chat.updatedAt) }
 
+    /// Back to unread, by hand: as if it had moved since you looked.
+    func markUnread(_ chat: WireChat) { record(chat.id, chat.updatedAt - 1) }
+
     /// A fresh chat list from the Mac. Conversations this phone has not met are
     /// recorded as read where they stand; ones that are gone stop taking space.
     func note(_ chats: [WireChat]) {

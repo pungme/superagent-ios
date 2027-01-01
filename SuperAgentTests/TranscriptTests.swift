@@ -53,6 +53,16 @@ struct MarkdownTests {
         #expect(MarkdownParser.parse("see ![a](x.png) here") == [.paragraph("see ![a](x.png) here")])
     }
 
+    @Test func pdfLinkOnItsOwnLineIsAPdfBlock() {
+        #expect(MarkdownParser.parse("[Report](/Users/me/app/report.pdf)") == [.pdf(label: "Report", src: "/Users/me/app/report.pdf")])
+        #expect(MarkdownParser.parse("![Report](/a/b/Report.PDF)") == [.pdf(label: "Report", src: "/a/b/Report.PDF")])
+        let spaced = "/Users/me/Library/Application Support/x/my report.pdf"
+        #expect(MarkdownParser.parse("[r](<\(spaced)>)") == [.pdf(label: "r", src: spaced)])
+        // A web address stays a link, and a PDF mentioned in a sentence stays prose.
+        #expect(MarkdownParser.parse("[r](https://example.com/r.pdf)") == [.paragraph("[r](https://example.com/r.pdf)")])
+        #expect(MarkdownParser.parse("open [r](/a/r.pdf) now") == [.paragraph("open [r](/a/r.pdf) now")])
+    }
+
     @Test func unterminatedCodeFenceStillRenders() {
         let blocks = MarkdownParser.parse("Look:\n```\nstill streaming")
         #expect(blocks == [.paragraph("Look:"), .code(language: nil, text: "still streaming")])
@@ -184,6 +194,38 @@ struct FixtureFieldTests {
     #expect(images == [ImageMeta(mediaType: "image/png", size: 3)])
 }
 
+@Test func groupsAModelListedOncePerEffort() {
+    let o = { (id: String, label: String, hint: String) in WireModelOption(id: id, label: label, hint: hint) }
+    let list = [
+        o("", "Default", "Whatever your account uses"),
+        o("gemini-4-neon-high", "Gemini 4 Neon", "High"),
+        o("gemini-4-neon-xhigh", "Gemini 4 Neon", "XHigh"),
+        o("gemini-4-neon-low", "Gemini 4 Neon", "Low"),
+        o("gemini-pro-orchestrator-neon", "Orchestrator", "Neon"),
+        o("gpt-oss-120b-medium", "GPT-OSS 120B", "Medium"),
+    ]
+    let rows = ModelRow.group(list)
+    #expect(rows.map(\.id) == ["one-", "efforts-Gemini 4 Neon", "one-gemini-pro-orchestrator-neon", "one-gpt-oss-120b-medium"])
+    guard case let .efforts(_, options) = rows[1] else { Issue.record("expected efforts"); return }
+    #expect(options.map(\.hint) == ["Low", "High", "XHigh"])
+    #expect(ModelRow.pillLabel(list, id: "gemini-4-neon-xhigh") == "Gemini 4 Neon · XHigh")
+    #expect(ModelRow.pillLabel(list, id: "gpt-oss-120b-medium") == "GPT-OSS 120B")
+}
+
+@Test func decodesAStepsPlainDescription() throws {
+    let json = #"{"chatId":"c1","seq":1,"ts":1,"data":{"kind":"tool","id":"t1","name":"Bash","detail":"ls -la","about":"List files"}}"#
+    let event = try JSONDecoder().decode(WireEvent.self, from: Data(json.utf8))
+    guard case let .tool(_, name, detail, _, about, _) = event.data else {
+        Issue.record("expected tool")
+        return
+    }
+    #expect(name == "Bash" && detail == "ls -la" && about == "List files")
+    // A Mac that predates `about` still decodes, with no description.
+    let old = try JSONDecoder().decode(WireEvent.self, from: Data(#"{"chatId":"c1","seq":1,"ts":1,"data":{"kind":"tool","id":"t1","name":"Bash","detail":"ls"}}"#.utf8))
+    guard case let .tool(_, _, _, _, none, _) = old.data else { Issue.record("expected tool"); return }
+    #expect(none == nil)
+}
+
 @Test func outboxRetiredByEcho() throws {
     var t = Transcript()
     t.outbox.append(Outgoing(id: "L-1", chatId: "c1", text: "hi", images: [], ts: 0, model: nil, mode: nil, replyTo: nil))
@@ -235,4 +277,35 @@ struct FixtureFieldTests {
     }
     #expect(loaded == chats)
     #expect(OfflineCache.load(id, "missing", as: [WireChat].self) == nil)
+}
+
+@Test func newSessionClearsPreviousAgentsModel() throws {
+    var t = Transcript()
+    let old = try JSONDecoder().decode(WireEvent.self, from: Data(#"{"chatId":"c1","seq":1,"ts":1,"data":{"kind":"session","claudeSessionId":"old","model":"claude-opus-5-5","models":[{"id":"opus","label":"Opus","hint":""}]}}"#.utf8))
+    let next = try JSONDecoder().decode(WireEvent.self, from: Data(#"{"chatId":"c1","seq":2,"ts":2,"data":{"kind":"session","claudeSessionId":"new","models":[]}}"#.utf8))
+    let appliedOld = t.apply(old)
+    #expect(appliedOld)
+    #expect(t.model == "claude-opus-5-5")
+    let appliedNext = t.apply(next)
+    #expect(appliedNext)
+    #expect(t.model == nil)
+    #expect(t.models.isEmpty)
+}
+
+@MainActor @Test func agentChangeClearsModelBeforeNextSession() async throws {
+    let c = Connection(machine: PairedMachine(id: "agent-change-\(UUID().uuidString)", name: "Mac",
+        relay: "wss://example.invalid", deviceId: "d", secret: Data(repeating: 1, count: 32),
+        token: "t", pairedAt: .now))
+    var chat = WireChat(id: "c", workspaceId: "w", title: "Chat", updatedAt: 1, live: true, preview: "")
+    c._applyForTests(.chats([chat]))
+    c.subscribe(chatId: "c")
+    c._applyForTests(.event(WireEvent(chatId: "c", seq: 1, ts: 1,
+        data: .session(claudeSessionId: "old", model: "claude-opus-5-5", commands: [], models: []))))
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(c.transcripts["c"]?.model == "claude-opus-5-5")
+    chat.provider = "antigravity"
+    c._applyForTests(.chats([chat]))
+    #expect(c.transcripts["c"]?.model == nil)
+    #expect(c.transcripts["c"]?.models.isEmpty == true)
+    #expect(c.transcripts["c"]?.events.count == 1)
 }

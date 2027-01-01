@@ -26,8 +26,10 @@ final class SplitLayoutTests: XCTestCase {
 
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
+    /// A project's row, scrolled into view: on a phone the first page opens with
+    /// Conductor and Pinned, so the projects can start below the fold.
     private func project(_ name: String) -> XCUIElement {
-        app.buttons.containing(.staticText, identifier: name).firstMatch
+        app.reveal(app.buttons.containing(.staticText, identifier: name).firstMatch)
     }
 
     func testTappingAProjectOpensItsConversation() {
@@ -89,7 +91,7 @@ final class SplitLayoutTests: XCTestCase {
         try XCTSkipUnless(isPad, "a phone pushes Todo; beside-the-chat needs the room")
         project("landing-page").tap()
         XCTAssertTrue(app.staticTexts["Tighten the hero copy"].waitForExistence(timeout: 5))
-        app.buttons["Todo"].firstMatch.tap()
+        app.moreMenuItem("Todo").tap()
         XCTAssertTrue(app.buttons["Close Todo"].waitForExistence(timeout: 5), "the board panel opens")
         XCTAssertTrue(
             app.staticTexts["Tighten the hero copy"].exists,
@@ -107,7 +109,7 @@ final class SplitLayoutTests: XCTestCase {
         try XCTSkipIf(isPad, "covered by the side-panel test above")
         project("landing-page").tap()
         XCTAssertTrue(app.staticTexts["Tighten the hero copy"].waitForExistence(timeout: 5))
-        app.buttons["Todo"].firstMatch.tap()
+        app.moreMenuItem("Todo").tap()
         let back = app.navigationBars.buttons.element(boundBy: 0)
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         back.tap()
@@ -115,7 +117,9 @@ final class SplitLayoutTests: XCTestCase {
     }
 
     /// Activity is the other way of reading the same Mac: one flat list.
-    func testActivityModeListsEveryConversation() {
+    func testActivityModeListsEveryConversation() throws {
+        // The phone has no Activity switch: its Today tab carries that feed (TabBarTests).
+        try XCTSkipUnless(isPad, "the phone's Today tab is the flat list")
         app.buttons["Activity"].firstMatch.tap()
         XCTAssertTrue(
             app.staticTexts["Tighten the hero copy"].waitForExistence(timeout: 5),

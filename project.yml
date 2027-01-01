@@ -13,8 +13,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.0.19"
+    CURRENT_PROJECT_VERSION: "272"
     DEVELOPMENT_TEAM: TNNFV3EQZN   # set your own team id to build for a device
 targets:
   SuperAgent:
@@ -23,12 +23,25 @@ targets:
     sources:
       - SuperAgent/Sources
       - SuperAgent/Resources
+      - WatchShared
       # Shared with the share extension — plain files, no framework.
       - path: Shared
     info:
       path: SuperAgent/Info.plist
       properties:
         CFBundleDisplayName: Superagent
+        # Apple's Private Cloud Compute (Intelligence/PhoneModel.swift). YES only together with the
+        # com.apple.developer.private-cloud-compute entitlement: without it, iOS ends the app the
+        # moment the PCC model is touched.
+        SAPrivateCloudCompute: $(SA_PRIVATE_CLOUD_COMPUTE)
+        # Where the Plus verifier runs (https). Empty = Plus cannot be bought. It points at the relay Worker's /plus routes (deployed 2026-12-13).
+        PlusVerifierURL: "https://superagent-relay.superagent-relay.workers.dev/plus"
+        # XcodeGen writes "1.0" / "1" here unless told otherwise, and CI
+        # regenerates this file: every upload said 1.0, a closed train, and App
+        # Store Connect refused builds 196-200. Take them from the settings above.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSSupportsLiveActivities: true
         UILaunchScreen:
           UIColorName: LaunchBackground
         # The phone stays portrait: a landscape chat is a keyboard and two lines
@@ -42,9 +55,23 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Superagent uses the camera only to scan the pairing code shown on your Mac.
+        # Asked by iOS the first time the phone is on its Mac's own network (Connection.tryDirect).
+        # No NSBonjourServices: nothing is browsed for, the Mac says where it is over the relay.
+        NSLocalNetworkUsageDescription: Superagent connects straight to your paired Mac when both are on the same Wi-Fi, so it is faster. Without this it goes through the relay, as before.
+        NSFaceIDUsageDescription: Superagent asks for Face ID before this device controls your Mac, or allows an agent to use a key, a saved login or your Mac, or turns on Auto-allow.
         NSMicrophoneUsageDescription: Superagent listens only while you hold the microphone button, to dictate a message.
-        NSSpeechRecognitionUsageDescription: Your dictation is transcribed on this device when possible, so you can review it before sending.
+        NSSpeechRecognitionUsageDescription: Your dictation is transcribed on this device, so you can review it before sending. Only the words, never the sound, may go to your paired Mac to be tidied.
+        NSPhotoLibraryAddUsageDescription: Superagent saves a picture to your photos only when you tap Save on it.
         UIUserInterfaceStyle: Automatic
+        # An agent card dragged from the Conductor's list onto its chat (AgentChips.dragType): its own type, so
+        # a text field never takes it as words and the sidebar's chat drop never takes it as a chat.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: dev.superagent.agent-ref
+            UTTypeDescription: Superagent agent
+            UTTypeConformsTo: [public.data]
+        # A push shows its project's icon with the app's as the badge (Shared/PushAvatar.swift).
+        # Goes with the com.apple.developer.usernotifications.communication entitlement.
+        NSUserActivityTypes: [INSendMessageIntent]
         CFBundleURLTypes:
           - CFBundleURLName: dev.superagent.pair
             CFBundleURLSchemes: [superagent]
@@ -56,7 +83,13 @@ targets:
         # The Swift module keeps its name; only the .app on disk is renamed.
         PRODUCT_MODULE_NAME: SuperAgent
         CODE_SIGN_ENTITLEMENTS: SuperAgent/SuperAgent.entitlements
+        # Enabled for signed device builds after team approval; simulators cannot prove PCC access.
+        SA_PRIVATE_CLOUD_COMPUTE: "NO"
+        "SA_PRIVATE_CLOUD_COMPUTE[sdk=iphoneos*]": "YES"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # The primary icon. Newer xcodegen (2.46) no longer adds this by itself;
+        # without it the archive has no app icon and App Store upload is refused.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The colour variants of the icon, generated into Assets.xcassets and
         # switched with setAlternateIconName. This HAS to live here: the
         # .xcodeproj is regenerated from this file by ci_post_clone.sh, so a
@@ -67,7 +100,13 @@ targets:
         ENABLE_PREVIEWS: YES
         SWIFT_STRICT_CONCURRENCY: complete
     dependencies:
+      - target: SuperAgentWatch
+        embed: true
       - target: SuperAgentShare
+        embed: true
+      - target: SuperAgentNotify
+        embed: true
+      - target: SuperAgentWidgets
         embed: true
   # The share sheet's "Superagent" row: message field, session picker, and a
   # live send over the relay. Falls back to the app-group inbox only when the
@@ -81,13 +120,27 @@ targets:
       # The extension sends with the app's own client — same relay, same
       # crypto, same outbox — so the share sheet never grows a second,
       # subtly different protocol implementation.
-      - SuperAgent/Sources/Connection
-      - SuperAgent/Sources/Protocol
+      - path: SuperAgent/Sources/Connection
+        excludes: [PromptLibrary.swift, PromptHarnessMac.swift]
+      - path: SuperAgent/Sources/Protocol
+        excludes: [PromptRules.swift]
       - SuperAgent/Sources/Store
+      # The place picker is the app's own list: the same rules and rows (List), and what those draw with.
+      - SuperAgent/Sources/List
+      - SuperAgent/Sources/App/Theme.swift
+      - SuperAgent/Sources/App/AppMotion.swift
+      - SuperAgent/Sources/Features/ConductorLook.swift
+      - SuperAgent/Sources/Features/ConductorSidebarRow.swift
+      - SuperAgent/Sources/Features/ProjectIconCache.swift
+      # Connection's dictation cleanup calls Apple's models (never run from the share sheet).
+      - SuperAgent/Sources/Intelligence
     info:
       path: SuperAgentShare/Info.plist
       properties:
         CFBundleDisplayName: Superagent
+        # Must match the app's version, or the upload is refused (see above).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
@@ -96,16 +149,158 @@ targets:
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsImageWithMaxCount: 10
+              # A PDF or a document from Files, Mail or any app: sent as a file the agent can open.
+              NSExtensionActivationSupportsFileWithMaxCount: 5
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SHARE_EXTENSION"
         PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.share
         PRODUCT_NAME: SuperAgentShare
         CODE_SIGN_ENTITLEMENTS: SuperAgentShare/SuperAgentShare.entitlements
+  # Opens end-to-end encrypted pushes. The Mac sends Apple a neutral alert
+  # and a sealed blob; this swaps in the real title and body with the pairing
+  # key it reads from the app group's Keychain. See Shared/PushCrypto.swift.
+  SuperAgentNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - SuperAgentNotify
+      - Shared
+      # Only the pairing store, not the whole client: the extension has a
+      # tight memory budget and needs nothing but the secret.
+      - SuperAgent/Sources/Store/MachineStore.swift
+    info:
+      path: SuperAgentNotify/Info.plist
+      properties:
+        CFBundleDisplayName: Superagent
+        # Must match the app's version, or the upload is refused (see above).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.notify
+        PRODUCT_NAME: SuperAgentNotify
+        CODE_SIGN_ENTITLEMENTS: SuperAgentNotify/SuperAgentNotify.entitlements
+        SWIFT_STRICT_CONCURRENCY: complete
+  # BEGIN Watch: isolated targets; no signing/profile changes to existing targets.
+  SuperAgentWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - SuperAgentWatch
+      - WatchShared
+      - Shared/CompanionSummary.swift
+      # The Live Activity card's mark and colours.
+      - Shared/SuperagentMark.swift
+      - Shared/AppIconColour.swift
+    info:
+      path: SuperAgentWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Superagent
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: dev.pungme.superagent.ios
+        WKWatchOnly: false
+        WKRunsIndependentlyOfCompanionApp: false
+        WKSupportsAlwaysOnDisplay: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.watch
+        CODE_SIGN_ENTITLEMENTS: SuperAgentWatch/Watch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_STRICT_CONCURRENCY: complete
+    dependencies:
+      - target: SuperAgentWatchWidgets
+        embed: true
+  SuperAgentWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - SuperAgentWatchWidgets
+      - WatchShared
+      - Shared/CompanionSummary.swift
+      # The Live Activity card's mark and colours.
+      - Shared/SuperagentMark.swift
+      - Shared/AppIconColour.swift
+    info:
+      path: SuperAgentWatchWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Needs you
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.watch.widgets
+        CODE_SIGN_ENTITLEMENTS: SuperAgentWatchWidgets/Watch.entitlements
+        SWIFT_STRICT_CONCURRENCY: complete
+  WatchProtocolTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - WatchProtocolTests
+      - WatchShared
+      - Shared/CompanionSummary.swift
+      - Shared/CompanionSummaryStore.swift
+      # Run the unchanged shared-contract widget tests without occupying an iPhone.
+      - Shared/SummaryPresentation.swift
+      - Shared/SummaryRoute.swift
+      - SuperAgentTests/CompanionSummaryTests.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.watch.protocoltests
+  # END Watch
+  # Widgets #795 — standalone block; Watch #796 owns its separate targets.
+  SuperAgentWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - SuperAgentWidgets
+      - Shared/CompanionSummary.swift
+      - Shared/CompanionSummaryStore.swift
+      - Shared/SummaryPresentation.swift
+      - Shared/SummaryRoute.swift
+      - Shared/WorkActivityAttributes.swift
+      - Shared/WorkCard.swift
+      # The app's mark in the icon colour the phone wears (kept in the app group ShareInbox names).
+      - Shared/SuperagentMark.swift
+      - Shared/AppIconColour.swift
+      - Shared/ShareInbox.swift
+    info:
+      path: SuperAgentWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Superagent
+        # Must match the app's version, or the upload is refused (see above).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.ios.widgets
+        CODE_SIGN_ENTITLEMENTS: SuperAgentWidgets/SuperAgentWidgets.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+  # End widgets #795.
+
   SuperAgentTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - SuperAgentTests
+      # Exercise the extension model and views in the simulator test host.
+      - SuperAgentShare/ShareViewController.swift
+      - SuperAgentShare/PlacePicker.swift
       # The wire-format fixtures are owned by the desktop repo and copied here
       # (`make fixtures`) so a clone of this repo alone — Xcode Cloud — builds.
       - path: SuperAgentTests/Fixtures
@@ -113,6 +308,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SHARE_SHEET_TESTS"
         # The app's product is renamed above; the test host must follow it.
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SuperAgent - Companion.app/SuperAgent - Companion"
         BUNDLE_LOADER: "$(TEST_HOST)"
@@ -141,6 +337,20 @@ schemes:
         SuperAgentUITests: [test]
     run:
       config: Debug
+      # Local StoreKit testing for Plus. A real Apple product does not exist until it is created in App Store Connect.
+      storeKitConfiguration: SuperAgent/StoreKit/Plus.storekit
     test:
       config: Debug
       targets: [SuperAgentTests, SuperAgentUITests]
+  SuperAgentWatch:
+    build:
+      targets:
+        SuperAgentWatch: all
+    run:
+      config: Debug
+  WatchProtocolTests:
+    build:
+      targets:
+        WatchProtocolTests: all
+    test:
+      targets: [WatchProtocolTests]

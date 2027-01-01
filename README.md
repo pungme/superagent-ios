@@ -37,7 +37,7 @@ Nothing runs here. The phone is a window onto the Mac, so it is the Mac's Claude
 subscription, the Mac's files, the Mac's browser. Between the two there is only a
 blind relay that forwards ciphertext it cannot read.
 
-![The conversation on the phone: the agent's last reply, a prompt sent from this phone, and the project's Files / Todo / Routines bar above it](docs/hero.png)
+<p align="center"><img src="docs/hero.png" width="320" alt="The Conductor on the phone: an agent asking to run a command with Allow and Deny on top, the agents it started and routed work to, and its question as buttons"></p>
 
 ---
 
@@ -47,44 +47,49 @@ blind relay that forwards ciphertext it cannot read.
 <tr>
 <td width="46%" valign="top">
 
-**Two ways to read one Mac.** *Projects* is the desktop's sidebar, where you find
-a conversation by knowing where it lives. *Activity* is the one a phone actually
-wants: every conversation on the Mac in one flat list, newest first, the way
-every messaging app you own is arranged — with a dot on anything you have not
-read yet.
+**Today, on one screen.** What needs you first, then what is moving and what
+landed, across every project on the Mac, with the date and your projects at the
+top. Tap an agent to open it, or ask about your day in the box at the bottom.
+*Projects* is still the desktop's sidebar, where you find a conversation by
+knowing where it lives.
 
 </td>
-<td valign="top"><img src="docs/activity.png" alt="The Activity list: every conversation on the Mac, newest first, with unread dots"></td>
+<td valign="top"><img src="docs/today.png" alt="The Today tab: four agents that need you, with the projects and what is moving above them"></td>
 </tr>
 
 <tr>
 <td width="46%" valign="top">
 
-**Watch what it is building.** When the Mac has a page or an iOS Simulator open,
-it floats over the conversation as picture in picture — refreshed as the agent
-works, in the page's own proportions. Drag it to any corner, pinch it bigger
-or smaller (it stays that size), tap it for full screen, or put it away when
-you just want to read. Full screen, pinch to zoom in on a page or on the
-device's screen and move about while close; a tap still lands on the right
-spot. Send the
-current frame back into the chat to ask about what you are looking at.
+**Every agent, and where it stands.** The Conductor starts agents and routes
+work to them; its list shows each one with a live state (Needs you, Working,
+Waiting, Done), its branch and its progress. Allow or deny a command, or answer
+an agent's question, right on its card.
 
 </td>
-<td valign="top"><img src="docs/simulator.png" alt="An iOS Simulator mirrored from the Mac above the conversation driving it"></td>
+<td valign="top"><img src="docs/agents.png" alt="The Conductor's agents: Darken the footer asks to run a command with Allow and Deny, Design review for beta.83 asks a question with three answers"></td>
 </tr>
 
 <tr>
 <td width="46%" valign="top">
 
-**On iPad, the Mac's shape.** Sidebar on the left, conversation on the right,
-the mirrored page beside it — the desktop layout on a screen with room for it,
-rather than a stretched phone.
+**On iPad, the Mac's shape.** In landscape the sidebar stays on the left, with
+the Conductor beside it and its agents on the right; an agent opens in that
+right pane. The desktop layout on a screen with room for it, rather than a
+stretched phone.
 
 </td>
-<td valign="top"><img src="docs/ipad.png" alt="The iPad layout: sidebar left, conversation right"></td>
+<td valign="top"><img src="docs/ipad.png" alt="The iPad in landscape: the sidebar with the Conductor section, the Conductor chat, and its agents with Needs you pills"></td>
 </tr>
 </table>
 
+- **Watch what it is building.** When the Mac has a page or an iOS Simulator open,
+  it floats over the conversation as picture in picture — refreshed as the agent
+  works, in the page's own proportions. Drag it to any corner, pinch it bigger
+  or smaller (it stays that size), tap it for full screen, or put it away when
+  you just want to read. Full screen, pinch to zoom in on a page or on the
+  device's screen and move about while close; a tap still lands on the right
+  spot. Send the current frame back into the chat to ask about what you are
+  looking at.
 - **The whole conversation, live.** Streaming Markdown, code blocks you can copy,
   tool runs folded into one line you can open, diffs as cards, and the agent's
   questions as buttons you can answer — the same rows the Mac draws, at a size
@@ -97,7 +102,7 @@ rather than a stretched phone.
   folds them under a caret on its own row, and a repo that is still cloning says
   "cloning…".
 - **More than one Mac.** Switch between paired Macs from the title at the top of
-  Projects or Activity. The app reopens on the Mac you picked last.
+  Projects. The app reopens on the Mac you picked last.
 - **Pinned in the Mac's order.** Pinned chats appear in the order you dragged
   them into on the Mac, with Move up and Move down in the long-press menu to
   reorder them.
@@ -123,6 +128,58 @@ rather than a stretched phone.
   through the accessibility sizes.
 
 Where the phone still differs from the Mac is tracked in [PARITY.md](PARITY.md).
+
+## Architecture
+
+The phone is a remote for your Mac. The agent, your code and your Claude account all
+stay on the Mac. The phone and the Mac meet at a relay, which forwards sealed frames
+it cannot open.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <img src="docs/architecture-light.svg" width="100%" alt="Architecture: the iPhone keeps its pairing secret in the Keychain and a cache of recent chats; it reaches the Mac through a relay that forwards end-to-end encrypted frames. The Mac runs the agent and talks to Anthropic with your own login. Notifications go through the relay to Apple Push sealed the same way; only a neutral alert is readable.">
+</picture>
+
+On the same Wi-Fi as the Mac the phone connects straight to it instead, by itself, and
+goes back to the relay when it leaves. iOS asks once whether the app may use the local
+network; say no and everything keeps going through the relay.
+
+### Why it's private
+
+- **Nothing runs on the phone.** It sends your messages and answers to the Mac and shows
+  what the Mac sends back. The agent, your files and your Claude login stay on the Mac;
+  the phone never talks to Anthropic.
+- **No account, no sign-in, no telemetry.** You pair by scanning a QR code on the Mac.
+  The app has no analytics or crash-reporting SDK, and the only server it connects to is
+  the relay ([`RelayTransport.swift`](SuperAgent/Sources/Connection/RelayTransport.swift)),
+  or on the same Wi-Fi your own Mac
+  ([`DirectTransport.swift`](SuperAgent/Sources/Connection/DirectTransport.swift)).
+  A picture in a reply that is a web address is loaded from that address, as a browser would.
+- **End-to-end encrypted.** The QR code carries a 32-byte secret for this phone, so the
+  relay never sees it. It is kept in the Keychain, on this device only, never in iCloud
+  ([`MachineStore.swift`](SuperAgent/Sources/Store/MachineStore.swift)). Frames are
+  AES-256-GCM, with a key for each direction derived by HKDF-SHA256, and a counter that
+  stops the relay from replaying or reordering them
+  ([`Crypto.swift`](SuperAgent/Sources/Connection/Crypto.swift)). The direct link makes new
+  keys for every connection and checks that it is your Mac before it says anything
+  ([`DirectCrypto.swift`](SuperAgent/Sources/Connection/DirectCrypto.swift)).
+- **What stays on the phone.** The sidebar, your conversations and recent transcripts are
+  cached in the app's own storage so it opens with the Mac asleep
+  ([`OfflineCache.swift`](SuperAgent/Sources/Store/OfflineCache.swift)). Dictation is
+  transcribed on the phone with Apple's `SpeechTranscriber`
+  ([`SpeechRun.swift`](SuperAgent/Sources/Features/Chat/SpeechRun.swift)).
+- **What the relay can see.** It cannot read messages, files or screenshots, and it stores
+  nothing ([superagent-relay](https://github.com/pungme/superagent-relay)). It does see
+  metadata: which Mac the phone connects to, the phone's IP address, when, and how many
+  bytes pass.
+- **Push notifications are end-to-end encrypted too.** The Mac sends them through the
+  relay to Apple sealed with a key derived from this phone's pairing secret; a
+  Notification Service Extension opens them on the phone and shows the real title and
+  text ([`PushCrypto.swift`](Shared/PushCrypto.swift),
+  [`NotificationService.swift`](SuperAgentNotify/NotificationService.swift)). The relay and
+  Apple read only "Superagent · An agent needs you", which is also what you see if the
+  phone cannot open it (not yet unlocked since a restart). They still see that a push
+  happened, when, its size (padded), and an opaque id that groups pushes about one chat.
 
 ## How it connects
 

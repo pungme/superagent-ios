@@ -2,16 +2,6 @@ import PDFKit
 import SwiftUI
 import UIKit
 
-/// A file inside a project, for navigation.
-struct FileRef: Hashable {
-    let workspaceId: String
-    let path: String
-    /// The conversation it came from, when it came from one. A chat on its own
-    /// worktree keeps its files there, so reading them needs the chat, not just
-    /// the project.
-    var chatId: String?
-}
-
 /// A folder inside a project. Opening one pushes its own screen — the phone
 /// idiom — rather than swapping the list under you.
 struct FolderRef: Hashable {
@@ -27,7 +17,7 @@ struct FolderRef: Hashable {
 }
 
 /// One folder of a project: its sub-folders, then its files, with a filter that
-/// searches everything below it. Read-only: you look, the agent edits.
+/// searches everything below it. A text file can be edited (FileEditor).
 struct FilesView: View {
     let connection: Connection
     let workspace: WireWorkspace
@@ -159,6 +149,7 @@ struct FileView: View {
     /// The whole file, fetched for the share sheet: Save to Files, Save Image,
     /// AirDrop, another app. Nil until Save is tapped.
     @State private var saving: SaveState = .idle
+    @State private var editing = false
 
     private enum SaveState: Equatable {
         case idle
@@ -221,7 +212,12 @@ struct FileView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { UIPasteboard.general.string = ref.path; Haptics.tap() } label: { Image(systemName: "doc.on.doc") }
+                if connection.panelsLevel >= 1, case .text? = content {
+                    Button { editing = true } label: { Label("Edit", systemImage: "pencil") }
+                        .disabled(connection.state != .connected)
+                        .accessibilityLabel("Edit").accessibilityIdentifier("file-edit")
+                }
+                Button { UIPasteboard.general.string = ref.path; Haptics.tap() } label: { Label("Copy path", systemImage: "doc.on.doc") }
                     .accessibilityLabel("Copy path")
                 if case let .fetching(done, of) = saving {
                     ProgressView(value: Double(done), total: Double(max(of, 1)))
@@ -248,14 +244,19 @@ struct FileView: View {
         } message: {
             if case let .failed(why) = saving { Text(why) }
         }
-        .task {
-            do { content = try await connection.readFile(workspaceId: ref.workspaceId, path: ref.path, chatId: ref.chatId) }
-            catch { self.error = error.localizedDescription }
+        .task { await load() }
+        .fullScreenCover(isPresented: $editing) {
+            FileEditor(connection: connection, ref: ref) { Task { await load() } }
         }
     }
 }
 
 extension FileView {
+    fileprivate func load() async {
+        do { content = try await connection.readFile(workspaceId: ref.workspaceId, path: ref.path, chatId: ref.chatId) }
+        catch { if content == nil { self.error = error.localizedDescription } }
+    }
+
     /// The file's own bytes, in the relay-sized slices the Mac already serves
     /// PDFs in (any file up to its 25 MB cap), written to a temporary file under
     /// the file's own name so the share sheet saves it as itself.
@@ -352,31 +353,63 @@ private struct PDFFileView: View {
         .task(id: ref.path) { await load() }
     }
 
+    /// A copy kept on the phone, keyed on the file's path, size and the time the
+    /// Mac last changed it, so reopening is instant and a regenerated report is
+    /// fetched again.
+    private func cacheURL(mtime: Double) -> URL? {
+        guard let base = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true) else { return nil }
+        let dir = base.appendingPathComponent("pdf-cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let key = "\(ref.workspaceId)|\(ref.path)|\(size)|\(Int(mtime))"
+        var h: UInt64 = 1469598103934665603
+        for b in key.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return dir.appendingPathComponent(String(h, radix: 16) + ".pdf")
+    }
+
     private func load() async {
         guard document == nil, chunks > 0 else { return }
+        let mtime = (try? await connection.pdfInfo(workspaceId: ref.workspaceId, path: ref.path, chatId: ref.chatId))?.mtime
+        let cached = mtime.flatMap { cacheURL(mtime: $0) }
+        if let cached, let doc = PDFDocument(url: cached) { document = doc; return }
+        // Four slices in flight at a time: a 20 MB file is 42 round trips.
+        var parts = [Data?](repeating: nil, count: chunks)
+        var next = 0
+        do {
+            try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                func add() {
+                    guard next < chunks else { return }
+                    let i = next; next += 1
+                    group.addTask {
+                        let slice = try await connection.readFileChunk(workspaceId: ref.workspaceId, path: ref.path, index: i, chatId: ref.chatId)
+                        guard let d = Data(base64Encoded: slice.data) else {
+                            throw RpcError(code: "bad-params", message: "That slice of the file didn\'t decode.")
+                        }
+                        return (i, d)
+                    }
+                }
+                for _ in 0..<min(4, chunks) { add() }
+                while let (i, d) = try await group.next() {
+                    parts[i] = d
+                    loaded += 1
+                    add()
+                }
+            }
+        } catch let e as RpcError {
+            error = e.message
+            return
+        } catch let e {
+            error = e.localizedDescription
+            return
+        }
         var bytes = Data()
         bytes.reserveCapacity(size)
-        for i in 0..<chunks {
-            do {
-                let slice = try await connection.readFileChunk(workspaceId: ref.workspaceId, path: ref.path, index: i, chatId: ref.chatId)
-                guard let d = Data(base64Encoded: slice.data) else {
-                    error = "That slice of the file didn\'t decode."
-                    return
-                }
-                bytes.append(d)
-                loaded = i + 1
-            } catch let e as RpcError {
-                error = e.message
-                return
-            } catch let e {
-                error = e.localizedDescription
-                return
-            }
-        }
+        for p in parts { if let p { bytes.append(p) } }
         guard let doc = PDFDocument(data: bytes) else {
             error = "The file arrived but PDFKit wouldn\'t open it."
             return
         }
+        if let cached { try? bytes.write(to: cached) }
         document = doc
     }
 }

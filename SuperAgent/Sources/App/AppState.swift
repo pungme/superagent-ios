@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class AppState {
-    private(set) var machines: [PairedMachine] = MachineStore.load()
+    private(set) var machines: [PairedMachine]
     private(set) var connections: [String: Connection] = [:]
     /// Remembered, so the app reopens on the Mac you last picked rather than
     /// whichever was paired first.
@@ -32,9 +32,18 @@ final class AppState {
         machines.first { $0.id == selectedMachineId } ?? machines.first
     }
 
-    init() {
+    init(machines: [PairedMachine] = MachineStore.load()) {
+        self.machines = machines
         let saved = UserDefaults.standard.string(forKey: "selectedMachine")
         selectedMachineId = machines.contains { $0.id == saved } ? saved : machines.first?.id
+        #if DEBUG
+        // `-openRealChat <id>`: open that conversation of the paired Mac as the
+        // app starts, to profile a heavy one without tapping through to it.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-openRealChat"), i + 1 < args.count { openChatId = args[i + 1] }
+        // `-firstScreenHarness`: as on a phone with no Mac paired. What is paired stays stored, and is not dialled.
+        if args.contains("-firstScreenHarness") { self.machines = []; selectedMachineId = nil }
+        #endif
     }
 
     /// Switch to another paired Mac by hand.
@@ -44,9 +53,9 @@ final class AppState {
         machineSwitches += 1
     }
 
-    #if DEBUG
-    /// Put a made-up Mac in front of the real RootView, so the layout can be
-    /// looked at — on a phone or an iPad — without pairing anything.
+    /// Put a made-up Mac in front of the real RootView: the screenshots and the
+    /// layout checks use it, and so does the demo in the Welcome screen, which is
+    /// how someone without a Mac (App Review, a curious download) can look around.
     func useHarness() {
         // An explicit flag wins even on a phone with a real Mac paired: the
         // point is to look at the app with known contents. Nothing here is
@@ -54,6 +63,8 @@ final class AppState {
         // real pairing is still there next launch.
         guard !machines.contains(where: { $0.id == "harness" }) else { return }
         let c = Connection.sidebarHarness()
+        // Nothing of the made-up Mac is kept, but for looking at what a second launch shows.
+        if ProcessInfo.processInfo.arguments.contains("-keepUnsent") { c.keepUnsentOnDisk() }
         machines = [c.machine]
         connections[c.machine.id] = c
         selectedMachineId = c.machine.id
@@ -62,8 +73,42 @@ final class AppState {
         // a layout you cannot check.
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-openChat"), i + 1 < args.count { openChatId = args[i + 1] }
+        #if DEBUG
+        HarnessPlainAsk.start(self, c)
+        #endif
+        // `-tapNotification <id>`: a notification about that conversation is
+        // tapped a few seconds in, as the simulator cannot be sent a real one
+        // without notification permission.
+        if let i = args.firstIndex(of: "-tapNotification"), i + 1 < args.count {
+            let chatId = args[i + 1]
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                if let info = PushInfo(userInfo: ["sa": Self.harnessPush(chatId, args)]) {
+                    self?.openFromPush(info)
+                }
+            }
+        }
     }
-    #endif
+
+    /// `-buriedKey`: the notification is about a request; `-tapNamed <id>` names it, as a newer Mac does.
+    private static func harnessPush(_ chatId: String, _ args: [String]) -> [String: Any] {
+        var sa: [String: Any] = ["kind": "done", "chatId": chatId]
+        #if DEBUG
+        if args.contains("-buriedKey") || args.contains("-watchCard") { sa["kind"] = "approval" }
+        if let i = args.firstIndex(of: "-tapNamed"), i + 1 < args.count { sa["approvalId"] = args[i + 1] }
+        #endif
+        return sa
+    }
+
+    /// Back to the Welcome screen: the demo's made-up Mac goes, nothing was saved for it.
+    func leaveDemo(_ machine: PairedMachine) {
+        guard machine.id == "harness" else { return }
+        CompanionSummaryPublisher.shared.remove(machineId: machine.id)
+        connections[machine.id] = nil
+        machines.removeAll { $0.id == machine.id }
+        selectedMachineId = machines.first?.id
+        if !machines.isEmpty { CompanionSummaryPublisher.shared.start(self) }
+    }
 
     func connection(for machine: PairedMachine) -> Connection {
         if let c = connections[machine.id] { return c }
@@ -76,6 +121,7 @@ final class AppState {
     // MARK: Foreground / background
 
     func becameActive() {
+        CompanionSummaryPublisher.shared.start(self)
         // Notifications only make sense once a Mac is paired — ask then, not on first launch.
         // Not for the harness: it is a made-up Mac, and the prompt lands over
         // whatever is being looked at.
@@ -93,7 +139,9 @@ final class AppState {
     }
 
     func wentToBackground() {
+        CompanionSummaryPublisher.shared.stop()
         for c in connections.values {
+            c.lendList()
             c.reportPresence(active: false)
             c.disconnect()
         }
@@ -104,7 +152,8 @@ final class AppState {
     func add(_ machine: PairedMachine) {
         // Re-pairing the same Mac changes its secret, token or relay: a cached
         // connection would keep using the old record.
-        connections[machine.id]?.disconnect()
+        // Its unsent words are on disk and the new one loads them.
+        connections[machine.id]?.retire()
         connections[machine.id] = nil
         MachineStore.upsert(machine)
         machines = MachineStore.load()
@@ -116,22 +165,41 @@ final class AppState {
     }
 
     func remove(_ machine: PairedMachine) {
-        connections[machine.id]?.disconnect()
+        WatchCompanion.shared.invalidate(machineId: machine.id)
+        let last = WorkActivityFollower.farewell(to: machine.id)
+        // Retired first, so nothing it still finishes writes into the folder taken away below.
+        connections[machine.id]?.retire(saying: last)
         connections[machine.id] = nil
         MachineStore.remove(id: machine.id)
         OfflineCache.remove(machine.id)
         ShareSnapshot.remove(machineId: machine.id)
+        CompanionSummaryPublisher.shared.remove(machineId: machine.id)
         machines = MachineStore.load()
         if selectedMachineId == machine.id { selectedMachineId = machines.first?.id }
+        if !machines.isEmpty { CompanionSummaryPublisher.shared.start(self) }
     }
 
     /// A notification was tapped: switch to that Mac and remember where to go.
     var openChatId: String?
+    /// An agent opened from its Needs you card: its conversation shows the open request (the
+    /// question or the permission) at once, highlighted. Cleared by the chat once shown.
+    var focusRequestChatId: String?
+    var summaryRequest: RequestToAnswer?
+    var summaryOverviewOpens = 0
+    /// Which request that is, when it was named. Set before `focusRequestChatId`, each time.
+    var focusRequestId: String?
     /// Bumped when a connection's chat list changes, so a pending push open can retry.
     var chatsVersion = 0
     func openFromPush(_ info: PushInfo) {
-        if let ws = info.workspaceId, let m = machines.first(where: { connections[$0.id]?.tree.flatMap(\.workspaces).contains { $0.id == ws } ?? false }) {
+        if let id = info.machineId, machines.contains(where: { $0.id == id }) {
+            selectedMachineId = id
+        } else if let ws = info.workspaceId, let m = machines.first(where: { connections[$0.id]?.tree.flatMap(\.workspaces).contains { $0.id == ws } ?? false }) {
             selectedMachineId = m.id
+        }
+        // An agent that asks: its chat shows the request, wherever it stands in it.
+        if info.kind == "approval" {
+            focusRequestId = info.approvalId
+            focusRequestChatId = info.chatId
         }
         openChatId = info.chatId
     }

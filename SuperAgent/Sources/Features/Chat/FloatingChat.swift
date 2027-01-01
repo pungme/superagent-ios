@@ -50,7 +50,7 @@ struct FloatingChat: View {
         }
         .frame(maxHeight: 320, alignment: .bottom)
         .clipped()
-        .animation(.easeOut(duration: 0.2), value: lines)
+        .animation(AppMotion.animation(.change), value: lines)
         // Older lines fade out towards the top, as a stream's chat does.
         .mask(
             LinearGradient(

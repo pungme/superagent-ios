@@ -72,12 +72,19 @@ final class ComposerDockTests: XCTestCase {
         }
     }
 
-    func testFailedSaveKeepsTheDraft() {
-        let app = open()
+    func testFailedSaveKeepsTextInLocalSavedList() {
+        let app = open(["-askMac", "timeout"])
         app.buttons["Save for later"].tap()
-        // The offline harness has no socket; exercise the real RPC timeout.
-        XCTAssertTrue(app.alerts["Couldn’t save for later"].waitForExistence(timeout: 40))
-        app.alerts.buttons["OK"].tap()
+        // The release flow persists locally before asking the Mac; timeout keeps that entry.
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Saved on this phone only")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["saved-chip"].label, "1 saved for later")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.buttons["Send"].isEnabled)
+        app.buttons["saved-chip"].tap()
+        let saved = app.buttons.matching(NSPredicate(format: "label == %@", draft)).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        saved.tap()
+        app.buttons["Put in the message box"].tap()
         let field = app.descendants(matching: .any).matching(identifier: "composer-field").firstMatch
         XCTAssertEqual(field.value as? String, draft)
         XCTAssertTrue(app.buttons["Send"].isEnabled)

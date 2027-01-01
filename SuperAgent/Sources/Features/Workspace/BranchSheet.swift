@@ -11,6 +11,8 @@ struct BranchSheet: View {
     @State private var switching: String?
     @State private var confirm: WireBranch?
     @State private var error: String?
+    /// The branch whose Delete was asked for (package C).
+    @State private var deleting: WireBranch?
 
     /// One branch. Named to keep `body` small enough to type-check quickly on
     /// any machine, not just a fast one.
@@ -40,6 +42,17 @@ struct BranchSheet: View {
             }
         }
         .disabled(switching != nil)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) { deleteButton(b) }
+        .contextMenu { deleteButton(b) }
+    }
+
+    /// Opens what is on the branch first: nothing is deleted from here without saying what is lost.
+    @ViewBuilder
+    private func deleteButton(_ b: WireBranch) -> some View {
+        if connection.listsLevel >= 1, !b.current {
+            // Not `.destructive`: that takes the row away on its own, before anything was asked.
+            Button { deleting = b } label: { Label("Delete…", systemImage: "trash") }.tint(.red)
+        }
     }
 
     var body: some View {
@@ -60,6 +73,9 @@ struct BranchSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await load() }
             .refreshable { await load() }
+            .sheet(item: $deleting) { b in
+                NavigationStack { BranchLossView(connection: connection, workspaceId: workspace.id, branch: b.name) { Task { await load() } } }
+            }
             .confirmationDialog("Switch to \(confirm?.name ?? "")?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
                 Button("Switch branch") { if let b = confirm { checkout(b) }; confirm = nil }
                 Button("Cancel", role: .cancel) { confirm = nil }

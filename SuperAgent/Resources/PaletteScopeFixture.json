@@ -1,0 +1,175 @@
+{
+  "spaces": [
+    {
+      "id": "space-0",
+      "name": "Work",
+      "position": 0,
+      "icon": {
+        "kind": "neutral"
+      }
+    },
+    {
+      "id": "space-1",
+      "name": "Personal",
+      "position": 1,
+      "icon": {
+        "kind": "neutral"
+      }
+    },
+    {
+      "id": "space-2",
+      "name": "Hobby",
+      "position": 2,
+      "icon": {
+        "kind": "neutral"
+      }
+    }
+  ],
+  "tree": [
+    {
+      "id": "computer",
+      "name": "Computer",
+      "color": "#fff",
+      "workspaces": [
+        {
+          "id": "__desktop_chat__",
+          "name": "Computer",
+          "path": "/",
+          "kind": "desktop",
+          "status": "idle"
+        }
+      ]
+    },
+    {
+      "id": "fixture",
+      "name": "__flat",
+      "color": "#fff",
+      "workspaces": [
+        {
+          "id": "project-0-0",
+          "name": "Work Project 1",
+          "path": "/fixture/project-0-0",
+          "kind": "app",
+          "status": "idle",
+          "spaceId": "space-0"
+        },
+        {
+          "id": "project-0-1",
+          "name": "Work Project 2",
+          "path": "/fixture/project-0-1",
+          "kind": "app",
+          "status": "idle",
+          "spaceId": "space-0"
+        },
+        {
+          "id": "project-1-0",
+          "name": "Personal Project 1",
+          "path": "/fixture/project-1-0",
+          "kind": "app",
+          "status": "idle",
+          "spaceId": "space-1"
+        },
+        {
+          "id": "project-2-0",
+          "name": "Hobby Project 1",
+          "path": "/fixture/hobby",
+          "kind": "app",
+          "status": "idle",
+          "spaceId": "space-2"
+        }
+      ]
+    }
+  ],
+  "chats": [
+    {
+      "id": "chat-0",
+      "workspaceId": "project-0-0",
+      "title": "Conductor",
+      "updatedAt": 0,
+      "live": false,
+      "conductor": "main"
+    },
+    {
+      "id": "chat-1",
+      "workspaceId": "project-0-0",
+      "title": "Work Project 1 Agent",
+      "updatedAt": 1,
+      "live": false,
+      "conductor": "session",
+      "ticket": 119
+    },
+    {
+      "id": "chat-2",
+      "workspaceId": "project-0-1",
+      "title": "Conductor",
+      "updatedAt": 2,
+      "live": false,
+      "conductor": "main"
+    },
+    {
+      "id": "chat-3",
+      "workspaceId": "project-0-1",
+      "title": "Work Project 2 Agent",
+      "updatedAt": 3,
+      "live": false,
+      "conductor": "session",
+      "ticket": 518
+    },
+    {
+      "id": "chat-4",
+      "workspaceId": "project-1-0",
+      "title": "Conductor",
+      "updatedAt": 4,
+      "live": false,
+      "conductor": "main"
+    },
+    {
+      "id": "chat-5",
+      "workspaceId": "project-1-0",
+      "title": "Personal Project 1 Agent",
+      "updatedAt": 5,
+      "live": false,
+      "conductor": "session",
+      "ticket": 105
+    },
+    {
+      "id": "chat-6",
+      "workspaceId": "project-2-0",
+      "title": "Conductor",
+      "updatedAt": 6,
+      "live": false,
+      "conductor": "main"
+    },
+    {
+      "id": "chat-7",
+      "workspaceId": "project-2-0",
+      "title": "Hobby Project 1 Agent",
+      "updatedAt": 7,
+      "live": false,
+      "conductor": "session"
+    },
+    {
+      "id": "chat-8",
+      "workspaceId": "project-2-0",
+      "title": "Hobby Project 1 Notes",
+      "updatedAt": 8,
+      "live": false
+    },
+    {
+      "id": "loose-0",
+      "workspaceId": "__desktop_chat__",
+      "spaceId": "space-0",
+      "title": "Work Inbox",
+      "updatedAt": 1,
+      "live": false
+    },
+    {
+      "id": "loose-1",
+      "workspaceId": "__desktop_chat__",
+      "spaceId": "space-1",
+      "title": "Personal Inbox",
+      "updatedAt": 1,
+      "live": false
+    }
+  ]
+}

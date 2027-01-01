@@ -18,7 +18,7 @@ struct ProtocolTests {
 
     @Test func decodesEveryServerFrame() throws {
         let f = try JSONDecoder().decode(Frames.self, from: fixture("frames"))
-        #expect(f.server.count == 10)
+        #expect(f.server.count == 24)
         guard case let .welcome(machine, tree, chats) = f.server[0] else { Issue.record("welcome"); return }
         #expect(machine.name == "Fixture Mac")
         #expect(machine.protocolVersion == 1)
@@ -52,7 +52,7 @@ struct ProtocolTests {
         #expect(id == "L-1" && text == "ship it" && from == .ios && images.first?.size == 12345)
         guard case let .diff(_, file, hunks) = f.events[5].data else { Issue.record("diff"); return }
         #expect(file == "app.ts" && hunks == [DiffHunk(removed: ["y"], added: ["z"])])
-        guard case let .approvalEnd(_, outcome, by) = f.events[7].data else { Issue.record("approval_end"); return }
+        guard case let .approvalEnd(_, outcome, by, _) = f.events[7].data else { Issue.record("approval_end"); return }
         #expect(outcome == .approved && by == .ios)
         guard case let .turnEnd(ok, _, cost, tokens, contextTokens) = f.events[10].data else { Issue.record("turn_end"); return }
         #expect(contextTokens == 51200)
@@ -94,5 +94,22 @@ struct ProtocolTests {
         #expect(parsed == payload)
         #expect(parsed.secret?.count == 32)
         #expect(PairPayload.parse("https://example.com") == nil)
+    }
+
+    @Test func decodesTheMacBattery() throws {
+        func frame(_ json: String) throws -> ServerFrame { try JSONDecoder().decode(ServerFrame.self, from: Data(json.utf8)) }
+        guard case .battery(let b) = try frame(#"{"t":"battery","battery":{"percent":83,"pluggedIn":true}}"#) else { Issue.record("not a battery frame"); return }
+        #expect(b == WireBattery(percent: 83, pluggedIn: true))
+        guard case .battery(let none) = try frame(#"{"t":"battery","battery":null}"#) else { Issue.record("not a battery frame"); return }
+        #expect(none == nil)
+    }
+
+    @Test func decodesSavedPromptsAndSkills() throws {
+        let f = try JSONDecoder().decode(ServerFrame.self, from: Data(#"{"t":"saved","chatId":"c1","prompts":[{"id":"a","text":"later","at":1731400000000}]}"#.utf8))
+        guard case let .saved(chatId, prompts) = f else { Issue.record("not a saved frame"); return }
+        #expect(chatId == "c1")
+        #expect(prompts.map(\.text) == ["later"])
+        let skills = try JSONDecoder().decode([WireSkill].self, from: Data(#"[{"name":"pdf","description":"PDFs","scope":"claude.ai","kind":"skill"}]"#.utf8))
+        #expect(skills.first?.scope == "claude.ai")
     }
 }

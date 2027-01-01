@@ -37,11 +37,6 @@ enum Theme {
             case .amber: UIColor(red: 0.847, green: 0.529, blue: 0.227, alpha: 1)
             }
         }
-
-        /// The bundled alternate icon carrying this colour; nil = the shipped icon.
-        var iconName: String? {
-            self == .standard ? nil : "AppIcon" + rawValue.prefix(1).uppercased() + rawValue.dropFirst()
-        }
     }
 
     static var chosenAccent: Accent {
@@ -106,8 +101,14 @@ private struct ScaledFont: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let traits = UITraitCollection { $0.preferredContentSizeCategory = Self.category(for: typeSize) }
-        let scaled = UIFontMetrics(forTextStyle: Self.style(for: size)).scaledValue(for: size, compatibleWith: traits)
+        let scaled = ScaledSizes.size(size, typeSize) {
+            // Building a trait collection and asking UIFontMetrics goes through
+            // UIKit's own queues (a semaphore wait on the main thread in the
+            // 1.0.7 hang reports) and was done for every text of every row on
+            // every body pass. The answer only depends on (size, type size).
+            let traits = UITraitCollection { $0.preferredContentSizeCategory = Self.category(for: typeSize) }
+            return UIFontMetrics(forTextStyle: Self.style(for: size)).scaledValue(for: size, compatibleWith: traits)
+        }
         let font = Font.system(size: scaled, weight: weight, design: design)
         return content.font(monospacedDigit ? font.monospacedDigit() : font)
     }
@@ -145,6 +146,21 @@ private struct ScaledFont: ViewModifier {
         case .accessibility5: .accessibilityExtraExtraExtraLarge
         @unknown default: .large
         }
+    }
+}
+
+/// Remembers what UIFontMetrics said for a point size at a type size.
+enum ScaledSizes {
+    private struct Key: Hashable { let size: CGFloat; let type: DynamicTypeSize }
+    @MainActor private static var cache: [Key: CGFloat] = [:]
+
+    @MainActor
+    static func size(_ size: CGFloat, _ type: DynamicTypeSize, compute: () -> CGFloat) -> CGFloat {
+        let key = Key(size: size, type: type)
+        if let hit = cache[key] { return hit }
+        let value = compute()
+        cache[key] = value
+        return value
     }
 }
 
@@ -222,9 +238,39 @@ struct ControlPill<Label: View>: View {
     }
 }
 
-@MainActor
-enum Haptics {
-    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-    static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+/// The app's plain button, with the Mac's hover: on an iPad with a trackpad or
+/// mouse, whatever is under the pointer gets the same faint tint the desktop's
+/// sidebar rows and buttons get. `.plain` gave no sign at all of what a click
+/// would hit. Touch never hovers, so on a phone this is `.plain` as before.
+struct HoverPlainButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HoverBody(configuration: configuration)
+    }
+
+    private struct HoverBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .animation(AppMotion.animation(.press)) { label in
+                    label.opacity(configuration.isPressed ? 0.55 : 1)
+                }
+                .contentShape(Rectangle())
+                .background {
+                    if hovering && isEnabled {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Theme.hover)
+                            .padding(-3)
+                    }
+                }
+                .onHover { hovering = $0 }
+                .animation(AppMotion.animation(.press), value: hovering)
+        }
+    }
+}
+
+extension ButtonStyle where Self == HoverPlainButtonStyle {
+    static var hoverPlain: HoverPlainButtonStyle { HoverPlainButtonStyle() }
 }

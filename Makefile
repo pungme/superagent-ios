@@ -18,4 +18,8 @@ open: project
 # Refresh the wire-format fixtures from the desktop repo (they are the contract
 # both test suites decode). Run after the desktop fixtures change.
 fixtures:
-	cp ../desktop/app/src/shared/fixtures/companion/frames.json ../desktop/app/src/shared/fixtures/companion/crypto-vectors.json SuperAgentTests/Fixtures/
+	cp ../desktop/app/src/shared/fixtures/companion/frames.json ../desktop/app/src/shared/fixtures/companion/crypto-vectors.json ../desktop/app/src/shared/fixtures/companion/direct-vectors.json SuperAgentTests/Fixtures/
+	cp ../desktop/app/src/shared/fixtures/companion/secure-answer.json SuperAgentTests/Fixtures/
+	cp ../desktop/app/src/shared/fixtures/companion/work-activity.json SuperAgentTests/Fixtures/
+	cp ../desktop/app/src/shared/fixtures/agent-states-agree.json SuperAgentTests/Fixtures/
+	cp ../desktop/app/src/shared/fixtures/agent-search.json SuperAgentTests/Fixtures/

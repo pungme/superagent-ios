@@ -4,9 +4,12 @@ import SwiftUI
 /// What a round of a loop is called where its instructions used to be shown:
 /// "Loop", with the interval when it has one.
 func loopLabel(_ note: String) -> String {
-    guard let r = note.range(of: #"^\(/loop\s+\d+\s*[smhd]\b"#, options: .regularExpression) else { return "Loop" }
-    let every = note[r].dropFirst("(/loop".count).filter { !$0.isWhitespace }
-    return "Loop · every \(every)"
+    StringMemo.loopLabel.value(note) { note in
+        guard note.hasPrefix("(/loop"),
+              let r = note.range(of: #"^\(/loop\s+\d+\s*[smhd]\b"#, options: .regularExpression) else { return "Loop" }
+        let every = note[r].dropFirst("(/loop".count).filter { !$0.isWhitespace }
+        return "Loop · every \(every)"
+    }
 }
 
 /// A round a loop sent. Not a message typed just now, so not the solid bubble
@@ -42,7 +45,24 @@ struct LoopRoundBubble: View {
 /// round's user message — "(/loop, self-paced: …)" or "(/loop 5m: …)". Split
 /// off the trailing parenthetical so it renders as a note, not as part of
 /// what the user actually typed.
+/// "(/loop" anywhere in the text, by bytes: a scan of utf8 with no Character segmentation.
+private func mentionsLoop(_ text: String) -> Bool {
+    var s = text
+    return s.withUTF8 { buf in
+        let n = buf.count
+        guard n >= 6 else { return false }
+        var i = 0
+        while i <= n - 6 {
+            if buf[i] == 0x28, buf[i+1] == 0x2F, buf[i+2] == 0x6C, buf[i+3] == 0x6F, buf[i+4] == 0x6F, buf[i+5] == 0x70 { return true }
+            i += 1
+        }
+        return false
+    }
+}
+
 func splitLoopNote(_ text: String) -> (main: String, note: String?) {
+    // Almost no message is a loop round: skip the regex (it scans the whole text) for those.
+    guard mentionsLoop(text) else { return (text, nil) }
     guard let range = text.range(of: #"\n\n\(/loop\b[\s\S]*\)\s*$"#, options: .regularExpression) else {
         return (text, nil)
     }
@@ -64,18 +84,29 @@ struct TurnView: View, Equatable {
     /// from the Mac; nothing else down here talks to it.
     let connection: Connection
     let turn: Turn
-    let pendingApprovals: Set<String>
+    let approvals: ApprovalStates
     /// WireEvent.id of every message that shows its own timestamp — see
     /// MessageTimeGroups. A message NOT in here is a quick follow-up to the
     /// next one, so the row that comes after it sits closer, iMessage-style.
     let timeIds: Set<String>
-    let answer: (String, Bool) -> Void
+    /// The questions of this turn's replies that have been answered, and with what (AskAnswers).
+    var askAnswers: AskAnswers.Map = [:]
+    /// What the Mac says happened to a question answered elsewhere ("You chose: … on its card").
+    var askNotes: AskLink.Notes = [:]
+    /// Of `askAnswers`, what the conversation itself says (the rest is the Mac's word).
+    var askSaid: AskAnswers.Map = [:]
+    /// Answers tapped here and still on their way, or not sent (AskSends).
+    var askHolds = AskHolds()
+    let answer: (String, Bool, Bool) -> Void
     let choose: (ChoicePick) -> Void
     /// Hold a message to answer that one specifically.
     let reply: (ReplyQuote) -> Void
+    @Environment(\.rowAnchors) private var rowAnchors
 
     nonisolated static func == (lhs: TurnView, rhs: TurnView) -> Bool {
-        lhs.turn == rhs.turn && lhs.pendingApprovals == rhs.pendingApprovals && lhs.timeIds == rhs.timeIds
+        lhs.turn == rhs.turn && lhs.approvals == rhs.approvals && lhs.timeIds == rhs.timeIds
+            && lhs.askAnswers == rhs.askAnswers && lhs.askNotes == rhs.askNotes
+            && lhs.askSaid == rhs.askSaid && lhs.askHolds == rhs.askHolds
     }
 
     var body: some View {
@@ -85,13 +116,17 @@ struct TurnView: View, Equatable {
                     switch item {
                     case .event(let e):
                         EventRow(connection: connection, event: e,
-                                 pending: pendingApprovals.contains(approvalId(e) ?? ""),
+                                 approvals: approvals,
                                  showTime: timeIds.contains(e.id),
+                                 answered: askAnswers,
+                                 notes: askNotes, said: askSaid, holds: askHolds,
                                  answer: answer, choose: choose, reply: reply)
                     case .steps(let g):
                         StepGroupRow(connection: connection, group: g)
                     }
                 }
+                .modifier(FoundGlow(name: item.id))
+                .background(RowAnchorProbe(keeper: rowAnchors, name: item.id))
                 .padding(.top, i == 0 ? 0 : topGap(before: turn.items[i - 1]))
             }
         }
@@ -111,10 +146,12 @@ struct TurnView: View, Equatable {
         }
     }
 
-    private func approvalId(_ e: WireEvent) -> String? {
-        if case .approval(let id, _, _, _, _) = e.data { return id }
-        return nil
-    }
+}
+
+private extension View {
+    /// Something that opens in the transcript shows only inside its own growing box: its lines never lie over the
+    /// message below while that still moves out of the way. The chevron may lean out at the sides.
+    func opensInside() -> some View { padding(.horizontal, 8).clipped().padding(.horizontal, -8) }
 }
 
 struct StepGroupRow: View {
@@ -124,7 +161,7 @@ struct StepGroupRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
+            Button { withAnimation(AppMotion.animation(.change)) { open.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
                         .superFont(10, weight: .bold)
@@ -141,7 +178,7 @@ struct StepGroupRow: View {
                 .padding(.vertical, 2)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.hoverPlain)
             if open {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(group.events) { e in
@@ -149,8 +186,10 @@ struct StepGroupRow: View {
                     }
                 }
                 .padding(.leading, 16)
+                .transition(.opacity)
             }
         }
+        .opensInside()
     }
 
     private var headline: String {
@@ -163,7 +202,7 @@ struct StepGroupRow: View {
     private func result(for e: WireEvent) -> (ok: Bool, summary: String)? {
         let id: String
         switch e.data {
-        case .tool(let i, _, _, _): id = i
+        case .tool(let i, _, _, _, _, _): id = i
         case .diff(let i, _, _): id = i
         default: return nil
         }
@@ -180,7 +219,7 @@ struct StepRow: View {
 
     var body: some View {
         switch event.data {
-        case let .tool(_, name, detail, _):
+        case let .tool(_, name, detail, _, about, _):
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: result?.ok == false ? "xmark.circle" : icon(for: name))
                     .superFont(11).foregroundStyle(result?.ok == false ? Theme.danger : Theme.textTertiary)
@@ -189,6 +228,9 @@ struct StepRow: View {
                     HStack(spacing: 6) {
                         Text(StepGroup.verb(for: name)).superFont(12.5, weight: .medium).foregroundStyle(Theme.textSecondary)
                         Text(prettyName(name)).superFont(11.5).foregroundStyle(Theme.textTertiary)
+                    }
+                    if let about, !about.isEmpty {
+                        Text(about).superFont(12.5).foregroundStyle(Theme.textPrimary).lineLimit(2)
                     }
                     if !detail.isEmpty {
                         Text(detail).superFont(12, design: .monospaced).foregroundStyle(Theme.textSecondary).lineLimit(2)
@@ -235,6 +277,11 @@ struct StepRow: View {
     }
 }
 
+struct SelectedText: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
 struct DiffCard: View {
     let file: String
     let hunks: [DiffHunk]
@@ -243,7 +290,7 @@ struct DiffCard: View {
         let added = hunks.reduce(0) { $0 + $1.added.count }
         let removed = hunks.reduce(0) { $0 + $1.removed.count }
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.easeInOut(duration: 0.18)) { open.toggle() } } label: {
+            Button { withAnimation(AppMotion.animation(.change)) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.text").superFont(11).foregroundStyle(Theme.textTertiary).frame(width: 14)
                     Text(file).superFont(12.5, weight: .medium).foregroundStyle(Theme.textSecondary)
@@ -254,7 +301,7 @@ struct DiffCard: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.hoverPlain)
             if open {
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -266,8 +313,10 @@ struct DiffCard: View {
                     }
                 }
                 .padding(.top, 6)
+                .transition(.opacity)
             }
         }
+        .opensInside()
     }
 }
 
@@ -290,15 +339,33 @@ struct DiffLine: View {
 struct EventRow: View {
     let connection: Connection
     let event: WireEvent
-    let pending: Bool
+    let approvals: ApprovalStates
     /// This message is the last in its burst (or sent alone) — show its own
     /// timestamp. See MessageTimeGroups.
     var showTime: Bool = false
-    let answer: (String, Bool) -> Void
+    /// Answered questions by message id and block (AskAnswers).
+    var answered: AskAnswers.Map = [:]
+    /// The Mac's line for a question settled elsewhere (AskLink).
+    var notes: AskLink.Notes = [:]
+    var said: AskAnswers.Map = [:]
+    var holds = AskHolds()
+    let answer: (String, Bool, Bool) -> Void
     let choose: (ChoicePick) -> Void
     let reply: (ReplyQuote) -> Void
 
     private var timestamp: Date { Date(timeIntervalSince1970: event.ts / 1000) }
+    /// The message opened in "Select Text", if any.
+    @State private var selecting: SelectedText?
+    /// A sent message on its way into the prompt library.
+    @State private var keeping: PromptForm.Start?
+
+    /// Not for a message this phone holds only the start of, nor with a Mac that has no library.
+    @ViewBuilder
+    private func saveAsPrompt(_ text: String) -> some View {
+        if connection.promptLibraryOn, let kept = PromptRules.fromMessage(text) {
+            Button { keeping = .init(text: kept) } label: { Label("Save as Prompt", systemImage: "books.vertical") }
+        }
+    }
 
     /// Pictures in a reply live on the Mac: ask it for them, through the same
     /// files.read the Files screen uses.
@@ -310,10 +377,8 @@ struct EventRow: View {
 
     @MainActor
     private static func fetchImage(_ connection: Connection, chatId: String, path: String) async -> Data? {
-        guard let ws = connection.chats.first(where: { $0.id == chatId })?.workspaceId,
-              case let .image(_, _, _, b64)? = try? await connection.readFile(workspaceId: ws, path: path, chatId: chatId)
-        else { return nil }
-        return Data(base64Encoded: b64)
+        guard let ws = connection.chats.first(where: { $0.id == chatId })?.workspaceId else { return nil }
+        return await connection.cachedFileImage(workspaceId: ws, chatId: chatId, path: path)
     }
 
     /// What you have said in this conversation, oldest first.
@@ -325,7 +390,21 @@ struct EventRow: View {
     }
 
     var body: some View {
+        content.sheet(item: $selecting) { SelectTextSheet(text: $0.text) }
+            .sheet(item: $keeping) { PromptForm(library: connection.library, start: $0) }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch event.data {
+        case let .tool(_, name, detail, _, _, route):
+            if let r = ConductorReceipt.of(name),
+               let said = ConductorReceipt.said(tool: name, route: route, detail: detail, chats: connection.chats,
+                                                workspaceId: connection.chats.first { $0.id == event.chatId }?.workspaceId ?? "") {
+                let target = ConductorReceipt.target(route: route, chats: connection.chats,
+                                                     workspaceId: connection.chats.first { $0.id == event.chatId }?.workspaceId ?? "")
+                ReceiptCard(look: r, head: said.head, target: target, preview: target == nil ? "" : detail, fallback: said.tail)
+            }
         case let .user(messageId, text, images, from, replyTo):
             HStack {
                 Spacer(minLength: 48)
@@ -350,14 +429,47 @@ struct EventRow: View {
                                     Button { UIPasteboard.general.string = mainText } label: {
                                         Label("Copy", systemImage: "doc.on.doc")
                                     }
+                                    Button { selecting = SelectedText(text: mainText) } label: {
+                                        Label("Select Text", systemImage: "selection.pin.in.out")
+                                    }
+                                    Button { reply(ReplyQuote(role: .user, text: mainText)) } label: {
+                                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                                    }
+                                    MessageMenuEntries(connection: connection, event: event, text: text)
                                 }
+                                .swipeToReply { reply(ReplyQuote(role: .user, text: mainText)) }
+                        } else if !mainText.isEmpty, from == .conductor {
+                            // The Conductor's brief or follow-up to this agent: a quiet bubble with its
+                            // name on it, never the person's dark one (as the Mac draws it).
+                            ConductorSentBubble(text: mainText)
+                                .contextMenu {
+                                    Button { UIPasteboard.general.string = mainText } label: {
+                                        Label("Copy", systemImage: "doc.on.doc")
+                                    }
+                                    Button { selecting = SelectedText(text: mainText) } label: {
+                                        Label("Select Text", systemImage: "selection.pin.in.out")
+                                    }
+                                    Button { reply(ReplyQuote(role: .user, text: text)) } label: {
+                                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                                    }
+                                    MessageMenuEntries(connection: connection, event: event, text: text)
+                                }
+                                .swipeToReply { reply(ReplyQuote(role: .user, text: text)) }
                         } else if !mainText.isEmpty {
-                            Text(mainText)
+                            // An agent named the way a card dropped into the Conductor's box writes it
+                            // ("agent WD-516 (#251) \"title\"") reads as a chip, as on the Mac.
+                            Group {
+                                if AgentChips.hasRefs(mainText) {
+                                    Text(AgentChips.attributed(mainText, chipBackground: Color.white.opacity(0.22)))
+                                        .accessibilityIdentifier("sent-agent-chip")
+                                } else {
+                                    Text(mainText)
+                                }
+                            }
                                 .superFont(15.5)
                                 .foregroundStyle(Theme.accentFg)
                                 .padding(.horizontal, 14).padding(.vertical, 9)
                                 .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous))
-                                .textSelection(.enabled)
                                 .contextMenu {
                                     // Copy first: it is what a long press on a
                                     // message is for, and the menu takes the
@@ -365,10 +477,16 @@ struct EventRow: View {
                                     Button { UIPasteboard.general.string = mainText } label: {
                                         Label("Copy", systemImage: "doc.on.doc")
                                     }
+                                    Button { selecting = SelectedText(text: mainText) } label: {
+                                        Label("Select Text", systemImage: "selection.pin.in.out")
+                                    }
                                     Button { reply(ReplyQuote(role: .user, text: text)) } label: {
                                         Label("Reply", systemImage: "arrowshape.turn.up.left")
                                     }
+                                    MessageMenuEntries(connection: connection, event: event, text: text)
+                                    saveAsPrompt(mainText)
                                 }
+                                .swipeToReply { reply(ReplyQuote(role: .user, text: text)) }
                         }
                     }
                     if from == .ios {
@@ -390,7 +508,8 @@ struct EventRow: View {
             let answering = text.drop(while: { $0 == " " || $0 == "\n" }).hasPrefix(">")
                 ? AgentReply.replyingTo(text, userTexts: userTexts)
                 : nil
-            let (body, choices) = MarkdownParser.extractChoices(answering?.rest ?? text)
+            let parts = AskBlock.split(answering?.rest ?? text)
+            let body = AskBlock.prose(parts)
             VStack(alignment: .leading, spacing: 8) {
                 if let answering {
                     ReplyQuoteChip(quote: ReplyQuote(role: .user, text: answering.quote))
@@ -399,6 +518,8 @@ struct EventRow: View {
                 if !body.isEmpty {
                     AssistantBubble(text: body, streaming: false)
                         .environment(\.markdownImageLoader, imageLoader)
+                        .environment(\.markdownPdfConnection, connection)
+                        .environment(\.markdownPdfChatId, event.chatId)
                         .contextMenu {
                             Button { UIPasteboard.general.string = body } label: {
                                 Label("Copy", systemImage: "doc.on.doc")
@@ -406,19 +527,22 @@ struct EventRow: View {
                             Button { reply(ReplyQuote(role: .assistant, text: body)) } label: {
                                 Label("Reply", systemImage: "arrowshape.turn.up.left")
                             }
+                            MessageMenuEntries(connection: connection, event: event, text: text)
                         }
+                        .swipeToReply { reply(ReplyQuote(role: .assistant, text: body)) }
                     if showTime {
                         Text(messageTimeLabel(timestamp))
                             .superFont(10).foregroundStyle(Theme.textTertiary)
                     }
                 }
-                if let choices {
-                    ChoicesView(choices: choices, choose: { picked in
-                        // With what it answers, should it turn out to be
-                        // answered late: the question, else what was said.
-                        choose(ChoicePick(answer: picked, messageId: id,
-                                          question: choices.question.isEmpty ? body : choices.question))
-                    })
+                AskParts(parts: parts, answered: answered[id] ?? [:], notes: notes[id] ?? [:], said: said[id] ?? [:],
+                         holds: holds, askedAt: event.ts,
+                         retry: { connection.retryAsk(chatId: event.chatId, choices: $0) }) { choices, picked in
+                    // With what it answers, should it turn out to be
+                    // answered late: the question, else what was said.
+                    choose(ChoicePick(picked: picked, messageId: id,
+                                      question: choices.question.isEmpty ? body : choices.question,
+                                      choices: choices, at: event.ts))
                 }
             }
         case let .file(_, path, name, workspaceId, size, mediaType):
@@ -429,10 +553,32 @@ struct EventRow: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 6)
-        case let .approval(id, toolName, preview, kind, _):
-            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, pending: pending, answer: answer)
-        case let .approvalEnd(_, outcome, by):
-            Text("\(outcome == .approved ? "Approved" : outcome == .denied ? "Denied" : "Expired") · \(by == .ios ? "from \(thisDevice)" : "on the Mac")")
+        case let .secureAsk(ask, _):
+            SecureAskCard(ask: ask, states: approvals, seq: event.seq,
+                          answer: { try await connection.answerSecure(ask, approve: $0) },
+                          again: { try await connection.askAgain(id: ask.id) })
+        case let .approval(id, toolName, preview, kind, expiresAt, line, risk, why):
+            ApprovalCard(id: id, toolName: toolName, preview: preview, kind: kind, line: line, risk: risk, why: why,
+                         expiresAt: expiresAt, pending: approvals.waits(id, event.seq), end: approvals.end(id, event.seq),
+                         seq: event.seq, newest: approvals.isNewest(id, event.seq),
+                         answer: { id, approve, turn in
+                             // Face ID took its time, and another request has the id by now: that one was not read.
+                             guard connection.isStillAsked(event) else { return }
+                             answer(id, approve, turn)
+                         },
+                         again: { try await connection.askAgain(id: id) },
+                         verify: {
+                             // Letting an agent use the Mac's mouse and keyboard: Face ID
+                             // (or the passcode) first, so a phone left unlocked is not enough.
+                             let r = await FaceID.confirm(connection: connection, reason: "Let Claude use your Mac")
+                             guard case .ok = r else { return false }
+                             connection.noteFaceIdChecked(id)
+                             return true
+                         })
+        // The card itself says that it ran out, and has the way back.
+        case .approvalEnd(_, .expired, _, _): EmptyView()
+        case let .approvalEnd(_, outcome, by, _):
+            Text("\(outcome == .approved ? "Allowed" : "Denied") · \(by == .ios ? "from \(thisDevice)" : "on the Mac")")
                 .superFont(11).foregroundStyle(Theme.textTertiary)
                 .frame(maxWidth: .infinity, alignment: .center)
         default:
@@ -446,16 +592,51 @@ struct AssistantBubble: View {
     let streaming: Bool
     /// The reply is being written: new words fade in rather than appear.
     var arriving = false
+    /// A reply longer than this is laid out only as far as `foldAt`, with a button for the
+    /// rest. Every freeze report from the phone with a single reply of 10 000+ characters
+    /// (up to 8 s, once killed by iOS) was in a chat with one; the ones without were about 1 s.
+    static let foldAbove = 5_000
+    static let foldAt = 3_500
+    /// The fade repaints the whole paragraph for every new word, on the main thread. Past this many characters that
+    /// kept the thread full while a reply was written, and an agent card held to be dragged did not lift (2026-12-22):
+    /// from there the words come in at the same pace without the fade.
+    static let fadeUpTo = 400
+    @State private var showAll = false
+
+    private var fades: Bool {
+        guard arriving else { return false }
+        let tail = text.suffix(Self.fadeUpTo + 1)
+        return tail.count <= Self.fadeUpTo || tail.contains("\n")
+    }
+
+    /// The text up to a paragraph break near `foldAt`, when it is long and folded.
+    private var shown: (text: String, hidden: Int) {
+        guard !showAll, !streaming, text.count > Self.foldAbove else { return (text, 0) }
+        let head = String(text.prefix(Self.foldAt))
+        let cut = head.range(of: "\n\n", options: .backwards)?.lowerBound ?? head.endIndex
+        let kept = String(head[..<cut])
+        return (kept, text.count - kept.count)
+    }
+
     var body: some View {
+        let view = shown
         HStack {
             VStack(alignment: .leading, spacing: 0) {
-                MarkdownView(text: text)
+                MarkdownView(text: view.text)
                     .superFont(15.5)
                     .foregroundStyle(Theme.textPrimary)
-                    // What was already there stays as it is; what is new comes
-                    // in out of nothing over a third of a second.
-                    .contentTransition(arriving ? .opacity : .identity)
-                    .animation(arriving ? .easeOut(duration: 0.32) : nil, value: text)
+                    // Text being written changes layout with every word: no animation reaches it. As one group, so
+                    // it still travels with its bubble when a step opened above moves both.
+                    .contentTransition(.identity)
+                    .transaction { if streaming { $0.animation = nil } }
+                    .geometryGroup()
+                if view.hidden > 0 {
+                    Button { showAll = true } label: {
+                        Text("Show the rest · \(view.hidden.formatted()) more characters")
+                            .superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
+                    }
+                    .buttonStyle(.plain).padding(.top, 8)
+                }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(Theme.assistantBubble, in: RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous))
@@ -467,70 +648,127 @@ struct AssistantBubble: View {
     }
 }
 
+/// A stable streaming mark. No display clock or animation transaction reaches the transcript.
 struct StreamingDot: View {
-    @State private var on = false
     var body: some View {
         Circle().fill(Theme.textSecondary).frame(width: 6, height: 6)
-            .opacity(on ? 1 : 0.25)
-            .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: on)
-            .onAppear { on = true }
+            .opacity(0.7)
+            .transaction { $0.animation = nil }
+            .accessibilityHidden(true)
     }
 }
 
 /// An option picked from an agent's question, with the question it was picked from.
 struct ChoicePick {
-    let answer: String
+    let picked: [String]
     /// The id of the agent's message that asked.
     let messageId: String
     let question: String
+    /// The question itself and when it was asked (the event's ts): the Mac claims it before the
+    /// answer goes, so a copy answered elsewhere never sends a second one (AskLink).
+    let choices: AskChoices
+    var at: Double? = nil
 }
 
-/// Whether a picked option is sent with its question quoted. Bare, "Yes,
-/// delete it" means something only while the question is the last thing either
-/// side said and the agent is waiting on it. Once anything has been written
-/// since, or the agent is at work on something else, the answer arrives out of
-/// place and has to say what it answers. The Mac's rule (answer-context.ts).
-func answerNeedsQuestion(lastMessageId: String?, questionId: String, working: Bool) -> Bool {
-    working || lastMessageId != questionId
+/// A reply's ask blocks, under its words: each question with its options, a quiet line for one
+/// still being written or one that does not read. Never the block's JSON.
+struct AskParts: View {
+    let parts: [AskBlock.Part]
+    /// Block index → the labels already picked.
+    var answered: [Int: Set<String>] = [:]
+    var notes: [Int: String] = [:]
+    /// Of `answered`, what the conversation itself says.
+    var said: [Int: Set<String>] = [:]
+    var holds = AskHolds()
+    var askedAt: Double? = nil
+    var retry: (AskChoices) -> Void = { _ in }
+    let choose: (AskChoices, [String]) -> Void
+    @Environment(\.answerRest) private var rest
+
+    /// The same words at the same spot are the same question, being written or finished.
+    private static func key(_ i: Int, _ c: AskChoices) -> String { "ask \(i) \(c.question) \(c.options.count)" }
+
+    var body: some View {
+        let asks = AskBlock.asks(parts)
+        ForEach(Array(asks.enumerated()), id: \.offset) { i, part in
+            switch part {
+            case let .ask(c):
+                ChoicesView(choices: c, shown: AskShown(said: said[i], mac: answered[i], note: notes[i],
+                                                        hold: holds.hold(c, askedAt: askedAt)),
+                            retry: { if rest?.takesAnswer(Self.key(i, c)) != false { retry(c) } },
+                            choose: {
+                                guard rest?.takesAnswer(Self.key(i, c)) != false else { return }
+                                #if DEBUG
+                                if TapWatch.arrive != nil { return TapWatch.shared.answered(c.question, key: Self.key(i, c)) }
+                                #endif
+                                choose(c, $0)
+                            })
+                    .modifier(AnswerPlace(rest: rest, key: Self.key(i, c), request: "ask"))
+                    #if DEBUG
+                    .background { if TapWatch.arrive != nil { TapWatch.Mark(id: c.question) } }
+                    #endif
+            case .pending:
+                AskPlaceholder(text: "Writing a question…")
+            case .unreadable:
+                AskPlaceholder(text: "A question that could not be read. Answer in the chat.")
+            case .text:
+                EmptyView()
+            }
+        }
+    }
 }
 
-/// The desktop's ```ask block: a question with tappable options.
+/// Where a question will be once it has been written (or the note that it could not be read).
+struct AskPlaceholder: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "list.bullet.circle").foregroundStyle(Theme.textTertiary)
+            Text(text).superFont(13).foregroundStyle(Theme.textTertiary)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ask-placeholder")
+    }
+}
+
+/// The desktop's ```ask block: a question with tappable options. One tap answers a single-choice
+/// question; several are ticked and sent together. Once answered, the pick stays marked, the rest
+/// dim, and nothing more can be sent from it.
 struct ChoicesView: View {
     let choices: MarkdownParser.Choices
-    let choose: (String) -> Void
+    /// Where it stands: open, picked (and whether that has arrived), or not sent. Held outside this
+    /// view, which may be built again at any moment.
+    var shown = AskShown()
+    /// "Try again" after an answer that was not sent.
+    var retry: () -> Void = {}
+    let choose: ([String]) -> Void
+    /// "Not now": put the question aside without answering. Nothing is sent and the agent keeps
+    /// asking; nil where the question cannot be put aside (inside the chat's own history).
+    var dismiss: (() -> Void)? = nil
+    /// The Conductor's small card: a description is one line, cleanly cut, and the rows are tighter.
+    var compact = false
     @State private var picked: Set<String> = []
+    @Environment(\.highlightRequest) private var highlight
+
+    private var done: Set<String>? { shown.done }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !choices.question.isEmpty {
                 Text(choices.question).superFont(14, weight: .medium).foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
             }
-            ForEach(choices.options, id: \.label) { opt in
-                Button {
-                    Haptics.tap()
-                    if choices.multiple {
-                        if picked.contains(opt.label) { picked.remove(opt.label) } else { picked.insert(opt.label) }
-                    } else { choose(opt.label) }
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(opt.label).superFont(14, weight: .medium).foregroundStyle(Theme.textPrimary)
-                            if let h = opt.hint, !h.isEmpty { Text(h).superFont(12).foregroundStyle(Theme.textSecondary) }
-                        }
-                        Spacer()
-                        Image(systemName: choices.multiple ? (picked.contains(opt.label) ? "checkmark.circle.fill" : "circle") : "arrow.right")
-                            .foregroundStyle(picked.contains(opt.label) ? Theme.accent : Theme.textTertiary)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.borderStrong))
-                }
-                .buttonStyle(.plain)
-            }
-            if choices.multiple {
+            ForEach(choices.options, id: \.label) { opt in option(opt) }
+            if choices.multiple && done == nil {
                 // The one thing left to do once the boxes are ticked, so it
                 // looks like it: as plain text under the options it read as a
                 // caption and was missed.
-                Button { choose(picked.sorted().joined(separator: ", ")) } label: {
+                Button { send(choices.options.map(\.label).filter(picked.contains)) } label: {
                     Text(picked.isEmpty ? "Pick one or more" : "Send \(picked.count) choice\(picked.count == 1 ? "" : "s")")
                         .superFont(15, weight: .semibold)
                         .frame(maxWidth: .infinity)
@@ -539,9 +777,98 @@ struct ChoicesView: View {
                 .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                 .disabled(picked.isEmpty)
                 .padding(.top, 2)
+                .accessibilityIdentifier("ask-send")
+            }
+            if let f = shown.failure {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("“\(f.answer)” was not sent: \(f.why).", systemImage: "exclamationmark.triangle")
+                        .superFont(12.5, weight: .medium).foregroundStyle(Theme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("ask-failed")
+                    Button { Haptics.tap(); retry() } label: {
+                        Text("Try again").superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                            .frame(minHeight: 40).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Sends the same answer again")
+                    .accessibilityIdentifier("ask-retry")
+                }
+            }
+            if done == nil, let dismiss {
+                Button { Haptics.tap(); dismiss() } label: {
+                    Text("Not now").superFont(14, weight: .medium).foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Hides this question. Nothing is sent; the agent keeps waiting and you can answer it later from the agent.")
+                .accessibilityIdentifier("ask-dismiss")
+            }
+            if shown.failure == nil, let done {
+                Label(shown.note ?? (done.isEmpty ? "Answered" : "Sent"), systemImage: onItsWay ? "clock" : "checkmark")
+                    .superFont(11.5, weight: .medium).foregroundStyle(Theme.textTertiary)
+                    .accessibilityIdentifier("ask-answered")
             }
         }
         .padding(.leading, 4)
+        .modifier(RequestGlow(on: highlight && done == nil))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ask-block")
+    }
+
+    private func send(_ labels: [String]) {
+        guard done == nil, !labels.isEmpty else { return }
+        choose(labels)
+    }
+    private var onItsWay: Bool { shown.onItsWay }
+
+    private func option(_ opt: AskChoices.Option) -> some View {
+        let isDone = done != nil
+        let chosen = done?.contains(opt.label) == true
+        let ticked = picked.contains(opt.label)
+        let icon = chosen ? "checkmark.circle.fill"
+            : choices.multiple ? (ticked ? "checkmark.square.fill" : "square") : "arrow.right"
+        return Button {
+            guard !isDone else { return }
+            Haptics.tap()
+            if choices.multiple {
+                if ticked { picked.remove(opt.label) } else { picked.insert(opt.label) }
+            } else {
+                send([opt.label])
+            }
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(opt.label).superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let h = opt.hint, !h.isEmpty {
+                        Text(h).superFont(12).foregroundStyle(Theme.textSecondary)
+                            .lineLimit(compact ? 1 : nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 4)
+                if !isDone || chosen {
+                    Image(systemName: icon)
+                        .foregroundStyle(chosen || ticked ? Theme.accent : Theme.textTertiary)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, compact ? 7 : 10)
+            .frame(minHeight: compact ? 40 : 44)
+            .background(chosen ? Theme.accent.opacity(0.10) : Theme.card,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(chosen ? Theme.accent.opacity(0.6) : Theme.borderStrong))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .opacity(isDone && !chosen ? 0.45 : 1)
+        .allowsHitTesting(!isDone)
+        .accessibilityLabel(opt.hint.map { "\(opt.label), \($0)" } ?? opt.label)
+        .accessibilityAddTraits(chosen || ticked ? .isSelected : [])
+        .accessibilityHint(isDone ? (chosen ? "Your answer" : "Not chosen")
+                           : choices.multiple ? "Ticks this option" : "Sends this answer")
+        .accessibilityIdentifier("ask-option")
     }
 }
 
@@ -552,11 +879,56 @@ struct ApprovalCard: View {
     /// "handoff": the agent is stuck on something only a person can do (a
     /// captcha, a login) and waits for Done — not a yes/no on an action.
     var kind: String = "guardrail"
+    /// The Mac's plain sentence ("Wants to run: git status") and why it needs care ("force push").
+    var line: String? = nil
+    var risk: String? = nil
+    /// The Mac's own reason to ask here; it takes such a yes for this one alone.
+    var why: String? = nil
+    var expiresAt: Double = 0
+    /// Not answered yet, as far as the conversation says.
     let pending: Bool
-    let answer: (String, Bool) -> Void
+    var end: ApprovalStates.End? = nil
+    /// Its place in the chat. A stable Mac gives an id again after each start (ApprovalStates): the half second that
+    /// a new card takes no tap is this request's, and an older card's place is its own.
+    var seq = 0
+    var newest = true
+    /// Id, yes or no, and whether the yes is for the rest of the turn.
+    let answer: (String, Bool, Bool) -> Void
+    var again: () async throws -> Void = {}
+    /// Face ID before a yes that needs it (`isMacOnly`); true when it passed.
+    var verify: () async -> Bool = { true }
+
+    @Environment(\.highlightRequest) private var highlight
+    @Environment(\.answerRest) private var rest
+
+    /// Not while the card only just came, or moved, under the finger.
+    private func decide(_ approve: Bool, turn: Bool = false) {
+        if rest?.takesAnswer(id) != false { answer(id, approve, turn) }
+    }
 
     var body: some View {
-        if kind == "handoff" { handoff } else { approval }
+        Group { if kind == "handoff" { handoff } else { approval } }
+            .modifier(AnswerPlace(rest: rest, key: newest ? id : "\(id)@\(seq)", request: waiting ? "\(id)@\(seq)" : nil))
+            #if DEBUG
+            .background { if TapWatch.arrive != nil { TapWatch.Mark(id: id) } }
+            #endif
+            .modifier(RequestGlow(on: highlight && waiting))
+            .modifier(RequestClock(until: expiresAt > 0 ? Date(timeIntervalSince1970: expiresAt / 1000) : .distantFuture, over: $over))
+    }
+
+    @State private var over = false
+    private var waiting: Bool { pending && !over }
+    private var expired: Bool { end?.outcome == .expired || (pending && over) }
+
+    /// "Allow for this turn" answers the check on what a page may have planted, and only that: the one
+    /// place where the Mac's agent cards have it, and never for the Mac itself, a key or a login.
+    nonisolated static func offersTurn(kind: String, toolName: String, why: String? = nil) -> Bool {
+        kind == "guardrail" && why == nil && !isMacOnly(toolName)
+            && !["run_with_key", "sign_in", "ask_for_key"].contains { toolName.hasSuffix("__\($0)") }
+    }
+
+    private var overLine: some View {
+        ExpiredLine(again: end?.again == true ? again : nil, withdrawn: end?.withdrawn == true)
     }
 
     private var handoff: some View {
@@ -564,58 +936,89 @@ struct ApprovalCard: View {
             Label("The agent needs you", systemImage: "hand.raised")
                 .superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
             Text(preview).superFont(14).foregroundStyle(Theme.textPrimary)
-            if pending {
+            if waiting {
                 HStack(spacing: 8) {
-                    Button { answer(id, false) } label: { Text("Skip").frame(maxWidth: .infinity) }
+                    Button { decide(false) } label: { Text("Skip").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered)
-                    Button { answer(id, true) } label: { Text("Done").frame(maxWidth: .infinity) }
+                    Button { decide(true) } label: { Text("Done").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
                 }
+            } else if expired {
+                overLine
             }
         }
         .padding(12)
-        .background(Theme.needsYou.opacity(pending ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(pending ? 0.5 : 0.15)))
+        .background(Theme.needsYou.opacity(waiting ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(waiting ? 0.5 : 0.15)))
     }
 
     private var approval: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(pending ? "Claude wants to \(verb)" : "Asked to \(verb)", systemImage: "hand.raised")
+            Label(title, systemImage: "hand.raised")
                 .superFont(14, weight: .semibold).foregroundStyle(Theme.textPrimary)
-            Text(preview)
-                .superFont(12, design: .monospaced)
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(6)
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            if pending {
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("approval-line")
+            if let risk, !risk.isEmpty {
+                CarefulTag(risk: risk)
+            }
+            if let why, !why.isEmpty {
+                Text(why).superFont(13).foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("approval-why")
+            }
+            CommandBox(text: preview)
+            if waiting {
+                // Allow first, then Deny: the Mac's words and order wherever a permission shows.
                 HStack(spacing: 8) {
-                    Button { answer(id, false) } label: { Text("Deny").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered).tint(Theme.danger)
-                    if !Self.isMacOnly(toolName) {
-                        Button { answer(id, true) } label: { Text("Approve").frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
+                    Button {
+                        guard rest?.takesAnswer(id) != false else { return }
+                        Task {
+                            if Self.isMacOnly(toolName) { guard await verify() else { return } }
+                            answer(id, true, false)
+                        }
+                    } label: {
+                        Label("Allow", systemImage: Self.isMacOnly(toolName) ? "faceid" : "checkmark")
+                            .labelStyle(.titleOnly).frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg)
+                    Button { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).tint(Theme.danger)
                 }
-                // The Mac takes this yes only from someone at it, who can see
-                // the screen and stop the agent; the phone can still say no.
+                if Self.offersTurn(kind: kind, toolName: toolName, why: why) {
+                    Button { decide(true, turn: true) } label: {
+                        Text("Allow for this turn").superFont(13, weight: .medium).foregroundStyle(Theme.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Allows this and anything else the check would stop until the agent's turn ends")
+                    .accessibilityIdentifier("approval-turn")
+                }
+                // Control of the Mac's mouse and keyboard: this phone's Face ID
+                // comes first, and ⌥Esc at the Mac stops it at any time.
                 if Self.isMacOnly(toolName) {
-                    Text("Allow this on your Mac.")
+                    Text("Face ID first. ⌥Esc on your Mac stops it at any time.")
                         .superFont(12).foregroundStyle(Theme.textSecondary)
                         .accessibilityIdentifier("approval-mac-only")
                 }
+            } else if expired {
+                overLine
             }
         }
         .padding(12)
-        .background(Theme.needsYou.opacity(pending ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(pending ? 0.5 : 0.15)))
+        .background(Theme.needsYou.opacity(waiting ? 0.12 : 0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(waiting ? 0.5 : 0.15)))
     }
 
     /// Requests the Mac will only take a yes for at the Mac itself: letting an
     /// agent work its mouse and keyboard.
-    static func isMacOnly(_ toolName: String) -> Bool {
+    nonisolated static func isMacOnly(_ toolName: String) -> Bool {
         toolName == "mcp__cove-browser__computer_use"
+    }
+
+    private var title: String {
+        guard let line, !line.isEmpty else { return waiting ? "Claude wants to \(verb)" : "Asked to \(verb)" }
+        return waiting ? "Claude \(line.replacingOccurrences(of: "Wants to", with: "wants to", options: .anchored))"
+            : line.replacingOccurrences(of: "Wants to", with: "Asked to", options: .anchored)
     }
 
     private var verb: String {
@@ -635,6 +1038,8 @@ struct OutgoingRow: View {
     let message: Outgoing
     let retry: () -> Void
     let discard: () -> Void
+    /// An edit the Mac would not make: the same words as a message of their own.
+    var asNew: () -> Void = {}
 
     var body: some View {
         HStack {
@@ -658,6 +1063,7 @@ struct OutgoingRow: View {
                                             .stroke(Theme.border, lineWidth: 1)
                                     }
                                     .opacity(failed ? 0.55 : 1)
+                                    .accessibilityLabel("Sent photo")
                             }
                         }
                     }
@@ -682,9 +1088,17 @@ struct OutgoingRow: View {
                         Label("Waiting for the Mac", systemImage: "clock")
                     case .sending:
                         Label("Sending", systemImage: "arrow.up.circle")
+                    case .sent:
+                        // The Mac has it; the bubble gives way to the conversation's own copy as it arrives.
+                        Label("Delivered", systemImage: "checkmark")
                     case .failed(let why):
-                        Text("Not delivered · \(why)").lineLimit(1)
+                        Text((message.unconfirmed ? "Not confirmed · " : "Not delivered · ") + why)
+                            .lineLimit(3).multilineTextAlignment(.trailing)
                         Button("Retry", action: retry).foregroundStyle(Theme.textPrimary)
+                        if message.edits != nil {
+                            Button("Send as new", action: asNew).foregroundStyle(Theme.textPrimary)
+                                .accessibilityIdentifier("edit-as-new")
+                        }
                         Button("Discard", action: discard).foregroundStyle(Theme.textPrimary)
                     }
                 }
@@ -729,8 +1143,7 @@ struct ReplyBar: View {
                 Text(quote.role == .user ? "Replying to you" : "Replying to the agent")
                     .superFont(11, weight: .semibold)
                     .foregroundStyle(Theme.accent)
-                Text(quote.text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                        .trimmingCharacters(in: .whitespacesAndNewlines))
+                Text(quote.text.collapsingWhitespace)
                     .superFont(12.5)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
@@ -743,7 +1156,7 @@ struct ReplyBar: View {
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.hoverPlain)
             .accessibilityLabel("Cancel reply")
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
@@ -769,8 +1182,7 @@ struct ReplyQuoteChip: View {
                 Text(quote.role == .user ? "You" : "Agent")
                     .superFont(11, weight: .semibold)
                     .foregroundStyle(Theme.accent)
-                Text(quote.text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                        .trimmingCharacters(in: .whitespacesAndNewlines))
+                Text(quote.text.collapsingWhitespace)
                     .superFont(12.5)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(2)
@@ -785,6 +1197,12 @@ struct ReplyQuoteChip: View {
 
 struct ConnectionFloat: View {
     let connection: Connection
+    /// Shown only once a drop lasts: a reconnect that takes a second (the app
+    /// coming back to the front, the Mac's link coming back) is not news, and
+    /// a pill flashing up and away for it read as something being wrong.
+    @State private var shown = false
+    /// Connecting for longer than a reconnect takes: offer Retry beside the spinner.
+    @State private var stuck = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -793,13 +1211,17 @@ struct ConnectionFloat: View {
             } else {
                 Circle().fill(Theme.needsYou).frame(width: 7, height: 7)
             }
-            Text(ConnectionPill.label(for: connection.state))
+            Text(ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
                 .superFont(12.5, weight: .medium)
                 .foregroundStyle(Theme.textSecondary)
-            if connection.state != .connecting {
-                Button("Retry") { connection.connect() }
-                    .superFont(12.5, weight: .semibold)
-                    .tint(Theme.textPrimary)
+            if connection.state != .connecting || stuck {
+                Button { connection.retryNow() } label: {
+                    // A 44 pt target around the word, without making the pill itself any taller.
+                    Text("Retry").padding(.vertical, 14).padding(.horizontal, 10).contentShape(Rectangle())
+                }
+                .superFont(12.5, weight: .semibold)
+                .tint(Theme.textPrimary)
+                .padding(.vertical, -14).padding(.horizontal, -10)
             }
         }
         .padding(.horizontal, 14)
@@ -807,6 +1229,19 @@ struct ConnectionFloat: View {
         .background(.thinMaterial, in: Capsule())
         .overlay { Capsule().stroke(Theme.border, lineWidth: 1) }
         .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .animation(AppMotion.animation(.change), value: shown)
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { shown = true }
+        }
+        .task(id: connection.state) {
+            stuck = false
+            guard connection.state == .connecting else { return }
+            try? await Task.sleep(for: ConnectionPill.retryAfter)
+            if !Task.isCancelled { stuck = true }
+        }
     }
 }
 
@@ -826,64 +1261,84 @@ struct SentImagesRow: View {
     let messageId: String
     let count: Int
     @State private var shots: [UIImage] = []
-    @State private var viewerIndex: Int?
+    /// Nothing could be found, here or on the Mac: only then is it the grey line of text.
+    @State private var missing = false
+    @Environment(\.chatGallery) private var gallery
 
     var body: some View {
         Group {
             if count > 0 {
-                if shots.isEmpty {
+                if missing {
                     Text("\(count) image\(count == 1 ? "" : "s")")
                         .superFont(11).foregroundStyle(Theme.textTertiary)
                 } else {
+                    // The grid has its final shape from the first frame: a square tile per picture
+                    // (a plain tile until the picture is read and decoded). The row used to be one
+                    // line of text and grew to 130-270 pt when the thumbnail arrived, which slid
+                    // everything below it, and, above the reader, the reader's own page.
                     // A horizontal row of four 132pt thumbnails is wider than
                     // every phone. SwiftUI then widened the whole transcript
                     // to fit it, taking the composer and controls off-screen.
                     // One image keeps the generous preview; several become a
                     // two-column square grid capped by the proposed chat width.
+                    let tiles = shots.isEmpty ? count : shots.count
                     LazyVGrid(
                         columns: Array(repeating: GridItem(.flexible(), spacing: 6),
-                                       count: shots.count == 1 ? 1 : 2),
+                                       count: tiles == 1 ? 1 : 2),
                         spacing: 6
                     ) {
-                        ForEach(Array(shots.enumerated()), id: \.offset) { i, image in
-                            Image(uiImage: image)
-                                .resizable().scaledToFill()
-                                .aspectRatio(1, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .stroke(Theme.border, lineWidth: 1)
-                                }
-                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .onTapGesture { viewerIndex = i }
+                        ForEach(0..<tiles, id: \.self) { i in
+                            if i < shots.count {
+                                Image(uiImage: shots[i])
+                                    .resizable().scaledToFill()
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(Theme.border, lineWidth: 1)
+                                    }
+                                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .accessibilityLabel("Sent photo")
+                                    .onTapGesture {
+                                        ImageViewer.present(shots, at: i, gallery: gallery,
+                                                            sources: shots.indices.map { .sent(messageId: messageId, index: $0) })
+                                    }
+                                    .draggable(Image(uiImage: shots[i]))
+                            } else {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Theme.hover)
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(Theme.border, lineWidth: 1)
+                                    }
+                            }
                         }
                     }
-                    .frame(maxWidth: shots.count == 1 ? 132 : 270)
+                    .frame(maxWidth: tiles == 1 ? 132 : 270)
                     .accessibilityLabel("\(count) image\(count == 1 ? "" : "s")")
-                    .fullScreenCover(item: Binding(
-                        get: { viewerIndex.map { IdentifiedInt(value: $0) } },
-                        set: { viewerIndex = $0?.value }
-                    )) { start in
-                        ImageViewerSheet(images: shots, index: start.value)
-                    }
                 }
             }
         }
         .task(id: messageId) {
             guard count > 0, shots.isEmpty else { return }
-            let found = SentImages.load(messageId: messageId, count: count)
+            // Read and decoded off the main thread: a decode on it, in the frame the row scrolled
+            // into, was a 400-600 ms stall with a few pictures in view.
+            let id = messageId, n = count
+            let found = await Task.detached(priority: .userInitiated) {
+                SentImages.load(messageId: id, count: n).map { $0.preparingForDisplay() ?? $0 }
+            }.value
             if !found.isEmpty { shots = found; return }
             // Nothing local: this message came from the Mac, or the cache was
             // reclaimed. The Mac keeps a thumbnail beside the log for exactly
             // this — ask for it rather than showing "1 image" as grey text.
             var fetched: [UIImage] = []
             for i in 0..<count {
-                guard let wire = try? await connection.chatImage(messageId: messageId, index: i),
-                      let data = Data(base64Encoded: wire.data),
+                guard let data = await connection.cachedChatImage(messageId: messageId, index: i),
                       let image = UIImage(data: data) else { continue }
-                fetched.append(image)
+                fetched.append(await image.byPreparingForDisplay() ?? image)
             }
-            if !fetched.isEmpty { shots = fetched }
+            if fetched.isEmpty { missing = true } else { shots = fetched }
         }
     }
 }
@@ -971,16 +1426,22 @@ struct FileHandoffCard: View {
         return ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp"].contains(ext)
     }
 
+    private var isPDF: Bool {
+        mediaType == "application/pdf" || (path as NSString).pathExtension.lowercased() == "pdf"
+    }
+
     @ViewBuilder
     var body: some View {
-        if isImage, let workspaceId {
+        if isPDF, workspaceId != nil {
+            PDFCard(connection: connection, chatId: chatId, path: path, title: name)
+        } else if isImage, let workspaceId {
             FileImagePreview(connection: connection, workspaceId: workspaceId, path: path,
                              chatId: chatId, name: name) { card }
         } else if let workspaceId {
             NavigationLink(value: FileRef(workspaceId: workspaceId, path: path, chatId: chatId)) {
                 card
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.hoverPlain)
         } else {
             card
         }
@@ -990,7 +1451,7 @@ struct FileHandoffCard: View {
 /// The transcript is lazy: scrolling a picture off and back on would pull it
 /// from the Mac again without this. Lives outside FileImagePreview because a
 /// generic type cannot hold a static stored property.
-@MainActor private enum FileImageCache {
+@MainActor enum FileImageCache {
     static var images: [String: UIImage] = [:]
 }
 
@@ -1006,7 +1467,7 @@ private struct FileImagePreview<Fallback: View>: View {
     let name: String
     @ViewBuilder let fallback: () -> Fallback
     @State private var image: UIImage?
-    @State private var viewing = false
+    @Environment(\.chatGallery) private var gallery
 
     private var key: String { "\(workspaceId)|\(chatId)|\(path)" }
 
@@ -1014,16 +1475,23 @@ private struct FileImagePreview<Fallback: View>: View {
         Group {
             if let image {
                 VStack(alignment: .leading, spacing: 4) {
+                    // Its own shape, so the border is round the picture and not
+                    // round an empty box beside it (see MarkdownImage.fitted).
+                    let size = MarkdownImage.fitted(image.size, within: CGSize(width: 280, height: 360))
                     Image(uiImage: image)
-                        .resizable().scaledToFit()
-                        .frame(maxWidth: 280, maxHeight: 360, alignment: .leading)
+                        .resizable().scaledToFill()
+                        .frame(width: size.width, height: size.height)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .stroke(Theme.border, lineWidth: 1)
                         }
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .onTapGesture { viewing = true }
+                        .onTapGesture {
+                            ImageViewer.present([image], gallery: gallery,
+                                                sources: [.file(workspaceId: workspaceId, path: path, chatId: chatId)])
+                        }
+                        .draggable(Image(uiImage: image))
                         .contextMenu {
                             NavigationLink(value: FileRef(workspaceId: workspaceId, path: path, chatId: chatId)) {
                                 Label("Open file", systemImage: "doc")
@@ -1039,24 +1507,201 @@ private struct FileImagePreview<Fallback: View>: View {
                         .padding(.horizontal, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .fullScreenCover(isPresented: $viewing) {
-                    ImageViewerSheet(images: [image], index: 0)
-                }
             } else {
                 NavigationLink(value: FileRef(workspaceId: workspaceId, path: path, chatId: chatId)) {
                     fallback()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.hoverPlain)
             }
         }
         .task(id: key) {
             if let hit = FileImageCache.images[key] { image = hit; return }
-            guard case let .image(_, _, _, b64)? = try? await connection.readFile(
-                      workspaceId: workspaceId, path: path, chatId: chatId),
-                  let data = Data(base64Encoded: b64),
-                  let ui = UIImage(data: data) else { return }
+            guard let data = await connection.cachedFileImage(workspaceId: workspaceId, chatId: chatId, path: path),
+                  let raw = UIImage(data: data) else { return }
+            let ui = await raw.byPreparingForDisplay() ?? raw
             FileImageCache.images[key] = ui
             image = ui
         }
+    }
+}
+
+// MARK: Swipe to reply
+
+extension View {
+    /// Drag a message to the right to answer it, the way Messages and WhatsApp
+    /// do. The hold menu's Reply was the only way in, and nothing on screen
+    /// said it was there.
+    func swipeToReply(_ reply: @escaping () -> Void) -> some View {
+        modifier(SwipeToReply(reply: reply))
+    }
+}
+
+/// The message follows the finger a little way to the right; an arrow comes
+/// in behind it, and letting go past the mark answers it.
+struct SwipeToReply: ViewModifier {
+    let reply: () -> Void
+    @State private var offset: CGFloat = 0
+    @State private var armed = false
+    /// How far it has to go before letting go replies.
+    static let trigger: CGFloat = 56
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: offset)
+            .background(alignment: .leading) {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .superFont(13)
+                    .foregroundStyle(armed ? Theme.accentFg : Theme.textSecondary)
+                    .frame(width: 30, height: 30)
+                    .background(armed ? Theme.accent : Theme.card, in: Circle())
+                    .scaleEffect(armed ? 1 : 0.8)
+                    .opacity(Double(min(1, offset / Self.trigger)))
+                    .offset(x: offset - 38)
+                    .accessibilityHidden(true)
+            }
+            .gesture(ReplyPan(
+                changed: { x in
+                    // Past the mark it slows, as if on a spring.
+                    let t = Self.trigger
+                    offset = x <= t ? x : t + (x - t) * 0.25
+                    let now = x >= t
+                    if now != armed {
+                        armed = now
+                        if now { Haptics.tap() }
+                    }
+                },
+                ended: { x in
+                    if x >= Self.trigger { reply() }
+                    armed = false
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { offset = 0 }
+                }
+            ))
+            .accessibilityAction(named: "Reply", reply)
+    }
+}
+
+/// A pan that only starts for a drag to the right that is mostly sideways, so
+/// scrolling the conversation, the hold menu and Back's edge swipe are left
+/// alone.
+struct ReplyPan: UIGestureRecognizerRepresentable {
+    var changed: (CGFloat) -> Void
+    var ended: (CGFloat) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let g = UIPanGestureRecognizer()
+        g.delegate = context.coordinator
+        return g
+    }
+
+    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
+        let x = max(0, g.translation(in: g.view).x)
+        switch g.state {
+        case .began, .changed: changed(x)
+        case .ended: ended(x)
+        case .cancelled, .failed: ended(0)
+        default: break
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer else { return false }
+            let v = pan.velocity(in: pan.view)
+            guard v.x > 0, abs(v.x) > abs(v.y) * 1.5 else { return false }
+            // Not from the left of the screen: that is Back. Judged by where the finger
+            // LANDED (the pan only begins a little way into the drag, so its current spot was
+            // already past the old 24 pt strip), with a strip wide enough for a thumb that
+            // aims for the edge and lands a little inside it.
+            if let window = pan.view?.window {
+                let now = pan.location(in: window)
+                let moved = pan.translation(in: window)
+                if now.x - moved.x < 56 { return false }
+            }
+            return true
+        }
+    }
+}
+
+
+/// A routing receipt in Main, the Mac's way: ↳ Sent to [tile] Fix the header [#101], the message under it.
+/// Tapping the agent opens the Agents list with its row pulsed.
+struct ReceiptCard: View {
+    let look: ConductorReceipt.Look
+    let head: String
+    let target: ConductorReceipt.Target?
+    let preview: String
+    let fallback: String
+    @Environment(\.openAgent) private var openAgent
+    @State private var openText = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(look.mark).superFont(13, weight: .bold).foregroundStyle(look.green ? Color(red: 0.184, green: 0.706, blue: 0.478) : Theme.textSecondary)
+                Text(head).superFont(13, weight: .semibold).foregroundStyle(look.green ? Color(red: 0.184, green: 0.706, blue: 0.478) : Theme.textPrimary)
+                if let target {
+                    Button {
+                        Haptics.tap()
+                        if let id = target.chatId { openAgent(id) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            AgentTile(topic: AgentTopic.of(title: target.title ?? "", icon: nil), size: 18)
+                            if let title = target.title { Text(title).superFont(13, weight: .semibold).foregroundStyle(Theme.textPrimary).lineLimit(1) }
+                            if let n = target.number { Text("#\(n)").superFont(11, weight: .medium).foregroundStyle(Theme.textSecondary)
+                                .padding(.horizontal, 6).background(Theme.hover, in: Capsule()) }
+                        }
+                        .padding(.vertical, 2).padding(.horizontal, 3).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens this agent in the Agents list")
+                } else if !fallback.isEmpty {
+                    Text(fallback).superFont(13).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                }
+            }
+            if !preview.isEmpty {
+                Text(preview).superFont(12).foregroundStyle(Theme.textTertiary)
+                    .lineLimit(openText ? nil : 1).padding(.leading, 20)
+                    .onTapGesture { openText.toggle() }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("conductor-receipt")
+    }
+}
+
+
+/// What the Conductor sent an agent: the assistant's calm fill with a hairline, and a
+/// small "◆ From the Conductor" over the words, so it never reads as something you typed.
+struct ConductorSentBubble: View {
+    let text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Text("◆").font(.system(size: 8)).accessibilityHidden(true)
+                Text("FROM THE CONDUCTOR").superFont(10.5, weight: .semibold).tracking(0.4)
+            }
+            .foregroundStyle(Theme.textTertiary)
+            Group {
+                if AgentChips.hasRefs(text) {
+                    Text(AgentChips.attributed(text, chipBackground: Theme.border))
+                } else {
+                    Text(text)
+                }
+            }
+            .superFont(15.5)
+            .foregroundStyle(Theme.textPrimary)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(Theme.assistantBubble, in: RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("From the Conductor: \(text)")
+        .accessibilityIdentifier("from-conductor-bubble")
     }
 }

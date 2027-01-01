@@ -28,6 +28,20 @@ final class SidebarChatsTests: XCTestCase {
         add(shot)
     }
 
+    /// Conductor is the first section of the first page, above Pinned (the Mac's order).
+    func testConductorIsAbovePinned() {
+        let app = launch(["-withConductor"])
+        let header = app.descendants(matching: .any).matching(identifier: "conductor-header").firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "the Conductor section is listed")
+        let pinned = app.staticTexts["Read the pricing page back to me"]
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
+        XCTAssertLessThan(header.frame.minY, pinned.frame.minY, "Conductor above Pinned")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "sidebar-conductor-first"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testFoldingPutsThemAwayAndSaysHowMany() {
         let app = launch()
         let chat = app.staticTexts["Rename the screenshots on my desktop"]
@@ -45,9 +59,30 @@ final class SidebarChatsTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Loose chat 8"].exists, "only the newest six are listed")
         let all = app.buttons["Show all 9"]
         // Below the fold on a phone: the list only realises what is on screen.
-        if !all.waitForExistence(timeout: 2) { app.swipeUp() }
-        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.reveal(all).exists)
         all.tap()
         XCTAssertTrue(app.staticTexts["Loose chat 8"].waitForExistence(timeout: 5), "the full list has the rest")
+    }
+
+    func testTheMacsBatteryIsShownBesideTheLivePill() {
+        let app = launch(["-withBattery"])
+        let battery = app.descendants(matching: .any).matching(identifier: "mac-battery").firstMatch
+        XCTAssertTrue(battery.waitForExistence(timeout: 10))
+        XCTAssertEqual(battery.label, "Mac battery 83 percent")
+    }
+
+    func testSettingsListsTheMacsSkillsClaudeAiIncluded() {
+        let app = launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let skills = app.buttons["settings-skills"]
+        // Below the accounts' usage: scrolled to.
+        for _ in 0..<6 where !skills.isHittable { app.swipeUp() }
+        XCTAssertTrue(skills.waitForExistence(timeout: 5))
+        skills.tap()
+        XCTAssertTrue(app.staticTexts["From claude.ai"].waitForExistence(timeout: 5) || app.staticTexts["FROM CLAUDE.AI"].exists)
+        XCTAssertTrue(app.staticTexts["/pdf"].exists)
+        XCTAssertTrue(app.staticTexts["/release"].exists)
     }
 }

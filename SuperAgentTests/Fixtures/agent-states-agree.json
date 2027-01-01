@@ -1,0 +1,196 @@
+[
+  {
+    "name": "clean DONE",
+    "session": {
+      "status": "idle",
+      "state": "done",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "done",
+    "label": "Done"
+  },
+  {
+    "name": "DONE with a question",
+    "session": {
+      "status": "idle",
+      "state": "waiting",
+      "stateWhy": "asks you: Shall I cut a beta?",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "waiting",
+    "label": "Waiting · asks you: Shall I cut a beta?"
+  },
+  {
+    "name": "DONE with an offer",
+    "session": {
+      "status": "idle",
+      "state": "waiting",
+      "stateWhy": "asks you: Want me to do the iPad too?",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "waiting",
+    "label": "Waiting · asks you: Want me to do the iPad too?"
+  },
+  {
+    "name": "DONE with work left",
+    "session": {
+      "status": "idle",
+      "state": "waiting",
+      "stateWhy": "left open: The footer is not fixed yet",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "waiting",
+    "label": "Waiting · left open: The footer is not fixed yet"
+  },
+  {
+    "name": "DONE with a check for the person",
+    "session": {
+      "status": "idle",
+      "state": "ready",
+      "stateWhy": "Not verified: the iPad",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "ready",
+    "label": "Ready to check · Not verified: the iPad"
+  },
+  {
+    "name": "READY TO CHECK",
+    "session": {
+      "status": "idle",
+      "state": "ready",
+      "stateWhy": "try it in TestFlight 233",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "ready",
+    "label": "Ready to check · try it in TestFlight 233"
+  },
+  {
+    "name": "DONE, commits not on main",
+    "session": {
+      "status": "idle",
+      "state": "waiting",
+      "stateWhy": "not on main yet",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "waiting",
+    "label": "Waiting · not on main yet"
+  },
+  {
+    "name": "DONE, in a release",
+    "session": {
+      "status": "idle",
+      "state": "done",
+      "stateWhy": "in beta.87",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "done",
+    "label": "Done · in beta.87"
+  },
+  {
+    "name": "no DONE line",
+    "session": {
+      "status": "idle",
+      "state": "idle",
+      "stateWhy": "no DONE line",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "idle",
+    "label": "Stopped · no DONE line"
+  },
+  {
+    "name": "WAITING ON you",
+    "session": {
+      "status": "idle",
+      "state": "ready",
+      "stateWhy": "install the build",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "ready",
+    "label": "Ready to check · install the build"
+  },
+  {
+    "name": "ask block",
+    "session": {
+      "status": "needs-you",
+      "state": "needs-you",
+      "stateWhy": "asks you to choose",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "needs-you",
+    "label": "Needs you"
+  },
+  {
+    "name": "DONE then a new message",
+    "session": {
+      "status": "idle",
+      "state": "waiting",
+      "stateWhy": "a new message",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "waiting",
+    "label": "Waiting for it to pick up a new message"
+  },
+  {
+    "name": "stopped on an error",
+    "session": {
+      "status": "idle",
+      "state": "idle",
+      "stateWhy": "stopped on an error",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "idle",
+    "label": "Stopped · stopped on an error"
+  },
+  {
+    "name": "usage limit",
+    "session": {
+      "status": "idle",
+      "state": "waiting",
+      "stateWhy": "usage limit",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "waiting",
+    "label": "Waiting for the usage limit to reset"
+  },
+  {
+    "name": "working",
+    "session": {
+      "status": "working",
+      "state": "working",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "working",
+    "label": "Working"
+  },
+  {
+    "name": "sub-agents running",
+    "session": {
+      "status": "working",
+      "state": "working",
+      "stateWhy": "2 sub-agents running",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "working",
+    "label": "Working · 2 sub-agents running"
+  },
+  {
+    "name": "person marked Later",
+    "session": {
+      "status": "idle",
+      "state": "later",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "later",
+    "label": "Later"
+  },
+  {
+    "name": "person marked done",
+    "session": {
+      "status": "idle",
+      "state": "done",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "done",
+    "label": "Done"
+  }
+]

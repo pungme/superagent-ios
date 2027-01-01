@@ -15,6 +15,8 @@ enum MarkdownBlock: Equatable {
     case table([String])
     /// `![alt](src)` alone on a line: a picture the agent put in its reply.
     case image(alt: String, src: String)
+    /// `[label](path.pdf)` or `![label](path.pdf)` alone on a line: a PDF to open.
+    case pdf(label: String, src: String)
 }
 
 enum MarkdownParser {
@@ -63,6 +65,7 @@ enum MarkdownParser {
                 continue
             }
             if trimmed.isEmpty { flush(); continue }
+            if let pdf = pdf(trimmed) { flush(); blocks.append(pdf); continue }
             if let img = image(trimmed) { flush(); blocks.append(img); continue }
             if let h = heading(trimmed) { flush(); blocks.append(h); continue }
             if trimmed == "---" || trimmed == "***" || trimmed == "___" { flush(); blocks.append(.rule); continue }
@@ -101,6 +104,14 @@ enum MarkdownParser {
         }
         flush()
         return blocks
+    }
+
+    /// A link or picture line whose target is a local .pdf (not a web address).
+    private static func pdf(_ s: String) -> MarkdownBlock? {
+        guard let m = s.wholeMatch(of: /!?\[([^\]]*)\]\(\s*<?([^<>()]+?\.[pP][dD][fF])>?\s*\)/) else { return nil }
+        let src = String(m.2).trimmingCharacters(in: .whitespaces)
+        if src.lowercased().hasPrefix("http://") || src.lowercased().hasPrefix("https://") { return nil }
+        return .pdf(label: String(m.1), src: src)
     }
 
     private static func image(_ s: String) -> MarkdownBlock? {
@@ -145,28 +156,15 @@ enum MarkdownParser {
     }
 
     /// A ```ask block the desktop renders as buttons: `{question, multiple, options:[{label,hint}]}`.
-    struct Choices: Equatable {
-        var question: String
-        var multiple: Bool
-        var options: [(label: String, hint: String?)]
-        static func == (a: Choices, b: Choices) -> Bool { a.question == b.question && a.options.map(\.label) == b.options.map(\.label) }
-    }
+    typealias Choices = AskChoices
 
-    /// Splits trailing choices out of an assistant message. Returns the text without the block.
+    /// The message without its ask blocks, and the last one that reads (what is still open).
     static func extractChoices(_ text: String) -> (text: String, choices: Choices?) {
-        guard let range = text.range(of: "```ask", options: .backwards) else { return (text, nil) }
-        let after = text[range.upperBound...]
-        guard let close = after.range(of: "```") else { return (text, nil) }
-        let json = after[..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let opts = obj["options"] as? [[String: Any]] else { return (text, nil) }
-        let choices = Choices(
-            question: obj["question"] as? String ?? "",
-            multiple: obj["multiple"] as? Bool ?? false,
-            options: opts.compactMap { o in (o["label"] as? String).map { ($0, o["hint"] as? String) } })
-        let stripped = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (stripped, choices.options.isEmpty ? nil : choices)
+        let parts = AskBlock.split(text)
+        let body = parts.compactMap { if case let .text(t) = $0 { t } else { nil } }
+            .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = parts.reversed().lazy.compactMap { if case let .ask(c) = $0 { c } else { nil } }.first
+        return (last == nil ? text : body, last)
     }
 }
 
@@ -194,6 +192,8 @@ struct MarkdownView: View {
             InlineText(text)
         case let .image(alt, src):
             MarkdownImage(alt: alt, src: src)
+        case let .pdf(label, src):
+            MarkdownPDF(label: label, src: src)
         case let .bullets(items, ordered):
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, item in
@@ -274,15 +274,70 @@ struct MarkdownTable: View {
 }
 
 /// Inline Markdown (bold, italics, code, links) via Foundation's parser.
+/// One paragraph's inline Markdown (bold, code, links). Styled once per
+/// distinct text and kept: a row re-created on scroll used to style every
+/// paragraph again. Not `.textSelection`: it made a long reply several times
+/// slower to lay out (25 of 44 ms for 20,000 characters, measured), and the
+/// message's long-press menu takes the press it needed anyway. "Select Text"
+/// in that menu is how part of a message is picked.
 struct InlineText: View {
     let text: String
     init(_ text: String) { self.text = text }
+    // Always as tall as its text needs. Beside a bullet (an HStack) in a lazy
+    // list, SwiftUI sometimes offered fewer lines than the text has and cut
+    // it with "…" — list items lost their last words.
+    var body: some View { Text(Self.styled(text)).fixedSize(horizontal: false, vertical: true) }
+
+    // NSCache is thread-safe; the compiler cannot see that.
+    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 2_000
+        c.totalCostLimit = 8 << 20
+        return c
+    }()
+    private final class Box: @unchecked Sendable { let value: AttributedString; init(_ v: AttributedString) { value = v } }
+
+    static func styled(_ text: String) -> AttributedString {
+        let key = text as NSString
+        if let hit = cache.object(forKey: key) { return hit.value }
+        let value = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+        cache.setObject(Box(value), forKey: key, cost: text.utf8.count)
+        return value
+    }
+}
+
+/// A whole message as selectable text, for "Select Text" in its long-press
+/// menu: a read-only text view, so a word or a line can be picked and copied.
+struct SelectTextSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
-        if let a = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-            Text(a).textSelection(.enabled)
-        } else {
-            Text(text).textSelection(.enabled)
+        NavigationStack {
+            SelectableText(text: text)
+                .navigationTitle("Select Text")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+}
+
+private struct SelectableText: UIViewRepresentable {
+    let text: String
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView()
+        v.isEditable = false
+        v.isSelectable = true
+        v.backgroundColor = .clear
+        v.font = .preferredFont(forTextStyle: .body)
+        v.adjustsFontForContentSizeCategory = true
+        v.textColor = .label
+        v.textContainerInset = UIEdgeInsets(top: 16, left: 14, bottom: 24, right: 14)
+        v.dataDetectorTypes = [.link]
+        return v
+    }
+    func updateUIView(_ v: UITextView, context: Context) {
+        if v.text != text { v.text = text }
     }
 }
 
@@ -311,7 +366,6 @@ struct CodeBlock: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .superFont(12.5, design: .monospaced)
-                    .textSelection(.enabled)
                     .padding(.horizontal, 10).padding(.bottom, 10)
             }
         }
@@ -337,22 +391,54 @@ struct MarkdownImage: View {
     @Environment(\.markdownImageLoader) private var loader
     @State private var image: UIImage?
     @State private var failed = false
-    @State private var showFull = false
+    @Environment(\.chatGallery) private var gallery
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// The most a preview takes: a phone keeps it small beside the words; an
+    /// iPad has the room to show what is in it.
+    private var maxBox: CGSize {
+        sizeClass == .regular ? CGSize(width: 360, height: 280) : CGSize(width: 240, height: 200)
+    }
+
+    /// `size` scaled down to fit `box`, keeping its shape; never scaled up.
+    static func fitted(_ size: CGSize, within box: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return CGSize(width: 160, height: 100) }
+        let s = min(1, box.width / size.width, box.height / size.height)
+        return CGSize(width: (size.width * s).rounded(), height: (size.height * s).rounded())
+    }
 
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .frame(maxWidth: 220, maxHeight: 160, alignment: .leading)
+                let size = MarkdownImage.fitted(image.size, within: maxBox)
+                Image(uiImage: image).resizable().scaledToFill()
+                    // The picture's own shape. It used to be fitted inside a
+                    // fixed 220×160 box with the border drawn round the box, so
+                    // a tall screenshot was a sliver on the left of a wide,
+                    // empty frame.
+                    // At most that size, and smaller when the bubble is narrower: the
+                    // size class says "regular" for a whole iPad, but the Conductor's
+                    // chat is a column of it, and a fixed width pushed the bubble out
+                    // past the column's edge.
+                    .frame(maxWidth: size.width, maxHeight: size.height)
+                    .aspectRatio(size.width / max(size.height, 1), contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border))
                     .contentShape(Rectangle())
-                    .onTapGesture { showFull = true }
-                    .fullScreenCover(isPresented: $showFull) { ImageViewerSheet(images: [image], index: 0) }
+                    .onTapGesture { ImageViewer.present([image], gallery: gallery, sources: [.markdown(src)]) }
+                    .draggable(Image(uiImage: image))
                     .accessibilityLabel(alt.isEmpty ? "Image" : alt)
             } else if failed {
-                Label(alt.isEmpty ? (src as NSString).lastPathComponent : alt, systemImage: "photo")
-                    .font(.footnote).foregroundStyle(Theme.textSecondary)
+                // One failed read (the connection was busy or just coming back)
+                // used to leave this label for good. Tap to try again.
+                Button {
+                    failed = false
+                    Task { await load() }
+                } label: {
+                    Label(alt.isEmpty ? (src as NSString).lastPathComponent : alt, systemImage: "arrow.clockwise")
+                        .font(.footnote).foregroundStyle(Theme.textSecondary)
+                }
+                .buttonStyle(.plain)
             } else {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.hover)
                     .frame(width: 160, height: 100)
@@ -362,14 +448,22 @@ struct MarkdownImage: View {
         .task(id: src) { await load() }
     }
 
+    /// Up to four tries, a little apart: a picture asked for while the phone
+    /// was reconnecting, or before the reply was saved on the Mac, arrives on
+    /// the second or third.
     private func load() async {
-        var data: Data?
-        if let url = URL(string: src), url.scheme == "https" || url.scheme == "http" {
-            data = try? await URLSession.shared.data(from: url).0
-        } else if let loader {
-            let path = src.hasPrefix("file://") ? (URL(string: src)?.path ?? src) : src
-            data = await loader(path)
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(Double(attempt) * 1.5)) }
+            if Task.isCancelled { return }
+            var data: Data?
+            if let url = URL(string: src), url.scheme == "https" || url.scheme == "http" {
+                data = try? await URLSession.shared.data(from: url).0
+            } else if let loader {
+                let path = src.hasPrefix("file://") ? (URL(string: src)?.path ?? src) : src
+                data = await loader(path)
+            }
+            if let data, let raw = UIImage(data: data) { image = await raw.byPreparingForDisplay() ?? raw; return }
         }
-        if let data, let img = UIImage(data: data) { image = img } else { failed = true }
+        failed = true
     }
 }
