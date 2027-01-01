@@ -11,6 +11,7 @@ enum WorkActivityFollower {
     private static let lastKey = "widgets.lastCard"
     /// iOS ends a card after eight hours, a Mac that follows a few minutes before (work-activity.ts `endMs`).
     static let lifetime: TimeInterval = 8 * 3600 - 600
+    static let dismissalPause: TimeInterval = 2 * 3600
     /// Without the Mac's own updates the app's word is good this long.
     static let alone: Double = 120_000
     static let word: Double = 600_000
@@ -82,24 +83,32 @@ enum WorkActivityFollower {
         var id: String
         var run: String
         var startedAt: Date
-        /// The person swiped it away: no other card for the same work.
+        /// Only an observed ActivityKit dismissal pauses the same work, for two hours.
         var dismissed = false
+        var dismissedAt: Date?
     }
     static var last: LastCard? {
         get { UserDefaults.standard.data(forKey: lastKey).flatMap { try? JSONDecoder().decode(LastCard.self, from: $0) } }
         set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: lastKey) }
     }
-    /// What is left of it, by what iOS says of it now (nil: iOS no longer knows it). Ended by iOS or the Mac is not
-    /// swiped away: the same work may have a new card. Gone for good says iOS in both cases, so its age decides.
+    /// Absence is not evidence of a swipe: updates, restarts and iOS can remove a card too.
+    /// A legacy dismissed flag without an observation time is untrusted and cleared once on reading.
     static func remembered(_ last: LastCard?, state: ActivityState?, now: Date) -> LastCard? {
-        guard var last, !last.dismissed else { return last }
-        if let state, state != .dismissed { return state == .ended ? nil : last }
+        guard var last else { return nil }
+        if last.dismissed {
+            guard let at = last.dismissedAt,
+                  now >= at, now.timeIntervalSince(at) < dismissalPause else { return nil }
+            return last
+        }
+        guard let state, state != .ended else { return nil }
+        guard state == .dismissed else { return last }
         guard now.timeIntervalSince(last.startedAt) < lifetime else { return nil }
         last.dismissed = true
+        last.dismissedAt = now
         return last
     }
 
-    /// Dismissed stays dismissed while the same work runs, also across relaunches. While an agent only waits, its
+    /// During the pause, different work may still start a card. While an agent only waits, its
     /// request is part of the name: the next one is something new.
     static func run(_ facts: WorkFacts, machineId: String) -> String {
         "\(machineId)|\(facts.since.map { String(Int($0)) } ?? [facts.chat, facts.working == 0 ? facts.request : nil].compactMap(\.self).joined(separator: "|"))"
@@ -166,9 +175,13 @@ enum WorkActivityFollower {
     }
 
     private static func start(_ facts: WorkFacts, machineId: String, connection c: Connection, follows: Bool) async {
-        guard UIApplication.shared.applicationState == .active, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard live.isEmpty, UIApplication.shared.applicationState == .active,
+              ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         // A card that is over but still lies on the Lock Screen makes room.
         for old in Card.activities.map(\.id) { await finish(old, with: nil, .immediate) }
+        // Ending an old card yields. Another refresh may have started one or the setting changed.
+        guard live.isEmpty, !Task.isCancelled, CompanionSummaryPublisher.activityEnabled,
+              c.state == .connected, UIApplication.shared.applicationState == .active else { return }
         let run = run(facts, machineId: machineId)
         guard last?.run != run else { return }
         let card = WorkActivityAttributes(machineId: machineId, key: WorkActivityAttributes.newKey(), startedAt: Date())
