@@ -114,6 +114,21 @@ struct WorkFacts: Codable, Hashable, Sendable {
     var rest: Rest?
     /// The computer itself, as of `at`. It is there only while the Mac will speak again. An older Mac does not send it.
     var mac: Mac?
+    /// Both numbers by project, by id only: the phone has the pictures and names itself. An older Mac does not send it.
+    var by: ByProject?
+
+    struct ByProject: Codable, Hashable, Sendable {
+        struct Project: Codable, Hashable, Sendable {
+            /// Empty: chats outside any project.
+            var id: String
+            /// At work, and waiting for the person.
+            var n: Int
+            var q: Int
+        }
+        var list: [Project]
+        /// How many more there are.
+        var more: Int
+    }
 
     struct Mac: Codable, Hashable, Sendable {
         /// Missing: this Mac has none, or did not read it lately.
@@ -192,6 +207,15 @@ enum CardTitles {
     }
 }
 
+/// "Show projects in the Live Activity": the same for the icons and names of projects. Missing means on.
+enum CardProjects {
+    static let key = "widgets.cardHidesProjects"
+    static var shown: Bool {
+        get { !(CardTitles.defaults?.bool(forKey: key) ?? false) }
+        set { CardTitles.defaults?.set(!newValue, forKey: key) }
+    }
+}
+
 /// The card in words, in the order a glance asks: does anything need me, if not is it still getting on, and is the Mac
 /// there at all. One headline, one line under it, one quiet line. One place for the Lock Screen and every Island size.
 struct WorkGlance: Equatable {
@@ -211,6 +235,20 @@ struct WorkGlance: Equatable {
     var cpu: Int?
     /// The Mac's battery in percent, only when it runs low without the charger.
     var low: Int?
+    /// The Mac's battery as of `asOf`.
+    var battery: WorkFacts.Battery?
+    /// The Mac spoke at `asOf` and will again. Otherwise nothing is said of it here.
+    var online = false
+    /// "10 agents working", also where somebody waits for the person.
+    var running: String?
+    var runningShort: String?
+    /// The projects with a picture each, at most four places: `others` more are in the last one.
+    var projects: [WorkFacts.ByProject.Project] = []
+    var others = 0
+    /// The one agent's "3 of 7 steps".
+    var steps: String?
+    /// An agent's title is on the card.
+    var titled = false
     /// Compact Island: one number (who needs the person, otherwise who works), or the state in a word.
     var word: String
     /// "10:14", when the Mac said so, for states that are true now. For VoiceOver.
@@ -224,17 +262,18 @@ struct WorkGlance: Equatable {
     /// The numbers are old: nothing is claimed about now.
     var old: Bool { phase == .offline || phase == .lastSeen }
     var spoken: String {
-        ["Superagent", headline, [note, tail].compactMap(\.self).joined(separator: " "), quiet, cpu.map { "Mac CPU \($0) percent" },
-         low.map { "Mac battery low, \($0) percent" }, asOf.map { "as of \($0)" }].compactMap(\.self).joined(separator: ", ")
+        ["Superagent", headline, [note, tail].compactMap(\.self).joined(separator: " "), quiet, online ? "Mac online" : nil,
+         low.map { "Mac battery low, \($0) percent" } ?? battery.map { "Mac battery \($0.percent) percent\($0.pluggedIn ? ", charging" : "")" },
+         cpu.map { "Mac CPU \($0) percent" }, asOf.map { "as of \($0)" }].compactMap(\.self).joined(separator: ", ")
     }
 
     init(_ state: WorkActivityAttributes.ContentState, _ card: WorkActivityAttributes, stale: Bool, now: Date = Date(),
-         titles: Bool = CardTitles.shown) {
+         titles: Bool = CardTitles.shown, projects: Bool = CardProjects.shown) {
         let facts = state.opened(with: card.key)
-        self.init(titles ? facts : facts?.untitled, machineId: card.machineId, stale: stale, now: now)
+        self.init(titles ? facts : facts?.untitled, machineId: card.machineId, stale: stale, now: now, projects: projects)
     }
 
-    init(_ facts: WorkFacts?, machineId: String, stale: Bool, now: Date) {
+    init(_ facts: WorkFacts?, machineId: String, stale: Bool, now: Date, projects shown: Bool = true) {
         func date(_ ms: Double) -> Date { Date(timeIntervalSince1970: ms / 1000) }
         /// With the day when it was not today.
         func time(_ ms: Double) -> String {
@@ -263,7 +302,7 @@ struct WorkGlance: Equatable {
         // that is over hears nothing more: of those only the time of the last news is known.
         if f.away == true || ended {
             if f.away == true || f.mac != nil {
-                (phase, headline, note, word) = (.offline, "Offline", "Last seen \(time(f.at))", "Offline")
+                (phase, headline, note, word) = (.offline, "Mac offline", "Last seen \(time(f.at))", "Offline")
             } else {
                 (phase, headline, note, word) = (.lastSeen, "Last seen \(time(f.at))", "Open for the latest", date(f.at).formatted(date: .omitted, time: .shortened))
             }
@@ -273,14 +312,22 @@ struct WorkGlance: Equatable {
         }
         asOf = time(f.at)
         cpu = now.timeIntervalSince(date(f.at)) > Self.cpuGood ? nil : f.mac?.cpu.map { min(100, max(0, $0)) }
+        battery = f.mac?.battery
+        online = f.mac != nil
         low = f.mac?.battery.flatMap { $0.low ? $0.percent : nil }
+        if f.working > 0 { (running, runningShort) = ("\(Self.agents(f.working)) working", "\(f.working) working") }
+        let places = f.by.map { $0.list.count + $0.more } ?? 0
+        if shown, let by = f.by {
+            projects = places > 4 ? Array(by.list.prefix(3)) : by.list
+            others = places - projects.count
+        }
         let asks = f.more?.rows?.first { $0.state == "ask" }, works = f.more?.rows?.first { $0.state == "work" }
         let done = f.more?.finished.flatMap { $0.n > 0 ? $0 : nil }
         if f.needsYou > 0 {
             (phase, headline, word) = (.needsYou, needs.headline, "\(f.needsYou)")
             short = needs.short == headline ? nil : needs.short
             if let asks {
-                (note, tail) = (asks.title, asks.at.map { "since \(time($0))" })
+                (note, tail, titled) = (asks.title, asks.at.map { "since \(time($0))" }, true)
             } else if needs.known, let asked = f.more?.asked {
                 note = "\(f.needsYou == 1 ? "Waiting" : "Oldest waiting") since \(time(asked))"
             } else { note = "Open to answer" }
@@ -288,9 +335,10 @@ struct WorkGlance: Equatable {
         } else if f.working > 0 {
             (phase, headline, note, word) = (.working, "\(Self.agents(f.working)) working", "Nothing needs you", "\(f.working)")
             if f.working == 1, let works {
-                quiet = works.title
+                (quiet, titled) = (works.title, true)
             } else if f.working == 1, let done = f.done, let total = f.total, total > 0 {
                 (quiet, quietShort) = ("\(done) of \(total) steps done", "\(done) of \(total) steps")
+                if places == 1 { steps = quietShort }
             } else if let done {
                 // Nobody may have watched for a whole hour yet: then the time it began is said.
                 quiet = "\(done.n) finished " + (f.at - done.from >= 3_540_000 ? "in the last hour" : "since \(time(done.from))")

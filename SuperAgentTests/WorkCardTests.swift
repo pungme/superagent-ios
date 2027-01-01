@@ -44,6 +44,19 @@ enum WorkSamples {
                 ("working", works), ("working, just begun", early), ("one agent, steps", steps), ("battery low", low), ("battery low, asks", lowAsks),
                 ("all done", done), ("waits for CI", rest), ("offline, asked", away), ("offline", gone), ("last seen", seen)]
     }
+    /// By project: four, one, more than fit, only waiting, chats outside any, and with a title.
+    static func projects(now: Date = Date()) -> [WorkFacts] {
+        typealias P = WorkFacts.ByProject.Project
+        func f(_ q: Int, _ w: Int, _ by: [P], more: Int = 0) -> WorkFacts {
+            var f = real(now: now); f.needsYou = q; f.working = w; f.more?.questions = q; f.more?.permissions = 0; f.by = .init(list: by, more: more); return f
+        }
+        var many = f(18, 117, [P(id: "a", n: 44, q: 12), P(id: "b", n: 30, q: 3), P(id: "c", n: 0, q: 2), P(id: "d", n: 9, q: 0)], more: 5)
+        many.mac = busy; many.more?.permissions = 1
+        var step = f(0, 1, [P(id: "a", n: 1, q: 0)]); step.done = 3; step.total = 7
+        let four = f(5, 10, [P(id: "a", n: 4, q: 2), P(id: "b", n: 3, q: 1), P(id: "c", n: 2, q: 2), P(id: "d", n: 1, q: 0)])
+        var titled = four; titled.more?.rows = [.init(title: "Check the user interface in every language and on every size of screen", state: "ask", at: four.at)]
+        return [four, f(0, 6, [P(id: "a", n: 4, q: 0), P(id: "b", n: 2, q: 0)]), many, step, f(2, 0, [P(id: "a", n: 0, q: 1), P(id: "", n: 0, q: 1)]), titled]
+    }
     /// Everything at its widest on the computer's line.
     static let busy = WorkFacts.Mac(battery: .init(percent: 12, pluggedIn: false), cpu: 100)
     static func with(_ mac: WorkFacts.Mac?, _ f: WorkFacts) -> WorkFacts { var f = f; f.mac = mac; return f }
@@ -89,7 +102,7 @@ final class WorkCardTests: XCTestCase {
         return try XCTUnwrap(r.uiImage).size
     }
     private var all: [WorkFacts] {
-        WorkSamples.states().map(\.1) + [false, true].flatMap { t in [nil, WorkSamples.macs[2], WorkSamples.busy].flatMap { m in
+        WorkSamples.projects() + WorkSamples.states().map(\.1) + [false, true].flatMap { t in [nil, WorkSamples.macs[2], WorkSamples.busy].flatMap { m in
             (WorkSamples.rich(titles: t) + WorkSamples.rest()).map { WorkSamples.with(m, $0) } } }
     }
     func testNothingIsCutOff() throws {
@@ -108,12 +121,11 @@ final class WorkCardTests: XCTestCase {
         }
         XCTAssertGreaterThan(tallest, 120, "The room is there to be used")
     }
-    /// The card is as tall whatever it says, so it does not jump on the Lock Screen: three lines at most.
-    func testNeverMoreThanThreeLines() throws {
-        let three = try size(WorkActivityView(glance: WorkGlance(WorkSamples.real(), machineId: "m", stale: false, now: Date())).frame(width: 371), .large).height
-        for f in all {
-            let g = WorkGlance(f, machineId: "m", stale: false, now: Date())
-            XCTAssertLessThanOrEqual(try size(WorkActivityView(glance: g).frame(width: 371), .large).height, three + 0.5, g.headline)
-        }
+    /// A picture that was not kept is never an empty square, and a card needs no name to be drawn.
+    func testAProjectThisPhoneDoesNotKnowIsDrawnToo() throws {
+        let g = WorkGlance(WorkSamples.projects()[0], machineId: "m", stale: false, now: Date())
+        XCTAssertNil(CardProject.name("a")); XCTAssertNil(CardProject.picture("a", side: 36))
+        XCTAssertTrue(g.told.contains("A project 4 agents 2 waiting for you"), g.told)
+        XCTAssertGreaterThan(try size(WorkActivityView(glance: g).frame(width: 371), .large).height, 120)
     }
 }

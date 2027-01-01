@@ -2,7 +2,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-/// One strong line, one under it, one quiet line at the foot, and the amber edge when something waits for the person.
+/// All running agents by project, what needs the person, and the Mac itself.
 struct WorkActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkActivityAttributes.self) { context in
@@ -13,13 +13,10 @@ struct WorkActivityWidget: Widget {
             let glance = WorkGlance(context.state, context.attributes, stale: context.isStale)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading, priority: 1) {
-                    HStack(spacing: 7) {
-                        SuperagentMark(size: 22)
-                        Text("Superagent").font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                    }.padding(.leading, 11).padding(.top, 3).accessibilityHidden(true) // clear of the Island's curve
+                    IslandTop(glance: glance)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    IslandMac(glance: glance)
+                    IslandAside(glance: glance)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     WorkIsland(glance: glance).padding(.horizontal, 11).padding(.bottom, 8).padding(.top, 4)
@@ -28,7 +25,7 @@ struct WorkActivityWidget: Widget {
                 MarkWithState(glance: glance, size: 20, look: .init(dark: true), behind: .black)
                     // iOS cuts off what stands outside the frame here (26.7 points high): room for the dot.
                     .padding(.vertical, 3).padding(.trailing, 3).padding(.leading, 2)
-                    .accessibilityElement(children: .ignore).accessibilityLabel(glance.spoken)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(glance.told)
             } compactTrailing: {
                 WorkCompactTrailing(glance: glance)
             } minimal: {

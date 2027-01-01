@@ -23,6 +23,9 @@ enum WorkActivityFollower {
         set { CardTitles.shown = newValue }
     }
     static let titlesKey = "widgets.activityTitles"
+    /// On unless the person turned it off.
+    static let projectsKey = "widgets.activityProjects"
+    static var projectsChosen: Bool { UserDefaults.standard.object(forKey: projectsKey) as? Bool ?? true }
     /// What still shows work. One the Mac ended stays in `activities` while it is on the Lock Screen.
     /// The newest first. Never one whose key this phone did not make (`foreign`).
     private static var live: [Card] {
@@ -453,6 +456,15 @@ enum WorkActivityFollower {
         for card in live {
             guard let f = card.content.state.opened(with: card.attributes.key), f.more?.rows != nil else { continue }
             await put(content(f.untitled, card.attributes.key), on: card.id)
+        }
+    }
+    /// The card reads the switch when it is drawn: shown or hidden, it is drawn again now.
+    static func showProjects(_ on: Bool) async {
+        guard CardProjects.shown != on else { return }
+        CardProjects.shown = on
+        for card in live {
+            guard let f = card.content.state.opened(with: card.attributes.key), f.by != nil else { continue }
+            await put(content(f, card.attributes.key), on: card.id)
         }
     }
     static func forgetRun() { last = nil }

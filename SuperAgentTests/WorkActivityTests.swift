@@ -51,11 +51,11 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(said(10, 5, 0), ["10 waiting for you", "Open to answer", "15 agents working", "10"])
         XCTAssertEqual([glance(facts(1, 0)).headline, glance(facts(1, 0)).note, glance(facts(1, 0)).quiet], ["1 waiting for you", "Open to answer", nil])
     }
-    /// What answers none of the three questions stays off: who is to check, projects, longest, a full or charging battery.
+    /// What the overview does not show stays off: who is to check, which project, the longest run.
     func testNothingElseIsSaid() {
         for (name, f) in WorkSamples.states(now: now) {
             let g = glance(f)
-            for word in ["check", "project", "longest", "online", "updated", "100"] { XCTAssertFalse(g.spoken.contains(word) && f.mac?.cpu != 100, "\(name): \(g.spoken)") }
+            for word in ["check", "project", "longest", "updated"] { XCTAssertFalse(g.spoken.contains(word), "\(name): \(g.spoken)") }
         }
     }
     func testFinished() {
@@ -85,7 +85,7 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(glance(f, stale: true).headline, "Last seen \(clock(f.at))")
         XCTAssertNil(glance(f, stale: true).quiet)
         f.away = true
-        XCTAssertEqual(glance(f).headline, "Offline")
+        XCTAssertEqual(glance(f).headline, "Mac offline")
         f.away = nil; f.needsYou = 1
         XCTAssertEqual(glance(f).phase, .needsYou)
         f.needsYou = 0; f.working = 1
@@ -116,7 +116,7 @@ final class WorkActivityTests: XCTestCase {
         var f = facts(0, 1)
         f.away = true
         let g = glance(f)
-        XCTAssertEqual([g.headline, g.note, g.quiet, g.word], ["Offline", "Last seen \(clock(f.at))", nil, "Offline"])
+        XCTAssertEqual([g.headline, g.note, g.quiet, g.word], ["Mac offline", "Last seen \(clock(f.at))", nil, "Offline"])
         XCTAssertEqual(glance(f, stale: true).phase, .offline)
         // What waited still does. In the past tense.
         f.needsYou = 5; f.more = .init(projects: 1, questions: 3, permissions: 2)
@@ -230,6 +230,35 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(needs.decisions(states, in: [], old: ["p"]).map(\.id), ["c:solo"], "A list from before says nothing of what is new")
     }
 
+    /// The projects on the card add up to its two numbers; the fourth place says how many more there are.
+    func testTheProjectsOnTheCard() {
+        let all = WorkSamples.projects(now: now).map { glance($0) }
+        XCTAssertEqual(all.map(\.running), ["10 agents working", "6 agents working", "117 agents working", "1 agent working", nil, "10 agents working"])
+        XCTAssertEqual(all.map(\.projects.count), [4, 2, 3, 1, 2, 4])
+        XCTAssertEqual(all.map(\.others), [0, 0, 6, 0, 0, 0])
+        XCTAssertEqual([all[0].projects.map(\.n).reduce(0, +), all[0].projects.map(\.q).reduce(0, +)], [10, 5])
+        XCTAssertEqual([all[3].steps, all[0].steps], ["3 of 7 steps", nil])
+        XCTAssertEqual(all[0].headline, "5 questions for you")
+        // Old news names no project, and an older Mac sends none.
+        XCTAssertTrue(glance(WorkSamples.projects(now: now)[0], stale: true).projects.isEmpty)
+        XCTAssertTrue(glance(WorkSamples.real(now: now)).projects.isEmpty)
+    }
+    /// The person's switch, read where the card is drawn. On unless it was turned off.
+    func testSwitchedOffTheCardDrawsNoProject() {
+        let was = CardTitles.defaults?.object(forKey: CardProjects.key)
+        defer { CardTitles.defaults?.set(was, forKey: CardProjects.key) }
+        let card = WorkActivityAttributes(machineId: "mac", key: WorkActivityAttributes.newKey(), startedAt: now)
+        let push = WorkActivityAttributes.ContentState(WorkSamples.projects(now: now)[0], key: card.key)
+        func drawn() -> WorkGlance { WorkGlance(push, card, stale: false, now: now) }
+        CardTitles.defaults?.removeObject(forKey: CardProjects.key)
+        XCTAssertEqual(drawn().projects.count, 4)
+        CardProjects.shown = false
+        XCTAssertTrue(drawn().projects.isEmpty && drawn().others == 0)
+        XCTAssertEqual(drawn().running, "10 agents working")
+        CardProjects.shown = true
+        XCTAssertEqual(drawn().projects.count, 4)
+    }
+
     func testWithTitles() {
         let all = WorkSamples.rich(titles: true, now: now).map { glance($0) }
         XCTAssertEqual([all[2].note, all[2].tail], ["Check the user interface in every language and on every size of screen", "since \(clock(ms - 540_000))"])
@@ -264,16 +293,18 @@ final class WorkActivityTests: XCTestCase {
         CompanionSummaryPublisher.shared.titlesChanged()
         XCTAssertFalse(CardTitles.shown)
     }
-    func testTheMacIsSpokenOfOnlyWhenItMatters() {
-        // Online, charging or charged: not a word. Gone: "Offline" the moment its word ends, or when iOS says it is stale.
+    func testTheMacIsOnTheCardWhileItReports() {
+        // Online with its battery. Gone: "Offline" the moment its word ends, or when iOS says it is stale, and no battery.
         for f in [facts(0, 3, 4), facts(1, 2), facts(0, 0)] + WorkSamples.rest(now: now) {
             for mac in [WorkSamples.macs[0], WorkSamples.macs[1], WorkSamples.macs[3]] {
                 let f = WorkSamples.with(mac, f), end = Date(timeIntervalSince1970: f.until / 1000)
                 XCTAssertNil(glance(f).low); XCTAssertNil(glance(f).cpu)
-                XCTAssertFalse(glance(f).spoken.contains("battery"))
+                XCTAssertTrue(glance(f).online); XCTAssertTrue(glance(f).spoken.contains("Mac online"))
+                XCTAssertEqual(glance(f).spoken.contains("battery"), mac.battery != nil)
                 XCTAssertFalse(glance(f, at: end.addingTimeInterval(-1)).old)
                 for old in [glance(f, at: end), glance(f, stale: true)] {
-                    XCTAssertEqual([old.headline, old.note, old.word], ["Offline", "Last seen \(clock(f.at))", "Offline"])
+                    XCTAssertEqual([old.headline, old.note, old.word], ["Mac offline", "Last seen \(clock(f.at))", "Offline"])
+                    XCTAssertFalse(old.online); XCTAssertNil(old.battery); XCTAssertFalse(old.spoken.contains("battery"))
                 }
             }
         }
@@ -326,7 +357,7 @@ final class WorkActivityTests: XCTestCase {
 
     /// The Mac's own bytes (superagent-desktop fixtures/companion/work-activity.json), as Apple delivers them.
     func testOpensWhatTheMacSealed() throws {
-        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac", "work-activity-cpu", "work-activity-words"] { try opens(name) }
+        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac", "work-activity-cpu", "work-activity-words", "work-activity-projects"] { try opens(name) }
     }
     private func opens(_ name: String) throws {
         struct Vector: Decodable { var key: Data; var facts: WorkFacts; var sealed: String }

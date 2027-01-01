@@ -61,6 +61,7 @@ final class CompanionSummaryPublisher {
         guard !Task.isCancelled, generation == expected else { return }
         let onCard = Self.showsTitles(chosen: UserDefaults.standard.bool(forKey: WorkActivityFollower.titlesKey), previews: previews)
         if onCard { WorkActivityFollower.titles = true } else { await WorkActivityFollower.hideTitles() }
+        await WorkActivityFollower.showProjects(Self.showsTitles(chosen: WorkActivityFollower.projectsChosen, previews: previews))
         let saved = CompanionSummaryStore.load()
         var snapshot = saved.titled(titles)
         let machines = Self.published(app.machines)
@@ -128,6 +129,7 @@ final class CompanionSummaryPublisher {
             WorkActivityFollower.titles = false
             Task { await WorkActivityFollower.hideTitles() }
         }
+        if !WorkActivityFollower.projectsChosen { Task { await WorkActivityFollower.showProjects(false) } }
         if let app { start(app) }
     }
     func settingsChanged() async {
