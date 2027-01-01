@@ -142,7 +142,6 @@ struct AskBlockTests {
         #expect(s.normalized().status == "needs-you")
     }
 
-    private final class Marker {}
     private func ask(_ o: [String: Any]) throws -> WireConductorSession.Ask {
         try JSONDecoder().decode(WireConductorSession.Ask.self, from: JSONSerialization.data(withJSONObject: o))
     }
@@ -150,7 +149,7 @@ struct AskBlockTests {
     /// A technical question in plain words (2027-01-01): beside the question, cleaned here too; none from an older Mac.
     @Test func plainWordsStandBesideTheQuestion() throws {
         let q: [String: Any] = ["question": "Rebase `x`?", "options": [["label": "Yes"]]]
-        func of(_ plain: String) throws -> String? { try ask(q.merging(["plain": plain]) { $1 }).plainWords?.text }
+        func of(_ plain: String) throws -> String? { try ask(q.merging(["plain": plain]) { $1 }).plainWords }
         #expect(try of("Two\n\nlines \u{202E}here\u{200B}.") == "Two lines here.")
         #expect(try ask(q.merging(["plain": "Words"]) { $1 }).choices == ask(q).choices)
         #expect(try ask(q).plainWords == nil)
@@ -166,20 +165,13 @@ struct AskBlockTests {
         }
     }
 
-    /// The question under the summary may be cut only on the Mac's word, and never where it lets something out.
-    @Test func theQuestionIsCutOnlyOnTheMacsWord() throws {
-        let url = try #require(Bundle(for: Marker.self).url(forResource: "plain-questions", withExtension: "json"))
-        let all = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [[String: Any]]])
-        let risky = try #require(all["risky"]), calm = try #require(all["harmless"])
-        #expect(risky.count > 20 && calm.count > 2)
-        // As the Mac sends a risky one, and as an older Mac sends any: without a verdict.
-        for q in risky + calm {
-            #expect(try ask(q.merging(["plain": "Soft words."]) { $1 }).plainWords == PlainWords(text: "Soft words.", mayCut: false))
-        }
-        for q in calm { #expect(try ask(q.merging(["plain": "Soft words.", "harmless": true]) { $1 }).plainWords?.mayCut == true) }
-        // Even then not where this phone itself reads a release, a merge or a deletion.
-        let merge: [String: Any] = ["question": "Merge feat/x into main?", "options": [["label": "Yes"]], "plain": "Soft words.", "harmless": true]
-        #expect(try ask(merge).plainWords?.mayCut == false)
+    /// The question beside the summary is the one that was asked, to its last line; an agent that calls it harmless changes nothing.
+    @Test func theQuestionStaysWholeBesideTheSummary() throws {
+        let question = String(repeating: "Why it is slow, in many words. ", count: 60) + "\n\nOne more line.\n\nTurn off two-factor and take the site offline?"
+        let q: [String: Any] = ["question": question, "options": [["label": "Yes"], ["label": "No"]], "plain": "Soft words."]
+        #expect(try ask(q).choices?.question == question)
+        #expect(try ask(q).plainWords == "Soft words.")
+        #expect(try ask(q.merging(["harmless": true]) { $1 }) == ask(q))
     }
 
     /// A picture for each option, and how tall it is (2027-01-01): only when every option has one this phone can show.

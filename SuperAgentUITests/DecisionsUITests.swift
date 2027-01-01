@@ -102,13 +102,14 @@ final class DecisionsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Deny"].firstMatch.waitForExistence(timeout: 4), "what was kept for later still waits")
     }
 
-    /// A technical question leads with the agent's plain words and ALWAYS has the question under them: cut only when it is long
-    /// and the Mac calls it harmless (review of fadb55d: a force push stood hidden behind a soft summary).
+    /// A technical question leads with the agent's plain words and ALWAYS has the whole question under them, also when it is
+    /// long and asks in its last line; the sheet scrolls, and nothing lies over a word or a choice.
+    /// `TEST_RUNNER_BIG=1`: at the largest text size.
     func testATechnicalQuestionInPlainWords() {
-        open(["-decisionPlain"], pictures: true)
+        let big = env["BIG"] == "1", name = big ? "big-" : ""
+        open(["-decisionPlain"] + (big ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []), pictures: true)
         // Looked up each time, and only on the sheet: beside it an iPad shows the agents list.
         var plain: XCUIElement { inSheet("ask-plain").firstMatch }
-        var details: XCUIElement { inSheet("ask-plain-details").firstMatch }
         var original: XCUIElement { inSheet("ask-original").firstMatch }
         var options: XCUIElementQuery { inSheet("ask-option") }
         func next(_ want: String) {
@@ -116,35 +117,39 @@ final class DecisionsUITests: XCTestCase {
             XCTAssertEqual(count, want)
             sleep(1)
         }
-        XCTAssertEqual(count, "Decision 1 of 4")
+        func whole() {
+            XCTAssertFalse(sheet.buttons["Show all"].exists)
+            XCTAssertLessThanOrEqual(plain.frame.maxY, original.frame.minY)
+            XCTAssertLessThanOrEqual(original.frame.maxY, options.firstMatch.frame.minY, "no button over the text")
+            XCTAssertGreaterThanOrEqual(original.frame.minX, sheet.frame.minX)
+            XCTAssertLessThanOrEqual(original.frame.maxX, sheet.frame.maxX)
+        }
+        XCTAssertEqual(count, "Decision 1 of 3")
         XCTAssertTrue(plain.waitForExistence(timeout: 8))
-        XCTAssertTrue(original.exists)
         XCTAssertTrue(original.label.hasPrefix("The sorter in `src/list/order.ts`"))
-        XCTAssertEqual(details.label, "Show all")
+        XCTAssertTrue(original.label.hasSuffix("Turn off two-factor and take the site offline while I change it?"))
         XCTAssertEqual(options.count, 3)
+        whole()
+        // As tall as its words need: about 560 characters never fit in three lines.
+        let line = original.frame.width / (big ? 20 : 7)
+        XCTAssertGreaterThan(original.frame.height, CGFloat(original.label.count) / line * 8)
         sleep(1)
-        shot("plain-1-long-harmless")
-        let small = original.frame.height
-        details.tap()
+        shot("\(name)plain-1-long")
+        let last = app.reveal(options.element(boundBy: 2))
+        XCTAssertTrue(last.isHittable, "every choice can be reached")
         sleep(1)
-        XCTAssertGreaterThan(original.frame.height, small + 10)
-        XCTAssertLessThanOrEqual(original.frame.maxX, sheet.frame.maxX)
-        shot("plain-2-all")
-        XCTAssertEqual(count, "Decision 1 of 4", "looking answers nothing")
-        next("Decision 2 of 4")
+        shot("\(name)plain-2-long-end")
+        XCTAssertEqual(count, "Decision 1 of 3", "looking answers nothing")
+        next("Decision 2 of 3")
         XCTAssertEqual(original.label, "Push --force to origin/main (drops 3 commits of Ceren)?")
-        XCTAssertTrue(original.isHittable, "in sight without a tap")
-        XCTAssertFalse(details.exists)
+        whole()
+        if !big { XCTAssertTrue(original.isHittable, "in sight without a tap") }
         XCTAssertTrue(plain.label.contains("[shared version](https://evil.example/x)"), "bare text, no link")
-        shot("plain-3-force-push")
-        next("Decision 3 of 4")
-        XCTAssertFalse(details.exists, "no verdict from the Mac: never cut")
-        XCTAssertGreaterThan(original.frame.height, small + 10)
-        shot("plain-4-older-mac")
-        next("Decision 4 of 4")
+        shot("\(name)plain-3-force-push")
+        next("Decision 3 of 3")
         XCTAssertFalse(plain.exists, "without a summary the question stands as ever")
         XCTAssertEqual(options.count, 3)
-        shot("plain-5-without")
+        shot("\(name)plain-4-without")
     }
 
     /// Questions about something to look at (2027-01-01, "images should be attached no?"): pictures above the options or

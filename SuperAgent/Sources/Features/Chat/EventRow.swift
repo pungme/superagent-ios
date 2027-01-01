@@ -756,7 +756,7 @@ struct ChoicesView: View {
     /// They are phone screens or sheets: two fit beside each other on a phone.
     var tallMedia = false
     /// The agent's own summary of a technical question (`Ask.plainWords`): it stands first, the question right under it.
-    var plain: PlainWords? = nil
+    var plain: String? = nil
     @State private var picked: Set<String> = []
     @Environment(\.highlightRequest) private var highlight
 

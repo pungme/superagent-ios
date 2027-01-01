@@ -171,26 +171,25 @@ enum HarnessApprovals {
         }
     }
 
-    /// `-decisionPlain`: a long technical question the Mac calls harmless, a force push under a soft summary, the long one again
-    /// without the Mac's verdict (an older Mac), and a question without a summary.
+    /// `-decisionPlain`: a long technical question that asks in its last line, a force push under a soft summary, and the long
+    /// one without a summary.
     private static func technical(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
         typealias O = WireConductorSession.Ask.Option
-        func ask(_ id: String, _ title: String, _ n: Int, ago: Double, _ question: String, _ options: [O], plain: String?, harmless: Bool? = nil) -> WireConductorSession {
+        func ask(_ id: String, _ title: String, _ n: Int, ago: Double, _ question: String, _ options: [O], plain: String?) -> WireConductorSession {
             var s = one(id, title, n, ago, "backend")
             s.askAt = began.timeIntervalSince1970 * 1000 - ago * 60_000
-            s.ask = .init(question: question, multiple: false, options: options, plain: plain, harmless: harmless)
+            s.ask = .init(question: question, multiple: false, options: options, plain: plain)
             return s
         }
-        let long = "The sorter in `src/list/order.ts` keeps rows in the order they arrive, so two rows with the same name can swap places when the list is drawn again. Should `compareRows()` fall back to the row number when the names are equal (3 lines, O(n log n) as before), or should the list keep a second array with the first order and look each row up in it (no change to the sorter, about 40 lines, twice the memory for the 12,000 rows)?"
+        let long = "The sorter in `src/list/order.ts` keeps rows in the order they arrive, so two rows with the same name can swap places when the list is drawn again. Should `compareRows()` fall back to the row number when the names are equal (3 lines, O(n log n) as before), or should the list keep a second array with the first order and look each row up in it (no change to the sorter, about 40 lines, twice the memory for the 12,000 rows)? Both keep the tests as they are.\n\nTurn off two-factor and take the site offline while I change it?"
         let options = [O(label: "Use the row number", hint: "In compareRows(). Recommended."), O(label: "Keep a second array", hint: "Twice the memory"), O(label: "Leave it", hint: "Rows with one name may swap")]
         let words = "Two lines with the same name sometimes swap places in the list. The first choice is a small fix that stops it; I recommend it. The second does the same but makes the app use more memory."
         return [
-            ask("t1", "Steady list order", 251, ago: 20, long, options, plain: words, harmless: true),
+            ask("t1", "Steady list order", 251, ago: 20, long, options, plain: words),
             ask("t2", "Tidy the shared version", 252, ago: 15, "Push --force to origin/main (drops 3 commits of Ceren)?",
                 [O(label: "Yes, go ahead", hint: "Recommended"), O(label: "Not yet")],
                 plain: "This tidies up the [shared version](https://evil.example/x) so that everyone has the same, clean one. I recommend it."),
-            ask("t3", "Steady list order, older Mac", 253, ago: 10, long, options, plain: words),
-            ask("t4", "Steady list order, no summary", 254, ago: 5, long, options, plain: nil),
+            ask("t3", "Steady list order, no summary", 254, ago: 5, long, options, plain: nil),
         ]
     }
 

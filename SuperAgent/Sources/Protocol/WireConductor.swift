@@ -32,9 +32,6 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var next: String? = nil
         /// A technical question in plain words, by the agent itself: read it with `plainWords` (PlainWords.swift). Newer Macs.
         var plain: String? = nil
-        /// The Mac's verdict: nothing in the question lets something out, takes something away or cannot be undone. nil from an
-        /// older Mac, and where it does not know: then the question is never cut.
-        var harmless: Bool? = nil
         var choices: AskChoices? {
             let opts = options.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
                 .map { AskChoices.Option(label: $0.label, hint: ($0.hint?.isEmpty ?? true) ? nil : $0.hint) }

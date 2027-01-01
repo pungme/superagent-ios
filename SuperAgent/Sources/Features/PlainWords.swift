@@ -1,11 +1,8 @@
 import Foundation
 
 /// A technical question in the asking agent's own plain words (the Mac's shared/ask-plain.ts). Information only.
-struct PlainWords: Equatable, Sendable {
+enum PlainWords {
     static let most = 400
-    var text: String
-    /// The question itself may be cut after three lines when it is long. Otherwise it stands there whole.
-    var mayCut = false
 
     /// The summary as it may be shown, by the Mac's rules and done here again, as it is an agent's text: one run of plain
     /// text, nothing hidden in it, 400 UTF-16 units at most, cut between whole characters. nil when nothing is left to read.
@@ -51,10 +48,10 @@ struct PlainWords: Equatable, Sendable {
 }
 
 extension WireConductorSession.Ask {
-    /// The agent's summary with what may be done to the question under it. Beside the question, never in `choices`: those go
-    /// on to pushes, the Watch and the answer.
-    var plainWords: PlainWords? {
-        guard let plain, let choices, let text = PlainWords.clean(plain, question: choices.question) else { return nil }
-        return PlainWords(text: text, mayCut: harmless == true && !Decision.letsOut(choices))
+    /// The agent's summary as it may be shown. Beside the question, never in `choices`: those go on to pushes, the Watch and
+    /// the answer.
+    var plainWords: String? {
+        guard let plain, let choices else { return nil }
+        return PlainWords.clean(plain, question: choices.question)
     }
 }
