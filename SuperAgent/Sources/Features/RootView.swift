@@ -142,6 +142,7 @@ struct RootView: View {
                 Button("Go to…") {
                     var instant = Transaction()
                     instant.disablesAnimations = true
+                    if !showPalette { CursorHandOver.shared.opened(byKey: true) }
                     withTransaction(instant) { showPalette.toggle() }
                 }
                     .keyboardShortcut("k", modifiers: .command)
@@ -153,6 +154,7 @@ struct RootView: View {
                     .opacity(0).frame(width: 0, height: 0)
                     .accessibilityHidden(true)
                 ShortcutKeys(act: shortcutActs)
+                CursorCatcher().frame(width: 0, height: 0)
             }
         }
         // A phone gets a sheet. An iPad gets a card over the window, there
@@ -180,6 +182,7 @@ struct RootView: View {
             }
         }
         .animation(nil, value: showPalette)
+        .onChange(of: showPalette) { _, open in if !open { CursorHandOver.shared.closed() } }
         // -palette (or -tab search): open on it, for a test to look at.
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
@@ -273,6 +276,7 @@ extension RootView {
     }
 
     private func openPalette() {
+        CursorHandOver.shared.opened(byKey: false)
         KeyboardRoom.dismiss()
         showPalette = true
     }
@@ -1062,7 +1066,8 @@ extension RootView {
 
     /// Put a conversation on screen, in whichever shape the app is in.
     private func go(to candidate: WireChat) {
-        guard let c = currentConnection, let chat = c.selectDestination(chatId: candidate.id) else { return }
+        guard let c = currentConnection, let chat = c.selectDestination(chatId: candidate.id) else { CursorHandOver.shared.stop(); return }
+        CursorHandOver.shared.aim(at: chat.id)
         navigationRevision += 1
 
         if let c = currentConnection, isAgent(c, chat) { openAgent(chat, c); return }
@@ -1218,6 +1223,7 @@ extension RootView {
         guard let chatId = app.openChatId, let machine = app.selected else { return }
         let c = app.connection(for: machine)
         guard let chat = c.chats.first(where: { $0.id == chatId }) else { return }
+        CursorHandOver.shared.aim(at: chat.id)
         if isAgent(c, chat) {
             // An agent's notification: the agent, with its agents list under it (on Today's stack, on a phone).
             openAgent(chat, c, tab: .activity)

@@ -20,14 +20,18 @@ class Keys(http.server.BaseHTTPRequestHandler):
         if self.path != '/' + token:
             self.send_error(404); return
         command = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if command.get('usage') not in [14, 40, 81, 82] or command.get('mods', []) not in [[], [227]]:
+        # One key, or a burst of them through one helper, as fast as someone types.
+        keys = command.get('keys') or [command]
+        if any(k.get('usage') not in [*range(4, 30), 40, 41, 81, 82] or k.get('mods', []) not in [[], [227]] for k in keys):
             self.send_error(400); return
         child = subprocess.Popen([str(helper), '--udid', a.device], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:
             ready = json.loads(child.stdout.readline())
             if ready.get('type') != 'ready': raise RuntimeError(ready)
-            child.stdin.write(json.dumps(dict(command, id=1, type='key')) + '\n'); child.stdin.flush()
-            answer = json.loads(child.stdout.readline())
+            for n, k in enumerate(keys):
+                child.stdin.write(json.dumps({'usage': k['usage'], 'mods': k.get('mods', []), 'id': n + 1, 'type': 'key'}) + '\n'); child.stdin.flush()
+                answer = json.loads(child.stdout.readline())
+                if answer.get('ok') is not True: break
             self.send_response(200); self.end_headers(); self.wfile.write(json.dumps(answer).encode())
         finally:
             child.stdin.close()

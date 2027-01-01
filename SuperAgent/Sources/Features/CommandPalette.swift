@@ -30,6 +30,8 @@ struct CommandPalette: View {
     @Environment(AppState.self) private var app
     @Environment(\.horizontalSizeClass) private var width
     @FocusState private var focused: Bool
+    /// A real on-screen keyboard is up, not a hardware one's strip.
+    @State private var softwareUp = false
 
     var body: some View {
         let listed = connection.listed
@@ -56,8 +58,10 @@ struct CommandPalette: View {
                     .submitLabel(.go)
                     .accessibilityIdentifier("palette-field")
                     .onSubmit { run(items, at: selected) }
-                    .onKeyPress(.downArrow) { move(1, items: items); return .handled }
-                    .onKeyPress(.upArrow) { move(-1, items: items); return .handled }
+                    // Only a hardware Return comes as a key press; it still submits.
+                    .onKeyPress(.return) { CursorHandOver.shared.keyUsed(); return .ignored }
+                    .onKeyPress(.downArrow) { CursorHandOver.shared.keyUsed(); move(1, items: items); return .handled }
+                    .onKeyPress(.upArrow) { CursorHandOver.shared.keyUsed(); move(-1, items: items); return .handled }
                     .onKeyPress(.escape) { closeNow(); return .handled }
                 // A finger's way out too: a phone has no Esc.
                 Button(action: closeNow) {
@@ -106,6 +110,10 @@ struct CommandPalette: View {
         }
         .background(Theme.panel)
         .onAppear { focused = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            softwareUp = KeyboardRoom.onScreen(frame: frame, screenHeight: (note.object as? UIScreen)?.bounds.height ?? UIScreen.main.bounds.height)
+        }
         .task {
             let rows = await connection.conductorOverviewAll()
             guard !Task.isCancelled else { return }
@@ -185,6 +193,12 @@ struct CommandPalette: View {
     private func run(_ action: CommandPaletteModel.Action) {
         guard !didRun else { return }
         didRun = true
+        switch action {
+        case .chat, .project, .newChat, .newDraft, .ask, .said:
+            CursorHandOver.shared.picked(softwareUp: softwareUp, inSheet: width != .regular)
+        case .act(.stop): break
+        case .settings, .act: CursorHandOver.shared.forget()
+        }
         closeNow()
         switch action {
         case let .chat(chat): openChat(chat)
