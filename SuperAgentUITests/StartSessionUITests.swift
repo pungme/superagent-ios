@@ -26,6 +26,12 @@ final class StartSessionUITests: XCTestCase {
         start.tap()
     }
 
+    /// The list stands on screen to the left of the open chat's message box, not under the chat.
+    private func sidebarIsBesideChat(_ app: XCUIApplication) -> Bool {
+        let switcher = app.buttons["space-switcher"]
+        return switcher.exists && switcher.isHittable && switcher.frame.maxX <= app.composerField.frame.minX
+    }
+
     private func shot(_ app: XCUIApplication, _ name: String) {
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
@@ -43,7 +49,9 @@ final class StartSessionUITests: XCTestCase {
             start(app)
             XCTAssertTrue(app.composerField.waitForExistence(timeout: 15), "the session opens even though the old Mac ignored spaceId")
             shot(app, "session-open-\(dark ? "dark" : "light")")
-            app.navigationBars.buttons.firstMatch.tap()
+            // Back to the list, where the chat covers it. Beside the chat (an iPad) the list is there
+            // already, and the bar's first button is its search.
+            if !sidebarIsBesideChat(app) { app.navigationBars.buttons.firstMatch.tap() }
             let switcher = app.buttons["space-switcher"]
             XCTAssertTrue(switcher.waitForExistence(timeout: 10))
             XCTAssertTrue(switcher.label.contains("WePush"))
