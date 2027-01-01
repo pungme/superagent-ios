@@ -59,7 +59,7 @@ struct WorkQuiet: View {
     var glance: WorkGlance
     var look: CardLook
     var body: some View {
-        let cpu = glance.cpu.map { "Mac CPU \($0)%" }
+        let cpu = glance.cpu.map { "Mac CPU \($0)%" + (glance.asOf.map { " at \($0)" } ?? "") }
         if glance.quiet != nil || cpu != nil || glance.low != nil {
             ViewThatFits(in: .horizontal) {
                 row(glance.quiet, cpu, low: true)
@@ -134,7 +134,7 @@ struct IslandMac: View {
         let look = CardLook(dark: true)
         Group {
             if let low = glance.low { Text("Battery low \(low)%").foregroundStyle(look.danger) }
-            else if let cpu = glance.cpu { Text("Mac CPU \(cpu)%").foregroundStyle(look.quiet) }
+            else if let cpu = glance.cpu { Text("CPU \(cpu)%" + (glance.asOf.map { " at \($0)" } ?? "")).foregroundStyle(look.quiet) }
         }
         .font(.footnote).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 22)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

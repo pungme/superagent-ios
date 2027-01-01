@@ -207,7 +207,7 @@ struct WorkGlance: Equatable {
     var quiet: String?
     /// The same with less room; nil: it goes rather than lose what it means.
     var quietShort: String?
-    /// How busy the Mac is, in percent. Never with old news: what it was says nothing about now.
+    /// How busy the Mac was at `asOf`, in percent; the card says when. Never older than `cpuGood` when the card is drawn.
     var cpu: Int?
     /// The Mac's battery in percent, only when it runs low without the charger.
     var low: Int?
@@ -216,6 +216,10 @@ struct WorkGlance: Equatable {
     /// "10:14", when the Mac said so, for states that are true now. For VoiceOver.
     var asOf: String?
     var url: URL
+
+    /// iOS draws a card anew only for news and once when its word ends (that is for "Offline"), so nothing can take the
+    /// number off a card that hears nothing more: between the two its time stands beside it.
+    static let cpuGood: TimeInterval = 300
 
     /// The numbers are old: nothing is claimed about now.
     var old: Bool { phase == .offline || phase == .lastSeen }
@@ -268,7 +272,7 @@ struct WorkGlance: Equatable {
             return
         }
         asOf = time(f.at)
-        cpu = f.mac?.cpu.map { min(100, max(0, $0)) }
+        cpu = now.timeIntervalSince(date(f.at)) > Self.cpuGood ? nil : f.mac?.cpu.map { min(100, max(0, $0)) }
         low = f.mac?.battery.flatMap { $0.low ? $0.percent : nil }
         let asks = f.more?.rows?.first { $0.state == "ask" }, works = f.more?.rows?.first { $0.state == "work" }
         let done = f.more?.finished.flatMap { $0.n > 0 ? $0 : nil }

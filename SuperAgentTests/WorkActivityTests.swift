@@ -156,6 +156,79 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(Set(found.map(\.session.chatId)), ["a", "marked", "b", "solo"])
         XCTAssertEqual(DecisionWalk(found).round.count, 5)
     }
+    private static func oneQuestion(_ chat: String, _ id: String) -> WireConductorState {
+        var s = WireConductorState(chatId: "main", routing: "auto", sessions: [])
+        s.decisions = .init(open: [.init(id: id, chatId: chat, title: chat, approval: nil, ask: .init(question: id, options: [.init(label: "Yes"), .init(label: "No")]), askAt: 5, updatedAt: 1)])
+        return s
+    }
+    /// One project cannot be read and one says nothing: the third and the ordinary chat are there at once.
+    @MainActor func testAProjectThatCannotBeReadHidesNoOther() async {
+        let board = CardBoard(), solo = CardNeeds.Need(chat: "solo", project: "x", title: "Solo", request: "r9", plain: true)
+        board.patience = .milliseconds(150)
+        func ids() -> Set<String> { Set(board.decisions(in: []).map(\.session.chatId)) }
+        func need(_ p: String, _ id: String = "q") -> CardNeeds.Need { .init(chat: p, project: p, title: p, id: id) }
+        board.hear(.init(needs: [need("good"), need("broken"), need("silent"), need("silent", "q2"), solo]))
+        XCTAssertEqual(ids(), ["solo"], "Before any project was read")
+        var broken = true, asked: [String] = []
+        let (answers, late) = AsyncStream.makeStream(of: Void.self)
+        func read(_ p: String) async throws -> WireConductorState {
+            asked.append(p)
+            if p == "broken", broken { throw RpcError(code: "not-found", message: "") }
+            if p == "silent" { for await _ in answers { break } }
+            return Self.oneQuestion(p, "q")
+        }
+        let round = Task { await board.catchUp(read) }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(ids(), ["solo", "good"])
+        XCTAssertEqual(board.unread.map(\.id), ["broken"])
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(board.unread.map(\.id), ["broken", "silent"])
+        XCTAssertEqual(board.unread.map(\.waiting), [1, 2])
+        XCTAssertFalse(board.nothing)
+        // The next round asks neither the one that was read nor the one that still owes an answer.
+        asked = []; broken = false
+        await board.catchUp(read)
+        XCTAssertEqual(asked, ["broken"])
+        XCTAssertEqual(ids(), ["solo", "good", "broken"])
+        late.yield(); await round.value
+        XCTAssertEqual(ids(), ["solo", "good", "broken", "silent"])
+        XCTAssertTrue(board.unread.isEmpty); XCTAssertFalse(board.incomplete)
+        // It fails later on: its last list stays, without what was answered, and the sheet says so.
+        broken = true
+        board.hear(.init(needs: [need("good"), need("broken"), need("broken", "new"), solo]))
+        await board.catchUp(read)
+        XCTAssertEqual(ids(), ["solo", "good", "broken"])
+        XCTAssertEqual(board.unread.map(\.waiting), [2])
+        board.hear(.init(needs: []))
+        XCTAssertTrue(board.nothing && board.unread.isEmpty && ids().isEmpty)
+    }
+    @MainActor func testAProjectIsReadAgainOnlyWhenItsNeedsChanged() async {
+        let board = CardBoard()
+        var asked: [String] = []
+        func look(_ needs: [CardNeeds.Need]) async -> [String] {
+            asked = []
+            board.hear(.init(needs: needs))
+            await board.catchUp { asked.append($0); return Self.oneQuestion($0, "q") }
+            return asked.sorted()
+        }
+        let a = CardNeeds.Need(chat: "a", project: "a", title: "a", id: "q", at: 1), b = CardNeeds.Need(chat: "b", project: "b", title: "b", id: "q", at: 1)
+        var first = await look([a, b]); XCTAssertEqual(first, ["a", "b"])
+        first = await look([a, b]); XCTAssertEqual(first, [])
+        var later = b; later.at = 2
+        first = await look([a, later]); XCTAssertEqual(first, ["b"])
+        first = await look([a]); XCTAssertEqual(first, [])
+        first = await look([a, later]); XCTAssertEqual(first, ["b"])
+    }
+    /// Counted, and not to be shown here: a row that opens its chat, one for each chat.
+    func testWhatCannotBeShownOpensItsChat() {
+        let needs = CardNeeds(needs: [.init(chat: "solo", project: "x", title: "Solo", plain: true),
+                                      .init(chat: "a", project: "p", title: "A", id: "gone"), .init(chat: "a", project: "p", title: "A", id: "gone too")])
+        let states = ["p": Self.oneQuestion("b", "q")]
+        let found = needs.decisions(states, in: [])
+        XCTAssertEqual(found.map(\.id).sorted(), ["c:a", "c:solo"])
+        XCTAssertTrue(found.allSatisfy(\.chatOnly))
+        XCTAssertEqual(needs.decisions(states, in: [], old: ["p"]).map(\.id), ["c:solo"], "A list from before says nothing of what is new")
+    }
 
     func testWithTitles() {
         let all = WorkSamples.rich(titles: true, now: now).map { glance($0) }
@@ -210,6 +283,9 @@ final class WorkActivityTests: XCTestCase {
         for f in [facts(0, 3, 4), facts(1, 2)] {
             let f = WorkSamples.with(mac, f), g = glance(f), end = Date(timeIntervalSince1970: f.until / 1000)
             XCTAssertEqual(g.cpu, 42)
+            XCTAssertNotNil(g.asOf, "Its time stands beside it")
+            XCTAssertEqual(glance(f, at: now.addingTimeInterval(285)).cpu, 42)
+            XCTAssertNil(glance(f, at: now.addingTimeInterval(295)).cpu, "Dropped while the rest still holds")
             XCTAssertTrue(g.spoken.hasSuffix("Mac CPU 42 percent, as of \(clock(f.at))"), g.spoken)
             XCTAssertFalse(g.word.contains("42"), "The small Island keeps its count")
             var away = f

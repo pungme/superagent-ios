@@ -107,11 +107,13 @@ extension View {
 struct RequestSheet: View {
     let connection: Connection
     let request: RequestToAnswer
-    /// The Mac does not know everything that waits (an older one).
-    var older: () -> Void = {}
+    /// Leads to a chat: the Mac does not know everything that waits (an older one), or it cannot be shown here.
+    var openChat: (String) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
+    /// What waits in all projects, as far as it was read.
+    @State private var board = CardBoard()
     /// The Mac said once what waits in all projects.
-    @State private var heard = false
+    private var heard: Bool { board.needs != nil }
     /// A tap that was on its way when a card came, or when another took its place, answers nothing: the one guard for
     /// every step (each request is followed under its own id).
     @State private var answerRest = AnswerRest()
@@ -120,9 +122,9 @@ struct RequestSheet: View {
     /// What the card on the sheet says of its request, for the title.
     @State private var title = RequestStanding.waiting.title
 
-    init(connection: Connection, request: RequestToAnswer, older: @escaping () -> Void = {}) {
+    init(connection: Connection, request: RequestToAnswer, openChat: @escaping (String) -> Void = { _ in }) {
         self.connection = connection
-        self.older = older
+        self.openChat = openChat
         self.request = request
         let open = request.project == nil ? [] : request.open
         let first = open.first { $0.id == "a:" + request.requestId || $0.id == request.requestId }
@@ -141,6 +143,8 @@ struct RequestSheet: View {
                         else if let d = walk.current { step(d).id(d.id) }
                         else if request.everything { nothingYet }
                         else { RequestCard(connection: connection, request: request) { _ in dismiss() } }
+                        // Under it, so it moves nothing that can be tapped.
+                        if connection.state == .connected, !board.unread.isEmpty { unread }
                     }
                     .padding(.horizontal, 14).padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -155,7 +159,7 @@ struct RequestSheet: View {
             .background(Theme.content)
             // In the title, so nothing below it moves when the link drops.
             .navigationTitle(connection.state != .connected ? "Not connected to your Mac"
-                             : request.everything && heard && walk.round.isEmpty ? "Nothing waiting" : walk.title(card: title))
+                             : walk.round.isEmpty && board.nothing ? "Nothing waiting" : walk.title(card: title))
             .onPreferenceChange(RequestTitle.self) { title = $0 ?? RequestStanding.waiting.title }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -167,6 +171,7 @@ struct RequestSheet: View {
         }
         .accessibilityIdentifier("request-sheet")
         .task { await follow() }
+        .onChange(of: board.news) { show() }
         // The keyboard of the chat under it would cover the answers. Once: a chat that is only just opening leaves it
         // alone while this is up (ChatView.focusForKeyboard).
         .onAppear { KeyboardRoom.sheetCame() }
@@ -220,13 +225,43 @@ struct RequestSheet: View {
 
     /// Opened from the Live Activity, and the Mac has not said yet what waits, or nothing waits any more.
     @ViewBuilder private var nothingYet: some View {
-        HStack(spacing: 8) {
-            if !heard { ProgressView() }
-            Text(heard ? "Everything was answered in the meantime."
+        // With only unread projects, the lines about them say it all.
+        if board.unread.isEmpty || board.nothing || connection.state != .connected { HStack(spacing: 8) {
+            if !board.nothing { ProgressView() }
+            Text(board.nothing ? "Everything was answered in the meantime."
                  : connection.state == .connected ? "Getting what waits for you…" : "Not connected to your Mac. What waits for you shows here once it is back.")
                 .superFont(14).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
         }
-        .accessibilityIdentifier("request-loading")
+        .accessibilityIdentifier("request-loading") }
+    }
+
+    /// Projects whose list cannot be read now: said in words, with a way to the first chat that waits there.
+    private var unread: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(board.unread) { u in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(connection.tree.flatMap(\.workspaces).first { $0.id == u.id }?.name ?? "One project") can’t be read right now")
+                            .superFont(15, weight: .semibold).foregroundStyle(Theme.textPrimary)
+                        Text("\(u.waiting == 1 ? "1 thing waits" : "\(u.waiting) things wait") for you there. Trying again.")
+                            .superFont(13).foregroundStyle(Theme.textSecondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 6)
+                    Button("Open chat") { lead(to: u.chat) }
+                        .superFont(14, weight: .semibold).buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Theme.textPrimary).fixedSize()
+                }
+                .padding(12)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityElement(children: .contain).accessibilityIdentifier("needs-unread")
+            }
+        }
+        .padding(.top, 14)
+    }
+
+    private func lead(to chat: String) {
+        dismiss()
+        openChat(chat)
     }
 
     // MARK: One decision
@@ -241,6 +276,16 @@ struct RequestSheet: View {
                         who(d)
                         Text(d.session.approval?.words ?? d.session.ask?.choices?.question ?? "")
                             .superFont(15).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 4)
+                } else if d.chatOnly {
+                    VStack(alignment: .leading, spacing: 12) {
+                        who(d)
+                        Text("It waits for you. What it asks is shown in its chat.")
+                            .superFont(15).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                        Button { lead(to: d.session.chatId) } label: { Text("Open chat").frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg).controlSize(.large)
+                            .accessibilityIdentifier("decision-open-chat")
                     }
                     .padding(.horizontal, 4)
                 } else if let a = d.session.approval, d.plain || AgentApproval.opensChat(a) {
@@ -326,7 +371,7 @@ struct RequestSheet: View {
     private func settle(_ d: Decision, _ text: String) {
         walk.settle(d.id, text)
         // One alone just goes, as ever.
-        guard several else { return dismiss() }
+        guard several || board.incomplete else { return dismiss() }
         guard walk.cur == d.id else { return }
         moving?.cancel()
         moving = Task {
@@ -357,21 +402,27 @@ struct RequestSheet: View {
 
 extension RequestSheet {
     /// The same over all projects. Until the link is there it waits; a Mac that has no such list leads to the chat.
+    /// The projects are read beside it: one that is silent holds up neither the others nor what is new.
     private func followEverything() async {
-        while !Task.isCancelled {
-            do {
-                let now = try await connection.cardDecisions()
-                guard !Task.isCancelled else { return }
-                var next = walk.round.isEmpty ? DecisionWalk(now) : walk
-                next.sync(now)
-                if next != walk { walk = next }
-                heard = true
-            } catch let e as RpcError where !heard && e.code == "bad-params" {
-                dismiss()
-                return older()
-            } catch {}
-            try? await Task.sleep(for: .seconds(heard ? 3 : 1))
+        await withDiscardingTaskGroup { group in
+            while !Task.isCancelled {
+                do {
+                    try await connection.hearNeeds(board)
+                    group.addTask { await connection.readNeeds(board) }
+                } catch let e as RpcError where !heard && e.code == "bad-params" {
+                    return lead(to: request.chatId)
+                } catch {}
+                try? await Task.sleep(for: .seconds(heard ? 3 : 1))
+            }
         }
+    }
+    /// What is there so far. The one on screen is never replaced (`DecisionWalk.sync`).
+    private func show() {
+        guard !Task.isCancelled, heard else { return }
+        let now = board.decisions(in: connection.tree.flatMap(\.workspaces))
+        var next = walk.round.isEmpty ? DecisionWalk(now) : walk
+        next.sync(now)
+        if next != walk { walk = next }
     }
 }
 
