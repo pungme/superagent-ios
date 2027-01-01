@@ -396,6 +396,8 @@ struct SmallCapsHeader: View {
     var tint: Color? = nil
     /// Pulls the title up into the gap the system leaves above a List section. Outside a List there is no such gap: pass 0.
     var tuck: CGFloat = SectionHeaderTuck.top
+    /// A List's header height; 0 where the screen sets its own space around the title.
+    var minHeight: CGFloat = 36
     var body: some View {
         HStack(spacing: 6) {
             Text(title).font(.footnote.weight(.semibold)).textCase(.uppercase).tracking(0.5)
@@ -404,7 +406,7 @@ struct SmallCapsHeader: View {
                 Text("\(count)").font(.footnote).monospacedDigit().foregroundStyle(tint?.opacity(0.8) ?? Theme.textTertiary)
             }
         }
-            .frame(minHeight: 36, alignment: .leading)
+            .frame(minHeight: minHeight, alignment: .leading)
             .padding(.top, tuck)
             .textCase(nil)
     }
