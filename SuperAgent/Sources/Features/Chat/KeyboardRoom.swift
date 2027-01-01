@@ -65,6 +65,7 @@ extension KeyboardRoom {
     @MainActor static func sheetCame() {
         if away == 0 { NotificationCenter.default.post(name: cameOver, object: nil) }
         away += 1
+        CursorHandOver.shared.stop()
         dismiss()
     }
     @MainActor static func sheetWent() {
@@ -80,6 +81,8 @@ extension KeyboardRoom {
     /// from view, so there was nothing left to tap away from.
     @MainActor
     static func dismiss() {
+        // On its way from ⌘K to the conversation it opens: that conversation gets the keyboard.
+        if CursorHandOver.shared.active { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }
