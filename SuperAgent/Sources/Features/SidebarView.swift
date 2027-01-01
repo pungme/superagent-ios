@@ -517,13 +517,24 @@ struct SidebarView: View {
             if roomyBar {
                 ConnectionPill(state: connection.state, everConnected: connection.everConnected)
             } else {
-                Circle().fill(ConnectionPill.color(for: connection.state)).frame(width: 8, height: 8)
+                // No room for one more thing here: at larger text it would fold the gear into iOS's ⋯. On the same
+                // Wi-Fi the dot itself is the Wi-Fi symbol, in the dot's colour and the dot's space.
+                let wifi = MacLinkLine.showsWiFi(state: connection.state, route: connection.route)
+                Circle().fill(ConnectionPill.color(for: connection.state)).opacity(wifi ? 0 : 1).frame(width: 8, height: 8)
+                    .overlay {
+                        if wifi {
+                            Image(systemName: "wifi").font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(ConnectionPill.color(for: connection.state)).fixedSize()
+                        }
+                    }
+                    .transaction { $0.animation = nil }
                     .accessibilityElement()
-                    .accessibilityLabel(ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
+                    .accessibilityLabel(wifi ? "Connected on the same Wi-Fi"
+                                        : ConnectionPill.label(for: connection.state, everConnected: connection.everConnected))
             }
             if connection.state == .connected, roomyBar || barWidth >= 310 { MacBatteryBadge(battery: connection.battery) }
             // Last, so the room it keeps while hidden (through the relay) is not a hole in the middle.
-            SameWiFiIndicator(state: connection.state, route: connection.route)
+            if roomyBar { SameWiFiIndicator(state: connection.state, route: connection.route) }
         }
         .fixedSize()
     }
