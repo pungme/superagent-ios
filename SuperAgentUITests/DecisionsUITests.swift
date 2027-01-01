@@ -121,6 +121,42 @@ final class DecisionsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Keep the old exports?"].waitForExistence(timeout: 6), "a tap on the option answers")
     }
 
+    /// A picture that cannot be shown keeps its place (2027-01-01): left out, the button that answers jumped to where the
+    /// person was about to tap. Found missing 6 s after the card came, on purpose.
+    func testAPictureThatCannotBeShownKeepsItsPlace() {
+        open(["-decisionMissing"], pictures: true)
+        let options = app.buttons.matching(identifier: "ask-option"), missing = app.descendants(matching: .any).matching(identifier: "agent-ask-picture-missing")
+        func places() -> [CGRect] { options.allElementsBoundByIndex.map(\.frame) }
+        func wait(for n: Int) {
+            let end = Date().addingTimeInterval(20)
+            while Date() < end, missing.count < n { usleep(200_000) }
+            XCTAssertEqual(missing.count, n)
+            sleep(1)
+        }
+        XCTAssertEqual(count, "Decision 1 of 2")
+        XCTAssertTrue(options.firstMatch.waitForExistence(timeout: 8))
+        let before = places()
+        XCTAssertEqual(before.count, 4)
+        XCTAssertEqual(missing.count, 0, "measured before it is known")
+        wait(for: 2)
+        XCTAssertEqual(places(), before, "no answer moved")
+        shot("missing-1-each-option")
+        let tile = missing.firstMatch
+        XCTAssertGreaterThan(tile.frame.height, 250, "as large as the picture would be")
+        app.reveal(tile).tap()
+        sleep(1)
+        XCTAssertEqual(count, "Decision 1 of 2", "a tap on it answers nothing")
+        XCTAssertTrue(app.staticTexts["Which version should I build?"].exists)
+
+        app.buttons["decision-later"].firstMatch.tap()
+        XCTAssertEqual(count, "Decision 2 of 2")
+        XCTAssertTrue(options.firstMatch.waitForExistence(timeout: 8))
+        let above = places()
+        wait(for: 1)
+        XCTAssertEqual(places(), above, "no answer moved")
+        shot("missing-2-above")
+    }
+
     /// Something new while one is on screen, and one the Mac answered: neither moves what the person looks at.
     func testNothingTakesThePlaceOfTheOneOnScreen() {
         open(["-decisionLate", "-decisionElsewhere"])

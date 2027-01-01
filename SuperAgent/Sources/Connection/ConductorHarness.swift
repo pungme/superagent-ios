@@ -178,6 +178,8 @@ extension Connection {
 
     /// A gradient standing in for a screenshot an agent sent.
     static func harnessPicture(_ path: String) -> Data? {
+        if path.hasSuffix("-gone.png") { return nil }
+        if path.hasSuffix("-broken.png") { return Data("not a picture".utf8) }
         if path.contains("/phone-") || path.contains("/sheet-") || path.contains("/wide-") { return drawnPicture(path) }
         let size = CGSize(width: 240, height: 160)
         let hue: CGFloat = path.hasSuffix("1.png") ? 0.58 : 0.08

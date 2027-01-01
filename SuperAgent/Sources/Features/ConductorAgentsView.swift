@@ -1663,22 +1663,20 @@ private struct AgentThumb: View {
 /// and large enough to judge while answering, like the Mac's card (AskImages.tsx). A wide column
 /// (iPad) shows up to four side by side, 220-320 pt each, a "+N more" tile for the rest; a narrow
 /// one (iPhone) the first full width and "+N more" under it. Each tile keeps its size while it
-/// loads; a picture the Mac no longer has drops out. A tap opens the viewer on it, swiping through
-/// all of them.
+/// loads, and one that cannot be shown keeps its place: no answer moves under a finger. A tap opens the
+/// viewer on it, swiping through all of them.
 struct AskPictures: View {
     let connection: Connection
     let workspaceId: String
     let chatId: String
     let images: [WireConductorSession.AskImage]
-    @State private var gone: Set<String> = []
 
-    private var alive: [WireConductorSession.AskImage] { images.filter { !gone.contains($0.src) } }
-    private var captions: Bool { alive.contains { !($0.alt ?? "").isEmpty } }
+    private var captions: Bool { images.contains { !($0.alt ?? "").isEmpty } }
     /// One tall picture, and every tile of the row is as high.
-    private var tall: Bool { alive.contains(where: \.tall) }
+    private var tall: Bool { images.contains(where: \.tall) }
 
     var body: some View {
-        let list = alive
+        let list = images
         if !list.isEmpty {
             ViewThatFits(in: .horizontal) {
                 if list.count > 1 {
@@ -1731,7 +1729,7 @@ struct AskPictures: View {
     private func tile(_ im: WireConductorSession.AskImage, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             AskPictureTile(connection: connection, workspaceId: workspaceId, chatId: chatId, im: im, tall: tall,
-                           gone: { gone.insert(im.src) }, tap: { open(at: index) })
+                           tap: { open(at: index) })
             if captions {
                 Text(im.alt ?? " ").superFont(12).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
@@ -1740,7 +1738,7 @@ struct AskPictures: View {
 
     /// The viewer on that picture, with every picture of the question to swipe through.
     private func open(at index: Int) {
-        Self.open(alive, at: index, connection: connection, workspaceId: workspaceId, chatId: chatId)
+        Self.open(images, at: index, connection: connection, workspaceId: workspaceId, chatId: chatId)
     }
 
     static func open(_ list: [WireConductorSession.AskImage], at index: Int, connection: Connection, workspaceId: String, chatId: String) {
@@ -1748,9 +1746,10 @@ struct AskPictures: View {
             var loaded: [UIImage] = []
             var at = 0
             for (i, im) in list.enumerated() {
+                // Before it is asked for: with the tapped one missing, the one after it, never just the first.
+                if i == index { at = loaded.count }
                 guard let d = await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: im.src),
                       let img = UIImage(data: d) else { continue }
-                if i == index { at = loaded.count }
                 loaded.append(img)
             }
             ImageViewer.present(loaded, at: at)
@@ -1767,7 +1766,8 @@ private struct AskTileShape: ViewModifier {
 }
 
 /// One option's own picture, over its button. A tap enlarges it and never answers; the viewer swipes on through the
-/// other options'. Gone from the Mac, it leaves the button alone.
+/// other options'. One that cannot be shown keeps its place: left out, the button that answers would jump to where the
+/// person was about to tap.
 struct AskOptionPicture: View {
     let connection: Connection
     let workspaceId: String
@@ -1775,14 +1775,11 @@ struct AskOptionPicture: View {
     /// Every option's, in order.
     let images: [WireConductorSession.AskImage]
     let index: Int
-    @State private var gone = false
 
     var body: some View {
-        if !gone {
-            AskPictureTile(connection: connection, workspaceId: workspaceId, chatId: chatId, im: images[index],
-                           tall: images.contains(where: \.tall), gone: { gone = true },
-                           tap: { AskPictures.open(images, at: index, connection: connection, workspaceId: workspaceId, chatId: chatId) })
-        }
+        AskPictureTile(connection: connection, workspaceId: workspaceId, chatId: chatId, im: images[index],
+                       tall: images.contains(where: \.tall),
+                       tap: { AskPictures.open(images, at: index, connection: connection, workspaceId: workspaceId, chatId: chatId) })
     }
 }
 
@@ -1793,12 +1790,15 @@ private struct AskPictureTile: View {
     let im: WireConductorSession.AskImage
     /// The height of its row's tiles.
     let tall: Bool
-    let gone: () -> Void
     let tap: () -> Void
     @State private var image: UIImage?
+    /// The Mac has not got it, or could not be asked. Said in the tile, which stays as large; a tap does nothing.
+    @State private var missing = false
+    /// What it is asked for by: again when the Mac is back.
+    private struct Asked: Equatable { var src: String; var connected: Bool }
 
     var body: some View {
-        Button(action: tap) {
+        Button { if !missing { tap() } } label: {
             ZStack {
                 // Opaque, and the tile's size set before the picture arrives: nothing moves when it loads.
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(image == nil ? Theme.hover : Theme.panel)
@@ -1811,6 +1811,9 @@ private struct AskPictureTile: View {
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 } else if let image {
                     Image(uiImage: image).resizable().scaledToFit()
+                } else if missing {
+                    Text("Picture not available").superFont(12).foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.center).padding(8)
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -1822,12 +1825,17 @@ private struct AskPictureTile: View {
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.border))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(im.alt.map { "Picture: \($0)" } ?? "Picture the agent showed")
-        .accessibilityHint("Opens it full screen")
-        .accessibilityIdentifier("agent-ask-picture")
-        .task(id: im.src) {
-            if let d = await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: im.src),
-               let img = UIImage(data: d) { image = img } else { gone() }
+        .accessibilityLabel(missing ? "Picture not available" + (im.alt.map { ": \($0)" } ?? "")
+                            : im.alt.map { "Picture: \($0)" } ?? "Picture the agent showed")
+        .accessibilityHint(missing ? "" : "Opens it full screen")
+        .accessibilityRemoveTraits(missing ? .isButton : [])
+        .accessibilityIdentifier(missing ? "agent-ask-picture-missing" : "agent-ask-picture")
+        .task(id: Asked(src: im.src, connected: connection.state == .connected)) {
+            guard image == nil else { return }
+            let d = await connection.conductorImage(workspaceId: workspaceId, chatId: chatId, path: im.src)
+            // The link came or went meanwhile: the next turn of this asks again.
+            guard !Task.isCancelled || d != nil else { return }
+            if let img = d.flatMap(UIImage.init(data:)) { (image, missing) = (img, false) } else { missing = true }
         }
     }
 }

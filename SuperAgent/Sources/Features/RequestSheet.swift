@@ -369,7 +369,15 @@ private struct QuestionStep<Who: View>: View {
     @State private var own = ""
     @FocusState private var typing: Bool
 
-    private var s: WireConductorSession { decision.session }
+    /// The pictures as they were when this question came on screen.
+    @State private var first: [WireConductorSession.AskImage]?
+
+    /// A file changed or gone on the Mac since gives no tile another height: the options stay where they are.
+    private var s: WireConductorSession {
+        var now = decision.session
+        if let first, first.map(\.src) == now.askImages?.map(\.src) { now.askImages = first }
+        return now
+    }
     private var hold: AskHold? { connection.askCardHold(chatId: s.chatId, choices, askedAt: s.askAt) }
 
     var body: some View {
@@ -396,6 +404,7 @@ private struct QuestionStep<Who: View>: View {
         .background(Theme.needsYou.opacity(over ? 0.05 : 0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(over ? 0.15 : 0.5)))
         .modifier(AnswerPlace(rest: rest, key: decision.id, request: over ? nil : decision.id))
+        .onAppear { if first == nil { first = decision.session.askImages } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("decision-question")
     }

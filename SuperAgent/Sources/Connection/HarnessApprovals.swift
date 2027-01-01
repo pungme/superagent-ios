@@ -161,12 +161,32 @@ enum HarnessApprovals {
                           options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
         var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
         late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
+        if args.contains("-decisionMissing") { return missing(one).filter { !over.contains($0.chatId) } }
         if args.contains("-decisionPictures") { return pictured(one).filter { !over.contains($0.chatId) } }
         let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 6 ? [late] : [])
         return all.filter { s in
             if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 6 { return false }
             return !over.contains(s.approval?.requestId ?? s.chatId)
         }
+    }
+
+    /// `-decisionMissing`: a phone's screen for each of four, one of them gone from the Mac and one that is no picture,
+    /// both found out late; then two above the options, one of them gone.
+    private static func missing(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
+        typealias O = WireConductorSession.Ask.Option
+        func ask(_ id: String, _ n: Int, ago: Double, _ question: String, _ labels: [String], _ pictures: [(String, String, Int?)]) -> WireConductorSession {
+            var s = one(id, "Lock Screen card", n, ago, "design")
+            s.askAt = began.timeIntervalSince1970 * 1000 - ago * 60_000
+            s.ask = .init(question: question, multiple: false, options: labels.map { O(label: $0, hint: "What it shows") }, next: nil)
+            s.askImages = pictures.map { .init(src: "/harness/\($0.0).png", alt: $0.1, option: $0.2, w: 1206, h: 2622) }
+            return s
+        }
+        return [
+            ask("m1", 241, ago: 20, "Which version should I build?", ["A: Projects", "B: Who asks first", "C: Progress", "D: The day"],
+                [("phone-1", "A", 0), ("late-gone", "B", 1), ("late-broken", "C", 2), ("phone-4", "D", 3)]),
+            ask("m2", 242, ago: 10, "Which sheet should I keep?", ["The dark one", "The light one"],
+                [("late-gone", "Both, dark", nil), ("sheet-2", "Both, light", nil)]),
+        ]
     }
 
     /// `-decisionPictures`: two long sheets that show all four options, a phone's screen for each of four, a wide picture
