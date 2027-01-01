@@ -124,7 +124,14 @@ final class CompanionSummaryPublisher {
     }
     func settingsChanged() async {
         if !Self.activityEnabled { await WorkActivityFollower.end(app, immediate: true) }
-        else if let app, let lastPayload { WorkActivityFollower.forgetRun(); await WorkActivityFollower.update(app, snapshot: lastPayload) }
+        else {
+            // Enabling is an explicit new start, even if no widget refresh has ever succeeded.
+            WorkActivityFollower.forgetRun()
+            if let app {
+                await WorkActivityFollower.update(app, snapshot: lastPayload ?? .empty, useSnapshot: false)
+                start(app)
+            }
+        }
     }
 }
 

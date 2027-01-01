@@ -3,6 +3,30 @@ import XCTest
 
 @MainActor
 final class WorkActivityRecoveryTests: XCTestCase {
+    func testTurningActivityBackOnClearsDismissalBeforeFirstWidgetSync() async {
+        let enabled = UserDefaults.standard.object(forKey: CompanionSummaryPublisher.activityKey)
+        let last = WorkActivityFollower.last
+        let followed = WorkActivityFollower.followed
+        let machine = PairedMachine(id: "activity-reset-test", name: "Mac", relay: "wss://example.invalid",
+                                    deviceId: "d", secret: Data(repeating: 7, count: 32), token: "t", pairedAt: .now)
+        let app = AppState(machines: [machine])
+        let publisher = CompanionSummaryPublisher()
+        defer {
+            publisher.stop()
+            UserDefaults.standard.set(enabled, forKey: CompanionSummaryPublisher.activityKey)
+            WorkActivityFollower.last = last
+            WorkActivityFollower.followed = followed
+        }
+        // The app knows its paired Mac, but has not completed any widget refresh.
+        publisher.start(app)
+        publisher.stop()
+        WorkActivityFollower.followed = []
+        WorkActivityFollower.last = .init(id: "old", run: "same-work", startedAt: .now, dismissed: true)
+        UserDefaults.standard.set(true, forKey: CompanionSummaryPublisher.activityKey)
+        await publisher.settingsChanged()
+        XCTAssertNil(WorkActivityFollower.last, "Turning the activity back on must reset dismissal even without lastPayload")
+    }
+
     func testFailedWidgetReadDoesNotBlockIndependentActivityFacts() async {
         let machine = PairedMachine(id: "activity-recovery-test", name: "Mac", relay: "wss://example.invalid",
                                     deviceId: "d", secret: Data(repeating: 7, count: 32), token: "t", pairedAt: .now)
