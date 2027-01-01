@@ -1472,6 +1472,9 @@ struct ChatView: View {
                 // under its material. Clip the whole conversation below instead
                 // of clipping the scroll view at the dock's top edge.
                 .scrollClipDisabled()
+                // At its top edge it does end: drawn after the Conductor's amber line and the page's and simulator's bars,
+                // messages ran over them (2027-01-01).
+                .clipShape(BelowTopEdge())
                 .frame(maxHeight: chatFloats ? 0 : .infinity)
                 .opacity(chatFloats ? 0 : 1)
                 .allowsHitTesting(!chatFloats)
@@ -2683,6 +2686,11 @@ private final class RebuildGate: @unchecked Sendable {
     /// The whole of the reply streaming in right now, as it will read once
     /// finished. Kept here, not in state, so a word does not redraw the chat.
     var streamed = ""
+}
+
+/// Cuts off only what sticks out at the top; the sides and the bottom stay open.
+private struct BelowTopEdge: Shape {
+    func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX - 2000, y: rect.minY, width: rect.width + 4000, height: rect.height + 2000)) }
 }
 
 /// Snapshot of scroll geometry reported by the single `.onScrollGeometryChange`
