@@ -11,34 +11,34 @@ struct SuperAgentWidgets: WidgetBundle {
 }
 
 #Preview("Needs you", as: .systemSmall) { NeedsYouWidget() } timeline: {
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 1))
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 0))
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17, stale: true))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy), facts: SummaryFixtures.facts(.busy))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.done), facts: SummaryFixtures.facts(.done))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy, age: 3600), facts: SummaryFixtures.facts(.busy, age: 3600))
 }
 #Preview("Agents", as: .systemMedium) { AgentsWidget() } timeline: {
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy), facts: SummaryFixtures.facts(.busy))
 }
 #Preview("Needs you large", as: .systemLarge) { NeedsYouWidget() } timeline: {
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy), facts: SummaryFixtures.facts(.busy))
 }
 #Preview("Lock Screen", as: .accessoryRectangular) { NeedsYouWidget() } timeline: {
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 1))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy), facts: SummaryFixtures.facts(.busy))
 }
 
 #Preview("Lock Screen circle", as: .accessoryCircular) { NeedsYouWidget() } timeline: {
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17))
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17, offline: true))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy), facts: SummaryFixtures.facts(.busy))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy, offline: true), facts: SummaryFixtures.facts(.busy))
 }
 #Preview("Lock Screen line", as: .accessoryInline) { NeedsYouWidget() } timeline: {
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 1))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy), facts: SummaryFixtures.facts(.busy))
 }
 #Preview("Agents small", as: .systemSmall) { AgentsWidget() } timeline: {
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 0))
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.done), facts: SummaryFixtures.facts(.done))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy), facts: SummaryFixtures.facts(.busy))
 }
 #Preview("Agents large", as: .systemLarge) { AgentsWidget() } timeline: {
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17))
-    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(count: 17, stale: true))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy), facts: SummaryFixtures.facts(.busy))
+    SummaryEntry(date: Date(), snapshot: SummaryFixtures.make(.busy, age: 3600), facts: SummaryFixtures.facts(.busy, age: 3600))
 }
 
 private let sampleActivity = WorkActivityAttributes(machineId: "sample-mac", key: Data(count: 32), startedAt: Date())

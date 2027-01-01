@@ -1,0 +1,168 @@
+import XCTest
+@testable import SuperAgent
+
+/// The widgets say what the card says, in its words and with its numbers.
+@MainActor
+final class SummaryOverviewTests: XCTestCase {
+    private let now = Calendar.current.date(bySettingHour: 14, minute: 32, second: 0, of: Date())!
+
+    private func machine(_ id: String = "mac", _ connection: CompanionSummary.ConnectionState = .connected, items: [CompanionSummary.Item] = []) -> CompanionSummary.Machine {
+        .init(id: id, observedAt: now, connection: connection, projects: [.init(id: "p1", name: "Atelier", symbol: nil), .init(id: "p2", name: "Atlas", symbol: nil)], items: items)
+    }
+    private func item(_ id: String, _ project: String, _ state: CompanionSummary.WorkState) -> CompanionSummary.Item {
+        .init(id: id, projectId: project, requestId: state == .needsYou ? "r-\(id)" : nil, state: state, updatedAt: now, title: "Private words")
+    }
+    private func facts(_ working: Int = 10, _ needs: Int = 5, at: Date? = nil) -> WorkFacts {
+        let ms = (at ?? now).timeIntervalSince1970 * 1000
+        var f = WorkFacts(needsYou: needs, working: working, ready: 2, at: ms, until: ms + 120_000, chat: "c", request: "r")
+        f.more = .init(projects: 2, questions: needs, permissions: 0, asked: needs > 0 ? ms - 60_000 : nil)
+        f.mac = .init(battery: .init(percent: 64, pluggedIn: false), cpu: 24)
+        f.by = .init(list: [.init(id: "p1", n: working - 1, q: needs), .init(id: "p2", n: 1, q: 0)], more: 0)
+        return f
+    }
+    private func overview(_ machines: [CompanionSummary.Machine], _ f: [String: WorkFacts], after: TimeInterval = 10, key: String? = nil, projects: Bool = true) -> SummaryOverview {
+        .init(.init(snapshot: .init(generatedAt: now, machines: machines), date: now.addingTimeInterval(after), projectKey: key), facts: f, projects: projects)
+    }
+
+    func testTheCardsNumbersAndWords() throws {
+        let f = facts(), o = overview([machine()], ["mac": f])
+        let card = WorkGlance(f, machineId: "mac", stale: false, now: now.addingTimeInterval(10))
+        XCTAssertEqual(o.state, .live)
+        XCTAssertEqual(o.glance, card)
+        XCTAssertEqual(o.working.first, card.running)
+        XCTAssertEqual(o.asks.first, card.headline)
+        XCTAssertEqual(o.pill.first, "5 questions")
+        XCTAssertEqual(o.glance?.projects.reduce(0) { $0 + $1.n }, 10)
+        XCTAssertEqual(o.glance?.projects.reduce(0) { $0 + $1.q }, 5)
+        XCTAssertEqual(o.macs, [.init(id: "mac", online: true, battery: .init(percent: 64, pluggedIn: false), cpu: 24)])
+        for word in ["5 questions for you", "10 agents working", "Mac online", "Mac battery 64 percent", "Mac CPU 24 percent", "as of"] { XCTAssertTrue(o.spoken.contains(word), word) }
+        XCTAssertFalse(o.spoken.contains("check"))
+    }
+    func testTwoMinutesLaterNothingIsCalledCurrent() {
+        XCTAssertEqual(overview([machine()], ["mac": facts()], after: 119).state, .live)
+        for o in [overview([machine()], ["mac": facts()], after: 120), overview([machine()], ["mac": facts()], after: -5)] {
+            XCTAssertEqual(o.state, .old)
+            XCTAssertEqual(o.working, ["10 agents were working", "10 were working"])
+            XCTAssertEqual(o.asks.first, "5 questions were waiting for you")
+            XCTAssertFalse(o.macs[0].online)
+            XCTAssertTrue(o.spoken.contains("this was at"))
+            for word in ["online", "as of", "Nothing needs you"] { XCTAssertFalse(o.spoken.contains(word), word) }
+        }
+    }
+    func testOfflineInTheCardsWords() {
+        let o = overview([machine("mac", .offline)], ["mac": facts()])
+        XCTAssertEqual(o.state, .offline)
+        XCTAssertEqual(o.plain.title, "Mac offline")
+        XCTAssertEqual(o.plain.note, "Last seen \(now.formatted(date: .omitted, time: .shortened))")
+        XCTAssertEqual(o.left, "5 questions were waiting for you")
+        XCTAssertFalse(o.spoken.contains("battery"))
+    }
+    func testWithoutNewsThereIsNoNumber() {
+        XCTAssertEqual(overview([], [:]).state, .unpaired)
+        XCTAssertEqual(overview([machine()], ["mac": facts()], key: SummaryPresentation.key("mac", "gone")).state, .projectGone)
+        let o = overview([machine()], [:], after: 20_000)
+        XCTAssertEqual(o.state, .old)
+        XCTAssertNil(o.glance)
+        XCTAssertTrue(o.plain.title.hasPrefix("Last seen"))
+        XCTAssertNil(o.macs[0].battery)
+    }
+    func testHiddenProjectsAreNotThereAtAll() {
+        let o = overview([machine()], ["mac": facts()], projects: false)
+        XCTAssertTrue(o.glance!.projects.isEmpty)
+        XCTAssertEqual(o.line, o.glance?.note)
+        XCTAssertFalse(o.spoken.contains("Atelier"))
+    }
+    func testIdleIsDoneOnlyWhenTheMacSaysSo() {
+        var f = facts(0, 0)
+        (f.by, f.more) = (nil, nil)
+        f.rest = .init(waits: 0, finished: f.at - 60_000)
+        XCTAssertEqual(overview([machine()], ["mac": f]).plain.title, "All done")
+        XCTAssertEqual(overview([machine()], ["mac": f], after: 900).plain.title, "All done", "it finished then, whatever came after")
+        f.rest = .init(waits: 0)
+        XCTAssertEqual(overview([machine()], ["mac": f]).plain.title, "Nothing running")
+        XCTAssertEqual(overview([machine()], ["mac": f], after: 900).plain.title, "Nothing was running")
+    }
+    func testSeveralMacsAddUpAndAMissingOneIsSaid() {
+        var b = facts(6, 0); b.by = .init(list: [.init(id: "x", n: 6, q: 0)], more: 0)
+        let both = overview([machine("a"), machine("b")], ["a": facts(), "b": b])
+        XCTAssertEqual(both.working.first, "16 agents working")
+        XCTAssertEqual(both.glance?.projects.map(\.id), ["p1", "x", "p2"])
+        XCTAssertEqual(both.macWords, "2 Macs online")
+        XCTAssertEqual(both.pill.first, "5 questions")
+        XCTAssertFalse(both.spoken.contains("battery"), "whose?")
+        let one = overview([machine("a"), machine("b", .offline)], ["a": facts(), "b": b])
+        XCTAssertEqual(one.state, .live)
+        XCTAssertEqual(one.working.first, "10 agents working", "what the missing Mac said is not now")
+        XCTAssertEqual(one.macWords, "1 of 2 Macs online")
+    }
+    func testChatsOutsideProjectsOnTwoMacsAreOnePlace() {
+        var a = facts(3, 1), b = facts(4, 2)
+        a.by = .init(list: [.init(id: "", n: 2, q: 1), .init(id: "p1", n: 1, q: 0)], more: 0)
+        b.by = .init(list: [.init(id: "", n: 4, q: 2)], more: 0)
+        let o = overview([machine("a"), machine("b")], ["a": a, "b": b])
+        XCTAssertEqual(o.glance?.projects, [.init(id: "", n: 6, q: 3), .init(id: "p1", n: 1, q: 0)])
+    }
+    func testImpossibleCountsAreReadAsTheCardReadsThem() {
+        var f = facts(); f.by = .init(list: [.init(id: "p1", n: -3, q: 1), .init(id: "p2", n: 2, q: 0), .init(id: "p2", n: 7, q: 0), .init(id: "p3", n: .max, q: 0)], more: .max)
+        let card = WorkGlance(f, machineId: "mac", stale: false, now: now.addingTimeInterval(10))
+        let o = overview([machine()], ["mac": f])
+        XCTAssertEqual(o.glance?.projects, card.projects)
+        XCTAssertEqual(o.glance?.others, card.others)
+        XCTAssertFalse(o.glance!.projects.contains { $0.n < 0 })
+        var huge = f; huge.working = .max
+        XCTAssertNotNil(overview([machine("a"), machine("b")], ["a": huge, "b": huge]).glance, "two of them can be added up")
+        XCTAssertEqual(overview([machine()], ["mac": f], key: SummaryPresentation.key("mac", "p2")).facts?.working, 2)
+    }
+    func testOneProjectOnly() {
+        let key = SummaryPresentation.key("mac", "p1")
+        XCTAssertEqual(overview([machine()], ["mac": facts()], key: key).facts?.working, 9)
+        // Not among the ones the Mac names: the lists say it.
+        var f = facts(); f.by = .init(list: [.init(id: "p2", n: 8, q: 5)], more: 2)
+        let lists = [item("1", "p1", .working), item("2", "p1", .working), item("3", "p1", .needsYou), item("4", "p2", .working)]
+        let o = overview([machine(items: lists)], ["mac": f], key: key)
+        XCTAssertEqual([o.facts?.working, o.facts?.needsYou], [2, 1])
+        XCTAssertEqual(o.glance?.projects, [.init(id: "p1", n: 2, q: 1)])
+        XCTAssertEqual(SummaryRoute(o.url(needs: true))?.requestId, "r-3")
+        // The Mac named them all and it is not there: nothing runs, which is not "finished".
+        f.by?.more = 0
+        XCTAssertEqual(overview([machine(items: lists)], ["mac": f], key: key).plain.title, "Nothing running")
+    }
+    func testATapOnlyOpens() {
+        let o = overview([machine()], ["mac": facts()])
+        XCTAssertEqual(SummaryRoute(o.url(needs: true))?.everything, true)
+        let agents = SummaryRoute(o.url(needs: false))
+        XCTAssertEqual(agents?.machineId, "mac")
+        XCTAssertNil(agents?.chatId, "the Agents widget opens no decision")
+        let p = SummaryPresentation(snapshot: .init(generatedAt: now, machines: [machine()]), date: now)
+        XCTAssertEqual(SummaryRoute(o.url(project: "p2", in: p))?.projectId, "p2")
+        XCTAssertEqual(overview([], [:]).url(needs: true).absoluteString, "superagent://summary")
+    }
+
+    // MARK: What is written
+
+    func testAnOlderMacsListsAddUpOrSayNoProjects() throws {
+        let lists = machine(items: [item("1", "p1", .working), item("2", "p2", .needsYou), item("3", "p2", .ready)])
+        let f = try XCTUnwrap(CompanionSummaryPublisher.widgetFacts(nil, lists: lists, chats: [], battery: .init(percent: 40, pluggedIn: true)))
+        XCTAssertEqual(f.by?.list, [.init(id: "p2", n: 0, q: 1), .init(id: "p1", n: 1, q: 0)])
+        XCTAssertEqual(f.mac?.battery, .init(percent: 40, pluggedIn: true))
+        var own = facts(); own.by = nil
+        XCTAssertNil(CompanionSummaryPublisher.widgetFacts(own, lists: lists, chats: [], battery: nil)?.by, "10 and 5 are not in these lists")
+        XCTAssertNil(CompanionSummaryPublisher.widgetFacts(nil, lists: machine("mac", .unknown), chats: [], battery: nil))
+        XCTAssertNotNil(CompanionSummaryPublisher.widgetFacts(own, lists: machine("mac", .unknown), chats: [], battery: nil), "a list that failed takes no count away")
+    }
+    func testTheFileHoldsNoTitleAndForgets() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("facts-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        var f = facts(at: now.addingTimeInterval(-40))
+        f.more?.rows = [.init(title: "Private words", state: "ask")]
+        WidgetFacts.save(f, machineId: "mac", heard: now, to: file)
+        WidgetFacts.save(facts(), machineId: "other", heard: now, to: file)
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("Private"))
+        XCTAssertEqual(WidgetFacts.load(from: file, now: now)["mac"]?.at, now.timeIntervalSince1970 * 1000, "by this phone's clock")
+        WidgetFacts.keep(["mac"], in: file)
+        XCTAssertEqual(Set(WidgetFacts.load(from: file, now: now).keys), ["mac"])
+        XCTAssertTrue(WidgetFacts.load(from: file, now: now.addingTimeInterval(-3600)).isEmpty, "the clock was set back")
+        WidgetFacts.cleanUp(file, now: now.addingTimeInterval(CompanionSummary.keepDetails))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+}

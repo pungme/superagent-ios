@@ -60,8 +60,7 @@ struct CompanionSummary: Codable, Equatable, Sendable {
         switch state {
         case .needsYou: "An agent needs you"
         case .working: "An agent is working"
-        case .ready: "Ready to check"
-        case .done: "An agent finished"
+        case .ready, .done: "An agent finished"
         case .waiting: "An agent is waiting"
         }
     }

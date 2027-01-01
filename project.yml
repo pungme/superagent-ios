@@ -278,6 +278,7 @@ targets:
       # The projects' pictures and names the phone keeps for notifications.
       - Shared/PushAvatar.swift
       - Shared/ShareSnapshot.swift
+      - Shared/SummaryOverview.swift
     info:
       path: SuperAgentWidgets/Info.plist
       properties:

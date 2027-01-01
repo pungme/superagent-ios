@@ -49,6 +49,7 @@ final class CompanionSummaryPublisher {
         WorkActivityFollower.forgetRun()
         CardKeys.forget(machineId: machineId)
         try? CompanionSummaryStore.remove(machineId: machineId)
+        WidgetFacts.keep(Set(CompanionSummaryStore.load().machines.map(\.id)).subtracting([machineId]))
         lastPayload = nil
         NotificationCenter.default.post(name: CompanionSummary.didChange, object: CompanionSummaryStore.load())
         WidgetCenter.shared.reloadAllTimelines()
@@ -61,12 +62,16 @@ final class CompanionSummaryPublisher {
         guard !Task.isCancelled, generation == expected else { return }
         let onCard = Self.showsTitles(chosen: UserDefaults.standard.bool(forKey: WorkActivityFollower.titlesKey), previews: previews)
         if onCard { WorkActivityFollower.titles = true } else { await WorkActivityFollower.hideTitles() }
+        let shown = CardProjects.shown
         await WorkActivityFollower.showProjects(Self.showsTitles(chosen: WorkActivityFollower.projectsChosen, previews: previews))
+        // The widgets read the same switch, but only when they are drawn.
+        if CardProjects.shown != shown { WidgetCenter.shared.reloadAllTimelines() }
         let saved = CompanionSummaryStore.load()
         var snapshot = saved.titled(titles)
         let machines = Self.published(app.machines)
         let paired = Set(machines.map(\.id))
         snapshot.machines.removeAll { !paired.contains($0.id) }
+        WidgetFacts.keep(paired)
         // What may no longer be shown goes at once, without waiting for a Mac to answer.
         if snapshot != saved, !(snapshot.machines.isEmpty && saved.machines.isEmpty) {
             try? CompanionSummaryStore.save(snapshot)
@@ -88,6 +93,7 @@ final class CompanionSummaryPublisher {
             let previous = snapshot.machines.first { $0.id == machine.id }
             var slice = previous ?? .init(id: machine.id, observedAt: .distantPast, connection: .unknown, projects: [], items: [])
             if c.state == .connected {
+                let own = await WorkActivityFollower.ask(c).facts, heard = Date()
                 // Unlike the UI's optimistic fallback, a snapshot must know the RPC succeeded.
                 do {
                     struct Overview: Decodable { var projects: [WireConductorOverview] }
@@ -102,6 +108,11 @@ final class CompanionSummaryPublisher {
                     }
                     slice = .init(id: machine.id, observedAt: Date(), connection: .connected, projects: projects, items: items)
                 } catch { slice.connection = .unknown }
+                guard !Task.isCancelled, generation == expected else { return }
+                if let facts = Self.widgetFacts(own, lists: slice, chats: c.chats, battery: c.battery) {
+                    // The Mac's own count stands also when one of its lists could not be read.
+                    WidgetFacts.save(facts, machineId: machine.id, heard: own == nil ? slice.observedAt : heard)
+                }
             } else { slice.connection = c.state == .machineOffline ? .offline : .unknown }
             guard !Task.isCancelled, generation == expected else { return }
             snapshot.machines.removeAll { $0.id == machine.id }
@@ -120,6 +131,17 @@ final class CompanionSummaryPublisher {
         await WorkActivityFollower.update(app, snapshot: snapshot)
     }
 
+    /// What the card would say, for the widgets: the Mac's own count, and of an older Mac what its lists say.
+    static func widgetFacts(_ own: WorkFacts?, lists: CompanionSummary.Machine, chats: [WireChat], battery: WireBattery?) -> WorkFacts? {
+        guard own != nil || lists.connection == .connected else { return nil }
+        var f = own ?? WorkActivityFollower.count(lists, chats: chats, was: nil, now: lists.observedAt)
+        if f.by == nil { f.by = SummaryOverview.byProject(lists.items, f) }
+        // Connected, so it is there. Its battery comes over the link also from a Mac that puts none in its count.
+        if f.mac == nil { f.mac = .init() }
+        if f.mac?.battery == nil { f.mac?.battery = battery.map { .init(percent: $0.percent, pluggedIn: $0.pluggedIn) } }
+        return f
+    }
+
     /// Off takes the titles away at once; on reads them again from the Mac.
     func titlesChanged() {
         lastPayload = nil
@@ -129,7 +151,7 @@ final class CompanionSummaryPublisher {
             WorkActivityFollower.titles = false
             Task { await WorkActivityFollower.hideTitles() }
         }
-        if !WorkActivityFollower.projectsChosen { Task { await WorkActivityFollower.showProjects(false) } }
+        if !WorkActivityFollower.projectsChosen { Task { await WorkActivityFollower.showProjects(false); WidgetCenter.shared.reloadAllTimelines() } }
         if let app { start(app) }
     }
     func settingsChanged() async {
