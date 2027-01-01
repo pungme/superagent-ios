@@ -1,3 +1,6 @@
+#if SHARE_SHEET_TESTS
+@testable import SuperAgent
+#endif
 import SwiftUI
 
 /// Where to send it: the app's own list. The same sections in the same order (ListOutline), the same rows
@@ -46,6 +49,7 @@ struct PlacePicker: View {
     private func choose(_ place: SharePlace) {
         model.choose(place)
         searching = false
+        page = nil
         done()
     }
 
