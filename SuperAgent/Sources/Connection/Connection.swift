@@ -3709,6 +3709,10 @@ extension Connection {
                                     deviceId: "harness-device", secret: Data(repeating: 7, count: 32),
                                     token: "harness", pairedAt: .now)
         let c = Connection(machine: machine)
+        #if DEBUG
+        // Screenshot-only route, confined to the stand-in Mac; never changes a real link.
+        if ProcessInfo.processInfo.arguments.contains("-sameWiFiIcon") { c.route = .sameWiFi }
+        #endif
         // The fake Mac's build: `-macVersion 2.1.3-beta.70` and `-macConductor 2` say what it reports (neither: a
         // current Mac, level 3). Level 0 and 1 are a Mac that reports no level, read from its version.
         let args = ProcessInfo.processInfo.arguments

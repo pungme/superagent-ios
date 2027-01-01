@@ -2,6 +2,15 @@ import SwiftUI
 
 /// The line under a paired Mac: whether it is connected, and which way, for whoever wonders.
 enum MacLinkLine {
+    static func showsWiFi(state: Connection.State?, route: Connection.Route?) -> Bool {
+        state == .connected && route == .sameWiFi
+    }
+
+    static func symbol(state: Connection.State?, route: Connection.Route?) -> String? {
+        guard state == .connected, let route else { return nil }
+        return route == .sameWiFi ? "wifi" : "network"
+    }
+
     static func text(state: Connection.State?, route: Connection.Route?, relay: String) -> String {
         guard state == .connected else { return "Not connected · \(relay)" }
         return route == .sameWiFi ? "Connected · same Wi-Fi" : "Connected · through the relay"
@@ -9,6 +18,7 @@ enum MacLinkLine {
 }
 
 struct SettingsView: View {
+    @ScaledMetric(relativeTo: .caption) private var routeSymbolWidth = 18
     @State private var diagnosticsCopied = false
     @State private var showPlus = RelayUsage.debugOpensPlus
     @Environment(AppState.self) private var app
@@ -71,8 +81,15 @@ struct SettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(m.name)
-                                Text(MacLinkLine.text(state: c?.state, route: c?.route, relay: m.relay))
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Image(systemName: MacLinkLine.symbol(state: c?.state, route: c?.route) ?? "wifi")
+                                        .frame(width: routeSymbolWidth)
+                                        .opacity(MacLinkLine.symbol(state: c?.state, route: c?.route) == nil ? 0 : 1)
+                                        .accessibilityHidden(true)
+                                    Text(MacLinkLine.text(state: c?.state, route: c?.route, relay: m.relay))
+                                }
+                                .font(.caption).foregroundStyle(Theme.textSecondary)
+                                .accessibilityElement(children: .combine)
                             }
                             Spacer()
                             if app.selectedMachineId == m.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
@@ -375,5 +392,23 @@ private struct ConductorAnswersSection: View {
                 for row in rows { await connection.conductorSelfAnswer(workspaceId: row.workspaceId) }
             }
         }
+    }
+}
+
+/// Always occupies the same space; only an authenticated, live direct route is announced.
+struct SameWiFiIndicator: View {
+    let state: Connection.State
+    let route: Connection.Route
+
+    var body: some View {
+        let visible = MacLinkLine.showsWiFi(state: state, route: route)
+        Image(systemName: "wifi")
+            .font(.caption)
+            .foregroundStyle(Theme.textSecondary)
+            .opacity(visible ? 1 : 0)
+            .accessibilityLabel("Connected on the same Wi-Fi")
+            .accessibilityHidden(!visible)
+            .accessibilityIdentifier("same-wifi-indicator")
+            .transaction { $0.animation = nil }
     }
 }
