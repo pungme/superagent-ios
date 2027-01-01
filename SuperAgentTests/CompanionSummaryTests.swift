@@ -72,9 +72,9 @@ final class CompanionSummaryTests: XCTestCase {
             a.updatedAt = now.addingTimeInterval(Double(-i)); s.machines[0].items.append(a)
         }
         let p = SummaryPresentation(snapshot: s, date: now)
-        XCTAssertEqual(p.agentRows(limit: 5).map(\.item.state), [.needsYou, .working, .working, .working, .working])
-        XCTAssertEqual(p.agentRows(limit: 1).map(\.item.state), [.needsYou])
-        XCTAssertEqual(p.agentRows(limit: 14).last?.item.state, .ready, "who finished only fills up")
+        XCTAssertEqual(p.agentRows(limit: 5, of: ["fake-mac"]).map(\.item.state), [.needsYou, .working, .working, .working, .working])
+        XCTAssertEqual(p.agentRows(limit: 1, of: ["fake-mac"]).map(\.item.state), [.needsYou])
+        XCTAssertEqual(p.agentRows(limit: 14, of: ["fake-mac"]).last?.item.state, .ready, "who finished only fills up")
     }
     func testAnAgentsStateInTheCardsWordsAndInThePast() {
         var item = sample().machines[0].items[0]

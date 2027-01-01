@@ -5,8 +5,8 @@ func summaryTimeline(projectKey: String? = nil) -> Timeline<SummaryEntry> {
     let now = Date()
     CompanionSummaryStore.cleanUp()
     let snapshot = CompanionSummaryStore.load(), facts = WidgetFacts.load()
-    // Each Mac's news grows old by itself, without the app.
-    let ends = Set(facts.values.map { Date(timeIntervalSince1970: $0.at / 1000 + WidgetFacts.current) }).filter { $0 > now }.sorted()
+    // Each Mac's count and list grow old by themselves, without the app.
+    let ends = Set((facts.values.map { Date(timeIntervalSince1970: $0.at / 1000) } + snapshot.machines.map(\.observedAt)).map { $0 + WidgetFacts.current }).filter { $0 > now }.sorted()
     let entries = ([now] + ends).map { SummaryEntry(date: $0, snapshot: snapshot, facts: facts, projectKey: projectKey) }
     return Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60)))
 }

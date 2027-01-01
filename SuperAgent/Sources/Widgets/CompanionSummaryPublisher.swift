@@ -135,7 +135,7 @@ final class CompanionSummaryPublisher {
     static func widgetFacts(_ own: WorkFacts?, lists: CompanionSummary.Machine, chats: [WireChat], battery: WireBattery?) -> WorkFacts? {
         guard own != nil || lists.connection == .connected else { return nil }
         var f = own ?? WorkActivityFollower.count(lists, chats: chats, was: nil, now: lists.observedAt)
-        if f.by == nil { f.by = SummaryOverview.byProject(lists.items, f) }
+        if f.by == nil, lists.connection == .connected { f.by = SummaryOverview.byProject(lists.items, f) }
         // Connected, so it is there. Its battery comes over the link also from a Mac that puts none in its count.
         if f.mac == nil { f.mac = .init() }
         if f.mac?.battery == nil { f.mac?.battery = battery.map { .init(percent: $0.percent, pluggedIn: $0.pluggedIn) } }

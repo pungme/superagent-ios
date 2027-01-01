@@ -7,6 +7,18 @@ struct SummaryRoute: Equatable {
     var projectId: String?
     /// Everything that waits for the person, one after another. `chatId` is then the first of it.
     var everything = false
+    /// More waits on these Macs: the app shows one at a time, and names them. As of the widget that was tapped.
+    struct Elsewhere: Codable, Hashable, Sendable {
+        var machine: String
+        var n: Int
+        /// Where an older Mac leads.
+        var chat: String?
+    }
+    var elsewhere: [Elsewhere] = []
+    static func adding(_ more: [Elsewhere], to url: URL) -> URL {
+        guard !more.isEmpty, let data = try? JSONEncoder().encode(Array(more.prefix(8))) else { return url }
+        return url.appending(queryItems: [.init(name: "also", value: data.base64EncodedString())])
+    }
     init?(_ url: URL) {
         guard url.scheme == "superagent", url.host == "summary",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
@@ -19,5 +31,8 @@ struct SummaryRoute: Equatable {
         requestId = items.first(where: { $0.name == "request" })?.value
         projectId = items.first(where: { $0.name == "project" })?.value
         everything = items.first(where: { $0.name == "open" })?.value == "needs"
+        if everything, let also = items.first(where: { $0.name == "also" })?.value.flatMap({ Data(base64Encoded: $0) }) {
+            elsewhere = ((try? JSONDecoder().decode([Elsewhere].self, from: also)) ?? []).filter { $0.machine != machine && $0.n > 0 }
+        }
     }
 }

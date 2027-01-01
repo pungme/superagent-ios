@@ -113,8 +113,8 @@ final class SummaryOverviewTests: XCTestCase {
         (huge.needsYou, huge.ready, huge.rest) = (.max, .max, .init(waits: .max))
         huge.more = .init(projects: .max, questions: .max, permissions: .max, signIns: .max)
         let two = overview([machine("a"), machine("b")], ["a": huge, "b": huge])
-        XCTAssertEqual([two.facts?.needsYou, two.facts?.working, two.facts?.ready, two.facts?.rest?.waits], [19_998, 19_998, 19_998, 19_998], "two of them can be added up")
-        XCTAssertEqual([two.facts?.more?.projects, two.facts?.more?.questions, two.facts?.more?.permissions], [19_998, 19_998, 19_998])
+        XCTAssertEqual([two.facts?.needsYou, two.facts?.working, two.facts?.ready, two.facts?.rest?.waits], [9_999, 9_999, 9_999, 9_999], "two of them can be added up")
+        XCTAssertEqual([two.facts?.more?.projects, two.facts?.more?.questions, two.facts?.more?.permissions], [9_999, 9_999, 9_999])
         XCTAssertNotNil(overview([machine()], ["mac": huge]).glance, "and the parts of one")
         var below = facts(); (below.needsYou, below.ready, below.rest) = (-4, -1, .init(waits: -2))
         below.more = .init(projects: -1, questions: -4, permissions: -1)
@@ -163,6 +163,108 @@ final class SummaryOverviewTests: XCTestCase {
         XCTAssertEqual(overview([], [:]).url(needs: true).absoluteString, "superagent://summary")
     }
 
+    // MARK: Old agents under new numbers (#917, 1)
+
+    private let hours = -3 * 3600.0
+    private func old(_ id: String, _ c: CompanionSummary.ConnectionState) -> CompanionSummary.Machine {
+        var m = machine(id, c, items: [item("x", "p1", .needsYou), item("y", "p1", .working), item("z", "p1", .done)])
+        m.observedAt = now.addingTimeInterval(hours); return m
+    }
+    private func rows(_ machines: [CompanionSummary.Machine], _ f: [String: WorkFacts], after: TimeInterval = 10, key: String? = nil) -> [String] {
+        let p = SummaryPresentation(snapshot: .init(generatedAt: now, machines: machines), date: now.addingTimeInterval(after), projectKey: key)
+        return SummaryOverview(p, facts: f, projects: true).rows(p, limit: 5).map { $0.machine.id + $0.item.id }
+    }
+    func testAgentsOfAMissingMacAreNotAmongThoseOfNow() {
+        let here = machine("a", items: [item("1", "p1", .working)]), f = ["a": facts(1, 0), "b": facts(3, 2, at: now.addingTimeInterval(hours))]
+        XCTAssertEqual(rows([here, old("b", .offline)], f), ["a1"])
+        XCTAssertEqual(rows([old("b", .offline)], f), ["bx", "by", "bz"], "alone it is the offline widget, in the past tense")
+    }
+    func testAgentsOfAListThatFailedAreNotShown() {
+        XCTAssertEqual(rows([old("a", .unknown)], ["a": facts(4, 0)]), [])
+        XCTAssertEqual(rows([old("a", .unknown)], ["a": facts(4, 0)], after: 900), [], "nor as of 14:32, when they were not read")
+        var justNow = machine("a", .unknown, items: [item("1", "p1", .working)]); justNow.observedAt = now.addingTimeInterval(-45)
+        XCTAssertEqual(rows([justNow], ["a": facts(4, 0)]), [], "the last one failed")
+        XCTAssertEqual(rows([machine("a", items: [item("1", "p1", .working)])], ["a": facts(4, 0)], after: 900), ["a1"], "read together, old together")
+    }
+    func testOneProjectFromAnOldListIsNotCounted() {
+        let key = SummaryPresentation.key("a", "p1")
+        var f = facts(9, 0); f.by = .init(list: [.init(id: "p2", n: 5, q: 0)], more: 4)
+        let o = overview([old("a", .unknown)], ["a": f], key: key)
+        XCTAssertNil(o.facts)
+        XCTAssertEqual(o.plain.title, "No news of this project")
+        XCTAssertTrue(o.plain.note.hasPrefix("Last read "))
+        XCTAssertFalse(o.spoken.contains("working"))
+        f.by?.list.append(.init(id: "p1", n: 3, q: 1))
+        XCTAssertEqual(overview([old("a", .unknown)], ["a": f], key: key).facts?.working, 3, "the Mac itself named it just now")
+        XCTAssertEqual(rows([old("a", .unknown)], ["a": f], key: key), [])
+    }
+    func testOldNewsIsSpokenInThePast() {
+        let past = overview([machine()], ["mac": facts()], after: 900).spoken
+        XCTAssertTrue(past.contains("A project had 9 agents working and 5 waiting for you"), past)
+        XCTAssertTrue(past.contains("Mac battery was 64 percent"), past)
+        XCTAssertTrue(overview([machine()], ["mac": facts()]).spoken.contains("A project 9 agents 5 waiting for you"))
+    }
+
+    // MARK: Where a tap goes (#917, 3)
+
+    func testWithSeveralMacsATapOpensTheOneWhereMostWaitsAndNamesTheOthers() {
+        var b = facts(1, 6); (b.chat, b.request) = ("bc", "br")
+        let o = overview([machine("a"), machine("b"), machine("c")], ["a": facts(4, 1), "b": b, "c": facts(2, 0)])
+        XCTAssertEqual(o.asks.first, "7 questions for you")
+        let r = SummaryRoute(o.url(needs: true))
+        XCTAssertEqual([r?.machineId, r?.chatId], ["b", "bc"])
+        XCTAssertEqual(r?.everything, true)
+        XCTAssertEqual(r?.elsewhere, [.init(machine: "a", n: 1, chat: "c")])
+        XCTAssertEqual(SummaryRoute(o.url(needs: false))?.machineId, "a", "where most work")
+        XCTAssertEqual(SummaryRoute(overview([machine()], ["mac": facts()]).url(needs: true))?.elsewhere, [])
+        XCTAssertEqual(SummaryRoute(URL(string: "superagent://summary?machine=a&open=needs&also=nonsense")!)?.elsewhere, [])
+    }
+    func testAWidgetOfOneProjectOpensThatProject() {
+        let o = overview([machine()], ["mac": facts(9, 2)], key: SummaryPresentation.key("mac", "p1"))
+        for url in [o.url(needs: true), o.url(needs: false), o.needsURL!] {
+            let r = SummaryRoute(url)
+            XCTAssertEqual([r?.machineId, r?.projectId], ["mac", "p1"])
+            XCTAssertEqual(r?.everything, false)
+        }
+    }
+
+    // MARK: Impossible data (#917, 2)
+
+    func testWhatIsKeptIsWhatCanBeTrue() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("facts-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        var f = facts()
+        (f.working, f.needsYou) = (.min, .max)
+        (f.ready, f.done, f.total, f.chat, f.rest) = (.max, .min, .max, String(repeating: "c", count: 5000), .init(waits: .min))
+        f.mac = .init(battery: .init(percent: 999_999, pluggedIn: false), cpu: -7)
+        f.by = .init(list: (0..<40_000).map { .init(id: "project-\($0)", n: 1, q: 0) }, more: 0)
+        WidgetFacts.save(f, machineId: "mac", heard: now, to: file)
+        XCTAssertLessThan(try Data(contentsOf: file).count, 10_000)
+        let kept = try XCTUnwrap(WidgetFacts.load(from: file, now: now)["mac"])
+        XCTAssertEqual([kept.working, kept.needsYou, kept.ready, kept.done, kept.total, kept.rest?.waits], [0, 9_999, 9_999, 0, 9_999, 0])
+        XCTAssertEqual([kept.mac?.battery?.percent, kept.mac?.cpu], [100, 0])
+        XCTAssertNil(kept.chat)
+        XCTAssertEqual([kept.by?.list.count, kept.by?.more], [48, 9_999])
+        XCTAssertEqual(kept.checked, kept)
+        // The same from a file that was written before.
+        try JSONEncoder().encode(["mac": f].mapValues { var g = $0; g.by = nil; g.at = now.timeIntervalSince1970 * 1000; return g }).write(to: file)
+        XCTAssertEqual(WidgetFacts.load(from: file, now: now)["mac"]?.needsYou, 9_999)
+    }
+    func testAFileThatCannotBeReadGoes() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("facts-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        for bad in [Data("nonsense".utf8), Data(count: 2_000_000)] {
+            try bad.write(to: file)
+            XCTAssertTrue(WidgetFacts.load(from: file, now: now).isEmpty)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "the widget writes and removes nothing")
+            WidgetFacts.keep(["mac"], in: file, now: now)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            try bad.write(to: file)
+            WidgetFacts.save(facts(), machineId: "mac", heard: now, to: file)
+            XCTAssertEqual(WidgetFacts.load(from: file, now: now)["mac"]?.working, 10)
+        }
+    }
+
     // MARK: What is written
 
     func testAnOlderMacsListsAddUpOrSayNoProjects() throws {
@@ -172,6 +274,10 @@ final class SummaryOverviewTests: XCTestCase {
         XCTAssertEqual(f.mac?.battery, .init(percent: 40, pluggedIn: true))
         var own = facts(); own.by = nil
         XCTAssertNil(CompanionSummaryPublisher.widgetFacts(own, lists: lists, chats: [], battery: nil)?.by, "10 and 5 are not in these lists")
+        var failed = lists; failed.connection = .unknown
+        var match = facts(1, 1); match.by = nil
+        XCTAssertNotNil(CompanionSummaryPublisher.widgetFacts(match, lists: lists, chats: [], battery: nil)?.by)
+        XCTAssertNil(CompanionSummaryPublisher.widgetFacts(match, lists: failed, chats: [], battery: nil)?.by, "an old list that happens to add up")
         XCTAssertNil(CompanionSummaryPublisher.widgetFacts(nil, lists: machine("mac", .unknown), chats: [], battery: nil))
         XCTAssertNotNil(CompanionSummaryPublisher.widgetFacts(own, lists: machine("mac", .unknown), chats: [], battery: nil), "a list that failed takes no count away")
     }
@@ -184,7 +290,7 @@ final class SummaryOverviewTests: XCTestCase {
         WidgetFacts.save(facts(), machineId: "other", heard: now, to: file)
         XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("Private"))
         XCTAssertEqual(WidgetFacts.load(from: file, now: now)["mac"]?.at, now.timeIntervalSince1970 * 1000, "by this phone's clock")
-        WidgetFacts.keep(["mac"], in: file)
+        WidgetFacts.keep(["mac"], in: file, now: now)
         XCTAssertEqual(Set(WidgetFacts.load(from: file, now: now).keys), ["mac"])
         XCTAssertTrue(WidgetFacts.load(from: file, now: now.addingTimeInterval(-3600)).isEmpty, "the clock was set back")
         let late = now.addingTimeInterval(CompanionSummary.keepDetails)

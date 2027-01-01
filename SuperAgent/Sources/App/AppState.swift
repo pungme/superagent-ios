@@ -193,6 +193,8 @@ final class AppState {
     /// question or the permission) at once, highlighted. Cleared by the chat once shown.
     var focusRequestChatId: String?
     var summaryRequest: RequestToAnswer?
+    /// What a tapped widget counted on other Macs than the one that opened.
+    var summaryElsewhere: [SummaryRoute.Elsewhere] = []
     var summaryOverviewOpens = 0
     /// Which request that is, when it was named. Set before `focusRequestChatId`, each time.
     var focusRequestId: String?

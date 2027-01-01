@@ -16,6 +16,11 @@ struct SummaryPresentation {
     static func key(_ machine: String, _ project: String) -> String {
         Data(machine.utf8).base64EncodedString() + ":" + Data(project.utf8).base64EncodedString()
     }
+    /// The chosen project, also when its name was dropped with age.
+    var project: String? {
+        projectKey.flatMap { $0.split(separator: ":", omittingEmptySubsequences: false).last }
+            .flatMap { Data(base64Encoded: String($0)) }.map { String(decoding: $0, as: UTF8.self) }
+    }
     var items: [(machine: CompanionSummary.Machine, item: CompanionSummary.Item)] {
         machines.flatMap { m in
             m.items.filter { projectKey == nil || Self.key(m.id, $0.projectId) == projectKey }.map { (m, $0) }
@@ -24,10 +29,10 @@ struct SummaryPresentation {
     var titlesShown: Bool { snapshot.titlesShown == true }
     typealias Row = (machine: CompanionSummary.Machine, item: CompanionSummary.Item)
     /// One row per agent for the large widget: who needs the person, who works, who finished. Every state gets a row
-    /// before any gets a second. Also of a Mac that is no longer heard: the widget then says so, in the past tense.
-    func agentRows(limit: Int) -> [Row] {
+    /// before any gets a second. Only of these Macs: an old list does not belong under new numbers.
+    func agentRows(limit: Int, of macs: Set<String>) -> [Row] {
         guard limit > 0 else { return [] }
-        let all = items
+        let all = items.filter { macs.contains($0.machine.id) }
         let lists = [[CompanionSummary.WorkState.needsYou], [.working], [.ready, .done]].map { states in all.filter { states.contains($0.item.state) } }
         var take = lists.map { _ in 0 }
         var left = limit

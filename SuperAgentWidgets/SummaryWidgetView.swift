@@ -192,7 +192,10 @@ struct SummaryGround: View {
             macRow("Online", cpu ? "" : nil, 9)
             macRow("Online", cpu ? "" : nil, 6, laptop: false)
             macRow(nil, cpu ? "" : nil, 6)
-            macRow(nil, cpu ? "" : nil, 6, laptop: false)
+            // Smaller as a whole, before one number is cut off.
+            macRow(nil, cpu ? "" : nil, 5).font(type.font(usual * 0.9, largest * 0.86, .medium))
+            macRow(nil, cpu ? "" : nil, 4).font(type.font(usual * 0.8, largest * 0.74, .medium))
+            // Never without its sign: that it is there is the first thing to know.
             macRow(nil, cpu ? "" : nil, 5, whole: false).minimumScaleFactor(0.6)
         }
         .font(type.font(usual, largest, .medium)).foregroundStyle(look.quiet)
@@ -377,7 +380,7 @@ struct SummaryLarge: View {
         }
     }
     private func layout(_ limit: Int) -> some View {
-        let rows = parts.p.agentRows(limit: limit), type = parts.type
+        let rows = parts.o.rows(parts.p, limit: limit), type = parts.type
         return VStack(alignment: .leading, spacing: 0) {
             if type.large { parts.headline(); parts.aside().padding(.top, 4) } else { SummaryTop(parts: parts) }
             SummaryWhere(parts: parts).fixedSize(horizontal: false, vertical: true).padding(.top, 11)
@@ -386,6 +389,8 @@ struct SummaryLarge: View {
                 Link(destination: CompanionSummary.route(machineId: row.machine.id, item: row.item)) { SummaryAgent(parts: parts, row: row) }
                     .frame(minHeight: type.size(38, 50), maxHeight: 50)
             }
+            // The count came without a list to go with it.
+            if limit > 0, rows.isEmpty { parts.line("Open to see each agent") }
             Spacer(minLength: 0)
             parts.rule.padding(.vertical, 11)
             parts.mac()
@@ -439,7 +444,7 @@ struct SummaryPlain: View {
             else { SuperagentMark(size: side, cutOut: !parts.full) }
         }.widgetAccentable()
         // After "offline" its battery says nothing; without news there is none.
-        let rows = family == .systemLarge && o.glance != nil ? parts.p.agentRows(limit: type.large ? 3 : 4) : []
+        let rows = family == .systemLarge && o.glance != nil ? parts.o.rows(parts.p, limit: type.large ? 3 : 4) : []
         let computer = o.glance != nil && o.state != .offline
         VStack(alignment: .leading, spacing: 0) {
             // Alone it stands in the middle.
