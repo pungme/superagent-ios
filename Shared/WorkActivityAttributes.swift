@@ -114,7 +114,7 @@ enum CardTitles {
 
 /// The card in words: is Superagent still working? One place for the Lock Screen and every Island size.
 struct WorkGlance: Equatable {
-    enum Phase: Equatable { case working, needsYou, finished, quiet, away, lastSeen }
+    enum Phase: Equatable { case working, needsYou, finished, quiet, offline, lastSeen }
     /// A number with its word, on the card's right: "4 to check". What the headline does not already say.
     struct Figure: Equatable {
         var value: String
@@ -175,7 +175,7 @@ struct WorkGlance: Equatable {
         return max(0, strip.asks + strip.working - lines.prefix(shown).filter { $0.state != .finished }.count)
     }
     /// The numbers are old: they are drawn quietly and in the past tense.
-    var old: Bool { phase == .away || phase == .lastSeen }
+    var old: Bool { phase == .offline || phase == .lastSeen }
     /// For VoiceOver. The running clock as its start: it stays true, and is not read out every second.
     var spoken: String {
         let since = timer.map { "since \($0.lowerBound.formatted(date: .omitted, time: .shortened))" }
@@ -212,10 +212,13 @@ struct WorkGlance: Equatable {
         // What it did when last heard of, in the past tense.
         let then: [Figure] = f.needsYou > 0 ? [.init(value: "\(f.needsYou)", label: "needed you")]
             : f.working > 0 ? [.init(value: "\(f.working)", label: f.working == 1 ? "was working" : "were working")] : []
-        if f.away == true {
-            (phase, headline, note, word) = (.away, "Mac away", "Last seen \(clock(f.at))", "Away")
+        let ended = stale || now >= date(f.until)
+        // It said that it goes, or it was going to speak again and did not. An older Mac makes no such promise and a card
+        // that is over hears nothing more: of those only the time of the last news is known.
+        if f.away == true || (ended && f.mac != nil) {
+            (phase, headline, note, word) = (.offline, "Mac offline", "Last seen \(clock(f.at))", "Offline")
             figures = then
-        } else if stale || now >= date(f.until) {
+        } else if ended {
             (phase, headline, note, word) = (.lastSeen, "Last seen \(clock(f.at))", "Open for the latest", clock(f.at))
             figures = then
         } else if f.needsYou > 0 {
