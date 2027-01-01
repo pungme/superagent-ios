@@ -110,7 +110,16 @@ final class SummaryOverviewTests: XCTestCase {
         XCTAssertEqual(o.glance?.others, card.others)
         XCTAssertFalse(o.glance!.projects.contains { $0.n < 0 })
         var huge = f; huge.working = .max
-        XCTAssertNotNil(overview([machine("a"), machine("b")], ["a": huge, "b": huge]).glance, "two of them can be added up")
+        (huge.needsYou, huge.ready, huge.rest) = (.max, .max, .init(waits: .max))
+        huge.more = .init(projects: .max, questions: .max, permissions: .max, signIns: .max)
+        let two = overview([machine("a"), machine("b")], ["a": huge, "b": huge])
+        XCTAssertEqual([two.facts?.needsYou, two.facts?.working, two.facts?.ready, two.facts?.rest?.waits], [19_998, 19_998, 19_998, 19_998], "two of them can be added up")
+        XCTAssertEqual([two.facts?.more?.projects, two.facts?.more?.questions, two.facts?.more?.permissions], [19_998, 19_998, 19_998])
+        XCTAssertNotNil(overview([machine()], ["mac": huge]).glance, "and the parts of one")
+        var below = facts(); (below.needsYou, below.ready, below.rest) = (-4, -1, .init(waits: -2))
+        below.more = .init(projects: -1, questions: -4, permissions: -1)
+        let sum = overview([machine("a"), machine("b")], ["a": facts(), "b": below]).facts
+        XCTAssertEqual([sum?.needsYou, sum?.ready, sum?.rest?.waits, sum?.more?.questions], [5, 2, 0, 5], "nothing is taken off the other Mac")
         XCTAssertEqual(overview([machine()], ["mac": f], key: SummaryPresentation.key("mac", "p2")).facts?.working, 2)
     }
     func testOneProjectOnly() {
@@ -162,7 +171,10 @@ final class SummaryOverviewTests: XCTestCase {
         WidgetFacts.keep(["mac"], in: file)
         XCTAssertEqual(Set(WidgetFacts.load(from: file, now: now).keys), ["mac"])
         XCTAssertTrue(WidgetFacts.load(from: file, now: now.addingTimeInterval(-3600)).isEmpty, "the clock was set back")
-        WidgetFacts.cleanUp(file, now: now.addingTimeInterval(CompanionSummary.keepDetails))
+        let late = now.addingTimeInterval(CompanionSummary.keepDetails)
+        XCTAssertTrue(WidgetFacts.load(from: file, now: late).isEmpty, "the widget leaves it out")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "and does not write: the app may just have saved")
+        WidgetFacts.keep(["mac"], in: file, now: late)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 }

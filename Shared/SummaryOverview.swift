@@ -2,7 +2,8 @@ import Foundation
 
 /// What each Mac counted last, for the widgets: the very facts the Live Activity card is drawn from, so both say the
 /// same numbers in the same words. Never an agent's title. Beside the summary and not in it: the Watch gets the
-/// summary, and its targets do not know `WorkFacts`. Only the app writes; the widget only reads and cleans up.
+/// summary, and its targets do not know `WorkFacts`. Only the app writes: a widget that read, and wrote back what it read,
+/// could undo what the app saved in between. It leaves out what is too old; the app takes that off the disk.
 enum WidgetFacts {
     static var url: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: CompanionSummaryStore.group)?
@@ -29,10 +30,6 @@ enum WidgetFacts {
         all.filter { let age = now.timeIntervalSince1970 - $0.value.at / 1000; return age < CompanionSummary.keepDetails && age >= -120 }
     }
     static func load(from file: URL? = url, now: Date = Date()) -> [String: WorkFacts] { kept(read(file), now) }
-    static func cleanUp(_ file: URL? = url, now: Date = Date()) {
-        let all = read(file), rest = kept(all, now)
-        if rest.count != all.count { write(rest, file) }
-    }
     /// `heard`: when they came, by this phone's clock. The widget measures their age with the same one.
     static func save(_ facts: WorkFacts, machineId: String, heard: Date, to file: URL? = url) {
         var f = facts.untitled
@@ -43,9 +40,9 @@ enum WidgetFacts {
         all[machineId] = f
         write(all, file)
     }
-    /// Only these Macs are still paired.
-    static func keep(_ machines: Set<String>, in file: URL? = url) {
-        let all = read(file), rest = all.filter { machines.contains($0.key) }
+    /// Only these Macs are still paired, and of them only what is not too old.
+    static func keep(_ machines: Set<String>, in file: URL? = url, now: Date = Date()) {
+        let all = read(file), rest = kept(all, now).filter { machines.contains($0.key) }
         if rest.count != all.count { write(rest, file) }
     }
 }
@@ -84,9 +81,7 @@ struct SummaryOverview {
         typealias Known = (machine: CompanionSummary.Machine, facts: WorkFacts)
         let now = p.date.timeIntervalSince1970 * 1000
         let known: [Known] = p.machines.compactMap { m in all[m.id].map { f in
-            // The card's own check of what a Mac sent, before anything here counts with it.
-            var f = f; f.by = f.by?.checked
-            return (m, Self.scoped(f, m, p))
+            (m, Self.scoped(Self.checked(f), m, p))
         } }
         let fresh = known.filter { $0.machine.connection != .offline && now - $0.facts.at < WidgetFacts.current * 1000 && now >= $0.facts.at }
         // Macs that answer count, whatever became of the others: the row about the Macs says who is missing.
@@ -107,6 +102,22 @@ struct SummaryOverview {
         // Old numbers are read as of their own time, and then said in the past tense.
         glance = WorkGlance(f, machineId: machineId ?? "", stale: false, now: fresh.isEmpty ? at! : p.date, projects: shown)
         then = WorkGlance(f, machineId: machineId ?? "", stale: true, now: p.date, projects: false)
+    }
+
+    /// What can be true, before anything here counts with it: the card's own check of the projects, and no other count
+    /// below zero or so large that adding it up fails.
+    private static func checked(_ f: WorkFacts) -> WorkFacts {
+        func real(_ n: Int) -> Int { min(max(0, n), WorkFacts.ByProject.most) }
+        var f = f
+        f.by = f.by?.checked
+        (f.needsYou, f.working, f.ready) = (real(f.needsYou), real(f.working), real(f.ready))
+        if var more = f.more {
+            more.projects = real(more.projects)
+            (more.questions, more.permissions, more.signIns) = (more.questions.map(real), more.permissions.map(real), more.signIns.map(real))
+            f.more = more
+        }
+        if let rest = f.rest { f.rest?.waits = real(rest.waits) }
+        return f
     }
 
     /// One project only, for a widget that was set to it.
@@ -131,13 +142,12 @@ struct SummaryOverview {
         return one
     }
 
-    /// Several Macs as one: the sums, and the time of the one that spoke first.
-    static func joined(_ all: [WorkFacts]) -> WorkFacts? {
+    /// Several Macs as one: the sums, and the time of the one that spoke first. Only of `checked` facts.
+    private static func joined(_ all: [WorkFacts]) -> WorkFacts? {
         guard var f = all.first else { return nil }
         guard all.count > 1 else { return f }
-        let most = WorkFacts.ByProject.most
-        f.needsYou = all.reduce(0) { $0 + min($1.needsYou, most) }
-        f.working = all.reduce(0) { $0 + min($1.working, most) }
+        f.needsYou = all.reduce(0) { $0 + $1.needsYou }
+        f.working = all.reduce(0) { $0 + $1.working }
         f.ready = all.reduce(0) { $0 + $1.ready }
         f.at = all.map(\.at).min()!
         f.until = all.map(\.until).min()!

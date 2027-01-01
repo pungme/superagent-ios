@@ -4,7 +4,6 @@ import WidgetKit
 func summaryTimeline(projectKey: String? = nil) -> Timeline<SummaryEntry> {
     let now = Date()
     CompanionSummaryStore.cleanUp()
-    WidgetFacts.cleanUp()
     let snapshot = CompanionSummaryStore.load(), facts = WidgetFacts.load()
     // Each Mac's news grows old by itself, without the app.
     let ends = Set(facts.values.map { Date(timeIntervalSince1970: $0.at / 1000 + WidgetFacts.current) }).filter { $0 > now }.sorted()
