@@ -27,7 +27,11 @@ final class PaletteTouchScrollUITests: XCTestCase {
         XCTAssertEqual(app.textFields["palette-field"].value as? String, "proj")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "typed on the on-screen keyboard")
         XCTAssertFalse(scrolled, "results start at the top")
-        list.swipeUp()
+        // Within what shows of the list: it goes on behind the keyboard, and its own swipeUp() starts on the keys.
+        let window = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        let top = list.frame.minY, keys = app.keyboards.firstMatch.frame.minY
+        window.withOffset(CGVector(dx: list.frame.midX, dy: keys - 90))
+            .press(forDuration: 0.05, thenDragTo: window.withOffset(CGVector(dx: list.frame.midX, dy: top + 20)))
     }
 
     func testAFingerScrollStaysAndTheKeyboardStaysAway() async throws {
