@@ -245,7 +245,7 @@ final class WorkActivityTests: XCTestCase {
         WorkActivityFollower.followed = []
         defer { WorkActivityFollower.followed = [] }
         let mac = Mac(), c = await connection(mac)
-        let card = WorkActivityAttributes(machineId: c.machine.id, key: WorkActivityAttributes.newKey(), startedAt: now)
+        let card = WorkActivityAttributes(ready: CardKeys.entry(for: c.machine.id)!.id, startedAt: now)
         let f = await WorkActivityFollower.follow(Data([1, 2]), card, c)
         XCTAssertEqual(f?.working, 4)
         XCTAssertEqual(mac.asked, ["activity.facts", "activity.register", "activity.facts"])
@@ -261,7 +261,7 @@ final class WorkActivityTests: XCTestCase {
             let own = await WorkActivityFollower.ask(c)
             XCTAssertNil(own.facts)
             XCTAssertTrue(own.offClock)
-            let card = WorkActivityAttributes(machineId: c.machine.id, key: WorkActivityAttributes.newKey(), startedAt: now)
+            let card = WorkActivityAttributes(ready: CardKeys.entry(for: c.machine.id)!.id, startedAt: now)
             let f = await WorkActivityFollower.follow(Data([1, 2]), card, c)
             XCTAssertNil(f)
             XCTAssertFalse(mac.asked.contains("activity.register"), "It pushes at once when registered, with times that mean nothing here")

@@ -95,14 +95,122 @@ final class WorkActivityStartTests: XCTestCase {
         XCTAssertEqual(push.aps.state.opened(with: card.key), push.facts)
         XCTAssertEqual(card.machineId, push.machineId)
     }
-    func testACardFromBeforeThisVersionStillOpens() throws {
-        let key = WorkActivityAttributes.newKey()
-        let old = Data(#"{"machineId":"mac-b","key":"\#(key.base64EncodedString())","startedAt":800000000}"#.utf8)
-        let card = try JSONDecoder().decode(WorkActivityAttributes.self, from: old)
-        XCTAssertEqual([card.machineId, card.key.base64EncodedString()], ["mac-b", key.base64EncodedString()])
-        let again = try JSONDecoder().decode(WorkActivityAttributes.self, from: JSONEncoder().encode(card))
-        XCTAssertEqual([again.machineId, again.key.base64EncodedString()], [card.machineId, card.key.base64EncodedString()])
-        XCTAssertNil(card.ready)
+    /// What the relay could send with the start token it sees: a key of its own, and the Mac's id.
+    private func forged(_ machineId: String, _ key: Data, ready: String? = nil) throws -> WorkActivityAttributes {
+        let named = ready.map { #""ready":"\#($0)","# } ?? ""
+        // Started later than any real card.
+        let json = #"{\#(named)"machineId":"\#(machineId)","key":"\#(key.base64EncodedString())","startedAt":900000000}"#
+        return try JSONDecoder().decode(WorkActivityAttributes.self, from: Data(json.utf8))
+    }
+    func testAKeyOrAMacInAPushIsNeverTaken() throws {
+        let theirs = WorkActivityAttributes.newKey()
+        let entry = try XCTUnwrap(CardKeys.entry(for: "mac-b"))
+        defer { CardKeys.forgetAll() }
+        let ms = Date.now.timeIntervalSince1970 * 1000
+        let state = WorkActivityAttributes.ContentState(.init(needsYou: 3, working: 0, ready: 0, at: ms, until: ms + 600_000), key: theirs)
+        // Also beside a name that is right: what came with it is a reason to trust none of it.
+        for card in [try forged("mac-b", theirs), try forged("mac-b", theirs, ready: entry.id), try forged("mac-b", entry.key)] {
+            XCTAssertTrue(card.key.isEmpty)
+            XCTAssertEqual(card.machineId, "")
+            XCTAssertNil(card.ready)
+            XCTAssertEqual(WorkGlance(state, card, stale: false).headline, "Open to check")
+        }
+        // A sample's key is for previews and does not get out of them.
+        let sample = WorkActivityAttributes(machineId: "mac-b", key: theirs, startedAt: .now)
+        XCTAssertEqual(sample.key, theirs)
+        let sent = try JSONEncoder().encode(sample)
+        XCTAssertFalse(String(decoding: sent, as: UTF8.self).contains(theirs.base64EncodedString()))
+        XCTAssertTrue(try JSONDecoder().decode(WorkActivityAttributes.self, from: sent).key.isEmpty)
+    }
+    /// The whole way of the review's case (#906): the card goes, and nothing is registered or sealed with its key.
+    func testAForgedStartIsEndedAndItsKeyNeverReachesTheMac() async throws {
+        let machine = pair("start-x"), mac = Mac(), app = AppState(machines: [machine])
+        mac.facts.working = 2; mac.facts.since = 5
+        let c = await connect(app, machine, mac)
+        defer { c.disconnect() }
+        let theirs = WorkActivityAttributes.newKey()
+        Follower.startToken = Data([1])
+        let unknown = WorkActivityAttributes(ready: "made-up-name", startedAt: .now.addingTimeInterval(99))
+        for attributes in [try forged(machine.id, theirs), unknown] {
+            let state = WorkActivityAttributes.ContentState(mac.facts, key: theirs)
+            func forgedCard() throws -> Card {
+                try Card.request(attributes: attributes, content: .init(state: state, staleDate: nil), pushType: nil)
+            }
+            // iOS wakes the app for it.
+            let woken = try forgedCard()
+            await Follower.adopt(woken.id, app)
+            XCTAssertFalse(live.contains { $0.id == woken.id })
+            // Or the app is opened and finds it there, beside its own.
+            let found = try forgedCard()
+            await Follower.update(app, snapshot: .empty, useSnapshot: false)
+            XCTAssertFalse(live.contains { $0.id == found.id })
+            XCTAssertEqual(live.count, 1)
+            // Its address comes: nobody is told.
+            mac.told = []
+            let f = await Follower.follow(Data([5, 6]), attributes, c)
+            XCTAssertNil(f)
+            XCTAssertNil(mac.last("activity.register"))
+        }
+        let own = try XCTUnwrap(live.first), key = try XCTUnwrap(CardKeys.entry(for: machine.id)?.key)
+        XCTAssertEqual(own.content.state.opened(with: key)?.working, 2)
+        XCTAssertNil(own.content.state.opened(with: theirs))
+        XCTAssertFalse(mac.told.contains { $0.params["key"] == .string(theirs.base64EncodedString()) })
+    }
+    /// Another Mac's key is not this one's either.
+    func testACardIsOnlyRegisteredWithItsOwnMac() async throws {
+        let machine = pair("start-y"), mac = Mac(), app = AppState(machines: [machine])
+        let c = await connect(app, machine, mac)
+        defer { c.disconnect(); CardKeys.forgetAll() }
+        let other = try XCTUnwrap(CardKeys.entry(for: "another-mac"))
+        let f = await Follower.follow(Data([5]), .init(ready: other.id, startedAt: .now), c)
+        XCTAssertNil(f)
+        XCTAssertNil(mac.last("activity.register"))
+    }
+    /// A card 1.0.20 started is still there after the update: it is replaced at the first look, for the same work.
+    func testACardOfAnOlderVersionIsReplacedAtOnce() async throws {
+        let machine = pair("start-z"), mac = Mac(), app = AppState(machines: [machine])
+        mac.facts.working = 1; mac.facts.since = 5
+        let c = await connect(app, machine, mac)
+        defer { c.disconnect() }
+        let old = try Card.request(attributes: try forged(machine.id, WorkActivityAttributes.newKey()),
+                                   content: .init(state: .init(mac.facts, key: WorkActivityAttributes.newKey()), staleDate: nil), pushType: nil)
+        Follower.last = .init(id: old.id, run: "\(machine.id)|5", startedAt: .now)
+        await Follower.update(app, snapshot: .empty, useSnapshot: false)
+        XCTAssertEqual(live.count, 1, "Ending the old one is not a swipe")
+        XCTAssertNotEqual(live.first?.id, old.id)
+        XCTAssertNotNil(live.first?.attributes.ready)
+        XCTAssertEqual(Follower.last?.dismissed, false)
+    }
+
+    /// Finding 3 (#906): a Mac that never answers, and iOS that wants its time back.
+    func testTheBackgroundTimeIsGivenBackInTime() async {
+        let c = Connection(machine: pair("start-w"))
+        defer { c.disconnect() }
+        var began = 0, ended = 0
+        var expire: (@MainActor @Sendable () -> Void)?
+        let time = Follower.BackgroundTime(begin: { expire = $0; began += 1; return .init(rawValue: 7) },
+                                           end: { XCTAssertEqual($0.rawValue, 7); ended += 1 })
+        // Not connected: it waits for the link, but not longer than the limit.
+        var t = ContinuousClock.now
+        await Follower.within(c, limit: .milliseconds(200), time: time) { _ in XCTFail("no link") }
+        XCTAssertLessThan(ContinuousClock.now - t, .seconds(3))
+        XCTAssertEqual([began, ended], [1, 1])
+        // Connected, and a request that is never answered (30 s each).
+        c._applyForTests(.welcome(machine: WireMachine(name: "Mac", appVersion: "2.1.39", protocolVersion: 1, remoteControl: nil,
+                                                       conductor: 17, workActivity: 2), tree: [], chats: []))
+        t = .now
+        await Follower.within(c, limit: .milliseconds(200), time: time) { c in _ = await Follower.ask(c) }
+        XCTAssertLessThan(ContinuousClock.now - t, .seconds(3))
+        XCTAssertEqual([began, ended], [2, 2])
+        // iOS says stop long before the limit.
+        t = .now
+        Task { try? await Task.sleep(for: .milliseconds(100)); expire?() }
+        await Follower.within(c, limit: .seconds(60), time: time) { c in _ = await Follower.ask(c) }
+        XCTAssertLessThan(ContinuousClock.now - t, .seconds(3))
+        XCTAssertEqual([began, ended], [3, 3])
+        // Done in time: given back once.
+        await Follower.within(c, time: time) { _ in }
+        XCTAssertEqual([began, ended], [4, 4])
     }
 
     func testTheMacIsGivenTheStartTokenAndTheKey() async throws {

@@ -17,10 +17,21 @@ enum WorkActivityFollower {
     static let word: Double = 600_000
     private static var tokens: Task<Void, Never>?
     /// What still shows work. One the Mac ended stays in `activities` while it is on the Lock Screen.
-    /// The newest first, and last one whose key this phone does not have.
+    /// The newest first. Never one whose key this phone did not make (`foreign`).
     private static var live: [Card] {
-        func age(_ c: Card) -> Date { c.attributes.key.isEmpty ? .distantPast : c.attributes.startedAt }
-        return Card.activities.filter { $0.activityState != .ended && $0.activityState != .dismissed }.sorted { age($0) > age($1) }
+        Card.activities.filter { $0.activityState != .ended && $0.activityState != .dismissed && !foreign($0) }
+            .sorted { $0.attributes.startedAt > $1.attributes.startedAt }
+    }
+
+    /// Not a card of this phone: started by somebody else with the start token, or by a version up to 1.0.20, whose
+    /// cards hold their key themselves and cannot be told from a forged one. Only asked while `CardKeys.readable`.
+    private static func foreign(_ card: Card) -> Bool { card.attributes.key.isEmpty }
+    /// They go, and the work they were about is free for a card of ours at once: this is not a swipe.
+    private static func endForeign() async {
+        for card in Card.activities.filter(foreign).map(\.id) {
+            if last?.id == card { last = nil }
+            await finish(card, with: nil, .immediate)
+        }
     }
 
     /// The Macs that hold a card's key and address, until they heard that the card is gone.
@@ -57,8 +68,9 @@ enum WorkActivityFollower {
             }
         }
         Task {
-            for card in Card.activities where card.attributes.ready != nil { await adopt(card.id, self.app) }
-            for await card in Card.activityUpdates where card.attributes.ready != nil { await adopt(card.id, self.app) }
+            // Every card, also one that names no key: that one goes.
+            for id in Card.activities.map(\.id) { await adopt(id, self.app) }
+            for await card in Card.activityUpdates { await adopt(card.id, self.app) }
         }
     }
 
@@ -78,7 +90,7 @@ enum WorkActivityFollower {
         }
         await tellNoStart(app, except: machine.id)
         let c = app.connection(for: machine)
-        guard c.state == .connected, c.startsCards, let token = startToken ?? Card.pushToStartToken,
+        guard !Task.isCancelled, c.state == .connected, c.startsCards, let token = startToken ?? Card.pushToStartToken,
               let entry = CardKeys.entry(for: machine.id) else { return }
         var params: [String: JSONValue] = ["token": .string(hex(token)), "env": .string(env), "id": .string(entry.id),
                                            "key": .string(entry.key.base64EncodedString())]
@@ -99,10 +111,11 @@ enum WorkActivityFollower {
     }
 
     /// A push put this card on the phone and iOS woke the app for it: it becomes the card, its address goes to the
-    /// Mac. Or it goes again: turned off, no longer paired, or the work of a card that was swiped away.
+    /// Mac. Or it goes again: not ours, turned off, no longer paired, or the work of a card that was swiped away.
     static func adopt(_ id: String, _ app: AppState?) async {
         guard CardKeys.readable, !adopted.contains(id), let card = Card.activities.first(where: { $0.id == id }) else { return }
         adopted.insert(id)
+        guard !foreign(card) else { return await endForeign() }
         let attributes = card.attributes
         let machine = CompanionSummaryPublisher.published(app?.machines ?? []).first { $0.id == attributes.machineId }
         let facts = card.content.state.opened(with: attributes.key)
@@ -111,21 +124,58 @@ enum WorkActivityFollower {
         guard CompanionSummaryPublisher.activityEnabled, let app, let machine, !swiped, live.first?.id == id else {
             return await finish(id, with: nil, .immediate)
         }
-        if let facts { last = LastCard(id: id, run: run(facts, machineId: machine.id), startedAt: attributes.startedAt, since: facts.since) }
+        if let facts, last?.id != id { last = LastCard(id: id, run: run(facts, machineId: machine.id), startedAt: attributes.startedAt, since: facts.since) }
         for old in Card.activities.map(\.id) where old != id { await finish(old, with: nil, .immediate) }
         carry(id, attributes, app.connection(for: machine))
     }
 
-    /// Runs with the link up, also when iOS woke the app for a few seconds only.
-    private static func within(_ c: Connection, _ work: (Connection) async -> Void) async {
-        if !c.canAsk {
-            let task = UIApplication.shared.beginBackgroundTask(withName: "card")
-            defer { UIApplication.shared.endBackgroundTask(task) }
-            if UIApplication.shared.applicationState == .background { c.connect() }
-            guard await c.waitUntilConnected(timeout: 20) else { return }
-            return await work(c)
+    /// Runs with the link up, also when iOS woke the app for a few seconds only. One limit for the link and every
+    /// request together, and iOS may end it sooner: a Mac that is slow or silent must not cost the app its life.
+    static func within(_ c: Connection, limit: Duration = .seconds(20), time: BackgroundTime = .app,
+                       _ work: @escaping @MainActor (Connection) async -> Void) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let visit = Visit(time, done)
+            visit.job = Task {
+                if !c.canAsk {
+                    if UIApplication.shared.applicationState == .background { c.connect() }
+                    guard await c.waitUntilConnected(timeout: 20) else { return visit.over() }
+                }
+                if !Task.isCancelled { await work(c) }
+                visit.over()
+            }
+            visit.clock = Task {
+                try? await Task.sleep(for: limit)
+                visit.over()
+            }
         }
-        await work(c)
+    }
+    /// iOS's background time, and a made-up one for the tests.
+    struct BackgroundTime {
+        var begin: @MainActor (@escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier
+        var end: @MainActor (UIBackgroundTaskIdentifier) -> Void
+        @MainActor static let app = BackgroundTime(
+            begin: { UIApplication.shared.beginBackgroundTask(withName: "card", expirationHandler: $0) },
+            end: { UIApplication.shared.endBackgroundTask($0) })
+    }
+    /// Over once: done, out of time, or iOS says so. A request still open then is not waited for.
+    @MainActor private final class Visit {
+        var job: Task<Void, Never>?
+        var clock: Task<Void, Never>?
+        private let time: BackgroundTime
+        private var task = UIBackgroundTaskIdentifier.invalid
+        private var done: CheckedContinuation<Void, Never>?
+        init(_ time: BackgroundTime, _ done: CheckedContinuation<Void, Never>) {
+            (self.time, self.done) = (time, done)
+            task = time.begin { self.over() }
+        }
+        func over() {
+            guard let done else { return }
+            self.done = nil
+            job?.cancel()
+            clock?.cancel()
+            if task != .invalid { time.end(task) }
+            done.resume()
+        }
     }
     private static func hex(_ token: Data) -> String { token.map { String(format: "%02x", $0) }.joined() }
     private static func ms(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
@@ -235,7 +285,9 @@ enum WorkActivityFollower {
     }
     private static func sync(_ app: AppState, snapshot: CompanionSummary, useSnapshot: Bool) async {
         let now = Date()
-        guard !Task.isCancelled else { return }
+        // Without its keys the phone cannot tell its own cards from others.
+        guard !Task.isCancelled, CardKeys.readable else { return }
+        await endForeign()
         // Widget reads and activity.facts are independent. Only the fallback needs a complete widget read.
         let machines = CompanionSummaryPublisher.published(app.machines)
         last = remembered(last, state: Card.activities.first { $0.id == last?.id }?.activityState, now: now)
@@ -303,11 +355,12 @@ enum WorkActivityFollower {
         guard live.isEmpty, !Task.isCancelled, CompanionSummaryPublisher.activityEnabled,
               c.state == .connected, UIApplication.shared.applicationState != .background else { return }
         let run = run(facts, machineId: machineId)
-        guard last?.run != run else { return }
-        let card = WorkActivityAttributes(machineId: machineId, key: WorkActivityAttributes.newKey(), startedAt: Date())
+        guard last?.run != run, let entry = CardKeys.entry(for: machineId) else { return }
+        let card = WorkActivityAttributes(ready: entry.id, startedAt: Date())
         let first = content(bounded(facts, macFollows: false), card.key)
         let made = follows ? try? Card.request(attributes: card, content: first, pushType: .token) : nil
         guard let id = (made ?? (try? Card.request(attributes: card, content: first, pushType: nil)))?.id else { return }
+        adopted.insert(id)
         last = LastCard(id: id, run: run, startedAt: card.startedAt, since: facts.since)
         carry(id, card, c)
     }
@@ -337,9 +390,14 @@ enum WorkActivityFollower {
         followed.remove(c.machine.id)
     }
 
+    /// The card names a key this phone keeps for this very Mac. `card.key` is then that one: a card brings none along.
+    private static func keeps(_ card: WorkActivityAttributes, for c: Connection) -> Bool {
+        card.ready.flatMap(CardKeys.find)?.machineId == c.machine.id
+    }
+
     /// Tells the Mac where this card is and the key it opens. Repeated at every sync; the Mac keeps one.
     private static func register(_ token: Data?, _ card: WorkActivityAttributes, _ c: Connection) async -> Bool {
-        guard c.workActivityOn, let token else { return false }
+        guard c.workActivityOn, let token, !Task.isCancelled, keeps(card, for: c) else { return false }
         let params: [String: JSONValue] = ["token": .string(hex(token)),
                                            "env": .string(env), "key": .string(card.key.base64EncodedString()),
                                            "startedAt": .number((card.startedAt.timeIntervalSince1970 * 1000).rounded())]

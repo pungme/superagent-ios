@@ -5,7 +5,7 @@ import Foundation
 /// No title, question, command, key name or project name can enter a Lock Screen activity.
 ///
 /// The state comes from the app or, while the app is closed, from the Mac, and always sealed with
-/// `key`, made here for this one activity and given to the Mac over the encrypted link. ActivityKit
+/// `key`, made here (`CardKeys`) and given to the Mac over the encrypted link. ActivityKit
 /// pushes cannot be opened by an extension first, so Apple and the relay carry them: they see a time
 /// and a blob, and what is not sealed says nothing on the card. Mirrors superagent-desktop companion/work-activity.ts.
 struct WorkActivityAttributes: ActivityAttributes {
@@ -15,26 +15,39 @@ struct WorkActivityAttributes: ActivityAttributes {
         init(_ facts: WorkFacts, key: Data) { sealed = facts.seal(key) }
         func opened(with key: Data) -> WorkFacts? { sealed.flatMap { WorkFacts.open($0, key: key) } }
     }
-    /// The one Mac this card is about, and the key its state opens with. Empty when this phone no longer knows them.
-    var machineId: String { mac ?? ready.flatMap(CardKeys.find)?.machineId ?? "" }
-    var key: Data { own ?? ready.flatMap(CardKeys.find)?.key ?? Data() }
+    /// The one Mac this card is about, and the key its state opens with: what THIS PHONE keeps under `ready`, never
+    /// what the card says. Empty when the phone does not know it: a card like that is nobody's, and it goes.
+    var machineId: String { entry?.machineId ?? "" }
+    var key: Data { entry?.key ?? Data() }
+    var entry: CardKeys.Entry? { sample ?? ready.flatMap(CardKeys.find) }
     var startedAt: Date
-    /// Set when the Mac started this card with a push. Attributes of a push can be read by the relay and Apple, so
-    /// they only name the key (`CardKeys`), which the Mac was given over the encrypted link beforehand.
+    /// The name of the key in `CardKeys`, also for a card the app started. Whoever holds the start token (the relay
+    /// and Apple see it) can start a card with any attributes, so nothing else may be taken from them.
     private(set) var ready: String?
-    private var mac: String?
-    private var own: Data?
-    private enum CodingKeys: String, CodingKey { case mac = "machineId", own = "key", startedAt, ready }
+    /// For previews and tests, in memory only: it is not written and not read.
+    private var sample: CardKeys.Entry?
 
-    /// A card the app starts.
-    init(machineId: String, key: Data, startedAt: Date) { (mac, own, self.startedAt) = (machineId, key, startedAt) }
-    /// A card as a push starts it.
+    private enum CodingKeys: String, CodingKey { case startedAt, ready }
+    /// What cards up to 1.0.20 carried, and what a forged push would.
+    private enum Foreign: String, CodingKey { case machineId, key }
+
     init(ready: String, startedAt: Date) { (self.ready, self.startedAt) = (ready, startedAt) }
+    /// A sample. ActivityKit gets a card without a key from it.
+    init(machineId: String, key: Data, startedAt: Date) {
+        (sample, self.startedAt) = (.init(id: "sample", machineId: machineId, key: key), startedAt)
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        // One that brings a key or a Mac along is not ours, whatever else it names.
+        let foreign = try !decoder.container(keyedBy: Foreign.self).allKeys.isEmpty
+        ready = foreign ? nil : try? c.decode(String.self, forKey: .ready)
+    }
 
     static func newKey() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
 }
 
-/// The keys of cards a Mac may start while the app is closed: one for a Mac, made here. In the app group and not in
+/// The keys of the cards, one for each Mac, made here: for those the app starts and those the Mac starts while it is closed. In the app group and not in
 /// the Keychain, because the card is drawn by the widget extension, and iOS is reported to keep the Keychain from it then.
 enum CardKeys {
     struct Entry: Codable, Equatable, Sendable {
