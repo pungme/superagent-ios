@@ -34,7 +34,6 @@ struct SidebarView: View {
     var openSettings: () -> Void = {}
     @Environment(AppState.self) private var app
 
-    /// The column's width: what its bar has room for.
     /// The column's width and left side, and where the bar's status starts, for what fits in the bar.
     @State private var barWidth: CGFloat = 0
     @State private var columnX: CGFloat = 0
