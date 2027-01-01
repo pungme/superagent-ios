@@ -3,9 +3,8 @@ import XCTest
 /// 2026-12-02, a photo of the folded iPhone Duo's outer screen: "super tight". The Conductor's summary cut its counts
 /// off, #263's title and question were squeezed beside Answer, and the composer held +, the logo with its ring, the
 /// field, a mic, Stop and Send, leaving the words about twelve characters a line. On a column narrower than
-/// `Composer.tightWidth` the counts and the title wrap, Answer sits under the question and the logo steps aside while
-/// there is text. A wider phone keeps the logo. In the glass dock (2027-01-01) the buttons have a row of their own: while
-/// the agent works Stop and Send are both there at every width, whole and apart (also in ComposerDockTests).
+/// `Composer.tightWidth` the counts and the title wrap, Answer sits under the question, the logo steps aside while there
+/// is text, and one round button is Stop (nothing to send) or Send. A wider phone keeps both buttons and the logo.
 /// Runs on whichever simulator it is given (fold a Duo first for the outer screen); SHOTS_DIR keeps pictures,
 /// SHOT_TAG names them.
 @MainActor
@@ -25,31 +24,6 @@ final class NarrowLayoutUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline { if check() { return true }; usleep(100_000) }
         return check()
-    }
-
-    /// The chat's own column, which is what the composer goes by: the list of messages, edge to edge above the box. Not
-    /// guessed from the box's buttons: how far they stand from the edge changed with the floating box (2027-01-01).
-    private func chatColumn(_ app: XCUIApplication) -> CGRect {
-        let attach = app.buttons["Attach"].firstMatch.frame
-        let end = [app.buttons["Send"], app.buttons["Stop"]].filter(\.exists).map(\.frame.maxX).max() ?? 0
-        XCTAssertGreaterThan(end, attach.maxX, "the box's row, from + to its last round button")
-        let list = app.scrollViews.allElementsBoundByIndex.map(\.frame)
-            .filter { $0.minX <= attach.minX && $0.maxX >= end }.max { $0.height < $1.height }
-        XCTAssertNotNil(list, "the list of messages over the box")
-        return list ?? .zero
-    }
-
-    /// Stop and Send while the agent works: both there, whole inside the column, a full touch target each, tappable, apart.
-    private func checkStopAndSend(_ app: XCUIApplication, in column: CGRect, _ when: String) {
-        let stop = app.buttons["Stop"], send = app.buttons["Send"]
-        for (name, button) in [("Stop", stop), ("Send", send)] {
-            guard button.waitForExistence(timeout: 5) else { XCTFail("\(when): \(name) is there"); continue }
-            let f = button.frame
-            XCTAssertTrue(f.minX >= column.minX && f.maxX <= column.maxX, "\(when): \(name) \(f) is whole inside \(column)")
-            XCTAssertGreaterThanOrEqual(min(f.width, f.height), 43.5, "\(when): \(name) is a full touch target")
-            XCTAssertTrue(button.isHittable, "\(when): \(name) is tappable")
-        }
-        if stop.exists, send.exists { XCTAssertFalse(stop.frame.intersects(send.frame), "\(when): Stop and Send stand apart") }
     }
 
     private func clear(_ app: XCUIApplication) {
@@ -78,21 +52,23 @@ final class NarrowLayoutUITests: XCTestCase {
             // the chat (an unfolded Duo, an iPad) they are not.
             XCTAssertTrue(app.composerField.waitForExistence(timeout: 20), "the Conductor's chat opens")
             _ = app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch.waitForExistence(timeout: 8)
-            let column = chatColumn(app), width = column.width
+            // The column: the composer's row, from + to its last round button, and its margins (8–12 pt a side).
+            let attach = app.buttons["Attach"].firstMatch
+            let ends = [app.buttons["Send"], app.buttons["Stop"]].filter(\.exists).map(\.frame.maxX)
+            let width = (ends.max() ?? 0) - attach.frame.minX + 20
             let tight = width < 390
-            print("COLUMN \(width) tight \(tight)")
 
-            // Empty box while the Conductor works: Stop, and Send beside it.
+            // Empty box while the Conductor works: Stop is there; narrow, Send gives it the place.
             clear(app)
-            checkStopAndSend(app, in: column, "empty box")
-            XCTAssertFalse(app.buttons["Send"].isEnabled, "nothing to send yet")
+            XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5), "Stop while it works")
+            XCTAssertEqual(app.buttons["Send"].exists, !tight, "narrow: Stop or Send, never both")
             XCTAssertTrue(app.buttons["composer-settings"].exists, "the logo is there while the box is empty")
             shot(app, "app-1-empty")
 
             // A long message: the field gets the row.
             app.composerField.typeText(Self.typed)
-            checkStopAndSend(app, in: column, "with words")
-            XCTAssertTrue(app.buttons["Send"].isEnabled, "the words can go")
+            XCTAssertTrue(app.buttons["Send"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.buttons["Stop"].exists, !tight, "narrow: with words to send, Send stands in Stop's place")
             XCTAssertEqual(app.buttons["composer-settings"].exists, !tight, "narrow: the logo steps aside for the words")
             if tight {
                 XCTAssertGreaterThan(app.composerField.frame.width, width * 0.55, "the field has most of the row")
@@ -118,6 +94,8 @@ final class NarrowLayoutUITests: XCTestCase {
         XCTAssertTrue(app.composerField.waitForExistence(timeout: 20))
         sleep(2)
         // The question card shows with the keyboard down (up, on the folded screen, it steps aside for the box).
+        let ends = [app.buttons["Send"], app.buttons["Stop"]].filter(\.exists).map(\.frame.maxX)
+        let narrow = (ends.max() ?? 0) - app.buttons["Attach"].firstMatch.frame.minX + 20 < 390
         // The Conductor's page carries one amber line for who waits, not the agent's question card.
         if app.descendants(matching: .any).matching(identifier: "conductor-summary").firstMatch.exists {
             XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "conductor-needs-line").firstMatch.waitForExistence(timeout: 10),
