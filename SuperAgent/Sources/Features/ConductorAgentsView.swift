@@ -1986,7 +1986,7 @@ struct SessionInspectorSheet: View {
                     .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .focused($typing)
                     // Return sends and Shift+Return breaks the line, as in a chat's composer.
-                    .hardwareReturn(text: $text, selection: $selection, focused: $typing) { sendText() }
+                    .hardwareReturn(text: $text, selection: $selection, focused: $typing) { sendText($0) }
                 FieldMic(connection: connection, text: $text)
                 Button {
                     sendText()
@@ -2037,8 +2037,9 @@ struct SessionInspectorSheet: View {
         if on { connection.subscribe(chatId: session.chatId) } else { connection.unsubscribe(chatId: session.chatId) }
     }
 
-    private func sendText() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// `typed`: the words in the field when that is known to be ahead of `text`, as with Return.
+    private func sendText(_ typed: String? = nil) {
+        let t = (typed ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty || !pictures.isEmpty else { return }
         // One relay frame carries the whole message: the pictures share the chat's own budget.
         let each = Attachment.messageBudget / max(1, pictures.count)

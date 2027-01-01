@@ -730,14 +730,16 @@ struct Composer: View {
     /// still owns marked text at send and puts its buffer back over the first
     /// assignment, so the words stayed while the message went. Guarded so it can
     /// never eat something typed in between.
-    private func submit() {
+    /// `typed`: the words in the field when that is known to be ahead of `draft`, as with Return.
+    private func submit(typed: String? = nil) {
+        if let typed, typed != draft { draft = typed }
         if editing == nil, pastesLoading > 0 { sendWhenPasted = true; return }
         if editing != nil {
             // The box changes hands when the chat has taken it (`editChanged`); not taken, the words stay.
-            if canSend { dictationSpent = true; onSend(draft) }
+            if canSend { dictationSpent = true; onSend(typed ?? draft) }
             return
         }
-        let text = takeAgents(draft)
+        let text = takeAgents(typed ?? draft)
         // With a hardware keyboard the cursor comes back whichever way the
         // message went — Return, or Send pressed with the trackpad, which took
         // focus off the box on its way and left the next message a tap away.
@@ -758,7 +760,8 @@ struct Composer: View {
         // reads as held does nothing — which is how the cursor still went
         // missing after Return. Never for a send made without the keyboard up.
         Task { @MainActor in
-            if !draft.isEmpty {
+            // After Return the field was emptied with the draft: what is there now is the next message.
+            if typed == nil, !draft.isEmpty {
                 draft = ""
                 saveDraft()
             }
@@ -1365,8 +1368,8 @@ struct Composer: View {
                             // A vertical-axis TextField treats Return as a newline
                             // and never fires onSubmit, so without this an iPad with
                             // a keyboard had no way to send by key at all.
-                            .hardwareReturn(text: $draft, selection: $selection, focused: focused) {
-                                submit()
+                            .hardwareReturn(text: $draft, selection: $selection, focused: focused) { words in
+                                submit(typed: words)
                             }
                             // ⌘V with an image on the clipboard (a hardware
                             // keyboard on iPad): attach it, as on the Mac. Text
