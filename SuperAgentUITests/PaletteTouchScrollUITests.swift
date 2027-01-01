@@ -29,8 +29,9 @@ final class PaletteTouchScrollUITests: XCTestCase {
         XCTAssertFalse(scrolled, "results start at the top")
         // Within what shows of the list: it goes on behind the keyboard, and its own swipeUp() starts on the keys.
         let window = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-        let top = list.frame.minY, keys = app.keyboards.firstMatch.frame.minY
-        window.withOffset(CGVector(dx: list.frame.midX, dy: keys - 90))
+        // On an iPad it is a card that ends well above the keyboard.
+        let top = list.frame.minY, low = min(app.keyboards.firstMatch.frame.minY - 90, list.frame.maxY - 20)
+        window.withOffset(CGVector(dx: list.frame.midX, dy: low))
             .press(forDuration: 0.05, thenDragTo: window.withOffset(CGVector(dx: list.frame.midX, dy: top + 20)))
     }
 
