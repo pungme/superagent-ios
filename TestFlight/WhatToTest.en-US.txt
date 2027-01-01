@@ -1,11 +1,12 @@
-What to test in 1.1.1
+What to test in 1.1.2
 
-The message box is back to the compact one.
+The Apple Watch app no longer crashes when your iPhone answers.
 
-As in 1.1.0, opening a chat or the Conductor no longer crashes the app. That could happen right after it connected to the Mac. It replaces 1.0.20 and 1.0.21, which are withdrawn, and contains what they brought, except the glass message box. Use the newest Superagent beta on the Mac.
+Everything else is as in 1.1.1: the message box is back to the compact one, and opening a chat or the Conductor no longer crashes the app. That could happen right after it connected to the Mac. It replaces 1.0.20 and 1.0.21, which are withdrawn, and contains what they brought, except the glass message box. Use the newest Superagent beta on the Mac.
 
 First, please check
-- The message box: type, dictate, attach a picture, and send, with the keyboard open and closed. Everything else from 1.1.0 is still there.
+- On an Apple Watch: open Superagent with the iPhone nearby and wait for your agents to load. It should stay open. Refresh, and send a message to an agent.
+- The message box: type, dictate, attach a picture, and send, with the keyboard open and closed.
 - Open the app, let it connect, and open your longest conversations. It should stay open. Scroll, type, turn the device, and open the keyboard.
 - If it still closes by itself, open it again and send the report it offers.
 

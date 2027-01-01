@@ -70,9 +70,11 @@ final class WatchStore: NSObject, WCSessionDelegate {
             return .init(outcome: .notSent, note: away)
         }
         return await withCheckedContinuation { continuation in
-            session.sendMessageData(data, replyHandler: { data in
+            // WatchConnectivity calls these on its own queue. Without @Sendable they belong to the main actor, and
+            // Swift 6 ends the app the moment the iPhone answers.
+            session.sendMessageData(data, replyHandler: { @Sendable data in
                 continuation.resume(returning: try? JSONDecoder().decode(WatchReply.self, from: data))
-            }, errorHandler: { _ in continuation.resume(returning: nil) })
+            }, errorHandler: { @Sendable _ in continuation.resume(returning: nil) })
         }
     }
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
