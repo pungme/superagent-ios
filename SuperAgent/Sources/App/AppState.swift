@@ -66,6 +66,10 @@ final class AppState {
         // Nothing of the made-up Mac is kept, but for looking at what a second launch shows.
         if ProcessInfo.processInfo.arguments.contains("-keepUnsent") { c.keepUnsentOnDisk() }
         machines = [c.machine]
+        #if DEBUG
+        // `-twoMacs`: a second one is paired, to look at where they are switched.
+        if ProcessInfo.processInfo.arguments.contains("-twoMacs") { var m = c.machine; m.id = "harness-2"; m.name = "Mac mini"; machines.append(m) }
+        #endif
         connections[c.machine.id] = c
         selectedMachineId = c.machine.id
         // `-openChat <id>` lands straight in a conversation. Touch injection is

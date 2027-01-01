@@ -9,9 +9,9 @@ struct SidebarBarTests {
         for column in stride(from: CGFloat(280), through: 420, by: 1) {
             let folded = SidebarBar.foldsActions(column: column)
             let room = SidebarBar.statusRoom(column: column, lead: SidebarBar.margin, folded: folded)
-            #expect(SidebarBar.margin * 2 + room + SidebarBar.buttons(folded: folded) + SidebarBar.gap <= column)
-            // The dot and the battery with its percent (about 75) always have their place.
-            #expect(room >= 80)
+            #expect(SidebarGrid.edge + room + SidebarBar.clear + SidebarBar.buttons(folded: folded) + SidebarBar.margin <= column)
+            // The Wi-Fi sign and a charging battery at 100 % (about 86) always have their place.
+            #expect(room >= 88)
         }
     }
 

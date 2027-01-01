@@ -439,7 +439,10 @@ struct SidebarView: View {
         // width, and its large title came and went with the chat's keyboard.
         .navigationBarTitleDisplayMode(asSidebar || connection.currentSpace != nil || app.machines.count > 1 || width == .regular ? .inline : .large)
         .toolbar {
-            if app.machines.count > 1 {
+            if asSidebar {
+                // No title: the status lies where iOS would set the Mac's name. Several Macs are switched in the ⋯.
+                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+            } else if app.machines.count > 1 {
                 ToolbarItem(placement: .principal) {
                     machineMenu
                 }
@@ -493,13 +496,20 @@ struct SidebarView: View {
     @ViewBuilder
     private var statusAndBattery: some View {
         if asSidebar {
-            ViewThatFits(in: .horizontal) {
-                ForEach(SidebarBar.Status.allCases, id: \.self) { statusLine($0) }
-            }
-            .frame(width: SidebarBar.statusRoom(column: barWidth, lead: barLead, folded: foldsActions), alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX.rounded() } action: { statusX = $0 }
-            // In from the bar's own margin to the edge every row under it starts at.
-            .offset(x: max(0, SidebarGrid.edge - barLead))
+            // iOS counts a small fixed item and never the words in it: it sized the bar by the status, and at 280 pt put the
+            // search away into a ⋯ of its own (TestFlight 1.1.0, 2027-01-01). The status lies over it, in the room we reckon.
+            Color.clear.frame(width: SidebarBar.button, height: 30)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX.rounded() } action: { statusX = $0 }
+                .overlay(alignment: .leading) {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(SidebarBar.Status.allCases, id: \.self) { statusLine($0).fixedSize() }
+                    }
+                    .frame(width: SidebarBar.statusRoom(column: barWidth, lead: barLead, folded: foldsActions), alignment: .leading)
+                    // In from the bar's own margin to the edge every row under it starts at.
+                    .offset(x: max(0, SidebarGrid.edge - barLead))
+                }
+                // The round buttons beside it do not grow past this either.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         } else {
             statusLine(.full).fixedSize()
         }
@@ -507,20 +517,18 @@ struct SidebarView: View {
 
     private func statusLine(_ look: SidebarBar.Status) -> some View {
         // Short of the full line there is no room for one more thing: on the same Wi-Fi the dot itself is the Wi-Fi
-        // symbol, in the dot's colour and the dot's space.
+        // symbol, in the dot's colour. It has its own width, so its edge, not a dot's, is where the rows start.
         let wifi = MacLinkLine.showsWiFi(state: connection.state, route: connection.route)
-        return HStack(spacing: look == .short ? 6 : 8) {
+        return HStack(spacing: look == .full ? 8 : wifi && !look.words ? 4 : 6) {
             if look.words {
                 ConnectionPill(state: connection.state, everConnected: connection.everConnected, short: look != .full,
                                wifi: look == .short && wifi)
             } else {
-                Circle().fill(ConnectionPill.color(for: connection.state)).opacity(wifi ? 0 : 1).frame(width: 8, height: 8)
-                    .overlay {
-                        if wifi {
-                            Image(systemName: "wifi").font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(ConnectionPill.color(for: connection.state)).fixedSize()
-                        }
-                    }
+                Group {
+                    // The symbol carries 1.5 pt of air at its side: what is seen starts at the edge.
+                    if wifi { Image(systemName: "wifi").font(.footnote.weight(.semibold)).padding(.leading, -1.5) } else { Circle().frame(width: 8, height: 8) }
+                }
+                    .foregroundStyle(ConnectionPill.color(for: connection.state))
                     .transaction { $0.animation = nil }
                     .accessibilityElement()
                     .accessibilityLabel(wifi ? "Connected on the same Wi-Fi"
@@ -539,7 +547,7 @@ struct SidebarView: View {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-crowdedBar") { return true }
         #endif
-        return SidebarBar.foldsActions(column: barWidth)
+        return app.machines.count > 1 || SidebarBar.foldsActions(column: barWidth)
     }
 
     /// The sidebar's buttons, in one line with the system's own for the column. The search is always there by itself;
@@ -553,6 +561,7 @@ struct SidebarView: View {
                 Menu {
                     newChatButton
                     settingsButton
+                    if app.machines.count > 1 { Section("Mac") { machineChoices } }
                 } label: { Label("More", systemImage: "ellipsis") }
                 .accessibilityLabel("More")
                 .accessibilityIdentifier("sidebar-more")
@@ -595,20 +604,22 @@ struct SidebarView: View {
         .disabled(computer == nil || connection.state != .connected || busy)
     }
 
-    private var machineMenu: some View {
-        Menu {
-            ForEach(app.machines) { machine in
-                Button {
-                    app.switchTo(machine.id)
-                } label: {
-                    if machine.id == connection.machine.id {
-                        Label(machine.name, systemImage: "checkmark")
-                    } else {
-                        Text(machine.name)
-                    }
+    private var machineChoices: some View {
+        ForEach(app.machines) { machine in
+            Button {
+                app.switchTo(machine.id)
+            } label: {
+                if machine.id == connection.machine.id {
+                    Label(machine.name, systemImage: "checkmark")
+                } else {
+                    Text(machine.name)
                 }
             }
-        } label: {
+        }
+    }
+
+    private var machineMenu: some View {
+        Menu { machineChoices } label: {
             HStack(spacing: 5) {
                 Image(systemName: "laptopcomputer")
                 Text(connection.machine.name)
@@ -1509,9 +1520,11 @@ struct SidebarView: View {
 enum SidebarBar {
     /// The bar's own space at either side.
     static let margin: CGFloat = 10
-    static let button: CGFloat = 44
+    static let button: CGFloat = 45
     /// Between two round buttons.
-    static let gap: CGFloat = 12
+    static let gap: CGFloat = 11
+    /// Between the status and the first button, at the least.
+    static let clear: CGFloat = 8
 
     /// What the status says, the most first: the first that fits whole is shown.
     /// The same-Wi-Fi icon has a place of its own only beside the words; without them the dot turns into it.
@@ -1525,10 +1538,10 @@ enum SidebarBar {
     static func foldsActions(column: CGFloat) -> Bool { column < 380 }
 
     /// The search, then ⋯ or New chat and Settings in one capsule, then the system's button for the column.
-    static func buttons(folded: Bool) -> CGFloat { button + gap + (folded ? button : 2 * button + 8) + gap + button }
+    static func buttons(folded: Bool) -> CGFloat { button + gap + (folded ? button : 106) + gap + button }
 
     static func statusRoom(column: CGFloat, lead: CGFloat, folded: Bool) -> CGFloat {
-        max(8, column - lead - buttons(folded: folded) - margin - gap)
+        max(8, column - max(SidebarGrid.edge, lead) - buttons(folded: folded) - margin - clear)
     }
 }
 

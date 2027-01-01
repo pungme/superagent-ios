@@ -18,20 +18,73 @@ final class SidebarTopUITests: XCTestCase {
         try? s.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\((env["SHOTS_NAME"] ?? "") + name).png"))
     }
 
-    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
+    private func launch(_ extra: [String] = [], width: CGFloat? = nil, battery: Bool = true) throws -> XCUIApplication {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-withSpaces", "-withBattery", "-withConductor", "-conductorMac", "-macApps", "1", "-sidebar.mode", "projects",
-                               "-tab", "projects", "-restore.chatId", "", "-splitTileIds", ""] + extra
+        app.launchArguments = ["-sidebarHarness", "-withSpaces", "-withConductor", "-conductorMac", "-macApps", "1", "-sidebar.mode", "projects",
+                               "-tab", "projects", "-restore.chatId", "", "-splitTileIds", ""] + (battery ? ["-withBattery"] : []) + extra
         if let shape = env["SA_REAL_SHAPE"] { app.launchEnvironment["SA_REAL_SHAPE"] = shape }
         app.launch()
         XCTAssertTrue(app.buttons["space-switcher"].waitForExistence(timeout: 20))
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 700, "two columns only")
         sleep(1)
+        if let width { drag(app, to: width) }
         return app
     }
 
-    private func bar(_ app: XCUIApplication, _ when: String, line: UInt = #line) {
+    /// The column's width, by a finger on its edge: a row of the list is as wide as the column.
+    private func drag(_ app: XCUIApplication, to width: CGFloat) {
+        let row = app.buttons["your-apps"].firstMatch, origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<3 where abs(row.frame.maxX - width) > 2 {
+            // A finger's first points move nothing; past its own limits (280, and about 400 on an 11-inch) the column stops.
+            let past = width <= 280 ? width - 35 : row.frame.maxX < width ? width + 13 : width - 13
+            origin.withOffset(CGVector(dx: row.frame.maxX, dy: 420)).press(forDuration: 0.2, thenDragTo: origin.withOffset(CGVector(dx: past, dy: 420)),
+                                                                           withVelocity: .slow, thenHoldForDuration: 0.2)
+            sleep(1)
+        }
+        XCTAssertEqual(row.frame.maxX, width, accuracy: width <= 280 ? 1 : 6, "the column is as wide as asked")
+    }
+
+    /// What is seen, not what an element claims: the box around everything in `area` that is not the background, in points.
+    private func ink(_ area: CGRect) -> CGRect {
+        let shot = XCUIScreen.main.screenshot().image
+        let size = CGSize(width: area.width * 2, height: area.height * 2), w = Int(size.width), h = Int(size.height)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        // Drawn through UIImage, so a landscape picture stored on its side comes out upright.
+        let window = XCUIApplication().windows.firstMatch.frame.size
+        let upright = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            shot.draw(in: CGRect(x: -area.minX * 2, y: -area.minY * 2, width: window.width * 2, height: window.height * 2))
+        }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        px.withUnsafeMutableBytes { b in
+            CGContext(data: b.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(upright.cgImage!, in: CGRect(origin: .zero, size: size))
+        }
+        var box = CGRect.null
+        for y in 0..<h { for x in 0..<w {
+            let d = (0..<3).reduce(0) { $0 + abs(Int(px[(y * w + x) * 4 + $1]) - Int(px[$1])) }
+            if d > 14 { box = box.union(CGRect(x: x, y: y, width: 1, height: 1)) }
+        } }
+        return box.isNull ? .null : CGRect(x: area.minX + box.minX / 2, y: area.minY + box.minY / 2, width: box.width / 2, height: box.height / 2)
+    }
+
+    /// One left edge with the workspace under it and one centre line with the round buttons.
+    private func tidy(_ app: XCUIApplication, _ when: String, battery: Bool, line: UInt = #line) {
+        let search = app.buttons["sidebar-search"].frame, space = app.buttons["space-switcher"].frame
+        let column = space.minX - 16
+        let status = ink(CGRect(x: column + 2, y: search.midY - 15, width: search.minX - column - 8, height: 30))
+        let badge = ink(CGRect(x: column + 2, y: space.midY - 10, width: 40, height: 20))
+        let first = ink(CGRect(x: column + 2, y: search.midY - 15, width: 24, height: 30))
+        print("SIDEBARTOP \(when): status ink \(status) first \(first) badge ink \(badge) search \(search)")
+        XCTAssertEqual(status.minX, badge.minX, accuracy: 1, "\(when): the status starts where the workspace does", line: line)
+        XCTAssertEqual(first.midY, search.midY, accuracy: 1.5, "\(when): the sign is on the buttons' line", line: line)
+        XCTAssertLessThan(status.maxX, search.minX - 7, "\(when): air before the search", line: line)
+        let b = app.descendants(matching: .any).matching(identifier: "mac-battery").firstMatch
+        XCTAssertEqual(b.exists, battery, line: line)
+        if battery { XCTAssertEqual(b.frame.midY, search.midY, accuracy: 1, "\(when): the battery is on the buttons' line", line: line) }
+    }
+
+    private func bar(_ app: XCUIApplication, _ when: String, battery hasBattery: Bool = true, line: UInt = #line) {
         let search = app.buttons["sidebar-search"]
         XCTAssertTrue(search.isHittable, "\(when): the search button", line: line)
         XCTAssertEqual(search.label, "Search every conversation", line: line)
@@ -39,10 +92,9 @@ final class SidebarTopUITests: XCTestCase {
         let more = app.buttons["sidebar-more"], gear = app.navigationBars.buttons["Settings"].firstMatch
         XCTAssertTrue(more.exists || gear.exists, "\(when): our ⋯ or the buttons themselves, not a ⋯ of iOS's", line: line)
         let battery = app.descendants(matching: .any).matching(identifier: "mac-battery").firstMatch
-        XCTAssertTrue(battery.exists, "\(when): the battery", line: line)
         let next = more.exists ? more.frame : app.navigationBars.buttons["New chat"].firstMatch.frame
-        print("SIDEBARTOP \(when): battery \(battery.frame) search \(search.frame) next \(next)")
-        XCTAssertLessThanOrEqual(battery.frame.maxX, search.frame.minX, "\(when): battery clear of the search", line: line)
+        print("SIDEBARTOP \(when): battery \(battery.exists ? battery.frame : .null) search \(search.frame) next \(next)")
+        tidy(app, when, battery: hasBattery, line: line)
         XCTAssertLessThanOrEqual(search.frame.maxX, next.minX + 1, "\(when): search clear of the next button", line: line)
         if more.exists {
             more.tap()
@@ -58,45 +110,51 @@ final class SidebarTopUITests: XCTestCase {
         }
     }
 
-    func testBarAtEveryWidthAndTextSize() throws {
-        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityL"] {
-            let app = try launch(["-UIPreferredContentSizeCategoryName", size])
-            let tag = size.hasSuffix("AccessibilityL") ? "large-" : ""
-            bar(app, "\(size) as opened")
-            shot("\(tag)opened")
-            let edge = app.buttons["space-switcher"].frame.minX
-            let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-            // The column as narrow, then as wide, as a finger can make it.
-            for (name, to) in [("narrow", 220.0), ("wide", 480.0)] {
-                let at = app.navigationBars.buttons.matching(NSPredicate(format: "identifier == 'ToggleSidebar'")).firstMatch.frame.maxX + 10
-                origin.withOffset(CGVector(dx: at, dy: 420)).press(forDuration: 0.3, thenDragTo: origin.withOffset(CGVector(dx: to, dy: 420)),
-                                                                  withVelocity: .slow, thenHoldForDuration: 0.3)
-                sleep(1)
-                bar(app, "\(size) \(name)")
-                shot("\(tag)\(name)")
-                XCTAssertEqual(app.buttons["space-switcher"].frame.minX, edge, accuracy: 1)
-            }
+    /// The narrowest column, the usual and the widest; on the same Wi-Fi and through the relay; with a battery and without.
+    func testBarAtEveryWidth() throws {
+        for width in [CGFloat(280), 320, 400] { for wifi in [true, false] { for battery in [true, false] {
+            let when = "\(Int(width))-\(wifi ? "wifi" : "relay")\(battery ? "" : "-nobattery")"
+            let app = try launch(wifi ? ["-sameWiFiIcon"] : [], width: width, battery: battery)
+            shot(when)
+            bar(app, when, battery: battery)
             app.terminate()
+        } } }
+    }
+
+    /// Larger and the largest text, at the narrowest and the usual width.
+    func testBarAtLargerText() throws {
+        for (tag, size) in [("larger", "UICTContentSizeCategoryXXXL"), ("largest", "UICTContentSizeCategoryAccessibilityXXXL")] {
+            for width in [CGFloat(280), 320] { for wifi in [true, false] {
+                let when = "\(Int(width))-\(wifi ? "wifi" : "relay")-\(tag)"
+                let app = try launch(["-UIPreferredContentSizeCategoryName", size] + (wifi ? ["-sameWiFiIcon"] : []), width: width)
+                shot(when)
+                bar(app, when)
+                app.terminate()
+            } }
         }
     }
 
-    /// The same-Wi-Fi sign at normal, larger and the largest text: it changes nothing about the buttons and lies clear of
-    /// the search, and through the relay there is none.
-    func testWiFiSignLeavesTheButtons() throws {
-        for (tag, size) in [("normal", "UICTContentSizeCategoryL"), ("larger", "UICTContentSizeCategoryXXXL"), ("largest", "UICTContentSizeCategoryAccessibilityXXXL")] {
-            for wifi in [true, false] {
-                let when = "\(wifi ? "wifi" : "relay")-\(tag)"
-                let app = try launch(["-UIPreferredContentSizeCategoryName", size] + (wifi ? ["-sameWiFiIcon"] : []))
-                shot(when)
-                bar(app, when)
-                let sign = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Connected on the same Wi-Fi'")).firstMatch
-                XCTAssertEqual(sign.exists, wifi, "\(when): the Wi-Fi sign")
-                if sign.exists {
-                    print("SIDEBARTOP \(when): sign \(sign.frame)")
-                    XCTAssertLessThanOrEqual(sign.frame.maxX, app.buttons["sidebar-search"].frame.minX, "\(when): the sign clear of the search")
-                }
-                app.terminate()
-            }
+    /// The person's own picture (TestFlight 1.1.0): 280 pt, same Wi-Fi, 100 % on power, one decision waiting. The Wi-Fi sign
+    /// stood 5 pt in, left of every row, and the search was gone into iOS's ⋯.
+    func testNarrowColumnChargingOnWiFi() throws {
+        let app = try launch(["-sameWiFiIcon", "-batteryCharging", "100", "-conductorOneNeeds"], width: 280)
+        shot("reported")
+        bar(app, "reported")
+        let battery = app.descendants(matching: .any).matching(identifier: "mac-battery").firstMatch
+        XCTAssertEqual(battery.label, "Mac battery 100 percent, charging")
+        XCTAssertGreaterThan(battery.frame.width, 45, "the percent still fits")
+    }
+
+    /// With a second Mac paired its switch stands in the ⋯, at every width, and lies over nothing in the bar.
+    func testTwoMacsSwitchInTheMore() throws {
+        for width in [CGFloat(280), 400] {
+            let app = try launch(["-twoMacs", "-sameWiFiIcon"], width: width)
+            shot("two-macs-\(Int(width))")
+            bar(app, "two Macs \(width)")
+            app.buttons["sidebar-more"].tap()
+            for name in ["MacBook Pro", "Mac mini"] { XCTAssertTrue(app.buttons[name].firstMatch.waitForExistence(timeout: 3), "\(name) at \(width)") }
+            shot("two-macs-open-\(Int(width))")
+            app.terminate()
         }
     }
 
@@ -105,7 +163,7 @@ final class SidebarTopUITests: XCTestCase {
         // A list row's element is the whole cell: what is seen is measured by the words, the badge and the buttons in it.
         func text(_ name: String) -> CGRect { app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", name)).firstMatch.frame }
         let space = app.buttons["space-switcher"].frame, row = app.buttons["your-apps"].firstMatch
-        let headings = ["Chats", "Projects", "Pinned"].map { ($0, text($0)) }
+        let headings = ["Chats", "Projects"].map { ($0, text($0)) }
         let badge = app.descendants(matching: .any).matching(identifier: "sidebar-conductor-needs").firstMatch.frame
         print("SIDEBARTOP edges: space \(space) agents \(row.frame) needs \(badge) headings \(headings)")
         for (name, f) in headings where !f.isEmpty { XCTAssertEqual(f.minX, space.minX, accuracy: 1.5, "\(name) starts where the workspace does") }
