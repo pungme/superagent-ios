@@ -105,27 +105,31 @@ enum WorkActivityFollower {
         "\(machineId)|\(facts.since.map { String(Int($0)) } ?? [facts.chat, facts.working == 0 ? facts.request : nil].compactMap(\.self).joined(separator: "|"))"
     }
 
-    static func update(_ app: AppState, snapshot: CompanionSummary) async {
+    static func update(_ app: AppState, snapshot: CompanionSummary, useSnapshot: Bool = true) async {
         guard CompanionSummaryPublisher.activityEnabled else { return await end(app, immediate: true) }
         let now = Date()
-        // Partial or failed reads never announce anything.
-        let fresh = snapshot.machines.filter { $0.isFresh(at: now) }
+        guard !Task.isCancelled else { return }
+        // Widget reads and activity.facts are independent. Only the fallback needs a complete widget read.
+        let machines = CompanionSummaryPublisher.published(app.machines)
         last = remembered(last, state: Card.activities.first { $0.id == last?.id }?.activityState, now: now)
         let cards = live
         let card = cards.first
         for extra in cards.dropFirst().map(\.id) { await finish(extra, with: nil, .immediate) }
         await tellGone(app, card: card?.attributes.machineId)
-        if let card, !snapshot.machines.contains(where: { $0.id == card.attributes.machineId }) {
+        if let card, !machines.contains(where: { $0.id == card.attributes.machineId }) {
             await finish(card.id, with: nil, .immediate)
             return
         }
         // The card stays with its Mac; a new one is about the first Mac with something to say.
-        for machine in card.map({ c in fresh.filter { $0.id == c.attributes.machineId } }) ?? fresh {
-            guard let paired = app.machines.first(where: { $0.id == machine.id }) else { continue }
-            let c = app.connection(for: paired)
+        for machine in card.map({ c in machines.filter { $0.id == c.attributes.machineId } }) ?? machines {
+            let c = app.connection(for: machine)
+            guard c.state == .connected else { continue }
             let was = card.flatMap { $0.content.state.opened(with: $0.attributes.key) }
             let own = await ask(c)
-            let facts = own.facts ?? count(machine, chats: c.chats, was: was, now: now)
+            guard !Task.isCancelled, CompanionSummaryPublisher.activityEnabled,
+                  app.machines.contains(where: { $0.id == machine.id }), c.state == .connected else { return }
+            let fallback = useSnapshot ? snapshot.machines.first { $0.id == machine.id && $0.isFresh(at: Date()) } : nil
+            guard let facts = own.facts ?? fallback.map({ count($0, chats: c.chats, was: was, now: Date()) }) else { continue }
             if let card {
                 if own.offClock { await forget(c) }
                 await show(facts, on: card.id, token: own.offClock ? nil : card.pushToken, card.attributes, connection: c)
