@@ -27,11 +27,18 @@ extension AppState {
     }
 }
 
+extension AppState {
+    /// Those of them that are still paired, as the rows name them. Also what keeps the sheet open after its last answer.
+    var waitingElsewhere: [WaitingElsewhereRows.Mac] {
+        summaryElsewhere.compactMap { e in machines.first { $0.id == e.machine }.map { .init(name: $0.name, more: e) } }
+    }
+}
+
 /// Under what waits on one Mac: a widget added up several. It leads there and answers nothing.
 struct WaitingElsewhere: View {
     @Environment(AppState.self) private var app
     var body: some View {
-        WaitingElsewhereRows(macs: app.summaryElsewhere.compactMap { e in app.machines.first { $0.id == e.machine }.map { .init(name: $0.name, more: e) } }) { there in
+        WaitingElsewhereRows(macs: app.waitingElsewhere) { there in
             app.selectedMachineId = there.machine
             app.summaryElsewhere.removeAll { $0.machine == there.machine }
             app.summaryRequest = RequestToAnswer(everythingOn: there.machine, chatId: there.chat ?? "")

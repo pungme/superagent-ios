@@ -107,6 +107,8 @@ extension View {
 struct RequestSheet: View {
     let connection: Connection
     let request: RequestToAnswer
+    /// Another Mac is named under this sheet (`WaitingElsewhere`): the way there must outlive the last answer here.
+    var moreElsewhere = false
     /// Leads to a chat: the Mac does not know everything that waits (an older one), or it cannot be shown here.
     var openChat: (String) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
@@ -122,8 +124,9 @@ struct RequestSheet: View {
     /// What the card on the sheet says of its request, for the title.
     @State private var title = RequestStanding.waiting.title
 
-    init(connection: Connection, request: RequestToAnswer, openChat: @escaping (String) -> Void = { _ in }) {
+    init(connection: Connection, request: RequestToAnswer, moreElsewhere: Bool = false, openChat: @escaping (String) -> Void = { _ in }) {
         self.connection = connection
+        self.moreElsewhere = moreElsewhere
         self.openChat = openChat
         self.request = request
         let open = request.project == nil ? [] : request.open
@@ -132,6 +135,10 @@ struct RequestSheet: View {
     }
 
     private var several: Bool { walk.round.count > 1 }
+    private var heading: String {
+        let words = walk.round.isEmpty && board.nothing ? "Nothing waiting" : walk.title(card: title)
+        return moreElsewhere && words == "Nothing waiting" ? "Nothing waiting here" : words
+    }
 
     var body: some View {
         NavigationStack {
@@ -158,8 +165,7 @@ struct RequestSheet: View {
             .transaction { $0.animation = nil }
             .background(Theme.content)
             // In the title, so nothing below it moves when the link drops.
-            .navigationTitle(connection.state != .connected ? "Not connected to your Mac"
-                             : walk.round.isEmpty && board.nothing ? "Nothing waiting" : walk.title(card: title))
+            .navigationTitle(connection.state != .connected ? "Not connected to your Mac" : heading)
             .onPreferenceChange(RequestTitle.self) { title = $0 ?? RequestStanding.waiting.title }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -326,7 +332,7 @@ struct RequestSheet: View {
 
     private var end: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label { Text(walk.answered > 0 ? "That’s all" : "Nothing answered") } icon: {
+            Label { Text(walk.answered == 0 ? "Nothing answered" : moreElsewhere ? "That’s all on this Mac" : "That’s all") } icon: {
                 if walk.answered > 0 { Image(systemName: "checkmark").foregroundStyle(CD.done) }
             }
             .superFont(20, weight: .semibold).foregroundStyle(Theme.textPrimary)
@@ -368,10 +374,12 @@ struct RequestSheet: View {
         RequestStanding.of(end).line()
     }
 
+    /// After an answer. One alone just goes, as ever, unless more waits: here, in a project not read yet, or on another Mac.
+    static func stays(several: Bool, incomplete: Bool, moreElsewhere: Bool) -> Bool { several || incomplete || moreElsewhere }
+
     private func settle(_ d: Decision, _ text: String) {
         walk.settle(d.id, text)
-        // One alone just goes, as ever.
-        guard several || board.incomplete else { return dismiss() }
+        guard Self.stays(several: several, incomplete: board.incomplete, moreElsewhere: moreElsewhere) else { return dismiss() }
         guard walk.cur == d.id else { return }
         moving?.cancel()
         moving = Task {

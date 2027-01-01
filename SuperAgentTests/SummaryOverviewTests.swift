@@ -219,6 +219,35 @@ final class SummaryOverviewTests: XCTestCase {
         XCTAssertEqual(SummaryRoute(overview([machine()], ["mac": facts()]).url(needs: true))?.elsewhere, [])
         XCTAssertEqual(SummaryRoute(URL(string: "superagent://summary?machine=a&open=needs&also=nonsense")!)?.elsewhere, [])
     }
+    private func link(_ also: [SummaryRoute.Elsewhere]) throws -> URL {
+        let data = try JSONEncoder().encode(also).base64EncodedString()
+        return URL(string: "superagent://summary?machine=a&open=needs")!.appending(queryItems: [.init(name: "also", value: data)])
+    }
+    func testALinksOtherMacsAreLimitedWhenRead() throws {
+        // Any app can write such a link, so what `adding` leaves out says nothing here.
+        let many = (0..<50).map { SummaryRoute.Elsewhere(machine: "m\($0)", n: $0 == 0 ? .max : $0) }
+        let read = SummaryRoute(try link(many))?.elsewhere
+        XCTAssertEqual(read?.map(\.machine), (0..<8).map { "m\($0)" })
+        XCTAssertEqual(read?.map(\.n), [9_999, 1, 2, 3, 4, 5, 6, 7])
+        let twice = try link([.init(machine: "b", n: 2, chat: "c"), .init(machine: "b", n: 5), .init(machine: "a", n: 3), .init(machine: "c", n: 0),
+                              .init(machine: "d", n: .min), .init(machine: "e", n: 1)])
+        XCTAssertEqual(SummaryRoute(twice)?.elsewhere, [.init(machine: "b", n: 2, chat: "c"), .init(machine: "e", n: 1)], "each Mac once, not the opened one, nothing without a number")
+    }
+    func testTheSheetStaysWhileAnotherMacIsNamedUnderIt() throws {
+        func mac(_ id: String) -> PairedMachine {
+            .init(id: id, name: "Mac \(id)", relay: "wss://example.invalid", deviceId: "d", secret: Data(count: 32), token: "t", pairedAt: now)
+        }
+        let app = AppState(machines: [mac("a"), mac("b")])
+        XCTAssertTrue(app.openSummaryURL(try link([.init(machine: "b", n: 1), .init(machine: "unknown", n: 4)])))
+        XCTAssertEqual(app.summaryRequest?.machineId, "a")
+        XCTAssertEqual(app.waitingElsewhere.map(\.name), ["Mac b"], "only a paired Mac has a row")
+        XCTAssertTrue(RequestSheet.stays(several: false, incomplete: false, moreElsewhere: !app.waitingElsewhere.isEmpty))
+        // No row, nothing to keep it open for: one alone goes, as ever.
+        XCTAssertTrue(app.openSummaryURL(try link([.init(machine: "unknown", n: 4)])))
+        XCTAssertFalse(RequestSheet.stays(several: false, incomplete: false, moreElsewhere: !app.waitingElsewhere.isEmpty))
+        XCTAssertTrue(RequestSheet.stays(several: true, incomplete: false, moreElsewhere: false))
+        XCTAssertTrue(RequestSheet.stays(several: false, incomplete: true, moreElsewhere: false))
+    }
     func testAWidgetOfOneProjectOpensThatProject() {
         let o = overview([machine()], ["mac": facts(9, 2)], key: SummaryPresentation.key("mac", "p1"))
         for url in [o.url(needs: true), o.url(needs: false), o.needsURL!] {

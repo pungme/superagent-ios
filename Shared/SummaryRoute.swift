@@ -15,8 +15,9 @@ struct SummaryRoute: Equatable {
         var chat: String?
     }
     var elsewhere: [Elsewhere] = []
+    private static let most = 8
     static func adding(_ more: [Elsewhere], to url: URL) -> URL {
-        guard !more.isEmpty, let data = try? JSONEncoder().encode(Array(more.prefix(8))) else { return url }
+        guard !more.isEmpty, let data = try? JSONEncoder().encode(Array(more.prefix(most))) else { return url }
         return url.appending(queryItems: [.init(name: "also", value: data.base64EncodedString())])
     }
     init?(_ url: URL) {
@@ -32,7 +33,13 @@ struct SummaryRoute: Equatable {
         projectId = items.first(where: { $0.name == "project" })?.value
         everything = items.first(where: { $0.name == "open" })?.value == "needs"
         if everything, let also = items.first(where: { $0.name == "also" })?.value.flatMap({ Data(base64Encoded: $0) }) {
-            elsewhere = ((try? JSONDecoder().decode([Elsewhere].self, from: also)) ?? []).filter { $0.machine != machine && $0.n > 0 }
+            // Any app can open such a link: each Mac once, and only numbers that can be true.
+            var seen: Set = [machine]
+            for var e in (try? JSONDecoder().decode([Elsewhere].self, from: also)) ?? [] where e.n > 0 && elsewhere.count < Self.most {
+                guard seen.insert(e.machine).inserted else { continue }
+                e.n = min(e.n, WorkFacts.ByProject.most)
+                elsewhere.append(e)
+            }
         }
     }
 }
