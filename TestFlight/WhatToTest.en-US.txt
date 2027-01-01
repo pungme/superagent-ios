@@ -16,3 +16,7 @@ Use non-private sample titles for screenshots. Do not include project names or p
 - Try the new Liquid Glass message box with the keyboard open and closed, larger text, attachments, and Save for later.
 
 - Check that conversations and the Conductor list keep drawing normally while scrolling and resizing. This build includes a fix for a likely drawing-thread crash.
+
+Known limitations in this build
+- Start session may still do nothing for a project in another workspace.
+- A Live Activity that disappeared may not come back by itself.
