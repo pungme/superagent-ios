@@ -32,6 +32,18 @@ enum MiniAgents {
         return out
     }
 
+    /// Match the full card: stale progress on waiting/finished or queued agents is not shown.
+    static func progress(_ s: WireConductorSession) -> WireProgress? {
+        guard (s.group == .working || s.group == .needsYou), !s.isQueued else { return nil }
+        return s.progress
+    }
+
+    static func accessibilityLabel(_ s: WireConductorSession) -> String {
+        let state = s.reviewOutcome?.label ?? s.group.label
+        let progress = progress(s).map { ", \($0.words)" } ?? ""
+        return "\(s.ref.map { "\($0), " } ?? "")\(title(s)), \(state)\(progress)"
+    }
+
     static func title(_ s: WireConductorSession) -> String { s.titleWithoutKey.isEmpty ? "Untitled" : s.titleWithoutKey }
 }
 
@@ -64,6 +76,9 @@ struct MiniAgentsColumn: View, Equatable {
     /// Only the agents decide what it draws. Its chat redraws with every streamed word, and cards redrawn that often
     /// under a resting finger missed the lift of a drag (2026-12-22).
     nonisolated static func == (a: Self, b: Self) -> Bool { a.state == b.state }
+
+    // At the largest text sizes, leave room for the scaled compact pill and its icon even after the key wraps below.
+    @ScaledMetric(relativeTo: .caption) private var progressUnit: CGFloat = 1
 
     let state: WireConductorState?
     let open: (String) -> Void
@@ -108,19 +123,39 @@ struct MiniAgentsColumn: View, Equatable {
                 }
             }
         }
-        .frame(width: MiniAgents.columnWidth)
+        .frame(width: max(MiniAgents.columnWidth, 60 + 52 * progressUnit))
         .background(Theme.panel)
         .accessibilityIdentifier("mini-agents-column")
     }
 
-    private func card(_ s: WireConductorSession) -> some View {
+    @ViewBuilder
+    private func indicator(_ s: WireConductorSession) -> some View {
+        if let progress = MiniAgents.progress(s) {
+            StatusPill(group: s.group, progress: progress, compact: true)
+        } else {
+            Circle().fill(CD.color(s)).frame(width: 7, height: 7)
+        }
+    }
+
+    func card(_ s: WireConductorSession) -> some View {
         Button { Haptics.tap(); open(s.chatId) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    AgentTile(topic: s.topic, size: 20)
-                    MiniRef(session: s)
-                    Spacer(minLength: 0)
-                    Circle().fill(CD.color(s)).frame(width: 7, height: 7)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        AgentTile(topic: s.topic, size: 20)
+                        MiniRef(session: s)
+                        Spacer(minLength: 0)
+                        indicator(s)
+                    }
+                    // Keep the key intact when Larger Text leaves too little room beside the meter.
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            AgentTile(topic: s.topic, size: 20)
+                            Spacer(minLength: 0)
+                            indicator(s)
+                        }
+                        MiniRef(session: s)
+                    }
                 }
                 Text(MiniAgents.title(s)).superFont(12.5, weight: .medium).foregroundStyle(Theme.textPrimary)
                     .lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -136,7 +171,7 @@ struct MiniAgentsColumn: View, Equatable {
         // Hold and drag it onto the chat beside it: it goes in the message box as a chip.
         .modifier(AgentCardDrag(session: s, small: true))
         .padding(.horizontal, 8).padding(.vertical, 2)
-        .accessibilityLabel(a11y(s))
+        .accessibilityLabel(MiniAgents.accessibilityLabel(s))
         .accessibilityIdentifier("mini-agent")
     }
 }
