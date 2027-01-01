@@ -89,6 +89,14 @@ struct DecisionWalk: Equatable {
     var more: Bool { waiting.contains { $0 != cur } }
     var answered: Int { done.values.filter(\.here).count }
 
+    /// What stands over the sheet. "Waiting for you" only over something that waits. `card`: what the card on it says of
+    /// its own request (it ran out of time, it is not on this device).
+    func title(card: String) -> String {
+        if ended { return open.isEmpty ? "Nothing waiting" : RequestStanding.waiting.title }
+        guard let over = cur.flatMap({ done[$0] }) else { return card }
+        return (over.here ? RequestStanding.allowed : .gone).title
+    }
+
     /// The Mac's list changed. The one on screen is never replaced: something new that an agent stands still for goes
     /// next, anything else last, and one that went away while on screen stays, settled, until the person goes on.
     mutating func sync(_ now: [Decision]) {
