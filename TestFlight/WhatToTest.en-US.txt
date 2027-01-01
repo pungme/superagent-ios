@@ -35,3 +35,5 @@ The Live Activity and widgets
 Known
 - The Watch app has not been tried on a real Watch before this build. Please check that sending works, that text is hidden when your wrist is down, and that the count is right. The count is only as fresh as the time shown next to it.
 - The Live Activity's look has been checked on a simulator only. A card can only start while the app is open, and ends after eight hours at most. With several Macs it follows one.
+
+- With more than one Conductor, the share sheet opens on the list first.
