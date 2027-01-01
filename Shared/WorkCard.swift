@@ -236,8 +236,8 @@ struct ComputerLine: View {
                         // The age stands for "online" then, and it stays whole: it says how old the number is.
                         row { age("", heard) }
                         row(tight: true) { age("", heard) }
-                        // Largest text and a low battery: whole at the usual size. Left to shrink by itself it is cut off.
-                        row(tight: true) { age("", heard).font(.footnote).dynamicTypeSize(.large) }
+                        // Largest text and a low battery: all of it a little smaller. An age that shrinks alone is cut off.
+                        row(tight: true) { age("", heard) }.font(.footnote).dynamicTypeSize(.xLarge)
                     } else {
                         row { words("Online · ", heard).minimumScaleFactor(0.6) }
                     }
@@ -337,7 +337,10 @@ struct IslandAsOf: View {
         let computer = WorkSummary.computer(glance, textSize, island: true) == nil ? glance.computer : nil
         if let asOf = glance.asOf ?? computer?.heard?.formatted(date: .omitted, time: .shortened) {
             ViewThatFits(in: .horizontal) {
-                if let cpu = computer?.cpu { Text("CPU \(cpu)% · as of \(asOf)") }
+                if let cpu = computer?.cpu {
+                    Text("CPU \(cpu)% · as of \(asOf)")
+                    Text("CPU \(cpu)% · \(asOf)")
+                }
                 Text("As of \(asOf)")
             }.font(.footnote).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(CardLook(dark: true).quiet).frame(minHeight: 22).padding(.trailing, 11).padding(.top, 3).accessibilityHidden(true)
