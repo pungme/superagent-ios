@@ -1198,6 +1198,8 @@ struct ChatView: View {
                 connection.keepEdit(chat.id, e)
             },
             onSend: { text in send(text: text) },
+            onSendWaiting: { send(text: AgentChips.withAgents($0.text, $0.agents), waited: $0) },
+            reply: $replyTarget,
             onStop: { Task { try? await connection.interrupt(chatId: chat.id) } },
             heldSends: connection.transcripts[chat.id]?.heldSends ?? [],
             onQueue: { text in Task { try? await connection.queueSend(chatId: chat.id, text: text) } },
@@ -1889,9 +1891,13 @@ struct ChatView: View {
     }
 
     private func send(text: String, fromComposer: Bool = true, filesHandled: Bool = false,
-                      quoting: ReplyQuote? = nil) {
+                      quoting: ReplyQuote? = nil, waited: WaitingSends.Message? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || (fromComposer && (!attachments.isEmpty || !files.isEmpty)) else { return }
+        // One that waited for its picture has everything with it; the box by now holds the next message.
+        let fromComposer = fromComposer && waited == nil
+        let attachments = waited?.attachments ?? (fromComposer ? self.attachments : [])
+        let files = waited?.files ?? (fromComposer ? self.files : [])
+        guard !text.isEmpty || !attachments.isEmpty || !files.isEmpty else { return }
         if fromComposer, let editing { sendEdit(editing, text); return }
         // `/loop …` is Superagent's, not the agent's: the Mac runs the loop and
         // answers in the conversation, the same as when it is typed there.
@@ -1908,9 +1914,9 @@ struct ChatView: View {
         // Files go to the Mac first, in slices, and the message carries their
         // paths as text — the same way the desktop hands the agent its own
         // attachments: the path travels as text, which nothing drops.
-        if fromComposer, !filesHandled, !files.isEmpty {
+        if !filesHandled, !files.isEmpty {
             let picked = files
-            files = []
+            if fromComposer { self.files = [] }
             Task {
                 do {
                     var lines: [String] = []
@@ -1936,18 +1942,18 @@ struct ChatView: View {
                         }
                     }
                     let joined = (text.isEmpty ? "" : text + "\n\n") + lines.joined(separator: "\n")
-                    send(text: joined, fromComposer: fromComposer, filesHandled: true)
+                    send(text: joined, fromComposer: fromComposer, filesHandled: true, waited: waited)
                 } catch let e as RpcError {
-                    files = picked
+                    self.files = picked + (waited == nil ? [] : self.files)
                     error = e.message
                 } catch let e {
-                    files = picked
+                    self.files = picked + (waited == nil ? [] : self.files)
                     error = e.localizedDescription
                 }
             }
             return
         }
-        let sending = fromComposer ? attachments : []
+        let sending = attachments
         let perImage = Attachment.messageBudget / max(1, sending.count)
         let images = sending.map { (mediaType: "image/jpeg", data: $0.jpeg(maxBytes: perImage)) }
         // Sending ends the dictation that wrote it. Left running, the recogniser
@@ -1958,9 +1964,9 @@ struct ChatView: View {
         withAnimation(AppMotion.animation(.change)) {
             // The draft is the composer's now and it clears itself; here we only
             // clear what this view still owns.
-            if fromComposer { attachments = [] }
+            if fromComposer { self.attachments = [] }
             // The quote belongs to the message it went with, not to the next one.
-            let quote = fromComposer ? replyTarget : quoting
+            let quote = fromComposer ? replyTarget : waited?.quote ?? quoting
             if fromComposer { replyTarget = nil }
             connection.sendMessage(chatId: chat.id, text: text, images: images,
                                    model: app.preferredModel.isEmpty ? nil : app.preferredModel,
