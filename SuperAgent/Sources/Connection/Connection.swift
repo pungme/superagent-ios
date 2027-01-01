@@ -4381,6 +4381,11 @@ extension Connection {
             }
         }
         #endif
+        #if DEBUG
+        if let scenario = arg("-sessionStartScenario") {
+            c.seedSessionStartHarness(scenario, tag: arg("-sessionStartTag") ?? scenario)
+        }
+        #endif
         return c
     }
 

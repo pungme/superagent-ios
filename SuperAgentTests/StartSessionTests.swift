@@ -28,6 +28,7 @@ struct StartSessionTests {
         let c = Connection.sidebarHarness()
         c.seedHarnessSpaces(now: 1)
         var project = try #require(c.tree.flatMap(\.workspaces).first)
+        project.id = "existing-project"
         project.spaceId = "wepush"
         project.archived = false
         c.tree = [WireGroup(id: "g", name: "Projects", color: "#888888", workspaces: [project])]
