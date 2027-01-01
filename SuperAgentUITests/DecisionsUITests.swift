@@ -7,6 +7,28 @@ final class DecisionsUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     private var count: String { any("decision-count").label }
+    /// The sheet itself: the innermost thing that holds both its close button and its Later. Beside it an iPad shows the
+    /// agents list, whose cards carry options, pictures and the same questions.
+    private var sheet: XCUIElement {
+        let holds = app.descendants(matching: .any).containing(.button, identifier: "request-close").containing(.button, identifier: "decision-later")
+        let n = holds.count
+        XCTAssertGreaterThan(n, 0, "the sheet is up")
+        return holds.element(boundBy: max(n - 1, 0))
+    }
+    private func inSheet(_ id: String) -> XCUIElementQuery { sheet.descendants(matching: .any).matching(identifier: id) }
+
+    /// Until it has not moved for a while: a card that moved takes no answer for half a second, on purpose, and how long
+    /// the keyboard moves the sheet differs by device.
+    private func waitUntilStill(_ e: XCUIElement) {
+        let end = Date().addingTimeInterval(20)
+        var was = e.frame, since = Date()
+        while Date() < end {
+            usleep(100_000)
+            let now = e.frame
+            if now != was { (was, since) = (now, Date()) } else if Date().timeIntervalSince(since) >= 1.5 { return }
+        }
+        XCTFail("the sheet never stood still")
+    }
 
     /// Pictures only of a newer Mac's list, and when asked: `TEST_RUNNER_SHOTS_DIR=<folder>`; `TEST_RUNNER_SHOTS_NAME` goes before each name (dark: `simctl ui <udid> appearance dark`).
     private func shot(_ name: String) {
@@ -68,8 +90,10 @@ final class DecisionsUITests: XCTestCase {
         let own = any("decision-own")
         XCTAssertTrue(own.waitForExistence(timeout: 4))
         own.typeText("After lunch")
-        sleep(1) // the keyboard moved the card: for half a second it takes no answer
-        app.buttons["decision-own-send"].firstMatch.tap()
+        let send = app.buttons["decision-own-send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 4))
+        waitUntilStill(send) // the keyboard moves the card
+        send.tap()
 
         XCTAssertTrue(any("decision-end").waitForExistence(timeout: 8))
         sleep(1)
@@ -124,7 +148,7 @@ final class DecisionsUITests: XCTestCase {
     /// each with its own; a tap enlarges and answers nothing. `TEST_RUNNER_ONLY_DRAW=1` for an older build.
     func testQuestionsWithPictures() {
         open(["-decisionPictures"], pictures: true)
-        let old = env["ONLY_DRAW"] == "1", pics = app.buttons.matching(identifier: "agent-ask-picture")
+        let old = env["ONLY_DRAW"] == "1", pics = inSheet("agent-ask-picture")
         func next(_ want: String) {
             app.buttons["decision-later"].firstMatch.tap()
             XCTAssertEqual(count, want)
@@ -135,7 +159,7 @@ final class DecisionsUITests: XCTestCase {
         sleep(2)
         shot("pictures-1-sheets")
         if !old {
-            XCTAssertTrue(app.buttons.matching(identifier: "ask-option").firstMatch.isHittable, "the options stay in reach")
+            XCTAssertTrue(inSheet("ask-option").firstMatch.isHittable, "the options stay in reach")
             pics.firstMatch.tap()
             sleep(2)
             shot("pictures-2-enlarged")
@@ -147,7 +171,7 @@ final class DecisionsUITests: XCTestCase {
         shot("pictures-3-each-option")
         if !old {
             XCTAssertEqual(pics.count, 4)
-            let first = app.buttons.matching(identifier: "ask-option").firstMatch.frame, its = pics.firstMatch.frame
+            let first = inSheet("ask-option").firstMatch.frame, its = pics.firstMatch.frame
             XCTAssertEqual(first.minX, its.minX, accuracy: 1)
             XCTAssertEqual(first.width, its.width, accuracy: 1)
             XCTAssertLessThan(first.minY - its.maxY, 12, "the option stands right under its picture")
@@ -156,18 +180,18 @@ final class DecisionsUITests: XCTestCase {
         next("Decision 3 of 4")
         shot("pictures-4-two-wide")
         next("Decision 4 of 4")
-        XCTAssertEqual(pics.count, 0, "no picture of another question")
+        XCTAssertEqual(inSheet("agent-ask-picture").count, 0, "no picture of another question")
         app.buttons["decision-back"].firstMatch.tap()
         sleep(1)
-        app.reveal(app.buttons.matching(identifier: "ask-option").element(boundBy: 1)).tap()
-        XCTAssertTrue(app.staticTexts["Keep the old exports?"].waitForExistence(timeout: 6), "a tap on the option answers")
+        app.reveal(inSheet("ask-option").element(boundBy: 1)).tap()
+        XCTAssertTrue(sheet.staticTexts["Keep the old exports?"].waitForExistence(timeout: 6), "a tap on the option answers")
     }
 
     /// A picture that cannot be shown keeps its place (2027-01-01): left out, the button that answers jumped to where the
     /// person was about to tap. Found missing 6 s after the card came, on purpose.
     func testAPictureThatCannotBeShownKeepsItsPlace() {
         open(["-decisionMissing"], pictures: true)
-        let options = app.buttons.matching(identifier: "ask-option"), missing = app.descendants(matching: .any).matching(identifier: "agent-ask-picture-missing")
+        let options = inSheet("ask-option"), missing = inSheet("agent-ask-picture-missing")
         func places() -> [CGRect] { options.allElementsBoundByIndex.map(\.frame) }
         func wait(for n: Int) {
             let end = Date().addingTimeInterval(20)
@@ -188,7 +212,7 @@ final class DecisionsUITests: XCTestCase {
         app.reveal(tile).tap()
         sleep(1)
         XCTAssertEqual(count, "Decision 1 of 2", "a tap on it answers nothing")
-        XCTAssertTrue(app.staticTexts["Which version should I build?"].exists)
+        XCTAssertTrue(sheet.staticTexts["Which version should I build?"].exists)
 
         app.buttons["decision-later"].firstMatch.tap()
         XCTAssertEqual(count, "Decision 2 of 2")
