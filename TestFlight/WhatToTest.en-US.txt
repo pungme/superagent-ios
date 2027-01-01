@@ -1,22 +1,26 @@
-What to test in 1.0.21
+What to test in 1.1.0
 
-This build also contains everything from 1.0.20: the taller Live Activity, the Liquid Glass message box, and the share sheet that opens on the list. Use the newest Superagent beta on the Mac.
+Opening a chat or the Conductor no longer crashes the app. That could happen right after it connected to the Mac. It replaces 1.0.20 and 1.0.21, which are withdrawn, and contains everything they brought. Use the newest Superagent beta on the Mac.
+
+First, please check
+- Open the app, let it connect, and open your longest conversations. It should stay open. Scroll, type, turn the device, and open the keyboard.
+- If it still closes by itself, open it again and send the report it offers.
+
+New since 1.0.19, on iPhone and iPad
+- A taller Live Activity with counts and a short summary. Agent titles on it are off by default: Settings → Widgets & Live Activity. Titles can be read while the phone is locked. A card that disappeared by itself should come back when you open the app while agents are working.
+- A Liquid Glass message box. Try it with larger text, attachments, and Save for later.
+- With more than one Conductor, the share sheet opens on the list first.
+- Allow is always on the right.
+- A Wi-Fi sign shows when the device reaches the Mac over the same Wi-Fi.
+- Start session now works for a project in another workspace. If a start fails, the app should say so.
+- Reports after a crash or a freeze reach your Mac more reliably.
 
 New on iPad
-- Conductor: when something waits for your answer, it now stands above the message box of the Conductor's chat, also with the agents beside it. Answer one there. With several waiting, the card should say how many.
-- Quick search (⌘K on a keyboard): pick a chat, and the cursor should be in its message box so you can type at once. The list has even spacing, and its headings should never be cut off.
-- Sidebar: search is a round button at the top right, and the top is tidier. Try it in portrait, landscape and with larger text.
-- Narrow Agents column: the card of a working agent shows its progress in %.
+- When something waits for your answer, it stands above the message box of the Conductor's chat, also with the agents beside it.
+- Quick search (⌘K on a keyboard): pick a chat, and the cursor should be in its message box.
+- Search is a round button at the top right of the sidebar, and the top is tidier.
+- In the narrow Agents column, the card of a working agent shows its progress in %.
 
-New on iPhone and iPad
-- Allow is always on the right, and "Allow for this turn" never takes its place. Check a request in a chat, in the agents list and in an opened agent.
-- A Wi-Fi sign shows when the phone or iPad reaches the Mac over the same Wi-Fi. It should go away when you leave that Wi-Fi.
-- Start session now works for a project in another workspace. If a start fails, the app should say so.
-- Live Activity: a card that disappeared by itself should come back when you open the app while agents are working. A card you swiped away stays away for about two hours for the same work.
-- After a crash or a freeze, reports reach your Mac more reliably. Copy Report in Settings has the newest ones first.
-
-Please also check
-- Conversations and the Conductor list keep drawing normally while you scroll and resize.
-- Light and dark appearance, larger text, and VoiceOver.
+Please also check light and dark appearance, larger text, and VoiceOver.
 
 Use sample titles for screenshots. Do not include project names or private messages in feedback.
