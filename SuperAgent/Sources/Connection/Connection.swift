@@ -3442,11 +3442,39 @@ extension Connection {
     private struct TreeResult: Decodable { var workspaceId: String?; var groupId: String?; var tree: [WireGroup] }
     private func applyTree(_ r: TreeResult) { tree = r.tree; OfflineCache.save(machine.id, "tree", r.tree) }
 
-    /// Add a folder on the Mac as a project (or focus it if it already is one). Returns its id.
+    /// A newly added repo may already be a project in another workspace (or an older Mac
+    /// put it in the Mac's workspace). Resolve the returned ID before applying sidebar filters.
+    func firstChat(in workspaceId: String) async throws -> WireChat {
+        guard let ws = tree.flatMap(\.workspaces).first(where: { $0.id == workspaceId }) else {
+            throw RpcError(code: "not-found", message: "The Mac did not return that project. Try Start session again.")
+        }
+        guard !ws.isArchived else {
+            throw RpcError(code: "archived", message: "This project is archived. Restore it from Archive, then try again.")
+        }
+        if let existing = chats.first(where: { $0.workspaceId == ws.id && !$0.isArchived }) {
+            return try chatToOpen(existing.id)
+        }
+        let id = try await createChat(workspaceId: ws.id, root: true)
+        return try chatToOpen(id)
+    }
+
+    func chatToOpen(_ id: String) throws -> WireChat {
+        guard let chat = selectDestination(chatId: id) else {
+            throw RpcError(code: "not-found", message: "The chat was created, but could not be opened. Open it from Chats.")
+        }
+        return chat
+    }
+
+    /// Add a folder as a project, or return the existing project without moving it.
     func addWorkspace(groupId: String, name: String, path: String) async throws -> String {
-        let r = try await rpc("workspace.add", .object(["groupId": .string(groupId), "name": .string(name), "path": .string(path)]), as: TreeResult.self)
+        var params: [String: JSONValue] = ["groupId": .string(groupId), "name": .string(name), "path": .string(path)]
+        if let space = currentSpaceId { params["spaceId"] = .string(space) }
+        let r = try await rpc("workspace.add", .object(params), as: TreeResult.self)
         applyTree(r)
-        return r.workspaceId ?? ""
+        guard let id = r.workspaceId, !id.isEmpty else {
+            throw RpcError(code: "missing-project", message: "The Mac did not say which project it added. Try Start session again.")
+        }
+        return id
     }
 
     func createBrowserTab(url: String? = nil) async throws -> String {
