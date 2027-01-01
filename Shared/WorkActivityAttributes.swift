@@ -128,6 +128,15 @@ struct WorkFacts: Codable, Hashable, Sendable {
         var list: [Project]
         /// How many more there are.
         var more: Int
+
+        static let most = 9_999
+        /// What can be true: no count below zero, each project once (its first), nothing so large that adding it up fails.
+        var checked: ByProject {
+            var seen = Set<String>()
+            let real = list.filter { $0.n >= 0 && $0.q >= 0 && seen.insert($0.id).inserted }
+                .map { Project(id: $0.id, n: min($0.n, Self.most), q: min($0.q, Self.most)) }
+            return .init(list: real, more: min(max(0, more), Self.most))
+        }
     }
 
     struct Mac: Codable, Hashable, Sendable {
@@ -316,8 +325,8 @@ struct WorkGlance: Equatable {
         online = f.mac != nil
         low = f.mac?.battery.flatMap { $0.low ? $0.percent : nil }
         if f.working > 0 { (running, runningShort) = ("\(Self.agents(f.working)) working", "\(f.working) working") }
-        let places = f.by.map { $0.list.count + $0.more } ?? 0
-        if shown, let by = f.by {
+        if shown, let by = f.by?.checked {
+            let places = by.list.count + by.more
             projects = places > 4 ? Array(by.list.prefix(3)) : by.list
             others = places - projects.count
         }
@@ -338,7 +347,7 @@ struct WorkGlance: Equatable {
                 (quiet, titled) = (works.title, true)
             } else if f.working == 1, let done = f.done, let total = f.total, total > 0 {
                 (quiet, quietShort) = ("\(done) of \(total) steps done", "\(done) of \(total) steps")
-                if places == 1 { steps = quietShort }
+                if projects.count + others == 1 { steps = quietShort }
             } else if let done {
                 // Nobody may have watched for a whole hour yet: then the time it began is said.
                 quiet = "\(done.n) finished " + (f.at - done.from >= 3_540_000 ? "in the last hour" : "since \(time(done.from))")

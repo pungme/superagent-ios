@@ -137,10 +137,10 @@ struct WorkProjects: View {
                     HStack(spacing: 7) {
                         // No badge: beside the number it would be a second one.
                         CardProjectIcon(project: .init(id: p.id, n: p.n, q: 0), size: side, look: look, behind: behind)
-                        Text("\(waits ? p.q : p.n)").font(type.font(15, 22, .semibold)).foregroundStyle(waits ? look.ask : look.text)
+                        Text(verbatim: "\(waits ? p.q : p.n)").font(type.font(15, 22, .semibold)).foregroundStyle(waits ? look.ask : look.text)
                     }
                 }
-                if others > 0 { Text("+\(others)").font(type.font(15, 22, .semibold)).foregroundStyle(look.quiet) }
+                if others > 0 { Text(Self.further(others)).font(type.font(15, 22, .semibold)).foregroundStyle(look.quiet) }
             }.lineLimit(1).fixedSize()
         } else if glance.projects.count <= 2, glance.others == 0 {
             HStack(spacing: 8) {
@@ -162,7 +162,7 @@ struct WorkProjects: View {
                 }
                 if glance.others > 0 {
                     VStack(spacing: 5) {
-                        Text("+\(glance.others)").font(type.font(15, 15, .semibold)).foregroundStyle(look.text)
+                        Text(Self.further(glance.others)).font(type.font(15, 15, .semibold)).foregroundStyle(look.text)
                             .frame(width: 36, height: 36).background(look.text.opacity(0.1), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                         label("more")
                     }.frame(maxWidth: .infinity)
@@ -170,6 +170,8 @@ struct WorkProjects: View {
             }.padding(.top, 3)
         }
     }
+    /// "+6"; from a hundred on "99+", as on the badges: the tile has no room for more.
+    static func further(_ n: Int) -> String { n > 99 ? "99+" : "+\(n)" }
     private func label(_ t: String) -> some View {
         Text(t).font(type.font(12.5, 12.5, .medium)).foregroundStyle(look.text.opacity(0.85)).lineLimit(1).minimumScaleFactor(0.8)
     }

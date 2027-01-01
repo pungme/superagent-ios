@@ -55,7 +55,8 @@ enum WorkSamples {
         var step = f(0, 1, [P(id: "a", n: 1, q: 0)]); step.done = 3; step.total = 7
         let four = f(5, 10, [P(id: "a", n: 4, q: 2), P(id: "b", n: 3, q: 1), P(id: "c", n: 2, q: 2), P(id: "d", n: 1, q: 0)])
         var titled = four; titled.more?.rows = [.init(title: "Check the user interface in every language and on every size of screen", state: "ask", at: four.at)]
-        return [four, f(0, 6, [P(id: "a", n: 4, q: 0), P(id: "b", n: 2, q: 0)]), many, step, f(2, 0, [P(id: "a", n: 0, q: 1), P(id: "", n: 0, q: 1)]), titled]
+        let big = f(1234, 9999, [P(id: "a", n: 9000, q: 1000), P(id: "b", n: 900, q: 200), P(id: "c", n: 90, q: 34), P(id: "d", n: 9, q: 0)], more: 400)
+        return [four, f(0, 6, [P(id: "a", n: 4, q: 0), P(id: "b", n: 2, q: 0)]), many, step, f(2, 0, [P(id: "a", n: 0, q: 1), P(id: "", n: 0, q: 1)]), titled, big]
     }
     /// Everything at its widest on the computer's line.
     static let busy = WorkFacts.Mac(battery: .init(percent: 12, pluggedIn: false), cpu: 100)

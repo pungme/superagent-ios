@@ -233,15 +233,32 @@ final class WorkActivityTests: XCTestCase {
     /// The projects on the card add up to its two numbers; the fourth place says how many more there are.
     func testTheProjectsOnTheCard() {
         let all = WorkSamples.projects(now: now).map { glance($0) }
-        XCTAssertEqual(all.map(\.running), ["10 agents working", "6 agents working", "117 agents working", "1 agent working", nil, "10 agents working"])
-        XCTAssertEqual(all.map(\.projects.count), [4, 2, 3, 1, 2, 4])
-        XCTAssertEqual(all.map(\.others), [0, 0, 6, 0, 0, 0])
+        XCTAssertEqual(all.map(\.running), ["10 agents working", "6 agents working", "117 agents working", "1 agent working", nil, "10 agents working", "9999 agents working"])
+        XCTAssertEqual(all.map(\.projects.count), [4, 2, 3, 1, 2, 4, 3])
+        XCTAssertEqual(all.map(\.others), [0, 0, 6, 0, 0, 0, 401])
         XCTAssertEqual([all[0].projects.map(\.n).reduce(0, +), all[0].projects.map(\.q).reduce(0, +)], [10, 5])
         XCTAssertEqual([all[3].steps, all[0].steps], ["3 of 7 steps", nil])
         XCTAssertEqual(all[0].headline, "5 questions for you")
         // Old news names no project, and an older Mac sends none.
         XCTAssertTrue(glance(WorkSamples.projects(now: now)[0], stale: true).projects.isEmpty)
         XCTAssertTrue(glance(WorkSamples.real(now: now)).projects.isEmpty)
+    }
+    /// Counts that cannot be (#913, E1) neither stop the card nor stand on it.
+    func testImpossibleProjectsAreLeftOut() throws {
+        func by(_ json: String) throws -> WorkGlance {
+            let ms = now.timeIntervalSince1970 * 1000
+            return glance(try JSONDecoder().decode(WorkFacts.self, from: Data(#"{"needsYou":5,"working":10,"ready":0,"at":\#(ms),"until":\#(ms + 600_000),"by":\#(json)}"#.utf8)))
+        }
+        let huge = try by(#"{"list":[{"id":"a","n":9223372036854775807,"q":9223372036854775807},{"id":"b","n":1,"q":0}],"more":9223372036854775807}"#)
+        XCTAssertEqual(huge.projects.map(\.n), [9_999, 1]); XCTAssertEqual(huge.projects[0].q, 9_999); XCTAssertEqual(huge.others, 9_999)
+        let wrong = try by(#"{"list":[{"id":"a","n":-5,"q":0},{"id":"b","n":2,"q":-1},{"id":"c","n":1,"q":1},{"id":"c","n":7,"q":7}],"more":-9}"#)
+        XCTAssertEqual(wrong.projects, [.init(id: "c", n: 1, q: 1)]); XCTAssertEqual(wrong.others, 0)
+        XCTAssertFalse(wrong.told.contains("-"))
+        let many = try by(#"{"list":[\#((0..<500).map { #"{"id":"\#($0)","n":1,"q":0}"# }.joined(separator: ","))],"more":2}"#)
+        XCTAssertEqual([many.projects.count, many.others], [3, 499])
+    }
+    func testTheLastTileHoldsItsNumber() {
+        XCTAssertEqual([1, 6, 99, 100, 403, 9_999].map(WorkProjects.further), ["+1", "+6", "+99", "99+", "99+", "99+"])
     }
     /// The person's switch, read where the card is drawn. On unless it was turned off.
     func testSwitchedOffTheCardDrawsNoProject() {
