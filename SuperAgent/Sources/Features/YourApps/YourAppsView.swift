@@ -11,17 +11,11 @@ struct YourAppsRow: View {
                     Haptics.tap()
                     YourApps.of(connection).isOpen = true
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "square.grid.2x2").superFont(15).foregroundStyle(Theme.textSecondary).frame(width: 22)
-                        Text("Your agents").superFont(16, weight: .medium).foregroundStyle(Theme.textPrimary)
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").superFont(13, weight: .semibold).foregroundStyle(Theme.textTertiary.opacity(0.7))
-                    }
-                    .frame(minHeight: 44).contentShape(Rectangle())
+                    SidebarEntryLabel(icon: "square.grid.2x2", title: "Your agents")
                 }
                 .buttonStyle(.hoverPlain)
                 .listRowBackground(inSidebar ? Color.clear : Theme.card)
-                .listRowInsets(EdgeInsets(top: 2, leading: 26, bottom: 2, trailing: 12))
+                .listRowInsets(SidebarEntryLabel.insets)
                 .accessibilityIdentifier("your-apps")
             }
         }
