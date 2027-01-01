@@ -1574,6 +1574,7 @@ struct ChatView: View {
             }
             #endif
         }
+        .modifier(TakesCursor(chatId: chat.id, onScreen: onScreen, focused: $composerFocused))
         // Leaving takes the cursor out of the box (the draft stays). A swipe
         // back let go of halfway never disappears, so it keeps the keyboard.
         .onDisappear {
@@ -2057,6 +2058,13 @@ struct ChatView: View {
         if ProcessInfo.processInfo.arguments.contains("-noKeyboard") || ProcessInfo.processInfo.arguments.contains("-composerStudy") { return }
         #endif
         guard KeyboardRoom.hardwareAttached || hardwareKeyboardAttached || keyboardStrip else { return }
+        // ⌘K is giving the cursor to a conversation: this one (TakesCursor) or the one beside it. Opened after it
+        // got there, this one is where the person went next.
+        let hand = CursorHandOver.shared
+        if hand.active {
+            guard hand.arrived, hand.target != chat.id else { return }
+            hand.stop()
+        }
         Task { @MainActor in
             // The composer may still be mounting as the conversation appears.
             for wait in [0, 120, 400] {
@@ -3104,10 +3112,11 @@ enum StreamPace {
 /// Whether some text field or text view has the keyboard now.
 @MainActor enum FirstResponder {
     private static weak var found: UIResponder?
-    static var isTyping: Bool {
+    static var isTyping: Bool { current is UITextInput }
+    static var current: UIResponder? {
         found = nil
         UIApplication.shared.sendAction(#selector(UIResponder.superagentCaptureFirstResponder), to: nil, from: nil, for: nil)
-        return found is UITextInput
+        return found
     }
     /// Scrolls the text view with the keyboard to what is selected in it. It does so by itself, but not once its
     /// own height has changed under it (a long prompt put in an empty box).
