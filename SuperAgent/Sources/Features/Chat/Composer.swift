@@ -88,10 +88,6 @@ struct Composer: View {
     /// The composer clears itself and hands the text up; ChatView does the rest
     /// (attachments, reply quote, delivery) and never touches the draft.
     let onSend: (String) -> Void
-    /// A message that waited for its picture (`WaitingSends`): it brings its own attachments, and the box is not its.
-    var onSendWaiting: (WaitingSends.Message) -> Void = { _ in }
-    /// The quote above the box, which goes with the message it was there for.
-    var reply: Binding<ReplyQuote?> = .constant(nil)
     let onStop: () -> Void
     /// "Send when it's done": held on the Mac, not here — see `Connection.queueSend`.
     /// ChatView owns the RPC call and the resulting list; this view only shows it.
@@ -229,7 +225,7 @@ struct Composer: View {
     @State private var found: [String] = []
 
     /// An edit carries words only.
-    private var editBlocked: Bool { editing != nil && (!attachments.isEmpty || !files.isEmpty || !agents.wrappedValue.isEmpty || photosLoading + waiting.inBox.count > 0) }
+    private var editBlocked: Bool { editing != nil && (!attachments.isEmpty || !files.isEmpty || !agents.wrappedValue.isEmpty || photosLoading + pastesLoading > 0) }
 
     private func noteMention() {
         let next = findFiles == nil || !focused.wrappedValue ? nil
@@ -628,8 +624,7 @@ struct Composer: View {
     }
 
     private func loadDraft() {
-        // With a message waiting, what is stored holds its words too.
-        guard draft.isEmpty, waiting.messages.isEmpty else { return }
+        guard draft.isEmpty else { return }
         draft = UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? ""
         if editing != nil { editChanged(true) }
     }
@@ -637,7 +632,12 @@ struct Composer: View {
     private func saveDraft() {
         // An edit is kept on its own (Connection.keepEdit); the draft is as it was.
         guard editing == nil else { return }
-        storeWords()
+        let key = Self.draftKey(chatID)
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            UserDefaults.standard.set(draft, forKey: key)
+        }
     }
 
     /// Send the Mac what is typed, a moment after the typing pauses — at once
@@ -690,93 +690,23 @@ struct Composer: View {
         // Never `UIPasteboard.general.image`: it holds the main thread until the picture is here (see PastedPicture).
         #if DEBUG
         let slow = UserDefaults.standard.double(forKey: "slowPaste")
-        let providers = slow > 0 ? [PastedPicture.slowForTesting(seconds: slow)] : UIPasteboard.general.itemProviders
+        let providers = slow > 0 ? [PastedPicture.slowForTesting(seconds: slow, fails: UserDefaults.standard.bool(forKey: "slowPasteFails"))] : UIPasteboard.general.itemProviders
         #else
         let providers = UIPasteboard.general.itemProviders
         #endif
-        let id = UUID()
-        waiting.started(id)
+        pastesLoading += 1
         Task { @MainActor in
             let picture = await PastedPicture.load(providers)
-            // Its message's, the box's, or (the chat was changed meanwhile) nobody's.
-            switch waiting.arrived(id, picture) {
-            case .box: if let picture { attachments.append(picture) }
-            case .message: break
-            case .unknown: return
-            }
-            if picture == nil { Haptics.warning() } else { Haptics.tap() }
+            pastesLoading -= 1
+            guard let picture else { Haptics.warning(); return }
+            attachments.append(picture)
+            Haptics.tap()
         }
     }
 
-    /// A message's last picture is in, or will not come. From the view as it is, not as it was when the paste began.
-    private func sendDue() {
-        // Never to another conversation than the one it was sent in: the change of chat keeps the words there.
-        guard waiting.messages.allSatisfy({ $0.chatID == chatID }) else { return }
-        let due = waiting.takeDue()
-        for message in due.go {
-            onSendWaiting(message)
-            sentFeedback += 1
-        }
-        if !due.back.isEmpty { putBack(due.back) } else if !due.go.isEmpty { storeWords() }
-    }
-
-    /// Into the box again, before what has been typed since.
-    private func putBack(_ messages: [WaitingSends.Message]) {
-        guard !messages.isEmpty else { return }
-        attachments = messages.flatMap(\.attachments) + attachments
-        files = messages.flatMap(\.files) + files
-        agents.wrappedValue = messages.flatMap(\.agents) + agents.wrappedValue
-        if reply.wrappedValue == nil { reply.wrappedValue = messages.lazy.compactMap(\.quote).first }
-        // While a sent message is being changed the box is not the draft's.
-        let words = WaitingSends.words(messages, before: editing == nil ? draft : beforeEdit)
-        if editing == nil {
-            draft = words
-            selection = TextSelection(insertionPoint: words.endIndex)
-        } else {
-            beforeEdit = words
-        }
-        storeWords(words)
-    }
-
-    /// The draft on disk, with the words of what still waits: the app can be closed before they go.
-    private func storeWords(_ words: String? = nil) {
-        store(WaitingSends.words(waiting.messages, before: words ?? (editing == nil ? draft : beforeEdit)), in: chatID)
-    }
-
-    private func store(_ words: String, in chat: String) {
-        let key = Self.draftKey(chat)
-        if words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            UserDefaults.standard.removeObject(forKey: key)
-        } else {
-            UserDefaults.standard.set(words, forKey: key)
-        }
-    }
-
-    /// What was sent and waits for its picture, above the box; × puts it back in the box.
-    private var waitingRows: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(waiting.messages) { message in
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).tint(Theme.textSecondary)
-                    Text(message.text.isEmpty ? "Waiting for the picture" : message.text.collapsingWhitespace)
-                        .superFont(12, weight: .medium).foregroundStyle(Theme.textSecondary).lineLimit(1)
-                        .accessibilityLabel("Goes when the picture is here: \(message.text)")
-                        .accessibilityIdentifier("waiting-send")
-                    Spacer(minLength: 8)
-                    Button { putBack(waiting.takeBack()) } label: {
-                        Image(systemName: "xmark").superFont(11, weight: .semibold).foregroundStyle(Theme.textTertiary)
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Put back in the message box")
-                }
-            }
-        }
-        .padding(.leading, 14)
-    }
-
-    /// Pictures on their way from the clipboard, and the messages sent meanwhile that wait for theirs.
-    @State private var waiting = WaitingSends()
+    /// Pictures on their way from the clipboard; each shows a spinner chip, as a photo does. Nothing is sent
+    /// meanwhile, so a message cannot go without the picture it was written for.
+    @State private var pastesLoading = 0
 
     /// Counts what was sent, for the send mark's acknowledgement.
     @State private var sentFeedback = 0
@@ -789,33 +719,22 @@ struct Composer: View {
     /// `typed`: the words in the field when that is known to be ahead of `draft`, as with Return.
     private func submit(typed: String? = nil) {
         if let typed, typed != draft { draft = typed }
+        guard pastesLoading == 0 else { return }
         if editing != nil {
             // The box changes hands when the chat has taken it (`editChanged`); not taken, the words stay.
             if canSend { dictationSpent = true; onSend(typed ?? draft) }
             return
         }
-        let words = typed ?? draft
+        let text = takeAgents(typed ?? draft)
         // With a hardware keyboard the cursor comes back whichever way the
         // message went — Return, or Send pressed with the trackpad, which took
         // focus off the box on its way and left the next message a tap away.
         let wasTyping = focused.wrappedValue || KeyboardRoom.hardwareAttached
         dictationSpent = true
-        if waiting.mustWait {
-            guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || canSend else { return }
-            waiting.hold(.init(chatID: chatID, text: words, attachments: attachments, files: files,
-                               agents: agents.wrappedValue, quote: reply.wrappedValue))
-            (attachments, files) = ([], [])
-            agents.wrappedValue = []
-            reply.wrappedValue = nil
-            if dictation.listening { dictation.stop() }
-            draft = ""
-            saveDraft()
-        } else {
-            draft = ""
-            saveDraft()
-            onSend(takeAgents(words))
-            sentFeedback += 1
-        }
+        draft = ""
+        saveDraft()
+        onSend(text)
+        sentFeedback += 1
         // A hardware Return key resigns first responder as its own default
         // UIKit behavior on iPad, a run-loop turn after this closure returns —
         // after `.onKeyPress` already marked the key `.handled`, so it's not
@@ -1131,7 +1050,7 @@ struct Composer: View {
     }
 
     private func holdForLater() {
-        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !agents.wrappedValue.isEmpty else { return }
+        guard pastesLoading == 0, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !agents.wrappedValue.isEmpty else { return }
         // Nothing running to wait for → just send it now. (The Mac applies the
         // same rule if this phone's `working` is a moment stale.)
         guard working else { submit(); return }
@@ -1166,6 +1085,7 @@ struct Composer: View {
 
     private var canSend: Bool {
         if editing != nil { return hasText && !editBlocked }
+        guard pastesLoading == 0 else { return false }
         return (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !files.isEmpty
             || !agents.wrappedValue.isEmpty)
     }
@@ -1279,11 +1199,10 @@ struct Composer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !agents.wrappedValue.isEmpty { agentRow }
-            if !waiting.messages.isEmpty { waitingRows }
-            if !attachments.isEmpty || photosLoading + waiting.inBox.count > 0 {
+            if !attachments.isEmpty || photosLoading + pastesLoading > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(0..<(photosLoading + waiting.inBox.count), id: \.self) { _ in
+                        ForEach(0..<(photosLoading + pastesLoading), id: \.self) { _ in
                             ProgressView().frame(width: 64, height: 64)
                                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .accessibilityLabel("Loading photo")
@@ -1538,6 +1457,7 @@ struct Composer: View {
                 .disabled(!canSend)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .accessibilityLabel("Send")
+                .accessibilityHint(pastesLoading > 0 ? "The picture is still loading" : "")
                 // A tap sends now. A long-press opens a small inline menu to
                 // choose "send now" vs "send when it finishes" — inline, not a
                 // system context menu, so the keyboard stays up. Both options
@@ -1598,8 +1518,7 @@ struct Composer: View {
             proxy.size.width > 0 && proxy.size.width < Self.snugWidth
         } action: { if snug != $0 { snug = $0 } }
         .onAppear { loadDraft(); pasteboardHasImages = UIPasteboard.general.hasImages }
-        .onDisappear { putBack(waiting.takeBack()); saveDraft() }
-        .onChange(of: waiting.isDue) { _, due in if due { sendDue() } }
+        .onDisappear { saveDraft() }
         .sheet(isPresented: $showLibrary) {
             if let shown = library ?? opened {
                 PromptLibrarySheet(library: shown, connected: connected, macHasIt: library != nil, boxText: draft, insert: insertPrompt)
@@ -1619,9 +1538,12 @@ struct Composer: View {
         .onChange(of: chatID) { old, _ in
             draftPush?.cancel()
             blanks = []
-            // What waited for a picture stays with the chat it was sent in, as words in its box.
-            store(WaitingSends.words(waiting.messages, before: draft), in: old)
-            waiting = WaitingSends()
+            let key = Self.draftKey(old)
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                UserDefaults.standard.removeObject(forKey: key)
+            } else {
+                UserDefaults.standard.set(draft, forKey: key)
+            }
             draft = UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? ""
         }
         .onChange(of: editing?.seq) { was, now in if (was == nil) != (now == nil) { editChanged(now != nil) } }
