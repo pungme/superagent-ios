@@ -1505,6 +1505,16 @@ struct ChatView: View {
                 Rectangle()
             }
         }
+        .overlayPreferenceValue(ComposerSendMenuKey.self) { placement in
+            if let placement {
+                GeometryReader { proxy in
+                    let button = proxy[placement.anchor]
+                    placement.menu.fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 230, height: 0, alignment: .bottom)
+                        .position(x: button.maxX - 115, y: button.minY - 8)
+                }
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { columnHeight = $1 }
         .ignoresSafeArea(.container, edges: regular ? .bottom : [])
         // See hardwareKeyboardAttached: with one connected, ignoring the
@@ -2034,7 +2044,7 @@ struct ChatView: View {
     private func focusForKeyboard() {
         #if DEBUG
         // `-noKeyboard`: a conversation to look at (the store screenshots), not to type in.
-        if ProcessInfo.processInfo.arguments.contains("-noKeyboard") { return }
+        if ProcessInfo.processInfo.arguments.contains("-noKeyboard") || ProcessInfo.processInfo.arguments.contains("-composerStudy") { return }
         #endif
         guard KeyboardRoom.hardwareAttached || hardwareKeyboardAttached || keyboardStrip else { return }
         Task { @MainActor in

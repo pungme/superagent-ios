@@ -1418,18 +1418,16 @@ struct Composer: View {
                         Haptics.tap()
                     }
                 )
-                .overlay(alignment: .bottomTrailing) {
-                    if sendMenu {
-                        SendMenu(
-                            onSave: { sendMenu = false; setAside() },
-                            onLater: { sendMenu = false; holdForLater() },
-                            onNow: { sendMenu = false; submit() },
-                            // Tight and working, Send stands where Stop was: Stop is in its menu.
-                            onStop: tight && working ? { sendMenu = false; onStop() } : nil,
-                            onDismiss: { sendMenu = false }
-                        )
-                        .offset(y: -(well + 8))
-                    }
+                // The menu extends above a short dock. Publish it to the full chat
+                // column so safeAreaInset does not exclude its rows from hit testing.
+                .anchorPreference(key: ComposerSendMenuKey.self, value: .bounds) { anchor in
+                    sendMenu ? ComposerSendMenuPlacement(anchor: anchor, menu: AnyView(SendMenu(
+                        onSave: { sendMenu = false; setAside() },
+                        onLater: { sendMenu = false; holdForLater() },
+                        onNow: { sendMenu = false; submit() },
+                        onStop: tight && working ? { sendMenu = false; onStop() } : nil,
+                        onDismiss: { sendMenu = false }
+                    ))) : nil
                 }
                 }
                     }
@@ -1966,5 +1964,19 @@ private struct ComposerPill<Label: View>: View {
             .background(Theme.panel.opacity(0.94), in: Capsule())
             .overlay(Capsule().stroke(Theme.border))
             .contentShape(Capsule())
+    }
+}
+
+
+/// The send menu draws and receives taps in the chat column, outside the dock's inset.
+struct ComposerSendMenuPlacement {
+    let anchor: Anchor<CGRect>
+    let menu: AnyView
+}
+
+struct ComposerSendMenuKey: PreferenceKey {
+    static var defaultValue: ComposerSendMenuPlacement? { nil }
+    static func reduce(value: inout ComposerSendMenuPlacement?, nextValue: () -> ComposerSendMenuPlacement?) {
+        value = nextValue() ?? value
     }
 }

@@ -4422,7 +4422,9 @@ extension Connection {
             t.events.append(WireEvent(chatId: chatId, seq: seq, ts: now,
                 data: .turnEnd(ok: true, subtype: "success", costUsd: 0.01, tokens: 900, contextTokens: 40_000)))
         }
+        var replayEvents: [WireEvent]?
         if let real = realTranscript(), !real.isEmpty {
+            replayEvents = real
             t = Transcript()
             for e in real { _ = t.apply(e) }
             seq = t.lastSeq
@@ -4438,13 +4440,18 @@ extension Connection {
             ]
             for data in end {
                 seq += 1
-                t.events.append(WireEvent(chatId: chatId, seq: seq, ts: now, data: data))
+                let event = WireEvent(chatId: chatId, seq: seq, ts: now, data: data)
+                t.events.append(event)
+                replayEvents?.append(event)
             }
         }
-        if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
-            print("[composer-study] loaded \(t.events.count) events; \(c.chats.count) chats")
-        }
         t.lastSeq = max(t.lastSeq, seq)
+        // Transcript.apply retains a bounded tail. Replay the original event sequence,
+        // not that trimmed tail, so the receiver sees every sequence number.
+        let incoming = replayEvents ?? t.events
+        if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+            print("[composer-study] source \(incoming.count) events; \(c.chats.count) chats; retained \(t.events.count)")
+        }
         // Delivered after the view appears, the way the Mac's replay actually
         // arrives. Handing the transcript over before first layout hid the
         // exact bug this harness is for.
@@ -4462,15 +4469,15 @@ extension Connection {
             }
             var live = Transcript()
             var i = 0
-            while i < t.events.count {
-                let end = min(i + 9, t.events.count)
-                for e in t.events[i..<end] { _ = live.apply(e) }
+            while i < incoming.count {
+                let end = min(i + 9, incoming.count)
+                for e in incoming[i..<end] { _ = live.apply(e) }
                 c.transcripts[chatId] = live
                 i = end
                 try? await Task.sleep(for: .milliseconds(40))
             }
             if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
-                print("[composer-study] replay complete: \(live.events.count) events")
+                print("[composer-study] replay complete: \(incoming.count) delivered, \(live.events.count) retained")
             }
 
         }
