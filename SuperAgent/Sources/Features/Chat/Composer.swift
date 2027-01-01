@@ -689,8 +689,8 @@ struct Composer: View {
     private func pasteImage() {
         // Never `UIPasteboard.general.image`: it holds the main thread until the picture is here (see PastedPicture).
         #if DEBUG
-        let slow = ProcessInfo.processInfo.arguments.contains("-slowPaste")
-        let providers = slow ? [PastedPicture.slowForTesting()] : UIPasteboard.general.itemProviders
+        let slow = UserDefaults.standard.double(forKey: "slowPaste")
+        let providers = slow > 0 ? [PastedPicture.slowForTesting(seconds: slow)] : UIPasteboard.general.itemProviders
         #else
         let providers = UIPasteboard.general.itemProviders
         #endif

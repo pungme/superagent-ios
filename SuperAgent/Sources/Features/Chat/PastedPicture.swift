@@ -33,13 +33,13 @@ enum PastedPicture {
     }
 
     #if DEBUG
-    /// `-slowPaste`: a made-up picture that takes three seconds to come, as one on another device's clipboard can.
-    @MainActor static func slowForTesting() -> NSItemProvider {
+    /// `-slowPaste 15`: a made-up picture that takes fifteen seconds to come, as one on another device's clipboard can.
+    @MainActor static func slowForTesting(seconds: Double) -> NSItemProvider {
         let side = CGRect(x: 0, y: 0, width: 300, height: 300)
         let data = UIGraphicsImageRenderer(bounds: side).pngData { c in UIColor.systemTeal.setFill(); c.fill(side) }
         let provider = NSItemProvider()
         provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { done in
-            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { done(data, nil) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { done(data, nil) }
             return nil
         }
         return provider
