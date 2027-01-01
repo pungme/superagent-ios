@@ -55,6 +55,8 @@ struct DecisionBar: View, Equatable {
         }
 
         var heading: String { count == 1 ? "Needs your decision" : "\(count) need your decision" }
+        /// On one line there is no heading: how many wait goes before the words. nil for one.
+        var slimCount: String? { count == 1 ? nil : "\(count) ·" }
         var button: String { count == 1 ? "Decide" : "One by one" }
         var spoken: String {
             [heading, [ref, title].compactMap { $0 }.joined(separator: " "), words, risk.map { "careful, \($0)" }].compactMap { $0 }.joined(separator: ". ")
@@ -109,7 +111,14 @@ struct DecisionBar: View, Equatable {
             HStack(spacing: 10) {
                 if slim {
                     Circle().fill(CD.needsYou).frame(width: 7, height: 7)
-                    Text(line.words).superFont(13, weight: .medium).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    // The words give way, the count never ("12" cut to "1…" would lie): it has its own text, and with larger
+                    // text both stop growing where the message box does, or the button leaves them no room.
+                    HStack(spacing: 4) {
+                        if let n = line.slimCount { Text(n).superFont(13, weight: .semibold).fixedSize() }
+                        Text(line.words).superFont(13, weight: .medium).lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.textPrimary)
+                    .dynamicTypeSize(...(line.slimCount == nil ? DynamicTypeSize.accessibility5 : .accessibility1))
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {

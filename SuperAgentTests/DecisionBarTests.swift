@@ -38,6 +38,14 @@ struct DecisionBarTests {
         #expect(r.requestId == "g2" && r.open.count == 2)
     }
 
+    /// The keyboard up on a short screen: one line, which still says how many wait, to the eye and to VoiceOver.
+    @Test func theOneLineCardSaysHowManyWait() throws {
+        let one = try #require(DecisionBar.Line(state([question(1, "Publish the pictures now?")])))
+        #expect(one.slimCount == nil && one.spoken.hasPrefix("Needs your decision. "))
+        let two = try #require(DecisionBar.Line(state([question(1, "Publish the pictures now?"), command(2)])))
+        #expect(two.slimCount == "2 ·" && two.words == "Wants to run: git push" && two.spoken.hasPrefix("2 need your decision. "))
+    }
+
     @Test func theConductorsOwnAloneStandsInItsChatAlready() throws {
         #expect(DecisionBar.Line(state([command(4, main: true)])) == nil)
         let l = try #require(DecisionBar.Line(state([command(0, main: true), command(3)])))
