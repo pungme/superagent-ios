@@ -367,14 +367,14 @@ final class WorkActivityTests: XCTestCase {
         // Ended by iOS or the Mac, still on the Lock Screen: the same work gets a new one.
         XCTAssertNil(after(.ended, hours: 1))
         XCTAssertNil(after(.ended, hours: 8.5))
-        // Swiped away, also when that is only seen at the next launch.
+        // Only an observed dismissal counts; mere absence after a launch does not.
         XCTAssertEqual(after(.dismissed, hours: 1)?.dismissed, true)
-        XCTAssertEqual(after(nil, hours: 1)?.dismissed, true)
+        XCTAssertNil(after(nil, hours: 1))
         // Ended after its eight hours and taken off the Lock Screen by iOS.
         XCTAssertNil(after(nil, hours: 8))
         XCTAssertNil(after(.dismissed, hours: 12))
-        // Known to be swiped away: that holds past the eight hours.
-        XCTAssertEqual(WorkActivityFollower.remembered(after(nil, hours: 1), state: nil, now: now.addingTimeInterval(9 * 3600))?.dismissed, true)
+        // Even an observed dismissal expires while the same work continues.
+        XCTAssertNil(WorkActivityFollower.remembered(after(.dismissed, hours: 1), state: nil, now: now.addingTimeInterval(9 * 3600)))
         XCTAssertNil(WorkActivityFollower.remembered(nil, state: nil, now: now))
     }
     func testTheLastCardIsKeptAcrossLaunches() {

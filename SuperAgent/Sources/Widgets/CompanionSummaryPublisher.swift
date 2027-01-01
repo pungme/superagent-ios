@@ -76,6 +76,11 @@ final class CompanionSummaryPublisher {
             await WorkActivityFollower.end(app, immediate: true)
             return
         }
+        // Give the card its own fresh read before potentially slow or failed per-project widget reads.
+        // Reconnecting a card's push token must not depend on loading every project's agents.
+        // The saved snapshot is not a new observation: the early read uses only activity.facts.
+        await WorkActivityFollower.update(app, snapshot: snapshot, useSnapshot: false)
+        guard !Task.isCancelled, generation == expected else { return }
         for machine in machines {
             let c = app.connection(for: machine)
             let previous = snapshot.machines.first { $0.id == machine.id }
@@ -126,7 +131,14 @@ final class CompanionSummaryPublisher {
     }
     func settingsChanged() async {
         if !Self.activityEnabled { await WorkActivityFollower.end(app, immediate: true) }
-        else if let app, let lastPayload { WorkActivityFollower.forgetRun(); await WorkActivityFollower.update(app, snapshot: lastPayload) }
+        else {
+            // Enabling is an explicit new start, even if no widget refresh has ever succeeded.
+            WorkActivityFollower.forgetRun()
+            if let app {
+                await WorkActivityFollower.update(app, snapshot: lastPayload ?? .empty, useSnapshot: false)
+                start(app)
+            }
+        }
     }
 }
 
