@@ -49,3 +49,12 @@ struct PlainWords: Equatable, Sendable {
         return short + "…"
     }
 }
+
+extension WireConductorSession.Ask {
+    /// The agent's summary with what may be done to the question under it. Beside the question, never in `choices`: those go
+    /// on to pushes, the Watch and the answer.
+    var plainWords: PlainWords? {
+        guard let plain, let choices, let text = PlainWords.clean(plain, question: choices.question) else { return nil }
+        return PlainWords(text: text, mayCut: harmless == true && !Decision.letsOut(choices))
+    }
+}

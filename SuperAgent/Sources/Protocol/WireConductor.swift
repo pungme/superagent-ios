@@ -30,17 +30,11 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var fromText: Bool?
         /// What the agent does once it is answered. Newer Macs.
         var next: String? = nil
-        /// A technical question in plain words, by the agent itself: read it with `plainWords`. Newer Macs.
+        /// A technical question in plain words, by the agent itself: read it with `plainWords` (PlainWords.swift). Newer Macs.
         var plain: String? = nil
         /// The Mac's verdict: nothing in the question lets something out, takes something away or cannot be undone. nil from an
         /// older Mac, and where it does not know: then the question is never cut.
         var harmless: Bool? = nil
-        /// The agent's summary with what may be done to the question under it. Beside the question, never in `choices`: those
-        /// go on to pushes, the Watch and the answer.
-        var plainWords: PlainWords? {
-            guard let plain, let choices, let text = PlainWords.clean(plain, question: choices.question) else { return nil }
-            return PlainWords(text: text, mayCut: harmless == true && !Decision.letsOut(choices))
-        }
         var choices: AskChoices? {
             let opts = options.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
                 .map { AskChoices.Option(label: $0.label, hint: ($0.hint?.isEmpty ?? true) ? nil : $0.hint) }
