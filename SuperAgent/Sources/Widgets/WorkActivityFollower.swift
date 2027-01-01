@@ -55,7 +55,7 @@ enum WorkActivityFollower {
     /// Macs whose times mean nothing here (`ask`).
     private static var offClock: Set<String> = []
     private static weak var app: AppState?
-    private static var adopted: Set<String> = []
+    static var adopted: Set<String> = []
 
     /// Once, when the process starts, also when iOS starts it in the background because a push began a card.
     static func watch(_ app: AppState) {
@@ -116,6 +116,8 @@ enum WorkActivityFollower {
         guard CardKeys.readable, !adopted.contains(id), let card = Card.activities.first(where: { $0.id == id }) else { return }
         adopted.insert(id)
         guard !foreign(card) else { return await endForeign() }
+        // Ours and over: "Finished" stays on the Lock Screen for its half hour, also when the app is started anew.
+        guard card.activityState != .ended, card.activityState != .dismissed else { return }
         let attributes = card.attributes
         let machine = CompanionSummaryPublisher.published(app?.machines ?? []).first { $0.id == attributes.machineId }
         let facts = card.content.state.opened(with: attributes.key)
@@ -133,20 +135,18 @@ enum WorkActivityFollower {
     /// request together, and iOS may end it sooner: a Mac that is slow or silent must not cost the app its life.
     static func within(_ c: Connection, limit: Duration = .seconds(20), time: BackgroundTime = .app,
                        _ work: @escaping @MainActor (Connection) async -> Void) async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let visit = Visit(time, done)
-            visit.job = Task {
+        let visit = Visit(time)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { visit.run(limit, $0) {
                 if !c.canAsk {
                     if UIApplication.shared.applicationState == .background { c.connect() }
-                    guard await c.waitUntilConnected(timeout: 20) else { return visit.over() }
+                    guard await c.waitUntilConnected(timeout: 20) else { return }
                 }
                 if !Task.isCancelled { await work(c) }
-                visit.over()
-            }
-            visit.clock = Task {
-                try? await Task.sleep(for: limit)
-                visit.over()
-            }
+            } }
+        } onCancel: {
+            // Another card took its place, or the switch went off.
+            Task { @MainActor in visit.over() }
         }
     }
     /// iOS's background time, and a made-up one for the tests.
@@ -157,24 +157,39 @@ enum WorkActivityFollower {
             begin: { UIApplication.shared.beginBackgroundTask(withName: "card", expirationHandler: $0) },
             end: { UIApplication.shared.endBackgroundTask($0) })
     }
-    /// Over once: done, out of time, or iOS says so. A request still open then is not waited for.
+    /// Over once: done, out of time, no longer wanted, or iOS says so, which may be before it began. A request still
+    /// open then is not waited for.
     @MainActor private final class Visit {
-        var job: Task<Void, Never>?
-        var clock: Task<Void, Never>?
         private let time: BackgroundTime
         private var task = UIBackgroundTaskIdentifier.invalid
+        private var job: Task<Void, Never>?
+        private var clock: Task<Void, Never>?
         private var done: CheckedContinuation<Void, Never>?
-        init(_ time: BackgroundTime, _ done: CheckedContinuation<Void, Never>) {
-            (self.time, self.done) = (time, done)
+        private var isOver = false
+        init(_ time: BackgroundTime) {
+            self.time = time
             task = time.begin { self.over() }
+            if isOver { giveBack() }
+        }
+        func run(_ limit: Duration, _ done: CheckedContinuation<Void, Never>, _ work: @escaping @MainActor () async -> Void) {
+            guard !isOver else { return done.resume() }
+            self.done = done
+            job = Task { await work(); over() }
+            clock = Task { try? await Task.sleep(for: limit); over() }
         }
         func over() {
-            guard let done else { return }
-            self.done = nil
+            guard !isOver else { return }
+            isOver = true
             job?.cancel()
             clock?.cancel()
-            if task != .invalid { time.end(task) }
-            done.resume()
+            giveBack()
+            done?.resume()
+            done = nil
+        }
+        private func giveBack() {
+            guard task != .invalid else { return }
+            time.end(task)
+            task = .invalid
         }
     }
     private static func hex(_ token: Data) -> String { token.map { String(format: "%02x", $0) }.joined() }

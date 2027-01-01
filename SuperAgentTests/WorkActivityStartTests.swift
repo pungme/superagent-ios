@@ -213,6 +213,61 @@ final class WorkActivityStartTests: XCTestCase {
         XCTAssertEqual([began, ended], [4, 4])
     }
 
+    /// The re-check's notes A to C: called off means over, at once and for good.
+    func testAVisitThatIsCalledOffStops() async {
+        let c = Connection(machine: pair("start-v"))
+        defer { c.disconnect() }
+        // A: the wait for the link does not go on in a cancelled task.
+        let wait = Task { await c.waitUntilConnected(timeout: 20) }
+        try? await Task.sleep(for: .milliseconds(50))
+        var t = ContinuousClock.now
+        wait.cancel()
+        let linked = await wait.value
+        XCTAssertFalse(linked)
+        XCTAssertLessThan(ContinuousClock.now - t, .seconds(3))
+        // B: cancelled from outside (a new card took over), the work hears it.
+        c._applyForTests(.welcome(machine: WireMachine(name: "Mac", appVersion: "2.1.39", protocolVersion: 1, remoteControl: nil,
+                                                       conductor: 17, workActivity: 2), tree: [], chats: []))
+        var ended = 0, heard = false
+        let time = Follower.BackgroundTime(begin: { _ in .init(rawValue: 7) }, end: { _ in ended += 1 })
+        let visit = Task {
+            await Follower.within(c, limit: .seconds(60), time: time) { _ in
+                try? await Task.sleep(for: .seconds(60))
+                heard = Task.isCancelled
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        t = .now
+        visit.cancel()
+        await visit.value
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertLessThan(ContinuousClock.now - t, .seconds(3))
+        XCTAssertTrue(heard)
+        XCTAssertEqual(ended, 1)
+        // C: iOS has no time to give at all: nothing starts, and what it gave goes back.
+        ended = 0
+        await Follower.within(c, time: .init(begin: { $0(); return .init(rawValue: 7) }, end: { _ in ended += 1 })) { _ in
+            XCTFail("over before it began")
+        }
+        XCTAssertEqual(ended, 1)
+    }
+    private nonisolated static func macEnds(_ id: String) async {
+        for card in Card.activities where card.id == id {
+            await card.end(nil, dismissalPolicy: .after(.now.addingTimeInterval(1800)))
+        }
+    }
+    /// Note E: the Mac ended it, the person may still read it.
+    func testAFinishedCardStaysWhenTheAppIsStartedAnew() async throws {
+        let machine = pair("start-u"), app = AppState(machines: [machine])
+        let entry = try XCTUnwrap(CardKeys.entry(for: machine.id))
+        let card = try pushed(entry, working: 1, since: 5)
+        await Follower.adopt(card.id, app)
+        await Self.macEnds(card.id)
+        Follower.adopted = []
+        await Follower.adopt(card.id, app)
+        XCTAssertTrue(Card.activities.contains { $0.id == card.id && $0.activityState == .ended })
+    }
+
     func testTheMacIsGivenTheStartTokenAndTheKey() async throws {
         let machine = pair("start-a"), mac = Mac(), app = AppState(machines: [machine])
         let c = await connect(app, machine, mac)

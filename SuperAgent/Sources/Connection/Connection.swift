@@ -1635,7 +1635,8 @@ final class Connection {
         while Date() < deadline {
             if canAsk { return true }
             if case .failed = state { return false }
-            try? await Task.sleep(for: .milliseconds(150))
+            // Called off: the sleep would return at once, and this would spin until the deadline.
+            guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return false }
         }
         return false
     }
