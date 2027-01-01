@@ -258,6 +258,20 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.watch.protocoltests
+  # The Watch app's own store against the real WCSession class: needs a Watch simulator, no paired iPhone.
+  WatchStoreTests:
+    type: bundle.unit-test
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - WatchStoreTests
+      - SuperAgentWatch/WatchStore.swift
+      - WatchShared
+      - Shared/CompanionSummary.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pungme.superagent.watch.storetests
   # END Watch
   # Widgets #795 — standalone block; Watch #796 owns its separate targets.
   SuperAgentWidgets:
@@ -354,3 +368,9 @@ schemes:
         WatchProtocolTests: all
     test:
       targets: [WatchProtocolTests]
+  WatchStoreTests:
+    build:
+      targets:
+        WatchStoreTests: all
+    test:
+      targets: [WatchStoreTests]
