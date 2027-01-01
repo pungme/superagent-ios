@@ -483,8 +483,10 @@ struct ShareSheet: View {
                             .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("share-destination")
             } header: {
                 Text("To")
