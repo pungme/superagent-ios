@@ -1145,7 +1145,8 @@ struct AgentRow: View {
                 AgentAskBox(connection: connection, chatId: session.chatId, choices: c, answer: { answerAsk(c, $0) }, reply: replyToAsk,
                             pictures: session.localAskImages.isEmpty ? nil
                                 : AskPictures(connection: connection, workspaceId: workspaceId,
-                                              chatId: session.chatId, images: session.localAskImages))
+                                              chatId: session.chatId, images: session.localAskImages),
+                            plain: session.ask?.plainWords)
             }
             // While its question is open the agent's other pictures stay hidden: older pictures above
             // a question read as part of it (2026-12-01, #233). The question shows only its own.
@@ -2184,6 +2185,7 @@ struct AgentAskBox: View {
     let reply: () -> Void
     /// The pictures the agent showed with the question, above it (nil when there are none).
     var pictures: AskPictures? = nil
+    var plain: String? = nil
 
     var body: some View {
         if AskDismissals.shared.isDismissed(chatId, choices) {
@@ -2207,7 +2209,7 @@ struct AgentAskBox: View {
             if let pictures { pictures }
             ChoicesView(choices: choices, shown: AskShown(hold: connection.askCardHold(chatId: chatId, choices)),
                         retry: { connection.retryAsk(chatId: chatId, choices: choices) }, choose: answer,
-                        dismiss: { AskDismissals.shared.dismiss(chatId, choices) })
+                        dismiss: { AskDismissals.shared.dismiss(chatId, choices) }, plain: plain)
                 .id("\(chatId):\(choices.question):\(choices.options.count)")
             if choices.fromText {
                 Button(action: reply) {

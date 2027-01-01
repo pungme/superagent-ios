@@ -142,6 +142,22 @@ struct AskBlockTests {
         #expect(s.normalized().status == "needs-you")
     }
 
+    /// A technical question in plain words (2027-01-01): beside the question, cleaned here too; none from an older Mac.
+    @Test func plainWordsStandBesideTheQuestion() throws {
+        func ask(_ plain: String) throws -> WireConductorSession.Ask {
+            try JSONDecoder().decode(WireConductorSession.Ask.self, from: Data(#"{"question":"Rebase `x`?","options":[{"label":"Yes"}]\#(plain)}"#.utf8))
+        }
+        let with = try ask(#","plain":"Two\n\nlines \u202ehere\u200b.""#), without = try ask("")
+        #expect(with.plainWords == "Two lines here.")
+        #expect(with.choices == without.choices)
+        #expect(with.choices?.question == "Rebase `x`?")
+        #expect(without.plainWords == nil)
+        #expect(try ask(#","plain":" ""#).plainWords == nil)
+        #expect(try ask(#","plain":"rebase `x`?""#).plainWords == nil)
+        let long = try ask(#","plain":"\#(String(repeating: "a", count: 900))""#).plainWords
+        #expect(long?.count == 400 && long?.hasSuffix("…") == true)
+    }
+
     /// A picture for each option, and how tall it is (2027-01-01): only when every option has one this phone can show.
     @Test func picturesStandWithTheirOptions() throws {
         func s(_ pictures: String) throws -> WireConductorSession {

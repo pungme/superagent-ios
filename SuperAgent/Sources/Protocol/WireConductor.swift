@@ -30,6 +30,24 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var fromText: Bool?
         /// What the agent does once it is answered. Newer Macs.
         var next: String? = nil
+        /// A technical question in plain words, by the agent itself: read it with `plainWords`. Newer Macs.
+        var plain: String? = nil
+        /// The summary as it may be shown: one run of plain text, nothing hidden in it, 400 characters at most (the Mac's
+        /// shared/ask-plain.ts, done here again: it is an agent's text). Beside the question, never in `choices`: those go on
+        /// to pushes, the Watch and the answer.
+        var plainWords: String? {
+            guard let plain, let q = question?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty else { return nil }
+            let shown = String(String.UnicodeScalarView(plain.unicodeScalars.prefix(4000).compactMap { u in
+                switch u.properties.generalCategory {
+                case .control, .lineSeparator, .paragraphSeparator: " "
+                case .format: nil
+                default: u
+                }
+            }))
+            let t = shown.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !t.isEmpty, t.lowercased() != q.lowercased() else { return nil }
+            return t.count > 400 ? t.prefix(399) + "…" : t
+        }
         var choices: AskChoices? {
             let opts = options.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
                 .map { AskChoices.Option(label: $0.label, hint: ($0.hint?.isEmpty ?? true) ? nil : $0.hint) }

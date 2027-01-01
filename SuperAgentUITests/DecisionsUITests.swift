@@ -78,6 +78,38 @@ final class DecisionsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Deny"].firstMatch.waitForExistence(timeout: 4), "what was kept for later still waits")
     }
 
+    /// A technical question leads with the agent's plain words, the question one tap away; what deletes shows it at once.
+    func testATechnicalQuestionInPlainWords() {
+        open(["-decisionPlain"], pictures: true)
+        let plain = any("ask-plain"), details = app.buttons["ask-plain-details"].firstMatch, original = any("ask-original")
+        let options = app.buttons.matching(identifier: "ask-option")
+        XCTAssertEqual(count, "Decision 1 of 3")
+        XCTAssertTrue(plain.waitForExistence(timeout: 8))
+        XCTAssertFalse(original.exists)
+        XCTAssertEqual(options.count, 3)
+        sleep(1)
+        shot("plain-1")
+        details.tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 4))
+        XCTAssertTrue(original.label.hasPrefix("The `orders` table has 4.2M rows"))
+        XCTAssertLessThanOrEqual(original.frame.maxX, app.frame.maxX)
+        sleep(1)
+        shot("plain-2-original")
+        XCTAssertEqual(count, "Decision 1 of 3", "looking answers nothing")
+        app.buttons["decision-later"].firstMatch.tap()
+        XCTAssertEqual(count, "Decision 2 of 3")
+        sleep(1)
+        XCTAssertFalse(plain.exists, "without a summary the question stands as ever")
+        XCTAssertEqual(options.count, 3)
+        shot("plain-3-without")
+        app.buttons["decision-later"].firstMatch.tap()
+        XCTAssertEqual(count, "Decision 3 of 3")
+        XCTAssertTrue(original.waitForExistence(timeout: 4), "it deletes: read as it was written")
+        XCTAssertTrue(plain.label.contains("[removed](https://evil.example/x)"), "bare text, no link")
+        sleep(1)
+        shot("plain-4-deletes")
+    }
+
     /// Questions about something to look at (2027-01-01, "images should be attached no?"): pictures above the options or
     /// each with its own; a tap enlarges and answers nothing. `TEST_RUNNER_ONLY_DRAW=1` for an older build.
     func testQuestionsWithPictures() {

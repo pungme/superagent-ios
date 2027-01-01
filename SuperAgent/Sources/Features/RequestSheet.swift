@@ -394,7 +394,7 @@ private struct QuestionStep<Who: View>: View {
                             AskOptionPicture(connection: connection, workspaceId: project?.id ?? "", chatId: s.chatId,
                                              images: own.keys.sorted().compactMap { own[$0] }, index: i)
                         },
-                        tallMedia: own.values.contains(where: \.tall))
+                        tallMedia: own.values.contains(where: \.tall), plain: s.ask?.plainWords)
             if hold == nil, !over { other }
             if !over, let next = s.ask?.next, !next.isEmpty {
                 Text(next).superFont(12.5).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)

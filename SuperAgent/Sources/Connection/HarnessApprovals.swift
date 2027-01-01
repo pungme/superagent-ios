@@ -161,6 +161,7 @@ enum HarnessApprovals {
                           options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
         var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
         late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
+        if args.contains("-decisionPlain") { return technical(one).filter { !over.contains($0.chatId) } }
         if args.contains("-decisionMissing") { return missing(one).filter { !over.contains($0.chatId) } }
         if args.contains("-decisionPictures") { return pictured(one).filter { !over.contains($0.chatId) } }
         let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 6 ? [late] : [])
@@ -168,6 +169,29 @@ enum HarnessApprovals {
             if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 6 { return false }
             return !over.contains(s.approval?.requestId ?? s.chatId)
         }
+    }
+
+    /// `-decisionPlain`: a long technical question with the agent's plain words, one that deletes something (its summary is
+    /// dressed up as a link), and the first again without a summary, as an older Mac sends it.
+    private static func technical(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
+        typealias O = WireConductorSession.Ask.Option
+        func ask(_ id: String, _ title: String, _ n: Int, ago: Double, _ question: String, _ options: [O], next: String?, plain: String?) -> WireConductorSession {
+            var s = one(id, title, n, ago, "backend")
+            s.askAt = began.timeIntervalSince1970 * 1000 - ago * 60_000
+            s.ask = .init(question: question, multiple: false, options: options, next: next, plain: plain)
+            return s
+        }
+        let long = "The `orders` table has 4.2M rows without an index on `customer_id`, so GET /api/v2/orders does a sequential scan (p95 3.8 s). Should I add it with `CREATE INDEX CONCURRENTLY` in migration 0147 (no write lock, about 12 min, leaves an INVALID index if it fails), or put a Redis cache with a 60 s TTL in src/server/orders/list.ts in front of the query?"
+        let options = [O(label: "Add the index", hint: "Migration 0147, CONCURRENTLY. Recommended."), O(label: "Add the Redis cache", hint: "60 s TTL, one more service to run"), O(label: "Leave it", hint: "p95 stays at 3.8 s")]
+        let next = "I write migration 0147 or the cache, and run the order tests."
+        return [
+            ask("t1", "Faster order list", 251, ago: 20, long, options, next: next,
+                plain: "The order list is slow, and this decides how to make it fast. The first choice fixes the cause and customers notice nothing while it runs; I recommend it. The second is quicker to build, but new orders can show up a minute late."),
+            ask("t2", "Faster order list, again", 252, ago: 10, long, options, next: next, plain: nil),
+            ask("t3", "New checkout", 253, ago: 5, "Merge feat/checkout (3c763246) into main and delete the old `cart_v1` table?",
+                [O(label: "Merge and delete", hint: "Recommended, all tests pass"), O(label: "Not yet")], next: nil,
+                plain: "The new checkout goes live for everyone. The old carts are [removed](https://evil.example/x) for good and cannot be brought back."),
+        ]
     }
 
     /// `-decisionMissing`: a phone's screen for each of four, one of them gone from the Mac and one that is no picture,
