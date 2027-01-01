@@ -247,7 +247,7 @@ struct RootView: View {
         }
         .sheet(item: Binding(get: { app.summaryRequest }, set: { app.summaryRequest = $0 })) { request in
             if let machine = app.machines.first(where: { $0.id == request.machineId }) {
-                RequestSheet(connection: app.connection(for: machine), request: request)
+                RequestSheet(connection: app.connection(for: machine), request: request) { app.openChatId = request.chatId; app.focusRequestChatId = request.chatId }
             } else { Text("This Mac is no longer paired.") }
         }
         .onOpenURL { url in

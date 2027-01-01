@@ -5,6 +5,8 @@ struct SummaryRoute: Equatable {
     var chatId: String?
     var requestId: String?
     var projectId: String?
+    /// Everything that waits for the person, one after another. `chatId` is then the first of it.
+    var everything = false
     init?(_ url: URL) {
         guard url.scheme == "superagent", url.host == "summary",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
@@ -16,5 +18,6 @@ struct SummaryRoute: Equatable {
         chatId = items.first(where: { $0.name == "chat" })?.value
         requestId = items.first(where: { $0.name == "request" })?.value
         projectId = items.first(where: { $0.name == "project" })?.value
+        everything = items.first(where: { $0.name == "open" })?.value == "needs"
     }
 }

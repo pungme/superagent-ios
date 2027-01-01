@@ -2,8 +2,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-/// The sidebar's Conductor card on the Lock Screen: the mark as its tile, the state in bold, one quiet line,
-/// a dot in the state's colour, and the amber edge when somebody waits for the person.
+/// One strong line, one under it, one quiet line at the foot, and the amber edge when something waits for the person.
 struct WorkActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkActivityAttributes.self) { context in
@@ -20,13 +19,10 @@ struct WorkActivityWidget: Widget {
                     }.padding(.leading, 11).padding(.top, 3).accessibilityHidden(true) // clear of the Island's curve
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    IslandAsOf(glance: glance)
+                    IslandMac(glance: glance)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        WorkRow(glance: glance, look: .init(dark: true), island: true)
-                        WorkSummary(glance: glance, look: .init(dark: true), island: true)
-                    }.padding(.horizontal, 11).padding(.bottom, 6).padding(.top, 4)
+                    WorkIsland(glance: glance).padding(.horizontal, 11).padding(.bottom, 8).padding(.top, 4)
                 }
             } compactLeading: {
                 MarkWithState(glance: glance, size: 20, look: .init(dark: true), behind: .black)
@@ -37,7 +33,7 @@ struct WorkActivityWidget: Widget {
                 WorkCompactTrailing(glance: glance)
             } minimal: {
                 WorkMinimal(glance: glance)
-            }.widgetURL(glance.url).keylineTint(glance.tint)
+            }.widgetURL(glance.url).keylineTint(glance.phase == .needsYou ? CardLook(dark: true).askEdge : nil)
         }
     }
 }

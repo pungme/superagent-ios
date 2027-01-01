@@ -11,6 +11,8 @@ struct RequestToAnswer: Identifiable, Hashable {
     /// From a Conductor's page or list: everything that waits in that project, one after another, this one first.
     var project: WireWorkspace?
     var open: [Decision] = []
+    /// From the Live Activity: everything that waits on this Mac, in every project. `chatId` is where an older Mac leads.
+    var everything = false
     var id: String { machineId.map { $0 + ":" + requestId } ?? requestId }
 
     init(chatId: String, approval a: WireConductorSession.Approval) {
@@ -25,6 +27,9 @@ struct RequestToAnswer: Identifiable, Hashable {
         self.init(first)
         self.project = project
         self.open = open
+    }
+    init(everythingOn machineId: String, chatId: String) {
+        (self.machineId, self.chatId, requestId, everything) = (machineId, chatId, "everything", true)
     }
     init(_ d: Decision) {
         let a = d.session.approval
@@ -102,7 +107,11 @@ extension View {
 struct RequestSheet: View {
     let connection: Connection
     let request: RequestToAnswer
+    /// The Mac does not know everything that waits (an older one).
+    var older: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
+    /// The Mac said once what waits in all projects.
+    @State private var heard = false
     /// A tap that was on its way when a card came, or when another took its place, answers nothing: the one guard for
     /// every step (each request is followed under its own id).
     @State private var answerRest = AnswerRest()
@@ -111,8 +120,9 @@ struct RequestSheet: View {
     /// What the card on the sheet says of its request, for the title.
     @State private var title = RequestStanding.waiting.title
 
-    init(connection: Connection, request: RequestToAnswer) {
+    init(connection: Connection, request: RequestToAnswer, older: @escaping () -> Void = {}) {
         self.connection = connection
+        self.older = older
         self.request = request
         let open = request.project == nil ? [] : request.open
         let first = open.first { $0.id == "a:" + request.requestId || $0.id == request.requestId }
@@ -129,6 +139,7 @@ struct RequestSheet: View {
                     Group {
                         if walk.ended { end }
                         else if let d = walk.current { step(d).id(d.id) }
+                        else if request.everything { nothingYet }
                         else { RequestCard(connection: connection, request: request) { _ in dismiss() } }
                     }
                     .padding(.horizontal, 14).padding(.vertical, 6)
@@ -143,7 +154,8 @@ struct RequestSheet: View {
             .transaction { $0.animation = nil }
             .background(Theme.content)
             // In the title, so nothing below it moves when the link drops.
-            .navigationTitle(connection.state != .connected ? "Not connected to your Mac" : walk.title(card: title))
+            .navigationTitle(connection.state != .connected ? "Not connected to your Mac"
+                             : request.everything && heard && walk.round.isEmpty ? "Nothing waiting" : walk.title(card: title))
             .onPreferenceChange(RequestTitle.self) { title = $0 ?? RequestStanding.waiting.title }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -206,6 +218,17 @@ struct RequestSheet: View {
         .padding(.horizontal, 18).padding(.vertical, 8)
     }
 
+    /// Opened from the Live Activity, and the Mac has not said yet what waits, or nothing waits any more.
+    @ViewBuilder private var nothingYet: some View {
+        HStack(spacing: 8) {
+            if !heard { ProgressView() }
+            Text(heard ? "Everything was answered in the meantime."
+                 : connection.state == .connected ? "Getting what waits for you…" : "Not connected to your Mac. What waits for you shows here once it is back.")
+                .superFont(14).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityIdentifier("request-loading")
+    }
+
     // MARK: One decision
 
     @ViewBuilder private func step(_ d: Decision) -> some View {
@@ -220,7 +243,7 @@ struct RequestSheet: View {
                             .superFont(15).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 4)
-                } else if let a = d.session.approval, AgentApproval.opensChat(a) {
+                } else if let a = d.session.approval, d.plain || AgentApproval.opensChat(a) {
                     RequestCard(connection: connection, request: RequestToAnswer(d)) { settle(d, $0) }
                 } else if let a = d.session.approval {
                     VStack(alignment: .leading, spacing: 10) {
@@ -228,7 +251,7 @@ struct RequestSheet: View {
                         PlainRequest(connection: connection, approval: a, over: over != nil) { settle(d, $0) }
                     }
                 } else if let c = d.session.ask?.choices {
-                    QuestionStep(connection: connection, project: request.project, decision: d, choices: c, over: over != nil, who: who(d)) { settle(d, $0) }
+                    QuestionStep(connection: connection, project: d.project ?? request.project, decision: d, choices: c, over: over != nil, who: who(d)) { settle(d, $0) }
                 }
             }
             .allowsHitTesting(over == nil)
@@ -249,7 +272,7 @@ struct RequestSheet: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(d.session.titleWithoutKey.isEmpty ? "Untitled" : d.session.titleWithoutKey)
                     .superFont(16, weight: .semibold).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
-                Text([request.project?.name, d.session.ref].compactMap { $0 }.joined(separator: " · "))
+                Text([(d.project ?? request.project)?.name, d.session.ref].compactMap { $0 }.joined(separator: " · "))
                     .superFont(12.5).foregroundStyle(Theme.textSecondary)
             }
         }
@@ -319,6 +342,7 @@ struct RequestSheet: View {
         #if DEBUG
         if HarnessApprovals.opened == nil { HarnessApprovals.opened = .now }
         #endif
+        if request.everything { return await followEverything() }
         guard let project = request.project else { return }
         while !Task.isCancelled {
             if let now = try? await connection.conductorState(workspaceId: project.id), !Task.isCancelled {
@@ -327,6 +351,26 @@ struct RequestSheet: View {
                 if next != walk { walk = next }
             }
             try? await Task.sleep(for: .seconds(2))
+        }
+    }
+}
+
+extension RequestSheet {
+    /// The same over all projects. Until the link is there it waits; a Mac that has no such list leads to the chat.
+    private func followEverything() async {
+        while !Task.isCancelled {
+            do {
+                let now = try await connection.cardDecisions()
+                guard !Task.isCancelled else { return }
+                var next = walk.round.isEmpty ? DecisionWalk(now) : walk
+                next.sync(now)
+                if next != walk { walk = next }
+                heard = true
+            } catch let e as RpcError where !heard && e.code == "bad-params" {
+                dismiss()
+                return older()
+            } catch {}
+            try? await Task.sleep(for: .seconds(heard ? 3 : 1))
         }
     }
 }

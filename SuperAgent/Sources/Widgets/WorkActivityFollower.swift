@@ -232,8 +232,11 @@ enum WorkActivityFollower {
         let working = machine.items.filter { $0.state == .working }
         let known = Set(machine.items.map(\.id))
         let others = chats.filter { $0.live && $0.conductor != "session" && !$0.isArchived && !known.contains($0.id) }
+        // The Conductor is not one of its agents; alone at work it is the one (the Mac's countWork).
+        let plain = others.filter { $0.conductor != "main" }.count
+        let count = working.count + plain
         let ms = now.timeIntervalSince1970 * 1000
-        var f = WorkFacts(needsYou: needs.count, working: working.count + others.count,
+        var f = WorkFacts(needsYou: needs.count, working: count == 0 ? others.count : count,
                           ready: machine.items.filter { $0.state == .ready }.count, at: ms, until: ms + alone)
         if f.working == 1, let one = working.first { f.done = one.completedSteps; f.total = one.totalSteps }
         f.chat = needs.first?.id ?? working.first?.id ?? others.first?.id

@@ -6,7 +6,9 @@ extension AppState {
         guard let route = SummaryRoute(url), let machine = machines.first(where: { $0.id == route.machineId }) else { return true }
         selectedMachineId = machine.id
         let c = connection(for: machine)
-        if let chat = route.chatId {
+        if route.everything {
+            summaryRequest = RequestToAnswer(everythingOn: machine.id, chatId: route.chatId ?? "")
+        } else if let chat = route.chatId {
             openChatId = chat
             // Use the existing request focus, never answer via a URL.
             focusRequestChatId = chat
