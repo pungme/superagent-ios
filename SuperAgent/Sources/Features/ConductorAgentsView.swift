@@ -2185,7 +2185,7 @@ struct AgentAskBox: View {
     let reply: () -> Void
     /// The pictures the agent showed with the question, above it (nil when there are none).
     var pictures: AskPictures? = nil
-    var plain: String? = nil
+    var plain: PlainWords? = nil
 
     var body: some View {
         if AskDismissals.shared.isDismissed(chatId, choices) {

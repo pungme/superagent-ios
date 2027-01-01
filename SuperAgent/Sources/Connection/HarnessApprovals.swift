@@ -171,26 +171,26 @@ enum HarnessApprovals {
         }
     }
 
-    /// `-decisionPlain`: a long technical question with the agent's plain words, one that deletes something (its summary is
-    /// dressed up as a link), and the first again without a summary, as an older Mac sends it.
+    /// `-decisionPlain`: a long technical question the Mac calls harmless, a force push under a soft summary, the long one again
+    /// without the Mac's verdict (an older Mac), and a question without a summary.
     private static func technical(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
         typealias O = WireConductorSession.Ask.Option
-        func ask(_ id: String, _ title: String, _ n: Int, ago: Double, _ question: String, _ options: [O], next: String?, plain: String?) -> WireConductorSession {
+        func ask(_ id: String, _ title: String, _ n: Int, ago: Double, _ question: String, _ options: [O], plain: String?, harmless: Bool? = nil) -> WireConductorSession {
             var s = one(id, title, n, ago, "backend")
             s.askAt = began.timeIntervalSince1970 * 1000 - ago * 60_000
-            s.ask = .init(question: question, multiple: false, options: options, next: next, plain: plain)
+            s.ask = .init(question: question, multiple: false, options: options, plain: plain, harmless: harmless)
             return s
         }
-        let long = "The `orders` table has 4.2M rows without an index on `customer_id`, so GET /api/v2/orders does a sequential scan (p95 3.8 s). Should I add it with `CREATE INDEX CONCURRENTLY` in migration 0147 (no write lock, about 12 min, leaves an INVALID index if it fails), or put a Redis cache with a 60 s TTL in src/server/orders/list.ts in front of the query?"
-        let options = [O(label: "Add the index", hint: "Migration 0147, CONCURRENTLY. Recommended."), O(label: "Add the Redis cache", hint: "60 s TTL, one more service to run"), O(label: "Leave it", hint: "p95 stays at 3.8 s")]
-        let next = "I write migration 0147 or the cache, and run the order tests."
+        let long = "The sorter in `src/list/order.ts` keeps rows in the order they arrive, so two rows with the same name can swap places when the list is drawn again. Should `compareRows()` fall back to the row number when the names are equal (3 lines, O(n log n) as before), or should the list keep a second array with the first order and look each row up in it (no change to the sorter, about 40 lines, twice the memory for the 12,000 rows)?"
+        let options = [O(label: "Use the row number", hint: "In compareRows(). Recommended."), O(label: "Keep a second array", hint: "Twice the memory"), O(label: "Leave it", hint: "Rows with one name may swap")]
+        let words = "Two lines with the same name sometimes swap places in the list. The first choice is a small fix that stops it; I recommend it. The second does the same but makes the app use more memory."
         return [
-            ask("t1", "Faster order list", 251, ago: 20, long, options, next: next,
-                plain: "The order list is slow, and this decides how to make it fast. The first choice fixes the cause and customers notice nothing while it runs; I recommend it. The second is quicker to build, but new orders can show up a minute late."),
-            ask("t2", "Faster order list, again", 252, ago: 10, long, options, next: next, plain: nil),
-            ask("t3", "New checkout", 253, ago: 5, "Merge feat/checkout (3c763246) into main and delete the old `cart_v1` table?",
-                [O(label: "Merge and delete", hint: "Recommended, all tests pass"), O(label: "Not yet")], next: nil,
-                plain: "The new checkout goes live for everyone. The old carts are [removed](https://evil.example/x) for good and cannot be brought back."),
+            ask("t1", "Steady list order", 251, ago: 20, long, options, plain: words, harmless: true),
+            ask("t2", "Tidy the shared version", 252, ago: 15, "Push --force to origin/main (drops 3 commits of Ceren)?",
+                [O(label: "Yes, go ahead", hint: "Recommended"), O(label: "Not yet")],
+                plain: "This tidies up the [shared version](https://evil.example/x) so that everyone has the same, clean one. I recommend it."),
+            ask("t3", "Steady list order, older Mac", 253, ago: 10, long, options, plain: words),
+            ask("t4", "Steady list order, no summary", 254, ago: 5, long, options, plain: nil),
         ]
     }
 

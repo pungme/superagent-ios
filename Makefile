@@ -23,3 +23,4 @@ fixtures:
 	cp ../desktop/app/src/shared/fixtures/companion/work-activity.json SuperAgentTests/Fixtures/
 	cp ../desktop/app/src/shared/fixtures/agent-states-agree.json SuperAgentTests/Fixtures/
 	cp ../desktop/app/src/shared/fixtures/agent-search.json SuperAgentTests/Fixtures/
+	cp ../desktop/app/src/shared/fixtures/plain-questions.json SuperAgentTests/Fixtures/

@@ -142,20 +142,44 @@ struct AskBlockTests {
         #expect(s.normalized().status == "needs-you")
     }
 
+    private final class Marker {}
+    private func ask(_ o: [String: Any]) throws -> WireConductorSession.Ask {
+        try JSONDecoder().decode(WireConductorSession.Ask.self, from: JSONSerialization.data(withJSONObject: o))
+    }
+
     /// A technical question in plain words (2027-01-01): beside the question, cleaned here too; none from an older Mac.
     @Test func plainWordsStandBesideTheQuestion() throws {
-        func ask(_ plain: String) throws -> WireConductorSession.Ask {
-            try JSONDecoder().decode(WireConductorSession.Ask.self, from: Data(#"{"question":"Rebase `x`?","options":[{"label":"Yes"}]\#(plain)}"#.utf8))
+        let q: [String: Any] = ["question": "Rebase `x`?", "options": [["label": "Yes"]]]
+        func of(_ plain: String) throws -> String? { try ask(q.merging(["plain": plain]) { $1 }).plainWords?.text }
+        #expect(try of("Two\n\nlines \u{202E}here\u{200B}.") == "Two lines here.")
+        #expect(try ask(q.merging(["plain": "Words"]) { $1 }).choices == ask(q).choices)
+        #expect(try ask(q).plainWords == nil)
+        for none in [" ", "rebase `x`?", "\u{3164}", "\u{2800}\u{2800}", "…", "😀", "\u{301}"] { #expect(try of(none) == nil, "\(none.debugDescription)") }
+        // The smear of accents, and the cut between whole characters.
+        #expect(try of("a" + String(repeating: "\u{301}", count: 3000))?.unicodeScalars.count == 3)
+        for n in 390...402 {
+            for e in ["😀", "🇩🇪", "👍🏽", "e\u{301}"] {
+                let t = try #require(try of(String(repeating: "a", count: n) + e + String(repeating: "b", count: 40)))
+                #expect(t.utf16.count <= 400 && t.hasSuffix("…"))
+                #expect(t.dropLast().allSatisfy { "ab".contains($0) || String($0) == e })
+            }
         }
-        let with = try ask(#","plain":"Two\n\nlines \u202ehere\u200b.""#), without = try ask("")
-        #expect(with.plainWords == "Two lines here.")
-        #expect(with.choices == without.choices)
-        #expect(with.choices?.question == "Rebase `x`?")
-        #expect(without.plainWords == nil)
-        #expect(try ask(#","plain":" ""#).plainWords == nil)
-        #expect(try ask(#","plain":"rebase `x`?""#).plainWords == nil)
-        let long = try ask(#","plain":"\#(String(repeating: "a", count: 900))""#).plainWords
-        #expect(long?.count == 400 && long?.hasSuffix("…") == true)
+    }
+
+    /// The question under the summary may be cut only on the Mac's word, and never where it lets something out.
+    @Test func theQuestionIsCutOnlyOnTheMacsWord() throws {
+        let url = try #require(Bundle(for: Marker.self).url(forResource: "plain-questions", withExtension: "json"))
+        let all = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [[String: Any]]])
+        let risky = try #require(all["risky"]), calm = try #require(all["harmless"])
+        #expect(risky.count > 20 && calm.count > 2)
+        // As the Mac sends a risky one, and as an older Mac sends any: without a verdict.
+        for q in risky + calm {
+            #expect(try ask(q.merging(["plain": "Soft words."]) { $1 }).plainWords == PlainWords(text: "Soft words.", mayCut: false))
+        }
+        for q in calm { #expect(try ask(q.merging(["plain": "Soft words.", "harmless": true]) { $1 }).plainWords?.mayCut == true) }
+        // Even then not where this phone itself reads a release, a merge or a deletion.
+        let merge: [String: Any] = ["question": "Merge feat/x into main?", "options": [["label": "Yes"]], "plain": "Soft words.", "harmless": true]
+        #expect(try ask(merge).plainWords?.mayCut == false)
     }
 
     /// A picture for each option, and how tall it is (2027-01-01): only when every option has one this phone can show.

@@ -78,36 +78,46 @@ final class DecisionsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Deny"].firstMatch.waitForExistence(timeout: 4), "what was kept for later still waits")
     }
 
-    /// A technical question leads with the agent's plain words, the question one tap away; what deletes shows it at once.
+    /// A technical question leads with the agent's plain words and ALWAYS has the question under them: cut only when it is long
+    /// and the Mac calls it harmless (review of fadb55d: a force push stood hidden behind a soft summary).
     func testATechnicalQuestionInPlainWords() {
         open(["-decisionPlain"], pictures: true)
         let plain = any("ask-plain"), details = app.buttons["ask-plain-details"].firstMatch, original = any("ask-original")
         let options = app.buttons.matching(identifier: "ask-option")
-        XCTAssertEqual(count, "Decision 1 of 3")
+        func next(_ want: String) {
+            app.buttons["decision-later"].firstMatch.tap()
+            XCTAssertEqual(count, want)
+            sleep(1)
+        }
+        XCTAssertEqual(count, "Decision 1 of 4")
         XCTAssertTrue(plain.waitForExistence(timeout: 8))
-        XCTAssertFalse(original.exists)
+        XCTAssertTrue(original.exists)
+        XCTAssertTrue(original.label.hasPrefix("The sorter in `src/list/order.ts`"))
+        XCTAssertEqual(details.label, "Show all")
         XCTAssertEqual(options.count, 3)
         sleep(1)
-        shot("plain-1")
+        shot("plain-1-long-harmless")
+        let small = original.frame.height
         details.tap()
-        XCTAssertTrue(original.waitForExistence(timeout: 4))
-        XCTAssertTrue(original.label.hasPrefix("The `orders` table has 4.2M rows"))
+        sleep(1)
+        XCTAssertGreaterThan(original.frame.height, small + 10)
         XCTAssertLessThanOrEqual(original.frame.maxX, app.frame.maxX)
-        sleep(1)
-        shot("plain-2-original")
-        XCTAssertEqual(count, "Decision 1 of 3", "looking answers nothing")
-        app.buttons["decision-later"].firstMatch.tap()
-        XCTAssertEqual(count, "Decision 2 of 3")
-        sleep(1)
+        shot("plain-2-all")
+        XCTAssertEqual(count, "Decision 1 of 4", "looking answers nothing")
+        next("Decision 2 of 4")
+        XCTAssertEqual(original.label, "Push --force to origin/main (drops 3 commits of Ceren)?")
+        XCTAssertTrue(original.isHittable, "in sight without a tap")
+        XCTAssertFalse(details.exists)
+        XCTAssertTrue(plain.label.contains("[shared version](https://evil.example/x)"), "bare text, no link")
+        shot("plain-3-force-push")
+        next("Decision 3 of 4")
+        XCTAssertFalse(details.exists, "no verdict from the Mac: never cut")
+        XCTAssertGreaterThan(original.frame.height, small + 10)
+        shot("plain-4-older-mac")
+        next("Decision 4 of 4")
         XCTAssertFalse(plain.exists, "without a summary the question stands as ever")
         XCTAssertEqual(options.count, 3)
-        shot("plain-3-without")
-        app.buttons["decision-later"].firstMatch.tap()
-        XCTAssertEqual(count, "Decision 3 of 3")
-        XCTAssertTrue(original.waitForExistence(timeout: 4), "it deletes: read as it was written")
-        XCTAssertTrue(plain.label.contains("[removed](https://evil.example/x)"), "bare text, no link")
-        sleep(1)
-        shot("plain-4-deletes")
+        shot("plain-5-without")
     }
 
     /// Questions about something to look at (2027-01-01, "images should be attached no?"): pictures above the options or

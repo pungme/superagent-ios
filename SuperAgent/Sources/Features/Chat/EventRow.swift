@@ -755,8 +755,8 @@ struct ChoicesView: View {
     var media: ((Int) -> AskOptionPicture)? = nil
     /// They are phone screens or sheets: two fit beside each other on a phone.
     var tallMedia = false
-    /// The agent's own summary of a technical question (`Ask.plainWords`): it stands first, the question one tap away.
-    var plain: String? = nil
+    /// The agent's own summary of a technical question (`Ask.plainWords`): it stands first, the question right under it.
+    var plain: PlainWords? = nil
     @State private var picked: Set<String> = []
     @Environment(\.highlightRequest) private var highlight
 
@@ -765,7 +765,7 @@ struct ChoicesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let plain, !choices.question.isEmpty {
-                PlainQuestion(plain: plain, choices: choices)
+                PlainQuestion(plain: plain, question: choices.question)
             } else if !choices.question.isEmpty {
                 Text(choices.question).superFont(14, weight: .medium).foregroundStyle(Theme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -32,21 +32,14 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var next: String? = nil
         /// A technical question in plain words, by the agent itself: read it with `plainWords`. Newer Macs.
         var plain: String? = nil
-        /// The summary as it may be shown: one run of plain text, nothing hidden in it, 400 characters at most (the Mac's
-        /// shared/ask-plain.ts, done here again: it is an agent's text). Beside the question, never in `choices`: those go on
-        /// to pushes, the Watch and the answer.
-        var plainWords: String? {
-            guard let plain, let q = question?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty else { return nil }
-            let shown = String(String.UnicodeScalarView(plain.unicodeScalars.prefix(4000).compactMap { u in
-                switch u.properties.generalCategory {
-                case .control, .lineSeparator, .paragraphSeparator: " "
-                case .format: nil
-                default: u
-                }
-            }))
-            let t = shown.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            guard !t.isEmpty, t.lowercased() != q.lowercased() else { return nil }
-            return t.count > 400 ? t.prefix(399) + "…" : t
+        /// The Mac's verdict: nothing in the question lets something out, takes something away or cannot be undone. nil from an
+        /// older Mac, and where it does not know: then the question is never cut.
+        var harmless: Bool? = nil
+        /// The agent's summary with what may be done to the question under it. Beside the question, never in `choices`: those
+        /// go on to pushes, the Watch and the answer.
+        var plainWords: PlainWords? {
+            guard let plain, let choices, let text = PlainWords.clean(plain, question: choices.question) else { return nil }
+            return PlainWords(text: text, mayCut: harmless == true && !Decision.letsOut(choices))
         }
         var choices: AskChoices? {
             let opts = options.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
