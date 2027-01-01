@@ -2004,6 +2004,9 @@ final class Connection {
     private(set) var accounts: [String: WireAccounts] = [:]
 
     func loadAccounts(chatId: String? = nil) async {
+        #if DEBUG
+        if machine.id == "harness", ProcessInfo.processInfo.arguments.contains("-composerStudy"), accounts[chatId ?? ""] != nil { return }
+        #endif
         if machine.id == "harness" { accounts[chatId ?? ""] = Self.harnessAccounts(current: accounts[chatId ?? ""]?.current); return }
         let params: JSONValue = chatId.map { .object(["chatId": .string($0)]) } ?? .object([:])
         guard let a = try? await rpc("accounts.list", params, as: WireAccounts.self) else { return }
@@ -4363,6 +4366,22 @@ extension Connection {
                                     token: "harness", pairedAt: .now)
         let c = Connection(machine: machine)
         c.chats = [WireChat(id: chatId, workspaceId: "w", title: "Scroll harness", updatedAt: 0, live: false, preview: nil)]
+        if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+            c.state = .connected
+            c.chats = (0..<18).map { index in
+                WireChat(id: index == 0 ? chatId : "study-\(index)", workspaceId: "w",
+                         title: "Sample conversation \(index + 1)", updatedAt: 0,
+                         live: index == 0 && !ProcessInfo.processInfo.arguments.contains("-studyIdle"), preview: nil)
+            }
+            var choices = harnessAccounts(current: nil)
+            choices.claude = choices.claude.enumerated().map { index, account in
+                var account = account
+                account.name = index == 0 ? "Personal" : "Sample account \(index + 1)"
+                account.detail = "Sample account"
+                return account
+            }
+            c.accounts[chatId] = choices
+        }
         var t = Transcript()
         var seq = 0
         let now = Date().timeIntervalSince1970 * 1000
@@ -4403,12 +4422,36 @@ extension Connection {
             t.events.append(WireEvent(chatId: chatId, seq: seq, ts: now,
                 data: .turnEnd(ok: true, subtype: "success", costUsd: 0.01, tokens: 900, contextTokens: 40_000)))
         }
+        var replayEvents: [WireEvent]?
         if let real = realTranscript(), !real.isEmpty {
+            replayEvents = real
             t = Transcript()
             for e in real { _ = t.apply(e) }
             seq = t.lastSeq
         }
+        if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+            // A readable fictional tail also makes the UI checks self-contained
+            // on CI, where there is deliberately no private store export.
+            let end: [WireEventData] = [
+                .user(id: "study-user", text: "Please review the layout on a narrow screen, including long replies and attachments.", images: [], from: .ios, replyTo: nil),
+                .assistant(id: "study-assistant", text: "The message stays readable, and the controls keep their space.\n\n- Attach and dictate are on the left.\n- Stop and send stay together.\n- Settings continue horizontally.\n\nThe conversation scrolls beneath the floating dock."),
+                .tool(id: "study-tool", name: "Read", detail: "Sources/Layout.swift", task: nil),
+                .toolResult(toolId: "study-tool", ok: false, summary: "The sample file is unavailable. The draft stays here so you can try again.", images: [])
+            ]
+            for data in end {
+                seq += 1
+                let event = WireEvent(chatId: chatId, seq: seq, ts: now, data: data)
+                t.events.append(event)
+                replayEvents?.append(event)
+            }
+        }
         t.lastSeq = max(t.lastSeq, seq)
+        // Transcript.apply retains a bounded tail. Replay the original event sequence,
+        // not that trimmed tail, so the receiver sees every sequence number.
+        let incoming = replayEvents ?? t.events
+        if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+            print("[composer-study] source \(incoming.count) events; \(c.chats.count) chats; retained \(t.events.count)")
+        }
         // Delivered after the view appears, the way the Mac's replay actually
         // arrives. Handing the transcript over before first layout hid the
         // exact bug this harness is for.
@@ -4418,15 +4461,25 @@ extension Connection {
             // sends one `event` frame per event and the phone appends them as
             // they arrive. Handing the whole transcript over in one assignment
             // is not the same thing, and hid the bug this harness exists for.
+            // Static layout comparisons reuse the full transcript. The default
+            // harness still tests incremental arrival, separately.
+            if ProcessInfo.processInfo.arguments.contains("-studySnapshot") {
+                c.transcripts[chatId] = t
+                return
+            }
             var live = Transcript()
             var i = 0
-            while i < t.events.count {
-                let end = min(i + 9, t.events.count)
-                for e in t.events[i..<end] { _ = live.apply(e) }
+            while i < incoming.count {
+                let end = min(i + 9, incoming.count)
+                for e in incoming[i..<end] { _ = live.apply(e) }
                 c.transcripts[chatId] = live
                 i = end
                 try? await Task.sleep(for: .milliseconds(40))
             }
+            if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+                print("[composer-study] replay complete: \(incoming.count) delivered, \(live.events.count) retained")
+            }
+
         }
         // Pretend the Mac has a page open for this chat, so the docked mirror
         // above the transcript can be exercised too.

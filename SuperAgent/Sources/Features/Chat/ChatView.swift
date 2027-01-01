@@ -522,6 +522,14 @@ struct ChatView: View {
                 safeMode = HangGuard.recentHangs(in: chat.id) > 0
                 HangGuard.shared.setOpen(chat.id)
                 setUpHistory()
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-composerStudyAttachment"), attachments.isEmpty,
+                   let data = UIImage(systemName: "photo")?.pngData(),
+                   let attachment = Attachment(imageData: data) {
+                    attachments = [attachment]
+                    files = [PickedFile(name: "layout-notes.txt", data: Data("Sample attachment".utf8))]
+                }
+                #endif
                 rebuild()
                 loadHidden()
                 markRead()
@@ -1457,15 +1465,13 @@ struct ChatView: View {
             // Collapsed rather than removed while typing over a page, so the
             // scroll position is still there when the keyboard goes away.
             transcript(proxyless: true)
+                // The dock reserves scroll space, but messages must still draw
+                // under its material. Clip the whole conversation below instead
+                // of clipping the scroll view at the dock's top edge.
+                .scrollClipDisabled()
                 .frame(maxHeight: chatFloats ? 0 : .infinity)
-                .clipped()
-                // The conversation scrolls under a soft top edge, not a straight cut through a bubble.
-                .mask(alignment: .top) {
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
-                        Rectangle()
-                    }
-                }
+                .opacity(chatFloats ? 0 : 1)
+                .allowsHitTesting(!chatFloats)
                 // Folded away, it isn't there for VoiceOver either — the
                 // floating chat reads out instead.
                 .accessibilityHidden(chatFloats)
@@ -1485,19 +1491,29 @@ struct ChatView: View {
                     }
                     .animation(AppMotion.animation(.change), value: connection.state == .connected)
                 }
-            if let loop = liveLoop, !chatFloats, !squeezed { loopBar(loop) }
-            if !backgroundTasks.isEmpty, !chatFloats, !squeezed { backgroundStrip }
-            Divider().overlay(Theme.border)
-            composer
-                // An iPad sits the composer just clear of the home indicator
-                // rather than a whole home-indicator band above the edge: with
-                // a Magic Keyboard attached the indicator goes and its band
-                // stays, an empty strip under the pills.
-                .padding(.bottom, regular ? 6 + stripCover : 0)
-                // The room the composer stepped up by (a hardware keyboard's strip) and the band under it are the
-                // pane's own surface, drawn down to the screen's edge — not whatever sits behind the pane, which
-                // was the window's black (the iPad Conductor's left pane, 1.0.7).
-                .background(Theme.content, ignoresSafeAreaEdges: regular ? .bottom : [])
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if let loop = liveLoop, !chatFloats, !squeezed { loopBar(loop) }
+                if !backgroundTasks.isEmpty, !chatFloats, !squeezed { backgroundStrip }
+                composer.padding(.bottom, regular ? 6 + stripCover : 0)
+            }
+        }
+        .mask(alignment: .top) {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                Rectangle()
+            }
+        }
+        .overlayPreferenceValue(ComposerSendMenuKey.self) { placement in
+            if let placement {
+                GeometryReader { proxy in
+                    let button = proxy[placement.anchor]
+                    placement.menu.fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 230, height: 0, alignment: .bottom)
+                        .position(x: button.maxX - 115, y: button.minY - 8)
+                }
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { columnHeight = $1 }
         .ignoresSafeArea(.container, edges: regular ? .bottom : [])
@@ -2028,7 +2044,7 @@ struct ChatView: View {
     private func focusForKeyboard() {
         #if DEBUG
         // `-noKeyboard`: a conversation to look at (the store screenshots), not to type in.
-        if ProcessInfo.processInfo.arguments.contains("-noKeyboard") { return }
+        if ProcessInfo.processInfo.arguments.contains("-noKeyboard") || ProcessInfo.processInfo.arguments.contains("-composerStudy") { return }
         #endif
         guard KeyboardRoom.hardwareAttached || hardwareKeyboardAttached || keyboardStrip else { return }
         Task { @MainActor in
@@ -2588,8 +2604,27 @@ struct ChatHarness: View {
                 ProgressView()
             }
         }
-        .task { if connection == nil { connection = Connection.scrollHarness() } }
+        .frame(maxWidth: studyWidth)
+        .environment(\.dynamicTypeSize, studyLarge ? .accessibility1 : .large)
+        .task {
+            if connection == nil {
+                if ProcessInfo.processInfo.arguments.contains("-composerStudy") {
+                    UserDefaults.standard.set(true, forKey: "composer.settingsOpen")
+                    let empty = ProcessInfo.processInfo.arguments.contains("-studyEmpty")
+                    UserDefaults.standard.set(empty ? "" : "Also can we make this part nicer?\nUse liquid glass maybe.\nCan you show me first\nhow it would look?", forKey: "draft:harness")
+                }
+                connection = Connection.scrollHarness()
+            }
+        }
     }
+
+    private var studyWidth: CGFloat? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-studyWidth"), i + 1 < args.count,
+              let width = Double(args[i + 1]) else { return nil }
+        return width
+    }
+    private var studyLarge: Bool { ProcessInfo.processInfo.arguments.contains("-studyLarge") }
 }
 #endif
 
