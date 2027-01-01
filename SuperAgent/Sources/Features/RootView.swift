@@ -87,6 +87,8 @@ struct RootView: View {
     /// right pane: it goes back to the pane when the window widens again.
     @State private var narrowAgent: WireChat?
     @State private var agentsCue: String?
+    /// What the agents list last heard, for the Conductor's chat beside it.
+    @State private var conductorFeed = ConductorFeed()
     /// The split comes back after a relaunch, by its conversations' ids.
     @AppStorage("splitTileIds") private var savedTileIds = ""
     /// What was open comes back after a relaunch too: the tab, and the
@@ -588,6 +590,7 @@ extension RootView {
                     c, $path)
             }
             .environment(\.agentsBeside, true)
+            .environment(\.conductorFeed, conductorFeed)
             // A fixed share, not "at least 320": an agent's conversation opened on the right has a wider
             // natural width than the pane, and without a fixed left it pushed the Conductor chat off screen.
             .modifier(ConductorChatWidth(total: geo.size.width))
@@ -606,6 +609,7 @@ extension RootView {
                     c, $agentsPath)
             }
             .environment(\.conductorChatBeside, true)
+            .environment(\.conductorFeed, conductorFeed)
             .frame(minWidth: 320, maxWidth: .infinity)
             // Files, a file or another chat opened from inside the agent go on the agents' stack: shown over the
             // agent (it waits underneath and comes back with their Back), never pushed out of sight behind it.

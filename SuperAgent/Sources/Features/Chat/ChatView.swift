@@ -17,6 +17,9 @@ struct ChatView: View {
     @Environment(\.conductorPaneBack) private var paneBack
     @Environment(\.sidebarBeside) private var sidebarBeside
     @Environment(\.agentsBeside) private var agentsBeside
+    @Environment(\.conductorFeed) private var sharedFeed
+    /// Without the agents list beside: what ConductorSummary last heard, for the decision card (DecisionBar).
+    @State private var ownFeed = ConductorFeed()
     @Environment(\.openAgentOnTop) private var openAgentOnTop
     /// Pushed on a stack (a phone, a folded Duo): there is somewhere to go Back to.
     @Environment(\.isPresented) private var isPresented
@@ -1444,7 +1447,7 @@ struct ChatView: View {
                                  condensed: columnHeight > 0 && columnHeight < 380,
                                  // The navigation bar carries the card; a split tile has none, so there it stays.
                                  showsCard: inSplitTile,
-                                 onState: { conductorState = $0 },
+                                 onState: { conductorState = $0; ownFeed.note($0, for: workspace.id) },
                                  showAgents: { openPanel?(WorkspacePanel(kind: .conductor, workspace: workspace, cue: $0)) })
             }
             // Attached but not on screen: say so, and offer it back. Without
@@ -1496,6 +1499,13 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 if let loop = liveLoop, !chatFloats, !squeezed { loopBar(loop) }
                 if !backgroundTasks.isEmpty, !chatFloats, !squeezed { backgroundStrip }
+                // Right above the message box in every layout, also with the agents beside: there it is the only word of it.
+                if paneBack == nil, connection.chats.first(where: { $0.id == chat.id })?.isConductorMain == true {
+                    DecisionBar(connection: connection, workspace: workspace,
+                                feed: agentsBeside ? sharedFeed ?? ownFeed : ownFeed, listBeside: agentsBeside,
+                                slim: squeezed || (columnHeight > 0 && columnHeight < 380), hidden: chatFloats)
+                        .equatable()
+                }
                 composer.padding(.bottom, regular ? 6 + stripCover : 0)
             }
         }
