@@ -253,6 +253,7 @@ targets:
       # Run the unchanged shared-contract widget tests without occupying an iPhone.
       - Shared/SummaryPresentation.swift
       - Shared/SummaryRoute.swift
+      - Shared/WorkActivityAttributes.swift
       - SuperAgentTests/CompanionSummaryTests.swift
     settings:
       base:
