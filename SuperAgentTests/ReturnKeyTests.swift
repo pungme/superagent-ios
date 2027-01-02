@@ -1,5 +1,6 @@
 import Testing
 import SwiftUI
+import UIKit
 @testable import SuperAgent
 
 /// Hardware Return in the composer: Return sends, Shift+Return breaks the line.
@@ -53,5 +54,242 @@ struct ReturnKeyTests {
         let stale = TextSelection(insertionPoint: old.index(old.startIndex, offsetBy: 20))
         let offsets = ReturnKey.offsets(of: stale, in: "short")
         #expect(offsets == 5..<5)
+    }
+
+    // MARK: letters still on their way into the field when Return is pressed
+
+    private typealias Field = LettersOnTheWay.Field
+    private func field(_ text: String, at cursor: Int? = nil, selected: Int = 0) -> Field {
+        Field(text: text, selection: NSRange(location: cursor ?? (text as NSString).length, length: selected))
+    }
+
+    /// Plays `shown` (the field after each change, cursor at its end) against the keys, from an empty field.
+    private func played(_ keys: [LettersOnTheWay.Key], shown: [String]) -> LettersOnTheWay {
+        var letters = LettersOnTheWay(), last = field("")
+        keys.forEach { letters.pressed($0) }
+        for text in shown {
+            _ = letters.changed(from: last, to: field(text))
+            last = field(text)
+        }
+        return letters
+    }
+
+    /// Whether letters are missing once the field has got all it is going to get.
+    private func missing(_ keys: [LettersOnTheWay.Key], shown: [String]) -> Bool {
+        let letters = played(keys, shown: shown)
+        return letters.missing(letters.keys.count, in: field(shown.last ?? ""))
+    }
+
+    @Test func aLetterNotInTheFieldYetIsStillOnItsWay() {
+        #expect(played([.letter("f"), .letter("a"), .letter("s"), .letter("t")], shown: ["f", "fa", "fas"]).keys == [.letter("t")])
+        #expect(played([.letter("o"), .letter("k")], shown: ["o", "ok"]).keys.isEmpty)
+        #expect(played([.letter("a"), .letter("b"), .letter("c")], shown: ["ab"]).keys == [.letter("c")])
+    }
+
+    @Test func aLetterThatNeverCameIsMissing() {
+        #expect(missing([.letter("f"), .letter("a"), .letter("s"), .letter("t")], shown: ["f", "fa"]))
+        #expect(missing([.letter("x")], shown: []))
+        // After a smart quote, where the keys no longer say exactly what the text should be.
+        #expect(missing([.shifted("'"), .letter("t")], shown: ["“"]))
+        #expect(missing([.letter("k"), .shifted("/")], shown: ["k"]))
+        #expect(missing([.letter("a"), .deletion], shown: ["a"]))
+    }
+
+    @Test func nothingIsMissingAfterAnAccentAutocorrectionOrSmartPunctuation() {
+        #expect(!missing([.option, .letter("e")], shown: ["é"]))
+        #expect(!missing([.option, .letter("e")], shown: ["´", "é"]))
+        #expect(!missing([.letter(" ")], shown: ["the", "the "]))
+        #expect(!missing([.shifted("'"), .letter("-")], shown: ["“", "“—"]))
+        #expect(!missing([.shifted("a"), .shifted("/")], shown: ["A", "A?"]))
+        #expect(!missing([.letter("i")], shown: ["I"]))
+    }
+
+    @Test func aDeletionInAnEmptyFieldIsNotWaitedFor() {
+        #expect(played([.letter("a"), .deletion, .deletion, .letter("h")], shown: ["a", "", "h"]).keys.isEmpty)
+        #expect(!missing([.letter("a"), .deletion, .deletion], shown: ["a", ""]))
+    }
+
+    @Test func aLaterLetterShowsThatOneWasLost() {
+        var letters = LettersOnTheWay()
+        "ddb".forEach { letters.pressed(.letter($0)) }
+        #expect(letters.changed(from: field(""), to: field("b")).lost)
+        #expect(letters.keys.isEmpty)
+    }
+
+    @Test func theWholeTextCountsAlsoInTheMiddleAndOverASelection() {
+        var letters = LettersOnTheWay()
+        "XY".forEach { letters.pressed(.letter($0)) }
+        var c = letters.changed(from: field("abcd", at: 2), to: field("abXcd", at: 3))
+        #expect(c.taken == [.letter("X")] && c.exact)
+        letters = LettersOnTheWay()
+        "XY".forEach { letters.pressed(.letter($0)) }
+        c = letters.changed(from: field("abcd", at: 1, selected: 2), to: field("aXd", at: 2))
+        #expect(c.taken == [.letter("X")] && c.exact)
+    }
+
+    @Test func autocorrectionDoesNotCountAsTheNextLetter() {
+        #expect(played([.letter(" ")], shown: ["the"]).keys == [.letter(" ")])
+    }
+}
+
+/// Return in a real text view, with the keys and the text's changes played in a given order.
+@MainActor struct ReturnInOrderTests {
+    /// A box that sends, as the composer does; `open` false while a picture is loading.
+    @MainActor private final class Box {
+        let field = UITextView()
+        let keys = ReturnInOrder()
+        var sent: [String] = []
+        var open = true
+
+        init() {
+            keys.attach(to: field) { [unowned self] words in
+                if self.open { self.sent.append(words) }
+                return self.open
+            }
+        }
+        func press(_ letters: String) { letters.forEach { keys.typed(.letter($0)) } }
+        func press(_ key: LettersOnTheWay.Key) { keys.typed(key) }
+        func pressReturn(shift: Bool = false) { keys.returned(shift: shift, again: false) }
+        /// UIKit's change: the text as it is then, the cursor at its end.
+        func shows(_ text: String) {
+            field.text = text
+            NotificationCenter.default.post(name: UITextView.textDidChangeNotification, object: field)
+        }
+        func still() async { try? await Task.sleep(for: .milliseconds(900)) }
+    }
+
+    @Test func returnWaitsForTheLettersBeforeIt() {
+        let box = Box()
+        box.press("ok"); box.shows("o"); box.pressReturn()
+        #expect(box.sent.isEmpty)
+        box.shows("ok")
+        #expect(box.sent == ["ok"])
+        #expect(box.field.text == "")
+    }
+
+    // One change with letters from both sides of a Return.
+    @Test func whatWasTypedAfterReturnIsTheNextMessage() {
+        let box = Box()
+        box.press("a"); box.pressReturn(); box.press("b")
+        box.shows("ab")
+        #expect(box.sent == ["a"])
+        #expect(box.field.text == "b")
+    }
+
+    @Test func twoReturnsInOneChangeSendTwoMessages() {
+        let box = Box()
+        box.press("a"); box.pressReturn(); box.press("b"); box.pressReturn()
+        box.shows("ab")
+        #expect(box.sent == ["a", "b"])
+        #expect(box.field.text == "")
+    }
+
+    @Test func aLineBreakInsideOneChangeGoesWhereItWasPressed() {
+        let box = Box()
+        box.press("a"); box.pressReturn(shift: true); box.press("b")
+        box.shows("ab")
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "a\nb")
+    }
+
+    @Test func nothingIsSplitOffWhenTheBoxDoesNotSend() {
+        let box = Box()
+        box.open = false
+        box.press("a"); box.pressReturn(); box.press("b")
+        box.shows("ab")
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "ab")
+    }
+
+    @Test func aCutMessageStaysInTheBoxUntilReturnIsPressedAgain() async {
+        let box = Box()
+        box.press("fast"); box.shows("f"); box.shows("fa"); box.pressReturn()
+        await box.still()
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "fa", "nothing is made up")
+        box.pressReturn()
+        #expect(box.sent == ["fa"])
+    }
+
+    @Test func aLetterThatComesVeryLateIsInTheTextOnce() async {
+        let box = Box()
+        box.press("a"); box.pressReturn()
+        await box.still()
+        box.shows("a")
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "a")
+        box.pressReturn()
+        #expect(box.sent == ["a"])
+    }
+
+    @Test func aLostLetterHoldsTheReturnAlsoWhenLaterOnesCome() {
+        let box = Box()
+        box.press("ab"); box.pressReturn()
+        box.shows("b")
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "b")
+    }
+
+    @Test func aLineBreakDoesNotHideALostLetter() async {
+        let box = Box()
+        box.press("ab"); box.shows("a"); box.pressReturn(shift: true)
+        await box.still()
+        #expect(box.field.text == "a\n")
+        box.press("c"); box.shows("a\nc"); box.pressReturn()
+        #expect(box.sent.isEmpty, "held once, so that it is seen")
+        box.pressReturn()
+        #expect(box.sent == ["a\nc"])
+    }
+
+    @Test func anAccentIsSentOnceItIsStill() async {
+        let box = Box()
+        box.press(.option); box.press("e"); box.pressReturn()
+        box.shows("é")
+        await box.still()
+        #expect(box.sent == ["é"])
+        #expect(box.field.text == "")
+    }
+
+    @Test func typingOnAfterAnAccentIsTheNextMessage() {
+        let box = Box()
+        box.press(.option); box.press("e"); box.pressReturn()
+        box.shows("é")
+        box.press("n"); box.shows("én")
+        #expect(box.sent == ["é"])
+        #expect(box.field.text == "n")
+    }
+
+    // MARK: nothing is kept of a field that was left
+
+    @Test func leavingTheFieldLetsGoOfItAndOfItsSend() {
+        weak var gone: UITextView?
+        weak var held: NSObject?
+        let keys = ReturnInOrder()
+        autoreleasepool {
+            let field = UITextView(), owner = NSObject()
+            (gone, held) = (field, owner)
+            keys.attach(to: field) { _ in _ = owner; return true }
+            keys.detach()
+        }
+        #expect(gone == nil)
+        #expect(held == nil)
+    }
+
+    @Test func aNewAttachmentKeepsTheSendItCameWith() {
+        let keys = ReturnInOrder(), field = UITextView()
+        field.text = "hi"
+        var sent: [String] = []
+        keys.attach(to: field) { _ in sent.append("old"); return false }
+        // SwiftUI puts its own delegate back: attached again, with a new send.
+        field.delegate = nil
+        keys.attach(to: field) { _ in sent.append("new"); return false }
+        keys.returned(shift: false, again: false)
+        #expect(sent == ["new"])
+        keys.returned(shift: false, again: true)
+        #expect(sent == ["new"], "a held Return sends once")
+        keys.detach()
+        #expect(field.delegate == nil)
+        keys.returned(shift: false, again: false)
+        #expect(sent == ["new"])
     }
 }
