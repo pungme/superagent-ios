@@ -76,6 +76,22 @@ final class DecisionBarUITests: XCTestCase {
         shot("5-split")
     }
 
+    /// The largest text: the card fits its column. Heading and button side by side once made the whole chat wider than it,
+    /// cut off on both sides (2027-01-01).
+    func testTheLargestTextStaysInItsColumn() {
+        for landscape in pad ? [false, true] : [false] {
+            open(["-decisions", "-decisionFeed", "-noKeyboard", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"], landscape: landscape)
+            XCTAssertTrue(bars.firstMatch.waitForExistence(timeout: 12))
+            sleep(1)
+            let bar = bars.firstMatch.frame, plus = app.buttons["Attach"].firstMatch.frame, send = app.buttons["Send"].firstMatch.frame
+            XCTAssertGreaterThanOrEqual(bar.minX, 0)
+            XCTAssertEqual(bar.minX, plus.minX, accuracy: 8, "as wide as the message box's row")
+            XCTAssertEqual(bar.maxX, send.maxX, accuracy: 12, "as wide as the message box's row")
+            XCTAssertLessThanOrEqual(send.maxX, app.frame.maxX)
+            shot(landscape ? "6-largest-text-landscape" : "6-largest-text")
+        }
+    }
+
     /// A Mac that does not send the whole list: beside the agents the chat stays as it was.
     func testAnOlderMacStaysAsItWas() throws {
         try XCTSkipUnless(pad)
