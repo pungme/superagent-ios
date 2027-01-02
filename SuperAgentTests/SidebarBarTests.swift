@@ -6,22 +6,20 @@ import Testing
 /// the status share the column without lying over each other.
 struct SidebarBarTests {
     @Test func buttonsAndStatusFitEveryColumn() {
-        for phone in [false, true] {
-            for column in stride(from: CGFloat(280), through: 420, by: 1) {
-                let folded = SidebarBar.foldsActions(column: column, phone: phone)
-                let room = SidebarBar.statusRoom(column: column, lead: SidebarBar.margin, folded: folded)
-                #expect(SidebarBar.margin * 2 + room + SidebarBar.buttons(folded: folded) <= column)
-                // A dot always has its place.
-                #expect(room >= 24)
-            }
+        for column in stride(from: CGFloat(280), through: 420, by: 1) {
+            let folded = SidebarBar.foldsActions(column: column)
+            let room = SidebarBar.statusRoom(column: column, lead: SidebarBar.margin, folded: folded)
+            #expect(SidebarGrid.edge + room + SidebarBar.clear + SidebarBar.buttons(folded: folded) + SidebarBar.margin <= column)
+            // The Wi-Fi sign and a charging battery at 100 % (about 86) always have their place.
+            #expect(room >= 88)
         }
     }
 
-    /// An open iPhone Duo keeps New chat and Settings as buttons; a narrow iPad column puts them behind one ⋯.
-    @Test func actionsFoldOnlyOnANarrowIPadColumn() {
-        #expect(SidebarBar.foldsActions(column: 280, phone: false))
-        #expect(!SidebarBar.foldsActions(column: 320, phone: false))
-        #expect(!SidebarBar.foldsActions(column: 280, phone: true))
+    /// New chat and Settings share our ⋯ at the usual width, where iOS folded them by itself, and stand alone in a wide column.
+    @Test func actionsFoldUntilTheColumnIsWide() {
+        #expect(SidebarBar.foldsActions(column: 280))
+        #expect(SidebarBar.foldsActions(column: 320))
+        #expect(!SidebarBar.foldsActions(column: 420))
     }
 
     /// A windowed iPad's own buttons stand first in the bar: the status gives way, never below its dot.

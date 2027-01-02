@@ -2961,6 +2961,8 @@ extension Connection {
             rows += Self.harnessMoreProjects.filter { harnessRemoved[$0] == nil }.map {
                 WireConductorOverview(workspaceId: $0, name: Self.harnessProjectName($0), mainChatId: Self.harnessMainChat($0), total: 0, needsYou: 0, working: 0)
             }
+            // `-conductorOneNeeds`: one decision waits, not two.
+            if ProcessInfo.processInfo.arguments.contains("-conductorOneNeeds"), !rows.isEmpty { rows[0].needsYou = 1 }
             // The row's stack of agent cards, as the Mac sends it; with real agents (CONDUCTOR_STATES) the counts too.
             for i in rows.indices {
                 let open = ((try? await harnessConductorState(workspaceId: rows[i].workspaceId))?.sessions ?? [])
@@ -4209,7 +4211,9 @@ extension Connection {
         }
         // `-withBattery`: the Mac says its battery level.
         if ProcessInfo.processInfo.arguments.contains("-withBattery") {
-            c.battery = WireBattery(percent: 83, pluggedIn: false)
+            // `-batteryCharging 100`: that level, on power.
+            let level = UserDefaults.standard.integer(forKey: "batteryCharging")
+            c.battery = level > 0 ? WireBattery(percent: level, pluggedIn: true) : WireBattery(percent: 83, pluggedIn: false)
         }
         // `-withSaved`: two prompts set aside in the first chat.
         if ProcessInfo.processInfo.arguments.contains("-withSaved") {
