@@ -119,24 +119,33 @@ struct RequestSheet: View {
         _walk = State(initialValue: DecisionWalk(open, at: first?.id))
     }
 
+    private static let top = "top"
     private var several: Bool { walk.round.count > 1 }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if several, !walk.ended { steps }
-                ScrollView {
-                    Group {
-                        if walk.ended { end }
-                        else if let d = walk.current { step(d).id(d.id) }
-                        else { RequestCard(connection: connection, request: request) { _ in dismiss() } }
+                ScrollViewReader { page in
+                    ScrollView {
+                        Group {
+                            if walk.ended { end }
+                            else if let d = walk.current { step(d).id(d.id) }
+                            else { RequestCard(connection: connection, request: request) { _ in dismiss() } }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id(Self.top)
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // On the content itself: what a sheet shows gets nothing from the chat's or the list's own guard.
+                    .environment(\.answerRest, answerRest)
+                    .onScrollPhaseChange { _, phase in answerRest.scrolling = phase == .interacting || phase == .decelerating }
+                    // Another question opens at its top, however far down the one before was read. Only when another one comes:
+                    // nothing moves under who reads or writes. A permission, a key or a sign-in stays where it lands.
+                    .onChange(of: walk.cur) {
+                        if let d = walk.current, d.session.approval == nil { page.scrollTo(Self.top, anchor: .top) }
+                    }
                 }
-                // On the content itself: what a sheet shows gets nothing from the chat's or the list's own guard.
-                .environment(\.answerRest, answerRest)
-                .onScrollPhaseChange { _, phase in answerRest.scrolling = phase == .interacting || phase == .decelerating }
                 if several, !walk.ended { moves }
             }
             // Nothing glides: what is drawn is where it can be tapped.
@@ -201,6 +210,8 @@ struct RequestSheet: View {
                 Button("Next") { walk.goOn() }.accessibilityIdentifier("decision-next")
             }
         }
+        // The largest text has no room for both words: they get a little smaller, never a second line.
+        .lineLimit(1).minimumScaleFactor(0.5)
         .superFont(16, weight: .medium)
         .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).tint(Theme.textPrimary)
         .padding(.horizontal, 18).padding(.vertical, 8)

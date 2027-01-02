@@ -161,6 +161,10 @@ enum HarnessApprovals {
                           options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
         var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
         late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
+        // A command, then two questions longer than any screen; with `-decisionLate` another command 30 s after the sheet.
+        if args.contains("-decisionLong") {
+            return ([command] + longer(one) + (args.contains("-decisionLate") && passed > 30 ? [late] : [])).filter { !over.contains($0.approval?.requestId ?? $0.chatId) }
+        }
         if args.contains("-decisionPlain") { return technical(one).filter { !over.contains($0.chatId) } }
         if args.contains("-decisionMissing") { return missing(one).filter { !over.contains($0.chatId) } }
         if args.contains("-decisionPictures") { return pictured(one).filter { !over.contains($0.chatId) } }
@@ -168,6 +172,18 @@ enum HarnessApprovals {
         return all.filter { s in
             if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 6 { return false }
             return !over.contains(s.approval?.requestId ?? s.chatId)
+        }
+    }
+
+    private static func longer(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
+        ["first", "second"].enumerated().map { i, word in
+            var s = one("g\(i)", "The \(word) long one", 261 + i, 20 - Double(i) * 10, "backend")
+            s.askAt = began.timeIntervalSince1970 * 1000 - (20 - Double(i) * 10) * 60_000
+            let why = (1...14).map { "\($0). The sorter keeps rows in the order they arrive, so `compareRows()` has to look at the row number when two names are equal." }
+            s.ask = .init(question: why.joined(separator: "\n") + "\n\nChange the \(word) list?", multiple: false,
+                          options: [.init(label: "Change the \(word)", hint: nil), .init(label: "Leave the \(word)", hint: nil)],
+                          plain: "The \(word) list sometimes swaps two lines. Yes stops it.")
+            return s
         }
     }
 

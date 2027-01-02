@@ -162,6 +162,92 @@ final class DecisionsUITests: XCTestCase {
         shot("\(name)plain-4-without")
     }
 
+    private func drag(_ dy: CGFloat, _ times: Int) {
+        let c = app.drawn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        for _ in 0..<times { c.press(forDuration: 0.05, thenDragTo: c.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .default, thenHoldForDuration: 0.1) }
+        sleep(1)
+    }
+    private func openLong(_ extra: [String] = []) -> String {
+        let big = env["BIG"] == "1"
+        open(["-decisionLong"] + extra + (big ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []), pictures: true)
+        return big ? "big-" : ""
+    }
+
+    /// The next question opens at its top, its summary in sight, however far down the one before was read: after Later, after
+    /// Back and after an answer. A permission request stays as it was: where it lands is only written down here.
+    func testTheNextQuestionOpensAtItsTop() {
+        let name = openLong()
+        var top: CGFloat { any("decision-count").frame.maxY }
+        func opensAtTop(_ word: String, _ want: String, _ how: String) {
+            XCTAssertEqual(count, want, how)
+            let plain = inSheet("ask-plain").firstMatch
+            XCTAssertTrue(plain.label.hasPrefix("The \(word) list"), how)
+            XCTAssertGreaterThanOrEqual(plain.frame.minY, top, "\(how): its summary is below the bar at the top")
+            XCTAssertLessThan(plain.frame.minY, app.buttons["decision-later"].firstMatch.frame.minY, how)
+            shot("\(name)top-\(how)")
+        }
+        let back = app.buttons["decision-back"].firstMatch, later = app.buttons["decision-later"].firstMatch
+        XCTAssertLessThanOrEqual(back.frame.height, later.frame.height + 1, "Back is on one line, as Later")
+        for b in [back, later] {
+            XCTAssertGreaterThanOrEqual(b.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(b.frame.minX, 0)
+            XCTAssertLessThanOrEqual(b.frame.maxX, app.drawn.frame.maxX)
+        }
+        XCTAssertLessThan(back.frame.maxX, later.frame.minX)
+        XCTAssertTrue(app.buttons["Allow"].firstMatch.waitForExistence(timeout: 5))
+        later.tap(); sleep(1)
+        opensAtTop("first", "Decision 2 of 3", "from-a-permission")
+        drag(-250, 4)
+        XCTAssertLessThan(inSheet("ask-plain").firstMatch.frame.maxY, top, "read on, the summary is out of sight")
+        shot("\(name)read-down")
+        later.tap(); sleep(1)
+        opensAtTop("second", "Decision 3 of 3", "later")
+        drag(-250, 4)
+        back.tap(); sleep(1)
+        opensAtTop("first", "Decision 2 of 3", "back")
+        let option = app.reveal(inSheet("ask-option").firstMatch, swipes: 20)
+        sleep(1)
+        option.tap(); sleep(3)
+        opensAtTop("second", "Decision 3 of 3", "answer")
+        drag(-250, 4)
+        back.tap(); sleep(1)
+        drag(-250, 4)
+        back.tap(); sleep(1)
+        XCTAssertEqual(count, "Decision 1 of 3")
+        let allow = app.buttons["Allow"].firstMatch
+        XCTAssertTrue(allow.exists)
+        print("PERMISSION-PLACE \(name) allow \(allow.frame) bar \(top)")
+        shot("\(name)permission-after-back")
+    }
+
+    /// Nothing scrolls by itself while the same question is on screen: not when the list updates, not while an answer is typed.
+    func testTheQuestionStaysWhereItIsRead() {
+        let name = openLong(["-decisionLate"])
+        app.buttons["decision-later"].firstMatch.tap(); sleep(1)
+        drag(-200, 2)
+        let was = inSheet("ask-original").firstMatch.frame
+        XCTAssertEqual(count, "Decision 2 of 3")
+        let end = Date().addingTimeInterval(50)
+        while Date() < end, count == "Decision 2 of 3" { usleep(300_000) }
+        XCTAssertEqual(count, "Decision 2 of 4", "something new waits")
+        sleep(3)
+        XCTAssertEqual(inSheet("ask-original").firstMatch.frame, was, "the list updated, the words stand still")
+        let other = app.reveal(app.buttons["decision-other"].firstMatch, swipes: 20)
+        sleep(1)
+        other.tap()
+        let own = any("decision-own")
+        XCTAssertTrue(own.waitForExistence(timeout: 4))
+        own.typeText("After")
+        waitUntilStill(own)
+        let typed = own.frame
+        sleep(5)
+        XCTAssertEqual(own.frame, typed, "nor while an answer is typed")
+        own.typeText(" lunch")
+        XCTAssertEqual(own.value as? String, "After lunch")
+        XCTAssertEqual(count, "Decision 2 of 4")
+        shot("\(name)typing")
+    }
+
     /// Questions about something to look at (2027-01-01, "images should be attached no?"): pictures above the options or
     /// each with its own; a tap enlarges and answers nothing. `TEST_RUNNER_ONLY_DRAW=1` for an older build.
     func testQuestionsWithPictures() {
