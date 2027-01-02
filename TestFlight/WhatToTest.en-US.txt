@@ -1,28 +1,24 @@
-What to test in 1.1.2
+What to test in 1.1.3
 
-The Apple Watch app no longer crashes when your iPhone answers.
+Please also install Superagent 2.1.39-beta.2 or newer on the Mac. The new Live Activity needs both.
 
-Everything else is as in 1.1.1: the message box is back to the compact one, and opening a chat or the Conductor no longer crashes the app. That could happen right after it connected to the Mac. It replaces 1.0.20 and 1.0.21, which are withdrawn, and contains what they brought, except the glass message box. Use the newest Superagent beta on the Mac.
+Live Activity
+- It now shows all your agents at a glance: how many work, what waits for you, each project with its icon, and your Mac with online or offline, battery, CPU usage and the time of its last report.
+- It can start by itself. Open the app once, close it, then let an agent work on the Mac: the card should appear after a while. After the update, a card that was already there may say "Open to check" until you open the app.
+- Tap it when several things wait: they should open one after another.
+- Project names and icons can be read while the phone is locked. Settings → Widgets & Live Activity turns them off. Agent titles are off until you turn them on.
 
-First, please check
-- On an Apple Watch: open Superagent with the iPhone nearby and wait for your agents to load. It should stay open. Refresh, and send a message to an agent.
-- The message box: type, dictate, attach a picture, and send, with the keyboard open and closed.
-- Open the app, let it connect, and open your longest conversations. It should stay open. Scroll, type, turn the device, and open the keyboard.
-- If it still closes by itself, open it again and send the report it offers.
+Widgets
+- The Home Screen and Lock Screen widgets show the same numbers and words as the Live Activity. Try the small, medium and large sizes. Old numbers should look old, with their time.
 
-New since 1.0.19, on iPhone and iPad
-- A taller Live Activity with counts and a short summary. Agent titles on it are off by default: Settings → Widgets & Live Activity. Titles can be read while the phone is locked. A card that disappeared by itself should come back when you open the app while agents are working.
-- With more than one Conductor, the share sheet opens on the list first.
-- Allow is always on the right.
-- A Wi-Fi sign shows when the device reaches the Mac over the same Wi-Fi.
-- Start session now works for a project in another workspace. If a start fails, the app should say so.
-- Reports after a crash or a freeze reach your Mac more reliably.
+Decisions
+- A technical question starts with a short summary in plain words. The original question must always stand below it, in full.
+- Pictures stand with their own option. A picture that cannot be shown keeps its place.
+- Try the decision card with the largest text size.
 
-New on iPad
-- When something waits for your answer, it stands above the message box of the Conductor's chat, also with the agents beside it.
-- Quick search (⌘K on a keyboard): pick a chat, and the cursor should be in its message box.
-- Search is a round button at the top right of the sidebar, and the top is tidier.
-- In the narrow Agents column, the card of a working agent shows its progress in %.
+iPad
+- The top of the sidebar is tidier, with search always at the top right.
+- Quick search (⌘K on a keyboard): pick a chat and type at once. The cursor should be in its message box, and no letters should get lost. Scroll the list with a finger: it should stay where you left it.
 
 Please also check light and dark appearance, larger text, and VoiceOver.
 
