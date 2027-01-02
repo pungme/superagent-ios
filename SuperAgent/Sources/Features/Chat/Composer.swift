@@ -106,6 +106,8 @@ struct Composer: View {
 
     /// The Mac's prompt library; nil from a Mac without one, and then nothing of it shows.
     var library: PromptLibrary? = nil
+    /// Whose icon stands above the + while the message is tall; nil shows none.
+    var recipient: ComposerRecipient? = nil
 
     /// Owned by ChatView. The chat needs to know when the keyboard is up: it
     /// gives the docked page's room back to the transcript, pauses the mirror,
@@ -1125,6 +1127,10 @@ struct Composer: View {
         }
     }
 
+    @ViewBuilder private var recipientIcon: some View {
+        if var r = recipient { let _ = r.well = well; r.equatable() }
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             if !heldSends.isEmpty {
@@ -1489,6 +1495,7 @@ struct Composer: View {
                 }
                 }
             }
+            .overlay(alignment: .leading) { recipientIcon }
             .padding(.horizontal, closeRow ? 8 : 12)
 
             // Every pill belongs to the same strip. Memory used to sit outside

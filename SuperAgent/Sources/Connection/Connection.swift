@@ -310,6 +310,9 @@ final class Connection {
     /// Each Conductor's Answers (Off / Obvious) as last heard from the Mac, by project: every
     /// `conductor.get` refreshes it, so the composer pill and Settings follow a flip made on the Mac.
     var conductorAnswers: [String: Bool] = [:]
+    /// The icon its Conductor gave each agent, by chat, from every answer that carries them: an agent's own chat has no
+    /// other word of it. None yet: the guess from its title (AgentTopic.of), as in the lists.
+    private(set) var agentIcons: [String: String] = [:]
     @ObservationIgnored var harnessSelfAnswer: [String: Bool] = [:]
     @ObservationIgnored var harnessChurn = 0
     struct HarnessAgentEdit { var hand: WireConductorSession.Hand?; var keepOff: Bool?; var keepUntilDone: Bool? }
@@ -2747,6 +2750,7 @@ extension Connection {
             st.selfAnswer = harnessSelfAnswer[workspaceId] ?? false
             noteAnswers(workspaceId, st.selfAnswer)
             noteAskCards(st.sessions)
+            noteIcons(st.sessions.map { ($0.chatId, $0.icon) })
             return st
         }
         var state = try await rpc("conductor.get", .object(["workspaceId": .string(workspaceId), "decisions": .number(Double(WireDecisions.version))]), as: WireConductorState.self)
@@ -2754,7 +2758,15 @@ extension Connection {
         state.decisions?.open.removeAll { bulkDelete.hiddenIds.contains($0.chatId) }
         noteAnswers(workspaceId, state.selfAnswer)
         noteAskCards(state.sessions)
+        noteIcons(state.sessions.map { ($0.chatId, $0.icon) })
         return state
+    }
+
+    /// Written only when one changed: this is heard every few seconds.
+    func noteIcons(_ heard: [(chatId: String, icon: String?)]) {
+        var next = agentIcons
+        for h in heard { next[h.chatId] = h.icon }
+        if next != agentIcons { agentIcons = next }
     }
 
     private func noteAnswers(_ workspaceId: String, _ on: Bool?) {
@@ -2996,7 +3008,9 @@ extension Connection {
     private func askOverview() async -> [WireConductorOverview]? {
         guard conductorLevel >= 2 else { return nil }
         struct R: Decodable { var projects: [WireConductorOverview] }
-        return (try? await rpc("conductor.overview", as: R.self))?.projects
+        let rows = (try? await rpc("conductor.overview", as: R.self))?.projects
+        noteIcons((rows ?? []).flatMap { $0.agents ?? [] }.map { ($0.chatId, $0.icon) })
+        return rows
     }
 
     /// The rows read from the chat list alone: what the phone knows without asking (and while the Mac is away).
