@@ -259,6 +259,119 @@ struct ReturnKeyTests {
         #expect(box.field.text == "n")
     }
 
+    // MARK: an older copy of the text, written into the field without a word when the app is left
+
+    /// Types `text`, a letter at a time, each one in the field before the next.
+    private func type(_ text: String, into box: Box) {
+        var shown = box.field.text ?? ""
+        for c in text { box.press(.letter(c)); shown.append(c); box.shows(shown) }
+    }
+
+    /// The older copy, and the next letter at a cursor inside it.
+    private func showsOlder(_ text: String, cursor: Int, in box: Box) {
+        box.field.text = text
+        box.field.selectedRange = NSRange(location: cursor, length: 0)
+        NotificationCenter.default.post(name: UITextView.textDidChangeNotification, object: box.field)
+    }
+
+    @Test func lettersTypedOnAnOlderCopyAreNotSentAndNothingIsLost() {
+        let box = Box()
+        type("leaving b n", into: box)
+        box.press("ow")
+        showsOlder("leavinog", cursor: 7, in: box)
+        #expect(box.field.text == "leaving b no")
+        box.shows("leaving b now")
+        box.pressReturn()
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "leaving b now")
+        box.pressReturn()
+        #expect(box.sent == ["leaving b now"], "held once")
+    }
+
+    @Test func theCursorOfAnOlderCopyDoesNotMixTheLetters() {
+        let box = Box()
+        type("some more wor", into: box)
+        box.press("ds")
+        // First the older cursor, then the older text, then a letter in it.
+        box.field.selectedRange = NSRange(location: 5, length: 0)
+        showsOlder("some mord", cursor: 9, in: box)
+        #expect(box.field.text == "some more word")
+        box.field.selectedRange = NSRange(location: 5, length: 0)
+        #expect(box.field.selectedRange.location == 14)
+        box.shows("some more words")
+        box.pressReturn()
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "some more words")
+    }
+
+    @Test func anArrowStillMovesTheCursorAmongFastLetters() {
+        let box = Box()
+        type("abd", into: box)
+        box.press(.move)
+        box.field.selectedRange = NSRange(location: 2, length: 0)
+        #expect(box.field.selectedRange.location == 2)
+        box.press("c")
+        showsOlder("abcd", cursor: 3, in: box)
+        box.pressReturn()
+        #expect(box.sent == ["abcd"])
+    }
+
+    @Test func aReturnThatWaitsIsHeldWhenAnOlderCopyShowsUp() async {
+        let box = Box()
+        type("leaving b n", into: box)
+        box.press("ow"); box.pressReturn()
+        showsOlder("leavingo", cursor: 8, in: box)
+        box.shows("leaving b now")
+        await box.still()
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "leaving b now")
+    }
+
+    @Test func anOlderCopyBeforeReturnIsNotSent() {
+        let box = Box()
+        type("leaving b now", into: box)
+        box.field.text = "leaving"
+        box.pressReturn()
+        #expect(box.sent.isEmpty)
+        #expect(box.field.text == "leaving b now")
+    }
+
+    @Test func anOlderCopyOfASentMessageDoesNotJoinTheNextOne() {
+        let box = Box()
+        type("leaving d now", into: box)
+        box.pressReturn()
+        box.press("x")
+        box.shows("leaving d nx")
+        #expect(box.sent == ["leaving d now"])
+        #expect(box.field.text == "x")
+    }
+
+    @Test func wordsTheAppPutsBackAreNotAnOlderCopy() {
+        let box = Box()
+        type("look at this", into: box)
+        box.pressReturn()
+        // Its file did not reach the Mac.
+        box.field.text = "look at this"
+        box.press("x"); box.shows("look at thisx")
+        #expect(box.field.text == "look at thisx")
+    }
+
+    @Test func accentsDashesDeletionsAndRetypingAreNotAnOlderCopy() {
+        let box = Box()
+        type("caf", into: box)
+        box.press(.option); box.shows("caf´"); box.press("e"); box.shows("café")
+        #expect(box.field.text == "café")
+        box.press("-"); box.shows("café-"); box.press("-"); box.shows("café—")
+        #expect(box.field.text == "café—")
+        box.press(.deletion); box.shows("café"); box.press("s"); box.shows("cafés")
+        #expect(box.field.text == "cafés")
+        // Cleared by the Send button, and the same word again.
+        box.field.text = ""
+        type("caf", into: box)
+        box.pressReturn()
+        #expect(box.sent == ["caf"])
+    }
+
     // MARK: nothing is kept of a field that was left
 
     @Test func leavingTheFieldLetsGoOfItAndOfItsSend() {

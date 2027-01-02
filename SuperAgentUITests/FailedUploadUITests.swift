@@ -1,0 +1,51 @@
+import XCTest
+
+/// A file that does not reach the Mac (`-uploadFails`, with a made-up file in the box): the message comes back whole.
+final class FailedUploadUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private var field: XCUIElement { app.descendants(matching: .any)["composer-field"].firstMatch }
+    private var box: String { field.value as? String ?? "" }
+
+    func testTheWordsComeBackWithTheFile() {
+        open(after: 2)
+        app.typeText("look at this")
+        app.buttons["Send"].firstMatch.tap()
+        expect("look at this")
+    }
+
+    func testWhatWasTypedSinceStays() {
+        open(after: 12)
+        app.typeText("look at this")
+        app.buttons["Send"].firstMatch.tap()
+        field.tap()
+        app.typeText("and then")
+        XCTAssertEqual(box, "and then", "too slow a run: the upload failed before the words were typed")
+        expect("look at this\n\nand then")
+        // The notice takes the cursor while it is up; after it, typing goes on behind the words typed since.
+        app.alerts["Couldn't send"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+        app.typeText(" that")
+        XCTAssertEqual(box, "look at this\n\nand then that")
+    }
+
+    private func open(after seconds: Int) {
+        app = XCUIApplication()
+        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects", "-draft:c1", "", "-withFile", "-uploadFails", "\(seconds)"]
+        app.launch()
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        field.tap()
+    }
+
+    private var file: XCUIElement { app.staticTexts["notes.txt"].firstMatch }
+
+    private func expect(_ words: String) {
+        let back = XCTNSPredicateExpectation(predicate: NSPredicate { [unowned self] _, _ in self.box == words }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [back], timeout: 25), .completed, "box: \(box)")
+        XCTAssertTrue(file.exists, "the file is back too")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'look at this'")).count, 0, "nothing was sent")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "upload-failed"; shot.lifetime = .keepAlways
+        add(shot)
+    }
+}

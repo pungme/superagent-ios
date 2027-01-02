@@ -1191,6 +1191,8 @@ struct ChatView: View {
             },
             findFiles: connection.historyLevel >= 1 && !workspace.isBrowser && !workspace.isComputer
                 ? { [connection, id = chat.id] q in await connection.mentionFiles(chatId: id, query: q) } : nil,
+            wordsBack: connection.wordsBack[chat.id],
+            onWordsTaken: { connection.wordsBack[chat.id] = nil },
             editing: editing,
             onEditText: { text in
                 guard var e = editing, e.text != text else { return }
@@ -1548,6 +1550,8 @@ struct ChatView: View {
             // agent, the keyboard is yours to call up again with a tap.
             if !openedOnce, !Self.visited.contains(chat.id) { openedOnce = true; focusForKeyboard() }
             #if DEBUG
+            // `-withFile`: a made-up file waiting in the composer.
+            if ProcessInfo.processInfo.arguments.contains("-withFile"), files.isEmpty { files = [PickedFile(name: "notes.txt", data: Data("made up".utf8))] }
             // `-withAttachments`: three pictures waiting in the composer (wide, tall, square), to check its row.
             if ProcessInfo.processInfo.arguments.contains("-withAttachments"), attachments.isEmpty {
                 let square = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 600)).jpegData(withCompressionQuality: 0.9) { ctx in
@@ -1937,12 +1941,11 @@ struct ChatView: View {
                     }
                     let joined = (text.isEmpty ? "" : text + "\n\n") + lines.joined(separator: "\n")
                     send(text: joined, fromComposer: fromComposer, filesHandled: true)
-                } catch let e as RpcError {
-                    files = picked
-                    error = e.message
                 } catch let e {
-                    files = picked
-                    error = e.localizedDescription
+                    // The message as it was, before whatever was written and added since.
+                    files = picked + files
+                    connection.wordsBack[chat.id] = DraftSync.putBack(connection.wordsBack[chat.id] ?? "", before: text)
+                    error = (e as? RpcError)?.message ?? e.localizedDescription
                 }
             }
             return

@@ -344,6 +344,9 @@ final class Connection {
     /// reconnect) still counts as hearing them.
     struct RemoteDraft: Equatable, Sendable { var text: String; var n: Int }
     private(set) var remoteDrafts: [String: RemoteDraft] = [:]
+    /// Words of messages whose file did not reach the Mac, by chat, until the chat's box has taken them back. Here and not
+    /// in the chat's view, which can be gone by then.
+    var wordsBack: [String: String] = [:]
     /// What each conversation has open in the Mac's simulator pane.
     private(set) var simulators: [String: WireSimulator] = [:]
     /// Remote control, as the Mac last said (nil until it says, or when it is off).
@@ -2574,6 +2577,11 @@ extension Connection {
         struct UploadResult: Decodable { var path: String?; var frames: [String]? }
         let chunkSize = 480_000
         let chunks = max(1, (data.count + chunkSize - 1) / chunkSize)
+        #if DEBUG
+        // `-uploadFails <seconds>`: the link gives up after that long.
+        let fails = UserDefaults.standard.double(forKey: "uploadFails")
+        if fails > 0 { try await Task.sleep(for: .seconds(fails)); throw RpcError(code: "timeout", message: "The Mac did not take the file.") }
+        #endif
         guard chunks <= 64 else { throw RpcError(code: "bad-params", message: "That file is too big to send (25 MB is the ceiling).") }
         let id = UUID().uuidString
         var done: UploadResult?

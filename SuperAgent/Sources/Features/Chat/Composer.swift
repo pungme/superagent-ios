@@ -82,6 +82,9 @@ struct Composer: View {
     var onUntilDone: (Bool) -> Void = { _ in }
     /// The Mac's files for what follows an @; nil from a Mac that cannot be asked.
     var findFiles: ((String) async -> [String])? = nil
+    /// Words of a message that did not go after all, for the box to take back.
+    var wordsBack: String? = nil
+    var onWordsTaken: () -> Void = {}
     /// The sent message being changed: its words are in the box, the draft waits beside it.
     var editing: EditTarget? = nil
     var onEditText: (String) -> Void = { _ in }
@@ -1052,6 +1055,26 @@ struct Composer: View {
         Haptics.tap()
     }
 
+    /// A message whose file did not reach the Mac: its words come back, and the cursor stays where one is typing.
+    private func takeWordsBack() {
+        guard let words = wordsBack, !words.isEmpty else { return }
+        onWordsTaken()
+        if editing != nil {
+            // The box holds the message being changed; the draft waits beside it.
+            beforeEdit = DraftSync.putBack(words, before: beforeEdit)
+            UserDefaults.standard.set(beforeEdit, forKey: Self.draftKey(chatID))
+            return
+        }
+        let was = draft, at = ReturnKey.offsets(of: selection, in: was)?.upperBound ?? was.count
+        let new = DraftSync.putBack(words, before: was)
+        // Dictation writes the box anew from what was there when it began.
+        if dictation.listening { dictationBase = DraftSync.putBack(words, before: dictationBase) }
+        draft = new
+        let cursor = DraftSync.normalized(was).isEmpty ? new.count : new.count - was.count + at
+        selection = TextSelection(insertionPoint: new.index(new.startIndex, offsetBy: cursor))
+        saveDraft()
+    }
+
     private func holdForLater() {
         guard pastesLoading == 0, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !agents.wrappedValue.isEmpty else { return }
         // Nothing running to wait for → just send it now. (The Mac applies the
@@ -1520,7 +1543,7 @@ struct Composer: View {
         .onGeometryChange(for: Bool.self) { proxy in
             proxy.size.width > 0 && proxy.size.width < Self.snugWidth
         } action: { if snug != $0 { snug = $0 } }
-        .onAppear { loadDraft(); pasteboardHasImages = UIPasteboard.general.hasImages }
+        .onAppear { loadDraft(); takeWordsBack(); pasteboardHasImages = UIPasteboard.general.hasImages }
         .onDisappear { saveDraft() }
         .sheet(isPresented: $showLibrary) {
             if let shown = library ?? opened {
@@ -1538,6 +1561,7 @@ struct Composer: View {
         // Reused across a chat switch: keep the old chat's words, load the new
         // chat's. (id is set on ChatView today, so this is belt-and-braces.)
         .onChange(of: remoteDraft) { _, r in applyRemoteDraft(r) }
+        .onChange(of: wordsBack) { _, _ in takeWordsBack() }
         .onChange(of: chatID) { old, _ in
             draftPush?.cancel()
             blanks = []

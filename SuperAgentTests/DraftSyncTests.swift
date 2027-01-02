@@ -67,4 +67,15 @@ struct MessageOriginTests {
     @Test func anOlderMessageKeepsTheOldWording() {
         #expect(MessageOrigin.label(forMessage: "L-5E2AF2D5") == "from \(thisDevice)")
     }
+
+    // A message whose file did not reach the Mac.
+    @Test func wordsThatDidNotGoComeBackBeforeWhatWasWrittenSince() {
+        #expect(DraftSync.putBack("look at this", before: "") == "look at this")
+        #expect(DraftSync.putBack("look at this", before: " \n") == "look at this")
+        #expect(DraftSync.putBack("look at this", before: "and th") == "look at this\n\nand th")
+        // A file alone had no words.
+        #expect(DraftSync.putBack("", before: "and th") == "and th")
+        // Two that failed, the later one first.
+        #expect(DraftSync.putBack("one", before: DraftSync.putBack("two", before: "three")) == "one\n\ntwo\n\nthree")
+    }
 }

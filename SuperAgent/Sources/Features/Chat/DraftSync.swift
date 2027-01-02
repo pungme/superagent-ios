@@ -32,6 +32,12 @@ enum DraftSync {
         return .keepAndPush
     }
 
+    /// Words that did not go back into the box, before anything written since.
+    static func putBack(_ words: String, before written: String) -> String {
+        guard !normalized(words).isEmpty else { return written }
+        return normalized(written).isEmpty ? words : words + "\n\n" + written
+    }
+
     private static func syncedKey(_ chatID: String) -> String { "draftSynced:" + chatID }
 
     /// What the Mac holds for this chat, as far as this phone knows. Empty

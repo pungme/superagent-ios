@@ -271,6 +271,12 @@ struct LettersOnTheWay {
     private var cut = false
     /// The field at its last change.
     private var known = LettersOnTheWay.Field()
+    /// What the field showed in the last moments, oldest first: an older copy of the text is known by it.
+    private var recent: [(field: LettersOnTheWay.Field, at: Date)] = []
+    /// When an older copy was last undone: the older place of the cursor comes after it.
+    private var undone = Date.distantPast
+    /// When a shortcut that can move the cursor was last pressed.
+    private var steered = Date.distantPast
     private var editing = false
     private var watching = false
     private var lastMoved = Date.distantPast
@@ -301,12 +307,13 @@ struct LettersOnTheWay {
         if let field, field.delegate === stay { field.delegate = stay.original }
         if let observer { NotificationCenter.default.removeObserver(observer) }
         stay.returnHeld = nil
-        observer = nil; field = nil; waiting = []; cut = false
+        observer = nil; field = nil; waiting = []; cut = false; recent = []
         send = { _ in false }
         forget()
     }
 
     func typed(_ press: KeyPress) {
+        if !press.modifiers.isDisjoint(with: [.command, .control, .option]) { steered = .now }
         guard press.modifiers.isDisjoint(with: [.command, .control]), let c = press.characters.first,
               let code = c.unicodeScalars.first?.value else { return }
         let deletion = code == 0x7F || code == 0x08, arrow = (0xF700...0xF703).contains(code)
@@ -330,6 +337,7 @@ struct LettersOnTheWay {
         stay.returnHeld = .now
         // A held Return sends once, not once per repeat.
         guard field != nil, shift || !again else { return }
+        undoOlderCopy()
         if letters.keys.isEmpty, waiting.isEmpty { perform(shift); return }
         // Composed input can change more than once for a key: there the field has to be still.
         waiting.append((shift, composes ? .max : letters.keys.count))
@@ -396,6 +404,7 @@ struct LettersOnTheWay {
 
     /// The field is still: what was on its way has come, or never will.
     private func finish() {
+        undoOlderCopy()
         // Changed by the app meanwhile (there is no notification of that): not what the person wrote.
         if let field, !composes, field.text != known.text { cut = true }
         while let first = waiting.first {
@@ -419,11 +428,16 @@ struct LettersOnTheWay {
         lastMoved = .now
         let now = Self.state(of: field), old = known
         known = now
+        defer { remember() }
         // The end of half an accent changes nothing one sees.
         guard now.text != old.text else { letters.doubt(); return }
         if composes { letters.changedByOne(); return }
         if field.markedTextRange != nil { letters.doubt() }
-        if !typedOn(from: old, to: now) {
+        if let whole = typedOnOlderCopy(from: old, to: now) {
+            undone = .now
+            show(whole)
+            if waiting.isEmpty { cut = true } else { hold() }
+        } else if !typedOn(from: old, to: now) {
             let change = letters.changed(from: old, to: now)
             if change.lost { cut = true }
             if let first = waiting.first, first.letters < change.taken.count {
@@ -434,6 +448,62 @@ struct LettersOnTheWay {
             }
         }
         if letters.keys.isEmpty { dropped = false }
+    }
+
+    private func remember() {
+        recent.removeAll { Date.now.timeIntervalSince($0.at) > 2 }
+        if !known.text.isEmpty, recent.last?.field != known { recent.append((known, .now)) }
+    }
+
+    /// The field after the last letter, with the cursor where that letter left it.
+    private func asTyped(_ field: LettersOnTheWay.Field) -> LettersOnTheWay.Field {
+        guard let last = recent.last, last.field.text == field.text, Date.now.timeIntervalSince(last.at) < 2 else { return field }
+        return last.field
+    }
+
+    /// When the app is left in the middle of fast typing, SwiftUI can write a copy of the text into the field that is some
+    /// letters old, and first the cursor of that copy; nothing tells of the text. Seen before the next letter: the field is
+    /// put back as it was.
+    private func undoOlderCopy() {
+        guard !editing, !composes, let field, field.markedTextRange == nil, field.text != known.text, isRecent(field.text) else { return }
+        undone = .now
+        show(asTyped(known))
+        if !known.text.isEmpty { cut = true }
+    }
+
+    private func isRecent(_ text: String) -> Bool {
+        recent.contains { $0.field.text == text && Date.now.timeIntervalSince($0.at) < 2 }
+    }
+
+    /// Seen with the next letter already in the old copy: what the field was, with that letter. Nil when it is not that.
+    private func typedOnOlderCopy(from old: LettersOnTheWay.Field, to new: LettersOnTheWay.Field) -> LettersOnTheWay.Field? {
+        guard field?.markedTextRange == nil, new.selection.length == 0, NSMaxRange(new.selection) <= (new.text as NSString).length,
+              NSMaxRange(old.selection) <= (old.text as NSString).length else { return nil }
+        let without = (old.text as NSString).replacingCharacters(in: old.selection, with: "")
+        var typed = ""
+        for (at, key) in letters.keys.enumerated() {
+            // The next keys' letters end at the cursor, and what is left without them was there a moment ago.
+            var signs = ""
+            switch key {
+            case .letter(let c): signs = String(c)
+            case .shifted: signs = key.adds ?? (at == 0 ? new.before.map(String.init) ?? "" : "")
+            case .option, .deletion, .move: return nil
+            }
+            guard !signs.isEmpty else { return nil }
+            typed += signs
+            let range = NSRange(location: new.selection.location - typed.utf16.count, length: typed.utf16.count)
+            guard range.location >= 0 else { return nil }
+            guard (new.text as NSString).substring(with: range) == typed else { continue }
+            let base = (new.text as NSString).replacingCharacters(in: range, with: "")
+            if base == old.text || base == without { return nil }
+            guard isRecent(base) else { continue }
+            let old = asTyped(old)
+            letters.take(at + 1)
+            for i in waiting.indices { waiting[i].letters -= min(at + 1, waiting[i].letters) }
+            return .init(text: (old.text as NSString).replacingCharacters(in: old.selection, with: typed),
+                         selection: NSRange(location: old.selection.location + typed.utf16.count, length: 0))
+        }
+        return nil
     }
 
     /// The first letter after a Return that still waits, where an accent or a correction left the count behind: everything
@@ -489,7 +559,10 @@ struct LettersOnTheWay {
             if cut { hold(); return field }
             editing = true
             defer { editing = false }
-            return send(field.text) ? .init() : field
+            guard send(field.text) else { return field }
+            // It can come back whole, when its file did not reach the Mac.
+            recent.removeAll { $0.field.text == field.text }
+            return .init()
         }
     }
 
@@ -500,8 +573,30 @@ struct LettersOnTheWay {
         Haptics.warning()
     }
 
+    /// The cursor of an older copy, and not somebody's: a place it had a moment ago, with no key for it, as the app is left
+    /// or faster after a letter than a hand.
+    private func isOlderCursor(_ selection: NSRange) -> Bool {
+        let now = Date.now
+        guard !composes, field?.markedTextRange == nil, letters.keys.first != .move, now.timeIntervalSince(steered) > 0.5,
+              let last = recent.last, last.field.text == known.text, last.field.selection != selection,
+              recent.contains(where: { $0.field.selection == selection && now.timeIntervalSince($0.at) < 2 }) else { return false }
+        return now.timeIntervalSince(undone) < 1 || now.timeIntervalSince(last.at) < 0.1 || UIApplication.shared.applicationState != .active
+    }
+
     private func cursorMoved() {
-        guard !editing, let field, field.text == known.text, field.selectedRange != known.selection else { return }
+        guard !editing, let field else { return }
+        guard field.text == known.text else {
+            // A letter says so itself in this same turn; an older copy of the text never does.
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in MainActor.assumeIsolated { self?.undoOlderCopy() } }
+            return
+        }
+        guard field.selectedRange != known.selection else { return }
+        if isOlderCursor(field.selectedRange) {
+            let typed = asTyped(known)
+            edit { $0.selectedRange = typed.selection }
+            cut = true
+            return
+        }
         known = Self.state(of: field)
         let arrows = letters.moved()
         // Moved by hand: where the letters still to come belong is not known.
