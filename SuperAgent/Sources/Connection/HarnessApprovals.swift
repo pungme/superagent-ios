@@ -165,6 +165,19 @@ enum HarnessApprovals {
         if args.contains("-decisionLong") {
             return ([command] + longer(one) + (args.contains("-decisionLate") && passed > 30 ? [late] : [])).filter { !over.contains($0.approval?.requestId ?? $0.chatId) }
         }
+        // `-decisionSwipe`: two commands alike, the key, a question with several answers, the merge.
+        if args.contains("-decisionSwipe") {
+            let alike = [("w1", "Old exports", 20.0), ("w2", "New exports", 15.0)].enumerated().map { i, x in
+                var s = one(x.0, x.1, 222 + i, ago: x.2, icon: "backend")
+                s.approval = .init(requestId: "gate-\(x.0)", preview: "ls -la exports/\(i + 1)", line: "Wants to run: ls -la exports/\(i + 1)", toolName: "Bash")
+                return s
+            }
+            var many = one("w3", "Invoice export", 224, ago: 12, icon: "backend")
+            many.askAt = began.timeIntervalSince1970 * 1000 - 12 * 60_000
+            many.ask = .init(question: "Which columns should the export have?", multiple: true,
+                             options: [O(label: "Date"), O(label: "Amount"), O(label: "Country")])
+            return (alike + [key, many, merge]).filter { !over.contains($0.approval?.requestId ?? $0.chatId) }
+        }
         if args.contains("-decisionPlain") { return technical(one).filter { !over.contains($0.chatId) } }
         if args.contains("-decisionMissing") { return missing(one).filter { !over.contains($0.chatId) } }
         if args.contains("-decisionPictures") { return pictured(one).filter { !over.contains($0.chatId) } }

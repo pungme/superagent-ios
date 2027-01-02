@@ -69,6 +69,17 @@ final class AnswerRest {
         if !scrolled, mark != nil { wait(for: key) }
     }
 
+    /// A card is under a finger that moves it sideways, or still on its way: nothing is answered, whoever asks.
+    var held = false
+    /// Another card came to stand here, or the same one came back to its place: the half second starts now, however long
+    /// ago it was first drawn beside the other. The page that scrolled may be gone without a word.
+    func arrived(now: Date = Date()) {
+        scrolling = false
+        (arrivedAt, changedAt) = (now, now)
+        wait(for: Self.all)
+    }
+    private var arrivedAt = Date.distantPast
+
     /// What the list holds changed while a finger moves it: a card may have come or changed place under cover of the scroll.
     func changed(now: Date = Date()) { if scrolling { changedAt = now; wait(for: Self.all) } }
 
@@ -115,6 +126,7 @@ final class AnswerRest {
         return yes
     }
     private func decides(_ key: String, now: Date, down: Date?) -> Bool {
+        guard !held, min(now, down ?? now).timeIntervalSince(arrivedAt) >= Self.rest else { return false }
         guard let s = seen[key] else { return true }
         if s.mark != nil, unshown[key] != nil || unshown[Self.all] != nil { return false }
         guard min(now, down ?? now).timeIntervalSince(max(s.since, changedAt, settledAt)) >= Self.rest else { return false }

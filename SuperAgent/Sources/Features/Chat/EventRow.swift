@@ -757,7 +757,13 @@ struct ChoicesView: View {
     var tallMedia = false
     /// The agent's own summary of a technical question (`Ask.plainWords`): it stands first, the question right under it.
     var plain: String? = nil
-    @State private var picked: Set<String> = []
+    /// What is ticked and not sent, kept by who shows this: a card that goes and comes back has it still. nil: kept here.
+    var kept: Binding<Set<String>>? = nil
+    @State private var here: Set<String> = []
+    private var picked: Set<String> {
+        get { kept?.wrappedValue ?? here }
+        nonmutating set { if let kept { kept.wrappedValue = newValue } else { here = newValue } }
+    }
     @Environment(\.highlightRequest) private var highlight
 
     private var done: Set<String>? { shown.done }

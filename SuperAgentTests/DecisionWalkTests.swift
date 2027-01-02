@@ -92,6 +92,54 @@ struct DecisionWalkTests {
         #expect(w.current?.session.ticket == 7)
     }
 
+    /// "Maybe i should be able to swipe to go left and right here" (2027-01-02): a swipe looks, and that is all.
+    @Test func aSwipeOnlyLooks() {
+        var w = walk([key(1), q(2), go(3)])
+        #expect(w.beside(-1) == nil && w.beside(1) == w.round[1])
+        w.look(at: w.beside(1)!); w.look(at: w.beside(1)!)
+        #expect(w.current?.session.ticket == 3 && w.position == 3 && w.beside(1) == nil)
+        #expect(w.done.isEmpty && w.later.isEmpty && w.open.count == 3 && !w.ended)
+        // Gone past, its turn still comes: after the last one it is the first again, not the end.
+        w.settle(w.cur!, "Merge"); w.goOn()
+        #expect(w.current?.session.ticket == 1)
+        w.look(at: "nothing of that name")
+        #expect(w.current?.session.ticket == 1)
+    }
+
+    /// Later goes on and does not ask again in this round; a swipe over it changes that neither way.
+    @Test func whatWasPutOffStaysPutOffWhenSwipedOver() {
+        var w = walk([key(1), q(2), go(3)])
+        w.putOff()
+        w.look(at: w.beside(-1)!)
+        #expect(w.current?.session.ticket == 1 && w.later == ["a:g1"])
+        w.look(at: w.beside(1)!)
+        w.settle(w.cur!, "Yes"); w.goOn(); w.settle(w.cur!, "Yes"); w.goOn()
+        #expect(w.ended && w.open == ["a:g1"])
+        // Back means to take it up again, as ever.
+        var v = walk([key(1), q(2)])
+        v.putOff(); v.back()
+        #expect(v.later.isEmpty)
+    }
+
+    /// An answer belongs to the request it was given on, whichever is on screen when it arrives.
+    @Test func anAnswerThatArrivesAfterASwipeSettlesItsOwn() {
+        var w = walk([key(1), key(2), q(3)])
+        let asked = w.cur!
+        w.look(at: w.beside(1)!)
+        w.settle(asked, "Allowed"); w.settle(asked, "Not allowed")
+        #expect(w.done.keys.sorted() == ["a:g1"] && w.done["a:g1"]?.text == "Allowed")
+        #expect(w.cur == "a:g2" && w.open.count == 2)
+    }
+
+    @Test func theOneThatCameInIsTheOneThatStays() {
+        // The Mac ended it, and something new came, while it was on its way: both are heard once it stands.
+        var w = walk([key(1), key(2), q(3)])
+        w.look(at: w.beside(1)!)
+        w.sync(Decision.open([key(1), q(3), key(4)]))
+        #expect(w.cur == "a:g2" && w.done["a:g2"]?.here == false)
+        #expect(nums(w) == [1, 2, 4, 3])
+    }
+
     @Test func theOneThatWasTappedIsFirstOnScreen() {
         let r = RequestToAnswer(in: WireWorkspace(id: "w", name: "shop", path: "/shop", kind: "local", status: .idle), sessions: [key(1), q(2), go(3)], at: "c2")
         #expect(r?.chatId == "c2" && r?.requestId.hasPrefix("q:c2@") == true)

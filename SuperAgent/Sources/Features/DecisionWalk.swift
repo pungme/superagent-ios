@@ -105,6 +105,12 @@ struct DecisionWalk: Equatable {
     var more: Bool { waiting.contains { $0 != cur } }
     var answered: Int { done.values.filter(\.here).count }
 
+    /// The one beside it, 1 for the next and -1 for the one before, answered ones too: what a swipe shows. nil at the ends.
+    func beside(_ step: Int) -> String? {
+        guard let i = cur.flatMap(round.firstIndex(of:)), round.indices.contains(i + step) else { return nil }
+        return round[i + step]
+    }
+
     /// What stands over the sheet. "Waiting for you" only over something that waits. `card`: what the card on it says of
     /// its own request (it ran out of time, it is not on this device).
     func title(card: String) -> String {
@@ -141,6 +147,9 @@ struct DecisionWalk: Equatable {
         cur = id
         later.removeAll { $0 == id }
     }
+    /// Only looked at, by a swipe: it says nothing about any request, and one put off stays put off. Gone past without an
+    /// answer it still waits, and its turn comes round again (`goOn`); one put off waits at the end.
+    mutating func look(at id: String) { if items[id] != nil { cur = id } }
     /// On to the next that waits, round to the ones before it, or to the end.
     mutating func goOn() {
         let i = cur.flatMap(round.firstIndex(of:)) ?? -1

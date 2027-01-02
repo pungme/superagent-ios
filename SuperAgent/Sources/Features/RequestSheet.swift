@@ -123,6 +123,17 @@ struct RequestSheet: View {
     @State private var moving: Task<Void, Never>?
     /// What the card on the sheet says of its request, for the title.
     @State private var title = RequestStanding.waiting.title
+    /// A swipe to the one beside it only looks.
+    @State private var swipe = PageSwipe()
+    @State private var width: CGFloat = 0
+    /// What the Mac said while a card was under a finger or on its way: taken once it stands.
+    @State private var heldBack: [Decision]?
+    /// An answer was about to go on to the next when the finger took the card.
+    @State private var goesOn = false
+    /// Typed or ticked and not sent, by request.
+    @State private var drafts: [String: AskDraft] = [:]
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(connection: Connection, request: RequestToAnswer, moreElsewhere: Bool = false, openChat: @escaping (String) -> Void = { _ in }) {
         self.connection = connection
@@ -134,7 +145,6 @@ struct RequestSheet: View {
         _walk = State(initialValue: DecisionWalk(open, at: first?.id))
     }
 
-    private static let top = "top"
     private var several: Bool { walk.round.count > 1 }
     private var heading: String {
         let words = walk.round.isEmpty && board.nothing ? "Nothing waiting" : walk.title(card: title)
@@ -145,30 +155,28 @@ struct RequestSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if several, !walk.ended { steps }
-                ScrollViewReader { page in
-                    ScrollView {
-                        Group {
-                            if walk.ended { end }
-                            else if let d = walk.current { step(d).id(d.id) }
-                            else if request.everything { nothingYet }
-                            else { RequestCard(connection: connection, request: request) { _ in dismiss() } }
-                            // Under it, so it moves nothing that can be tapped.
-                            if connection.state == .connected, !board.unread.isEmpty { unread }
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .id(Self.top)
-                    }
-                    // On the content itself: what a sheet shows gets nothing from the chat's or the list's own guard.
-                    .environment(\.answerRest, answerRest)
-                    .onScrollPhaseChange { _, phase in answerRest.scrolling = phase == .interacting || phase == .decelerating }
-                    // Another question opens at its top, however far down the one before was read. Only when another one comes:
-                    // nothing moves under who reads or writes. A permission, a key or a sign-in stays where it lands.
-                    .onChange(of: walk.cur) {
-                        if let d = walk.current, d.session.approval == nil { page.scrollTo(Self.top, anchor: .top) }
+                ZStack {
+                    ForEach(pages, id: \.self) { id in
+                        let i = place(id)
+                        page(id)
+                            .allowsHitTesting(!swipe.active)
+                            .accessibilityHidden(i != 0)
+                            // The title is about the one on screen.
+                            .transformPreference(RequestTitle.self) { if i != 0 { $0 = nil } }
+                            .environment(\.layoutDirection, direction)
+                            .modifier(PagePlace(swipe: swipe, index: i, width: width, mirrored: direction == .rightToLeft))
                     }
                 }
-                if several, !walk.ended { moves }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.layoutDirection, .leftToRight)
+                // The whole sheet wide, with what lies beside the cards (the clock on an open iPhone Duo): a neighbour
+                // comes in from its edge.
+                .onGeometryChange(for: CGFloat.self) { $0.size.width + $0.safeAreaInsets.leading + $0.safeAreaInsets.trailing } action: { width = $0 }
+                .contentShape(Rectangle())
+                .gesture(SidewaysPan(allowed: { several && !walk.ended && width > 0 }, began: hold,
+                                     moved: { swipe.drag(pages($0)) }, ended: { swipe.release(speed: pages($0 ?? 0), goes: look) }))
+                .onChange(of: walk.cur) { answerRest.arrived() }
+                if several, !walk.ended { moves.allowsHitTesting(!swipe.active) }
             }
             // Nothing glides: what is drawn is where it can be tapped.
             .transaction { $0.animation = nil }
@@ -193,6 +201,72 @@ struct RequestSheet: View {
         .onDisappear { KeyboardRoom.sheetWent(); moving?.cancel() }
     }
 
+    // MARK: One card beside another
+
+    private static let rest = "rest"
+    /// What is drawn: the one on screen, and only while a finger has it the ones beside it. Each by its own id, so a card
+    /// that arrives is the very one that came in.
+    private var pages: [String] {
+        guard !walk.ended, let cur = walk.cur else { return [Self.rest] }
+        return swipe.active ? [walk.beside(-1), cur, walk.beside(1)].compactMap { $0 } : [cur]
+    }
+    private func place(_ id: String) -> Int {
+        guard let i = walk.round.firstIndex(of: id) else { return 0 }
+        return i + 1 - walk.position
+    }
+
+    /// Each opens at its top, however far down the one before was read; nothing moves under who reads or writes.
+    private func page(_ id: String) -> some View {
+        ScrollView {
+            Group {
+                if let d = walk.items[id], !walk.ended { step(d) }
+                else if walk.ended { end }
+                else if request.everything { nothingYet }
+                else { RequestCard(connection: connection, request: request) { _ in dismiss() } }
+                // Under it, so it moves nothing that can be tapped.
+                if connection.state == .connected, !board.unread.isEmpty { unread }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // On the content itself: what a sheet shows gets nothing from the chat's or the list's own guard.
+        .environment(\.answerRest, answerRest)
+        .onScrollPhaseChange { _, phase in
+            if place(id) == 0 { answerRest.scrolling = phase == .interacting || phase == .decelerating }
+        }
+    }
+
+    /// Points to the right, in pages towards the next.
+    private func pages(_ x: CGFloat) -> CGFloat { -x / max(width, 1) * (direction == .rightToLeft ? -1 : 1) }
+
+    private func hold() {
+        answerRest.held = true
+        if moving != nil { moving?.cancel(); moving = nil; goesOn = true }
+        swipe.still = reduceMotion
+        swipe.begin(before: walk.beside(-1) != nil, after: walk.beside(1) != nil, stands: stands)
+    }
+    /// To the one beside it. Nothing is answered, put off or taken off the list.
+    private func look(_ step: Int) {
+        guard step != 0, let id = walk.beside(step) else { return }
+        goesOn = false
+        walk.look(at: id)
+    }
+    /// It stands: what the Mac said meanwhile, and the pause before anything on it takes a tap.
+    private func stands() {
+        if let now = heldBack { heldBack = nil; take(now) }
+        answerRest.arrived()
+        answerRest.held = false
+        if goesOn, let id = walk.cur, walk.done[id]?.here == true { goOn(from: id) }
+        goesOn = false
+    }
+    /// What waits now. Never while a card is on its way: it, and the one that comes in, stay what they are.
+    private func take(_ now: [Decision]) {
+        if swipe.active { heldBack = now; return }
+        var next = walk.round.isEmpty ? DecisionWalk(now) : walk
+        next.sync(now)
+        if next != walk { walk = next }
+    }
+
     // MARK: Where the person is
 
     private var steps: some View {
@@ -200,11 +274,15 @@ struct RequestSheet: View {
             Text("\(walk.position) of \(walk.round.count)").superFont(14, weight: .semibold).foregroundStyle(CD.needsYou)
                 .monospacedDigit().fixedSize()
                 .accessibilityLabel("Decision \(walk.position) of \(walk.round.count)")
+                .accessibilityValue(walk.current.map { $0.session.titleWithoutKey } ?? "")
+                // What a swipe does, without one.
+                .accessibilityAdjustableAction { if !swipe.active { look($0 == .increment ? 1 : -1) } }
                 .accessibilityIdentifier("decision-count")
             HStack(spacing: 4) {
                 ForEach(walk.round, id: \.self) { id in
-                    Capsule().fill(color(id)).frame(maxWidth: .infinity).frame(height: 4)
-                        .overlay { if walk.later.contains(id), id != walk.cur { Capsule().stroke(Theme.textTertiary) } }
+                    PageMark(swipe: swipe, index: place(id), color: color(id), current: walk.done[id]?.here == true ? CD.done : CD.needsYou,
+                             ring: walk.later.contains(id))
+                        .frame(maxWidth: .infinity).frame(height: 4)
                 }
             }
             .accessibilityHidden(true)
@@ -212,8 +290,7 @@ struct RequestSheet: View {
         .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 8)
     }
     private func color(_ id: String) -> Color {
-        if walk.done[id] != nil, id != walk.cur || walk.done[id]?.here == true { return CD.done }
-        if id == walk.cur { return CD.needsYou }
+        if walk.done[id] != nil { return CD.done }
         return walk.later.contains(id) ? .clear : Theme.borderStrong
     }
 
@@ -313,7 +390,8 @@ struct RequestSheet: View {
                         PlainRequest(connection: connection, approval: a, over: over != nil) { settle(d, $0) }
                     }
                 } else if let c = d.session.ask?.choices {
-                    QuestionStep(connection: connection, project: d.project ?? request.project, decision: d, choices: c, over: over != nil, who: who(d)) { settle(d, $0) }
+                    QuestionStep(connection: connection, project: d.project ?? request.project, decision: d, choices: c, over: over != nil, who: who(d),
+                                 draft: Binding { drafts[d.id] ?? AskDraft() } set: { if !answerRest.held { drafts[d.id] = $0 } }) { settle(d, $0) }
                 }
             }
             .allowsHitTesting(over == nil)
@@ -392,12 +470,16 @@ struct RequestSheet: View {
         walk.settle(d.id, text)
         guard Self.stays(several: several, incomplete: board.incomplete, moreElsewhere: moreElsewhere) else { return dismiss() }
         guard walk.cur == d.id else { return }
+        // Under a finger it stays; it goes on once it is let go and still on screen.
+        if swipe.active { goesOn = true } else { goOn(from: d.id) }
+    }
+    private func goOn(from id: String) {
         moving?.cancel()
         moving = Task {
             try? await Task.sleep(for: .milliseconds(650))
             guard !Task.isCancelled else { return }
             moving = nil
-            if walk.cur == d.id { walk.goOn() }
+            if walk.cur == id { walk.goOn() }
         }
     }
 
@@ -410,9 +492,7 @@ struct RequestSheet: View {
         guard let project = request.project else { return }
         while !Task.isCancelled {
             if let now = try? await connection.conductorState(workspaceId: project.id), !Task.isCancelled {
-                var next = walk
-                next.sync(Decision.open(now))
-                if next != walk { walk = next }
+                take(Decision.open(now))
             }
             try? await Task.sleep(for: .seconds(2))
         }
@@ -438,10 +518,7 @@ extension RequestSheet {
     /// What is there so far. The one on screen is never replaced (`DecisionWalk.sync`).
     private func show() {
         guard !Task.isCancelled, heard else { return }
-        let now = board.decisions(in: connection.tree.flatMap(\.workspaces))
-        var next = walk.round.isEmpty ? DecisionWalk(now) : walk
-        next.sync(now)
-        if next != walk { walk = next }
+        take(board.decisions(in: connection.tree.flatMap(\.workspaces)))
     }
 }
 
@@ -469,6 +546,13 @@ private struct PlainRequest: View {
     @State private var cancelled = false
 }
 
+/// An answer that is not sent yet.
+struct AskDraft: Equatable {
+    var writing = false
+    var own = ""
+    var picked: Set<String> = []
+}
+
 /// An agent's question: its pictures, its options, an answer of your own.
 private struct QuestionStep<Who: View>: View {
     let connection: Connection
@@ -477,10 +561,9 @@ private struct QuestionStep<Who: View>: View {
     let choices: AskChoices
     let over: Bool
     let who: Who
+    @Binding var draft: AskDraft
     let answered: (String) -> Void
     @Environment(\.answerRest) private var rest
-    @State private var writing = false
-    @State private var own = ""
     @FocusState private var typing: Bool
 
     /// The pictures as they were when this question came on screen.
@@ -508,7 +591,7 @@ private struct QuestionStep<Who: View>: View {
                             AskOptionPicture(connection: connection, workspaceId: project?.id ?? "", chatId: s.chatId,
                                              images: own.keys.sorted().compactMap { own[$0] }, index: i)
                         },
-                        tallMedia: own.values.contains(where: \.tall), plain: s.ask?.plainWords)
+                        tallMedia: own.values.contains(where: \.tall), plain: s.ask?.plainWords, kept: $draft.picked)
             if hold == nil, !over { other }
             if !over, let next = s.ask?.next, !next.isEmpty {
                 Text(next).superFont(12.5).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
@@ -524,21 +607,21 @@ private struct QuestionStep<Who: View>: View {
     }
 
     @ViewBuilder private var other: some View {
-        if writing {
+        if draft.writing {
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Your own answer", text: $own, axis: .vertical).superFont(15).focused($typing)
+                TextField("Your own answer", text: $draft.own, axis: .vertical).superFont(15).focused($typing)
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.borderStrong))
                     .accessibilityIdentifier("decision-own")
-                Button("Send") { send([own.trimmingCharacters(in: .whitespacesAndNewlines)]) }
+                Button("Send") { send([draft.own.trimmingCharacters(in: .whitespacesAndNewlines)]) }
                     .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentFg).controlSize(.large)
-                    .disabled(own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(draft.own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("decision-own-send")
             }
             .padding(.leading, 4)
         } else {
-            Button { writing = true; typing = true } label: {
+            Button { draft.writing = true; typing = draft.writing } label: {
                 Text("Other…").superFont(14, weight: .semibold).foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.borderStrong))
