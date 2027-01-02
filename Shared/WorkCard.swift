@@ -62,8 +62,8 @@ struct CardType {
     init(_ size: DynamicTypeSize) { step = DynamicTypeSize.allCases.firstIndex(of: min(size, .accessibility2)) ?? 3 }
     /// Larger than usual: fewer things side by side, each with more room.
     var large: Bool { step > 3 }
-    /// Rows for the Conductors on the card. From the second larger step on there is room for their icons only.
-    var rows: Int { step <= 3 ? 3 : step == 4 ? 2 : 0 }
+    /// Rows for the Conductors on the card. At the accessibility sizes there is room for one line only (`WorkFirstConductor`).
+    var rows: Int { step <= 3 ? 3 : step <= 6 ? 2 : 0 }
     func size(_ usual: CGFloat, _ largest: CGFloat) -> CGFloat {
         step <= 3 ? usual * (1 - 0.05 * CGFloat(3 - step)) : usual + (largest - usual) * CGFloat(step - 3) / 5
     }
@@ -203,7 +203,7 @@ struct WorkConductors: View {
     /// Nil: no room for a list worth the name.
     static func plan(_ g: WorkGlance, rows: Int) -> Plan? {
         let all = g.conductors
-        guard !all.isEmpty, rows > 1 || g.places == 1 && rows == 1 else { return nil }
+        guard !all.isEmpty, rows > 0 else { return nil }
         if g.places <= max(1, rows - 1) , g.places <= 2, g.places == all.count {
             return Plan(rows: all, more: 0, sessions: g.places == 1 ? Array(g.sessions.prefix(rows - 1)) : [], roomy: true)
         }
@@ -213,7 +213,7 @@ struct WorkConductors: View {
 
     var body: some View {
         if roomy {
-            VStack(alignment: .leading, spacing: sessions.isEmpty ? 8 : 6) {
+            VStack(alignment: .leading, spacing: sessions.isEmpty ? 7 : 5) {
                 ForEach(rows, id: \.id) { p in to(link(p)) { tall(p) } }
                 ForEach(Array(sessions.enumerated()), id: \.offset) { session($0.element) }
             }
@@ -237,7 +237,7 @@ struct WorkConductors: View {
                 HStack(spacing: 8) {
                     Text(name(p)).font(type.font(14.5, 18, .semibold)).foregroundStyle(look.text).truncationMode(.tail)
                     Spacer(minLength: 0)
-                    if let s = p.steps { Text("\(s.done) of \(s.total) steps").font(type.font(13, 16)).foregroundStyle(look.text.opacity(0.85)).fixedSize() }
+                    if let s = p.steps { Text(verbatim: "\(s.done) of \(s.total) steps").font(type.font(13, 16)).foregroundStyle(look.text.opacity(0.85)).fixedSize() }
                 }
                 HStack(spacing: 8) {
                     Group {
@@ -256,9 +256,14 @@ struct WorkConductors: View {
 
     private func table(_ inner: CGFloat, _ gap: CGFloat, cut: Bool = false) -> some View {
         let waits = rows.contains { $0.q > 0 }, steps = rows.contains { $0.steps != nil }, cpu = rows.contains { $0.c != nil }
-        return Grid(alignment: .leading, horizontalSpacing: gap, verticalSpacing: 4) {
+        return Grid(alignment: .leading, horizontalSpacing: gap, verticalSpacing: 3) {
             GridRow {
-                Text(more > 0 ? "\(rows.count) Conductors, \(more > 99 ? "99+" : "+\(more)") more" : "Conductors").minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+                // How many more there are is the part that stays.
+                let others = "\(more > 99 ? "99+" : "+\(more)") more"
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: more > 0 ? "\(rows.count) Conductor\(rows.count == 1 ? "" : "s"), \(others)" : "Conductors")
+                    Text(verbatim: more > 0 ? others : "").minimumScaleFactor(0.7)
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 if waits { head(old ? "Waited" : "Waiting") }
                 head(old ? "Worked" : "Working")
                 if steps { head("Steps") }
@@ -289,9 +294,36 @@ struct WorkConductors: View {
         HStack(spacing: 10) {
             Text(r.title).foregroundStyle(look.text.opacity(0.85)).truncationMode(.tail)
             Spacer(minLength: 0)
-            if let d = r.done, let t = r.total { Text("\(d) of \(t) steps").fixedSize() }
+            if let d = r.done, let t = r.total { Text(verbatim: "\(d) of \(t) steps").fixedSize() }
             if let c = r.c { Text("CPU \(WorkFacts.percentWords(c))").fixedSize() }
         }.font(type.font(12.5, 16)).foregroundStyle(look.quiet).lineLimit(1)
+    }
+}
+
+/// The largest text: one line for the Conductor that comes first, with its steps and its CPU, and how many more there are.
+struct WorkFirstConductor: View {
+    var glance: WorkGlance
+    var look: CardLook
+    var type: CardType
+    var behind: Color
+    /// Nil for a Mac that knows neither number: then the icons say more.
+    static func of(_ g: WorkGlance) -> WorkFacts.ByProject.Project? { g.numbered ? g.conductors.first { $0.steps != nil || $0.c != nil } : nil }
+    var body: some View {
+        if let p = Self.of(glance) {
+            ViewThatFits(in: .horizontal) { row(p, named: true, more: true).fixedSize(); row(p, named: false, more: true).fixedSize(); row(p, named: false).fixedSize(); row(p, named: false).minimumScaleFactor(0.5) }
+                .font(type.font(15, 20)).foregroundStyle(look.text.opacity(0.85)).lineLimit(1)
+        }
+    }
+    private func row(_ p: WorkFacts.ByProject.Project, named: Bool, more: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 7) {
+                CardProjectIcon(project: .init(id: p.id, n: p.n, q: 0), size: type.size(24, 27), look: look, behind: behind)
+                if named, let name = CardProject.name(p.id) { Text(name).fontWeight(.semibold).foregroundStyle(look.text) }
+            }
+            if let s = p.steps { Text(verbatim: "\(s.done) of \(s.total) steps") }
+            if let c = p.c { Text("CPU \(WorkFacts.percentWords(c))") }
+            if glance.places > 1 { Text(verbatim: WorkProjects.further(glance.places - 1) + (more ? " more" : "")).foregroundStyle(look.quiet) }
+        }
     }
 }
 
@@ -340,12 +372,14 @@ struct WorkOverview: View {
     var body: some View {
         let asks = glance.phase == .needsYou, large = type.rows == 0
         let plan = WorkConductors.plan(glance, rows: type.rows - (line == nil ? 0 : 1) - (island ? 1 : 0)), table = plan != nil
-        VStack(alignment: .leading, spacing: table ? (line == nil ? 8 : 7) : type.size(11, 6)) {
+        VStack(alignment: .leading, spacing: table ? (line == nil ? 7 : 6) : type.size(11, 6)) {
             if !island || large {
                 ViewThatFits(in: .horizontal) {
                     if !large { first(asks, short: false); first(asks, short: true) }
                     else { top }
-                    top.minimumScaleFactor(0.6)
+                    // Who waits is never what has to go.
+                    if !large, asks, glance.running != nil { HStack(spacing: 8) { top.minimumScaleFactor(0.5); Spacer(minLength: 0); aside(asks, short: true).fixedSize() } }
+                    else { top.minimumScaleFactor(0.6) }
                 }
             }
             if large, !island { aside(asks, short: false).minimumScaleFactor(0.7) }
@@ -358,6 +392,7 @@ struct WorkOverview: View {
             if let plan {
                 WorkConductors(rows: plan.rows, more: plan.more, sessions: plan.sessions, look: look, type: type, behind: behind, roomy: plan.roomy, link: { glance.row($0) })
             }
+            else if large, WorkFirstConductor.of(glance) != nil { WorkFirstConductor(glance: glance, look: look, type: type, behind: behind) }
             else if !glance.projects.isEmpty, !(type.large && line != nil) { WorkProjects(glance: glance, look: look, type: type, behind: behind, slim: line != nil) }
             if !type.large, glance.online, !table || plan?.roomy == true && plan?.rows.count == 1 && plan?.sessions.isEmpty == true { Rectangle().fill(look.text.opacity(0.12)).frame(height: 0.5) }
             WorkMac(glance: glance, look: look, type: type)
@@ -365,6 +400,8 @@ struct WorkOverview: View {
     }
     /// An agent's title, or, without the projects, what else there is to know.
     private var line: String? {
+        // Steps and CPU come before a title where only one of them has room: in the Island, and in the largest text.
+        if glance.titled, glance.numbered, type.rows == 0 || island && glance.places > 1 { return nil }
         if glance.titled { return glance.phase == .needsYou ? glance.note : glance.quiet }
         guard glance.projects.isEmpty else { return nil }
         return glance.phase == .needsYou ? glance.note : glance.quiet
@@ -402,6 +439,8 @@ struct WorkQuiet: View {
 }
 
 extension WorkGlance {
+    /// The Mac says how far the Conductors are or what they use.
+    var numbered: Bool { conductors.contains { $0.steps != nil || $0.c != nil } }
     /// Something runs or waits, and it is true now.
     var overview: Bool { phase == .working || phase == .needsYou }
     /// Where a Conductor's row leads: its sessions. Only to a Mac that has that list.
@@ -411,7 +450,7 @@ extension WorkGlance {
         ([spoken] + projects.map { p in
             let c = conductors.first { $0.id == p.id }
             return [CardProject.name(p.id) ?? "A project", p.n == 0 ? nil : p.n == 1 ? "1 agent" : "\(p.n) agents", p.q > 0 ? "\(p.q) waiting for you" : nil,
-             c?.steps.map { "\($0.done) of \($0.total) steps" }, c?.c.map { "CPU \(Int($0.rounded())) percent" }].compactMap(\.self).joined(separator: " ")
+             c?.steps.map { "\($0.done) of \($0.total) steps" }, c?.c.map { "CPU \(WorkFacts.percentSpoken($0))" }].compactMap(\.self).joined(separator: " ")
         } + (others > 0 ? ["\(others) more projects"] : [])).joined(separator: ", ")
     }
 }

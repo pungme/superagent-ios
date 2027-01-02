@@ -212,6 +212,8 @@ struct WorkFacts: Codable, Hashable, Sendable {
     static func percent(_ c: Double?) -> Double? { c.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil } }
     /// "12%", and "<1%" for what is little but not nothing.
     static func percentWords(_ c: Double) -> String { c > 0 && c < 0.95 ? "<1%" : "\(Int(c.rounded()))%" }
+    /// The same for VoiceOver.
+    static func percentSpoken(_ c: Double) -> String { c > 0 && c < 0.95 ? "less than 1 percent" : "\(Int(c.rounded())) percent" }
 
     var idle: Bool { needsYou == 0 && working == 0 }
 

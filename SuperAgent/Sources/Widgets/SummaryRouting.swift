@@ -8,6 +8,9 @@ extension AppState {
         summaryElsewhere = route.elsewhere
         let c = connection(for: machine)
         if route.sessions {
+            // The one in front would keep the list from coming up. Closed, not answered: what it asks still waits, and
+            // what was typed in it is there again (`TypedAnswers`).
+            summaryRequest = nil
             workSessions = .init(machineId: machine.id, project: route.projectId)
             return true
         }

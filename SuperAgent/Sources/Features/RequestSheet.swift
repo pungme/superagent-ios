@@ -98,7 +98,19 @@ enum OpenRequest {
 extension View {
     /// "Open to answer": the request itself over whatever is on screen. `done` when it goes.
     func answersRequest(_ request: Binding<RequestToAnswer?>, on connection: Connection, done: @escaping () -> Void = {}) -> some View {
-        sheet(item: request, onDismiss: done) { RequestSheet(connection: connection, request: $0).presentationDetents([.large]) }
+        modifier(AnswersRequest(request: request, connection: connection, done: done))
+    }
+}
+
+private struct AnswersRequest: ViewModifier {
+    @Binding var request: RequestToAnswer?
+    let connection: Connection
+    let done: () -> Void
+    @Environment(AppState.self) private var app: AppState?
+    func body(content: Content) -> some View {
+        content.sheet(item: $request, onDismiss: done) { RequestSheet(connection: connection, request: $0).presentationDetents([.large]) }
+            // A row tapped on the Live Activity: the list cannot come up behind this one.
+            .onChange(of: app?.workSessions) { if app?.workSessions != nil { request = nil } }
     }
 }
 
@@ -469,6 +481,21 @@ private struct PlainRequest: View {
     @State private var cancelled = false
 }
 
+/// Answers of the person's own, typed and not sent: a sheet that closes, or another question in between, takes none of
+/// them away. Each belongs to one question on one Mac, as it was asked then. Only in memory, and never sent by itself.
+@MainActor enum TypedAnswers {
+    private static var kept: [(key: String, text: String)] = []
+    static func key(_ machine: String, _ decision: String) -> String { machine + "\n" + decision }
+    static func of(_ key: String) -> String { kept.first { $0.key == key }?.text ?? "" }
+    static func keep(_ text: String, for key: String) {
+        kept.removeAll { $0.key == key }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        kept.append((key, text))
+        if kept.count > 30 { kept.removeFirst() }
+    }
+    static func forget(machine: String) { kept.removeAll { $0.key.hasPrefix(machine + "\n") } }
+}
+
 /// An agent's question: its pictures, its options, an answer of your own.
 private struct QuestionStep<Who: View>: View {
     let connection: Connection
@@ -492,6 +519,7 @@ private struct QuestionStep<Who: View>: View {
         if let first, first.map(\.src) == now.askImages?.map(\.src) { now.askImages = first }
         return now
     }
+    private var typed: String { TypedAnswers.key(connection.machine.id, decision.id) }
     private var hold: AskHold? { connection.askCardHold(chatId: s.chatId, choices, askedAt: s.askAt) }
 
     var body: some View {
@@ -518,7 +546,12 @@ private struct QuestionStep<Who: View>: View {
         .background(Theme.needsYou.opacity(over ? 0.05 : 0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.needsYou.opacity(over ? 0.15 : 0.5)))
         .modifier(AnswerPlace(rest: rest, key: decision.id, request: over ? nil : decision.id))
-        .onAppear { if first == nil { first = decision.session.askImages } }
+        .onAppear {
+            if first == nil { first = decision.session.askImages }
+            if own.isEmpty, !over { own = TypedAnswers.of(typed) }
+            if !own.isEmpty { writing = true }
+        }
+        .onChange(of: own) { TypedAnswers.keep(own, for: typed) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("decision-question")
     }
@@ -553,7 +586,7 @@ private struct QuestionStep<Who: View>: View {
         // Not while the question only just came under the finger.
         guard rest?.takesAnswer(decision.id) != false else { return }
         connection.answerAsk(chatId: s.chatId, choices: choices, picked: picked, askedAt: s.askAt, route: .card) { ok in
-            if ok { Haptics.success(); answered(picked.joined(separator: ", ")) }
+            if ok { TypedAnswers.keep("", for: typed); Haptics.success(); answered(picked.joined(separator: ", ")) }
         }
     }
 }

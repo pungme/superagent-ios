@@ -115,7 +115,15 @@ final class CardBoard {
 
 extension Connection {
     /// Throws without a link, and with a Mac that does not know of it.
-    func hearNeeds(_ board: CardBoard) async throws { board.hear(try await rpc("activity.needs", .object([:]), as: CardNeeds.self)) }
+    func hearNeeds(_ board: CardBoard) async throws {
+        #if DEBUG
+        if machine.id == "harness", HarnessApprovals.decisions {
+            let open = Decision.open(try await conductorState(workspaceId: "w-site"))
+            return board.hear(CardNeeds(needs: open.map { .init(chat: $0.session.chatId, project: "w-site", title: $0.session.title, id: $0.id) }))
+        }
+        #endif
+        board.hear(try await rpc("activity.needs", .object([:]), as: CardNeeds.self))
+    }
     func readNeeds(_ board: CardBoard) async { await board.catchUp { try await self.conductorState(workspaceId: $0) } }
     func cardDecisions(_ board: CardBoard = CardBoard()) async throws -> [Decision] {
         try await hearNeeds(board)

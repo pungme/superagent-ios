@@ -55,6 +55,42 @@ final class DecisionsUITests: XCTestCase {
         sleep(1)
     }
 
+    /// A Conductor's row tapped on the Live Activity while an answer is being typed: its sessions come up, nothing is
+    /// answered, and the words are there again.
+    private func rowWhileTyping(_ name: String, _ sheetUp: () -> Void) {
+        sheetUp()
+        for _ in 0..<2 { app.buttons["decision-later"].firstMatch.tap(); usleep(700_000) }
+        let other = app.reveal(app.buttons["decision-other"].firstMatch, swipes: 20)
+        other.tap()
+        let own = any("decision-own")
+        XCTAssertTrue(own.waitForExistence(timeout: 4))
+        own.typeText("After lunch")
+        shot("\(name)-1-typed")
+        XCUIDevice.shared.system.open(URL(string: "superagent://summary?machine=harness&project=w2&open=sessions")!)
+        XCTAssertTrue(any("sessions-answer").waitForExistence(timeout: 8), "the list is up")
+        XCTAssertFalse(any("decision-own").exists)
+        sleep(1)
+        shot("\(name)-2-list")
+        any("sessions-answer").tap()
+        XCTAssertTrue(any("decision-count").waitForExistence(timeout: 8))
+        XCTAssertEqual(count, "Decision 1 of 4", "nothing was answered")
+        for _ in 0..<2 { app.buttons["decision-later"].firstMatch.tap(); usleep(700_000) }
+        XCTAssertTrue(any("decision-own").waitForExistence(timeout: 4))
+        XCTAssertEqual(any("decision-own").value as? String, "After lunch")
+        shot("\(name)-3-again")
+    }
+    func testARowOnTheCardWhileTypingOnAConductorsPage() { rowWhileTyping("page") { open(); pictures = true } }
+    func testARowOnTheCardWhileTypingOnTheCardsOwnSheet() {
+        rowWhileTyping("card") {
+            pictures = true
+            app.launchArguments = ["-sidebarHarness", "-withConductor", "-conductorMac", "-macConductor", "17", "-decisions", "-buriedKey"]
+            app.launch()
+            sleep(3)
+            XCUIDevice.shared.system.open(URL(string: "superagent://summary?machine=harness&open=needs")!)
+            XCTAssertTrue(any("decision-count").waitForExistence(timeout: 12))
+        }
+    }
+
     func testOneAfterAnother() {
         open()
         XCTAssertEqual(count, "Decision 1 of 4")

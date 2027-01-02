@@ -124,7 +124,7 @@ final class WorkCardTests: XCTestCase {
                 let g = WorkGlance(f, machineId: "m", stale: false, now: Date())
                 for width in [320.0, 343, 371, 408] { // narrower than any iPhone: wider digits or an AM/PM clock
                     let h = try size(WorkActivityView(glance: g).frame(width: width), text).height
-                    XCTAssertLessThanOrEqual(h, 160, "sample \(i), \(g.headline), \(text), \(width) wide")
+                    XCTAssertLessThanOrEqual(h, 156, "sample \(i), \(g.headline), \(text), \(width) wide")
                     tallest = max(tallest, h)
                 }
                 // The open Island: its top row takes up to 46 of the 160.
@@ -154,6 +154,40 @@ final class WorkCardTests: XCTestCase {
         // What cannot be true.
         var bad = all[0]; bad.by?.list = [.init(id: "a", n: 1, q: 0, d: 9, t: 4, c: .infinity), .init(id: "b", n: 1, q: 0, d: 1, t: 2, c: -5)]
         XCTAssertNil(card(bad).conductors[0].steps); XCTAssertNil(card(bad).conductors[0].c); XCTAssertEqual(card(bad).conductors[1].c, 0)
+    }
+    /// xxLarge is an ordinary text size: steps and CPU stay, down to one line at the largest.
+    func testLargerTextKeepsStepsAndCpu() throws {
+        let all = WorkSamples.conductors()
+        func card(_ f: WorkFacts) -> WorkGlance { WorkGlance(f, machineId: "m", stale: false, now: Date()) }
+        for size in [DynamicTypeSize.xLarge, .xxLarge, .xxxLarge] {
+            XCTAssertEqual(WorkConductors.plan(card(all[4]), rows: CardType(size).rows)?.rows.count, 2, "\(size)")
+            // With a question's title over them there is one line less.
+            XCTAssertEqual(WorkConductors.plan(card(all[7]), rows: CardType(size).rows - 1)?.rows.count, 1, "\(size)")
+        }
+        XCTAssertEqual(CardType(.accessibility1).rows, 0)
+        XCTAssertEqual(WorkFirstConductor.of(card(all[4]))?.id, "a")
+        XCTAssertNil(WorkFirstConductor.of(card(WorkSamples.projects()[0])), "A Mac that knows neither number: the icons stay")
+    }
+    /// What VoiceOver says is what the card shows.
+    func testVoiceOverSaysTheSamePercent() {
+        XCTAssertEqual([0.4, 0, 18.4, 99.6, 0.94, 0.95].map(WorkFacts.percentSpoken),
+                       ["less than 1 percent", "0 percent", "18 percent", "100 percent", "less than 1 percent", "1 percent"])
+        let g = WorkGlance(WorkSamples.conductors()[2], machineId: "m", stale: false, now: Date())
+        XCTAssertTrue(g.told.contains("CPU less than 1 percent"), g.told); XCTAssertFalse(g.told.contains("CPU 0 percent"), g.told)
+    }
+    /// The list takes the place of an open question, which is neither answered nor forgotten.
+    func testARowClosesTheAnswerSheetAndKeepsWhatWasTyped() throws {
+        let app = AppState(machines: [.init(id: "m", name: "Mac", relay: "wss://example.invalid", deviceId: "d", secret: Data(count: 32), token: "t", pairedAt: Date())])
+        XCTAssertTrue(app.openSummaryURL(URL(string: "superagent://summary?machine=m&open=needs")!)); XCTAssertNotNil(app.summaryRequest)
+        let one = TypedAnswers.key("m", "q:c@1#Which?|A|B")
+        TypedAnswers.keep("Neither, the blue one", for: one)
+        XCTAssertTrue(app.openSummaryURL(URL(string: "superagent://summary?machine=m&project=b&open=sessions")!))
+        XCTAssertNil(app.summaryRequest); XCTAssertEqual(app.workSessions?.project, "b")
+        XCTAssertEqual(TypedAnswers.of(one), "Neither, the blue one")
+        // Only for that question, as it was asked then, on that Mac.
+        XCTAssertEqual(TypedAnswers.of(TypedAnswers.key("m", "q:c@2#Which?|A|B")), ""); XCTAssertEqual(TypedAnswers.of(TypedAnswers.key("n", "q:c@1#Which?|A|B")), "")
+        TypedAnswers.keep("  ", for: one); XCTAssertEqual(TypedAnswers.of(one), "")
+        TypedAnswers.keep("x", for: one); TypedAnswers.forget(machine: "m"); XCTAssertEqual(TypedAnswers.of(one), "")
     }
     /// A row opens its sessions; what waits keeps its own way; an older Mac has no such list.
     func testWhereARowLeads() throws {
