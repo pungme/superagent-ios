@@ -71,6 +71,7 @@ struct RootView: View {
     @State private var lastOpened: WireChat?
     /// ⌘K's palette (CommandPalette): the Mac's way of going anywhere.
     @State private var showPalette = false
+    @State private var paletteKey = HeldKey()
     @State private var navigationRevision = 0
     @State private var chatCreationError: String?
     /// Split view (iPad): the conversations side by side in the second column,
@@ -144,6 +145,7 @@ struct RootView: View {
                 Button("Go to…") {
                     var instant = Transaction()
                     instant.disablesAnimations = true
+                    guard paletteKey.isNew(at: .now) else { return }
                     if !showPalette { CursorHandOver.shared.opened(byKey: true) }
                     withTransaction(instant) { showPalette.toggle() }
                 }
@@ -156,7 +158,6 @@ struct RootView: View {
                     .opacity(0).frame(width: 0, height: 0)
                     .accessibilityHidden(true)
                 ShortcutKeys(act: shortcutActs)
-                CursorCatcher().frame(width: 0, height: 0)
             }
         }
         // A phone gets a sheet. An iPad gets a card over the window, there
@@ -184,7 +185,7 @@ struct RootView: View {
             }
         }
         .animation(nil, value: showPalette)
-        .onChange(of: showPalette) { _, open in if !open { CursorHandOver.shared.closed() } }
+        .onChange(of: showPalette) { _, open in if !open { CursorHandOver.shared.closed(inSheet: width != .regular) } }
         // -palette (or -tab search): open on it, for a test to look at.
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
@@ -1064,6 +1065,8 @@ extension RootView {
                 // On a phone Settings is a tab; a second sheet over the one going away would not come.
                 openSettings: { if width == .regular { showSettings = true } else { tab = .settings } },
                 close: { showPalette = false })
+                // Drawing it can take longer than a key is down: from here on a repeat would close it again.
+                .onAppear { paletteKey.saw(at: .now) }
         }
     }
 

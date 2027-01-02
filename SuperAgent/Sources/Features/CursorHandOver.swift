@@ -19,11 +19,15 @@ final class CursorHandOver {
 
     @ObservationIgnored private(set) var arrived = false
     @ObservationIgnored private var claiming = false
+    /// The box whose cursor is at the end of its words already.
+    @ObservationIgnored private weak var placed: UIResponder?
     /// ⌘K, an arrow or Return came from a real keyboard. GameController often does not report an iPad's.
     @ObservationIgnored private var byKey = false
     @ObservationIgnored private weak var previous: UIResponder?
     @ObservationIgnored private weak var paletteSheet: UIViewController?
-    @ObservationIgnored fileprivate weak var catcher: Catcher?
+    /// In the window for the length of a hand-over. Put there by hand: as a 0 by 0 view in a SwiftUI background it was
+    /// never made at all, and everything typed before the message box had the cursor was lost.
+    @ObservationIgnored private(set) var catcher: Catcher?
     @ObservationIgnored private var deadline = Date.distantPast
     @ObservationIgnored private var watch: Task<Void, Never>?
 
@@ -43,18 +47,23 @@ final class CursorHandOver {
     func keyUsed() { byKey = true }
 
     /// A row that leads to a conversation was chosen; said before the palette goes. `aim` names the conversation.
-    func picked(softwareUp: Bool, inSheet: Bool) {
+    func picked(softwareUp: Bool, inSheet: Bool, in window: UIWindow? = CursorHandOver.window) {
+        stop()
         previous = nil
         guard Self.hands(byKey: byKey, attached: KeyboardRoom.hardwareAttached, softwareUp: softwareUp) else { return }
         serial += 1
         target = nil
         arrived = false
         claiming = false
-        paletteSheet = inSheet ? catcher?.window?.rootViewController?.presentedViewController : nil
+        placed = nil
+        paletteSheet = inSheet ? window?.rootViewController?.presentedViewController : nil
         deadline = .now + 10
         active = true
-        catcher?.text = ""
-        catcher?.becomeFirstResponder()
+        let field = Catcher()
+        catcher = field
+        // The window's own, behind everything: in no screen that comes or goes.
+        window?.insertSubview(field, at: 0)
+        field.becomeFirstResponder()
         watch?.cancel()
         watch = Task { @MainActor [weak self] in
             while !Task.isCancelled, let self, self.active {
@@ -74,13 +83,14 @@ final class CursorHandOver {
     func forget() { previous = nil }
 
     /// The palette has gone. Cancelled: the cursor goes back to where it was.
-    func closed() {
+    func closed(inSheet: Bool) {
         guard !active, byKey, let field = previous else { return }
         previous = nil
+        paletteSheet = inSheet ? Self.window?.rootViewController?.presentedViewController : nil
         Task { @MainActor [weak field] in
             for wait in [0, 60, 200, 450] {
                 if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
-                guard let field, !self.active, KeyboardRoom.away == 0, !self.sheetStands(but: nil) else { return }
+                guard let field, !self.active, KeyboardRoom.away == 0, !self.sheetStands(but: self.paletteSheet) else { return }
                 if let view = field as? UIView, view.window == nil { return }
                 if field.isFirstResponder { continue }
                 field.becomeFirstResponder()
@@ -98,7 +108,10 @@ final class CursorHandOver {
             UserDefaults.standard.set((UserDefaults.standard.string(forKey: key) ?? "") + words, forKey: key)
         }
         catcher?.text = ""
+        catcher?.holds = false
         if let catcher, catcher.isFirstResponder { _ = catcher.resignFirstResponder() }
+        catcher?.removeFromSuperview()
+        catcher = nil
         target = nil
     }
 
@@ -112,7 +125,13 @@ final class CursorHandOver {
     /// The message box of `chatId` takes the cursor, and keeps it while the columns settle around it (they can build
     /// the conversation anew).
     func give(_ chatId: String, _ focused: FocusState<Bool>.Binding) async {
+        // A box can count as focused while the hidden field has the keyboard (on screen already, or it asked too early):
+        // let go and asked again, it takes it. At once the first time, then after a moment for it to come.
+        var waited = 4
         while !Task.isCancelled, active, target == chatId {
+            // Not while the search still closes: the hidden field letting go then put the cursor, and the next letters,
+            // in the conversation being left.
+            if paletteSheet?.presentingViewController != nil { try? await Task.sleep(for: .milliseconds(25)); continue }
             claiming = true
             let now = FirstResponder.current
             if focused.wrappedValue, now is UITextInput, now !== catcher {
@@ -122,24 +141,32 @@ final class CursorHandOver {
                 // The person went on to another field.
                 stop()
             } else if !focused.wrappedValue {
+                catcher?.holds = false
                 focused.wrappedValue = true
+                waited = 0
+            } else {
+                waited += 1
+                if waited > 4 { focused.wrappedValue = false }
             }
             try? await Task.sleep(for: .milliseconds(25))
         }
     }
 
-    /// What was typed meanwhile, as if typed into the field that has the cursor now.
+    /// What was typed meanwhile, as if typed into the field that has the cursor now: after the draft that waits there.
+    /// A box that takes the cursor with a draft in it can have it behind the first letter.
     fileprivate func deliver() {
-        guard active, claiming, let words = catcher?.text, !words.isEmpty,
-              let field = FirstResponder.current as? (any UIResponder & UITextInput), field !== catcher else { return }
+        guard active, claiming, let field = FirstResponder.current as? (any UIResponder & UITextInput), field !== catcher else { return }
+        let words = catcher?.text ?? ""
+        guard !words.isEmpty || field !== placed else { return }
+        placed = field
         catcher?.text = ""
         field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
-        field.insertText(words)
+        if !words.isEmpty { field.insertText(words) }
     }
 
     /// Anything presented over the window, other than the palette's own sheet on its way out.
     private func sheetStands(but palette: UIViewController?) -> Bool {
-        var next = catcher?.window?.rootViewController?.presentedViewController
+        var next = (catcher?.window ?? Self.window)?.rootViewController?.presentedViewController
         while let shown = next {
             if shown !== palette, !shown.isBeingDismissed, !(shown is UISearchController) { return true }
             next = shown.presentedViewController
@@ -147,8 +174,32 @@ final class CursorHandOver {
         return false
     }
 
+    static var window: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    }
+
+    /// The field nobody sees.
     final class Catcher: UITextField, UITextFieldDelegate {
+        init() {
+            super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            delegate = self
+            autocorrectionType = .no
+            autocapitalizationType = .none
+            spellCheckingType = .no
+            tintColor = .clear
+            textColor = .clear
+            isAccessibilityElement = false
+            accessibilityElementsHidden = true
+        }
+        required init?(coder: NSCoder) { nil }
+
+        /// Nobody else's until the picked conversation asks: a closing sheet gives the keyboard back to the conversation
+        /// under it, and the next letters went there.
+        var holds = true
+        override var canResignFirstResponder: Bool { !holds && super.canResignFirstResponder }
+
         override func resignFirstResponder() -> Bool {
+            guard !holds else { return false }
             let gone = super.resignFirstResponder()
             // Before the next key arrives, so the letters stay in order.
             if gone { DispatchQueue.main.async { CursorHandOver.shared.deliver() } }
@@ -158,21 +209,19 @@ final class CursorHandOver {
     }
 }
 
-/// The field nobody sees; once, behind the whole app.
-struct CursorCatcher: UIViewRepresentable {
-    func makeUIView(context: Context) -> CursorHandOver.Catcher {
-        let field = CursorHandOver.Catcher()
-        field.delegate = field
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        field.spellCheckingType = .no
-        field.tintColor = .clear
-        field.isAccessibilityElement = false
-        field.accessibilityElementsHidden = true
-        CursorHandOver.shared.catcher = field
-        return field
+/// A shortcut that opens and closes the same thing, told from its own repeats: iOS repeats a key that is held, and one
+/// let go of while the app was busy drawing. ⌘K's search opened and was gone again.
+struct HeldKey {
+    /// Longer than iOS waits before the first repeat.
+    static let gap: TimeInterval = 0.6
+    private var last = Date.distantPast
+
+    mutating func saw(at now: Date) { last = now }
+    /// Pressed anew? Every repeat starts the wait again, however long the key is down.
+    mutating func isNew(at now: Date) -> Bool {
+        defer { last = now }
+        return now.timeIntervalSince(last) > Self.gap
     }
-    func updateUIView(_ field: CursorHandOver.Catcher, context: Context) {}
 }
 
 /// A conversation that takes the cursor when ⌘K leads to it, also when it was already on screen.
