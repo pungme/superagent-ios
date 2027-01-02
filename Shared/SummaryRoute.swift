@@ -7,6 +7,8 @@ struct SummaryRoute: Equatable {
     var projectId: String?
     /// Everything that waits for the person, one after another. `chatId` is then the first of it.
     var everything = false
+    /// Every session with its steps and its share of the Mac; `projectId`: shown first. Nil: of all.
+    var sessions = false
     /// More waits on these Macs: the app shows one at a time, and names them. As of the widget that was tapped.
     struct Elsewhere: Codable, Hashable, Sendable {
         var machine: String
@@ -32,6 +34,7 @@ struct SummaryRoute: Equatable {
         requestId = items.first(where: { $0.name == "request" })?.value
         projectId = items.first(where: { $0.name == "project" })?.value
         everything = items.first(where: { $0.name == "open" })?.value == "needs"
+        sessions = items.first(where: { $0.name == "open" })?.value == "sessions"
         if everything, let also = items.first(where: { $0.name == "also" })?.value.flatMap({ Data(base64Encoded: $0) }) {
             // Any app can open such a link: each Mac once, and only numbers that can be true.
             var seen: Set = [machine]

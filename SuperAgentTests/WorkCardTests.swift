@@ -45,7 +45,10 @@ enum WorkSamples {
                 ("all done", done), ("waits for CI", rest), ("offline, asked", away), ("offline", gone), ("last seen", seen)]
     }
     /// By project: four, one, more than fit, only waiting, chats outside any, and with a title.
-    static func projects(now: Date = Date()) -> [WorkFacts] {
+    static func projects(now: Date = Date()) -> [WorkFacts] { byProject(now: now).plain }
+    /// Each Conductor with its steps and its CPU: one, two, three, four, eight, at their widest, with titles.
+    static func conductors(now: Date = Date()) -> [WorkFacts] { byProject(now: now).rows }
+    private static func byProject(now: Date) -> (plain: [WorkFacts], rows: [WorkFacts]) {
         typealias P = WorkFacts.ByProject.Project
         func f(_ q: Int, _ w: Int, _ by: [P], more: Int = 0) -> WorkFacts {
             var f = real(now: now); f.needsYou = q; f.working = w; f.more?.questions = q; f.more?.permissions = 0; f.by = .init(list: by, more: more); return f
@@ -56,7 +59,15 @@ enum WorkSamples {
         let four = f(5, 10, [P(id: "a", n: 4, q: 2), P(id: "b", n: 3, q: 1), P(id: "c", n: 2, q: 2), P(id: "d", n: 1, q: 0)])
         var titled = four; titled.more?.rows = [.init(title: "Check the user interface in every language and on every size of screen", state: "ask", at: four.at)]
         let big = f(1234, 9999, [P(id: "a", n: 9000, q: 1000), P(id: "b", n: 900, q: 200), P(id: "c", n: 90, q: 34), P(id: "d", n: 9, q: 0)], more: 400)
-        return [four, f(0, 6, [P(id: "a", n: 4, q: 0), P(id: "b", n: 2, q: 0)]), many, step, f(2, 0, [P(id: "a", n: 0, q: 1), P(id: "", n: 0, q: 1)]), titled, big]
+        func c(_ id: String, _ n: Int, _ q: Int, _ d: Int?, _ t: Int?, _ c: Double?) -> P { P(id: id, n: n, q: q, d: d, t: t, c: c) }
+        let whole = [c("a", 4, 5, 12, 31, 18.4), c("b", 3, 2, 5, 9, 9.1), c("c", 2, 1, nil, nil, 0.4), c("d", 0, 2, 8, 8, 0)]
+        func rowsOf(_ n: Int, more: Int = 0) -> WorkFacts { let l = Array(whole.prefix(n)); var g = f(l.reduce(0) { $0 + $1.q }, l.reduce(0) { $0 + $1.n }, l, more: more); g.by?.tap = true; return g }
+        var wide = f(9999, 9999, whole.map { c($0.id, 9999, 9999, 9998, 9999, 100) }, more: 9999); wide.mac = busy
+        var named = rowsOf(1); named.needsYou = 0; named.more?.questions = nil; named.by?.list[0].q = 0
+        named.more?.rows = (0..<3).map { .init(title: "Check the user interface in every language and on every size of screen \($0)", state: "work", done: 120, total: 999, c: 100) }
+        var asked = rowsOf(4, more: 4); asked.more?.rows = titled.more?.rows
+        return ([four, f(0, 6, [P(id: "a", n: 4, q: 0), P(id: "b", n: 2, q: 0)]), many, step, f(2, 0, [P(id: "a", n: 0, q: 1), P(id: "", n: 0, q: 1)]), titled, big],
+                [rowsOf(1), rowsOf(2), rowsOf(3), rowsOf(4), rowsOf(4, more: 4), wide, named, asked])
     }
     /// Everything at its widest on the computer's line.
     static let busy = WorkFacts.Mac(battery: .init(percent: 12, pluggedIn: false), cpu: 100)
@@ -103,7 +114,7 @@ final class WorkCardTests: XCTestCase {
         return try XCTUnwrap(r.uiImage).size
     }
     private var all: [WorkFacts] {
-        WorkSamples.projects() + WorkSamples.states().map(\.1) + [false, true].flatMap { t in [nil, WorkSamples.macs[2], WorkSamples.busy].flatMap { m in
+        WorkSamples.conductors() + WorkSamples.projects() + WorkSamples.states().map(\.1) + [false, true].flatMap { t in [nil, WorkSamples.macs[2], WorkSamples.busy].flatMap { m in
             (WorkSamples.rich(titles: t) + WorkSamples.rest()).map { WorkSamples.with(m, $0) } } }
     }
     func testNothingIsCutOff() throws {
@@ -121,6 +132,65 @@ final class WorkCardTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(tallest, 120, "The room is there to be used")
+    }
+    /// Each Conductor's own numbers, and only those that are known and true now.
+    func testEachConductorsRow() throws {
+        let now = Date(), all = WorkSamples.conductors(now: now)
+        func card(_ f: WorkFacts, _ at: Date = now, projects: Bool = true) -> WorkGlance { WorkGlance(f, machineId: "m", stale: false, now: at, projects: projects) }
+        let eight = card(all[4]), plan = try XCTUnwrap(WorkConductors.plan(eight, rows: 3))
+        XCTAssertEqual(plan.rows.map(\.id), ["a", "b", "c"]); XCTAssertEqual(plan.more, 5); XCTAssertFalse(plan.roomy)
+        XCTAssertEqual(try XCTUnwrap(WorkConductors.plan(card(all[1]), rows: 3)).roomy, true)
+        XCTAssertTrue(eight.told.contains("4 agents 5 waiting for you 12 of 31 steps CPU 18 percent"), eight.told)
+        XCTAssertNil(plan.rows[2].steps, "No list, no steps made up")
+        XCTAssertEqual(["<1%", "0%", "18%", "100%"], [0.4, 0, 18.4, 99.6].map(WorkFacts.percentWords))
+        // As the Mac's own number: never an old one as if it were now.
+        let later = card(all[4], now.addingTimeInterval(WorkGlance.cpuGood + 60))
+        XCTAssertNil(later.cpu); XCTAssertTrue(later.conductors.allSatisfy { $0.c == nil })
+        let quiet = all[6].withoutComputer
+        XCTAssertNil(quiet.mac); XCTAssertNil(quiet.by?.list[0].c); XCTAssertNil(quiet.more?.rows?[0].c)
+        // Switched off: no name, no row. Titles off: no session.
+        XCTAssertNil(WorkConductors.plan(card(all[4], projects: false), rows: 3))
+        XCTAssertEqual(card(all[6]).sessions.count, 3); XCTAssertEqual(card(all[6].untitled).sessions, [])
+        // What cannot be true.
+        var bad = all[0]; bad.by?.list = [.init(id: "a", n: 1, q: 0, d: 9, t: 4, c: .infinity), .init(id: "b", n: 1, q: 0, d: 1, t: 2, c: -5)]
+        XCTAssertNil(card(bad).conductors[0].steps); XCTAssertNil(card(bad).conductors[0].c); XCTAssertEqual(card(bad).conductors[1].c, 0)
+    }
+    /// A row opens its sessions; what waits keeps its own way; an older Mac has no such list.
+    func testWhereARowLeads() throws {
+        let all = WorkSamples.conductors(), g = WorkGlance(all[2], machineId: "m", stale: false, now: Date())
+        let row = try XCTUnwrap(SummaryRoute(try XCTUnwrap(g.row(g.conductors[1]))))
+        XCTAssertTrue(row.sessions); XCTAssertEqual([row.machineId, row.projectId], ["m", "b"]); XCTAssertFalse(row.everything); XCTAssertNil(row.chatId)
+        XCTAssertEqual(SummaryRoute(g.url)?.everything, true)
+        var calm = all[2]; calm.needsYou = 0
+        XCTAssertEqual(SummaryRoute(WorkGlance(calm, machineId: "m", stale: false, now: Date()).url)?.sessions, true)
+        var older = all[2]; older.by?.tap = nil
+        XCTAssertNil(WorkGlance(older, machineId: "m", stale: false, now: Date()).row(g.conductors[1]))
+        let app = AppState(machines: [.init(id: "m", name: "Mac", relay: "wss://example.invalid", deviceId: "d", secret: Data(count: 32), token: "t", pairedAt: Date())])
+        XCTAssertTrue(app.openSummaryURL(try XCTUnwrap(g.row(g.conductors[1]))))
+        XCTAssertEqual(app.workSessions, .init(machineId: "m", project: "b")); XCTAssertNil(app.summaryRequest); XCTAssertNil(app.openChatId)
+    }
+    /// Every session, in the card's order, and what the Mac does not know is not there.
+    func testTheListOfSessions() throws {
+        let s = WorkSessions.sample(), g = s.groups
+        XCTAssertEqual(g.map(\.id), ["w1", "w2", ""]); XCTAssertEqual(g.reduce(0) { $0 + $1.sessions.count }, s.sessions.count)
+        XCTAssertEqual(g[0].sessions.first?.asks, true); XCTAssertEqual(g[0].sessions.dropFirst().first?.chat, "s1")
+        for one in g { XCTAssertEqual(one.sessions.compactMap(\.c).reduce(0, +), one.project.c ?? 0, accuracy: 0.05, "\(one.id) adds up") }
+        XCTAssertEqual(g[0].sessions.compactMap(\.done).reduce(0, +), g[0].project.d)
+        let wire = #"{"at":1,"needsYou":0,"working":1,"projects":[{"id":"p","n":1,"q":0}],"sessions":[{"chat":"c","project":"p","title":"T","state":"later","done":5,"total":3}]}"#
+        let one = try JSONDecoder().decode(WorkSessions.self, from: Data(wire.utf8)).groups[0].sessions[0]
+        XCTAssertNil(one.steps); XCTAssertNil(one.c); XCTAssertFalse(one.asks)
+        guard let dir = ProcessInfo.processInfo.environment["SHOTS_DIR"] else { return }
+        CardProject.samples = ["w1": ("Storefront", nil), "w2": ("Atlas", nil)]
+        for dark in [true, false] {
+            for (name, old, size) in [("list", false, DynamicTypeSize.large), ("list-old", true, .large), ("list-largest", false, .accessibility2)] {
+                let v = WorkSessionsList(now: s, old: old, heard: Date().addingTimeInterval(-40), connected: !old, name: { CardProject.name($0) ?? "A project" })
+                    .padding(16).frame(width: 402).background(Theme.content).dynamicTypeSize(size).environment(\.colorScheme, dark ? .dark : .light)
+                let r = ImageRenderer(content: v); r.scale = 3
+                var image: UIImage?
+                UITraitCollection(userInterfaceStyle: dark ? .dark : .light).performAsCurrent { image = r.uiImage }
+                try XCTUnwrap(image?.pngData()).write(to: URL(fileURLWithPath: "\(dir)/\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
     }
     /// A picture that was not kept is never an empty square, and a card needs no name to be drawn.
     func testAProjectThisPhoneDoesNotKnowIsDrawnToo() throws {

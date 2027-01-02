@@ -29,6 +29,8 @@ struct CompanionSummary: Codable, Equatable, Sendable {
         var question: String?
         var completedSteps: Int?
         var totalSteps: Int?
+        /// Percent of the whole Mac its processes used when the Mac was heard. Newer Macs.
+        var cpu: Double?
     }
     struct Machine: Codable, Equatable, Sendable, Identifiable {
         var id: String

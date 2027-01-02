@@ -118,6 +118,11 @@ struct SummaryGround: View {
     func icon(_ project: WorkFacts.ByProject.Project, _ size: CGFloat, badge: Bool = true) -> some View {
         SummaryIcon(project: badge ? project : .init(id: project.id, n: project.n, q: 0), size: size, look: look, full: full, live: o.live)
     }
+    /// The card's own rows. A tap goes to the Conductor, as from its icon.
+    func conductors(_ plan: WorkConductors.Plan) -> some View {
+        WorkConductors(rows: plan.rows, more: plan.more, look: look, type: type, behind: look.ground, roomy: plan.roomy, old: !o.live || !full, icon: { AnyView(icon($0, $1)) },
+                       link: { o.url(project: $0.id, in: p) })
+    }
     /// Each project by its icon, with what waits there as its badge, and how many agents work.
     @ViewBuilder func projects(_ size: CGFloat = 36, top: CGFloat = 3, lines: Int = 2) -> some View {
         let g = o.glance!
@@ -383,7 +388,8 @@ struct SummaryLarge: View {
         let rows = parts.o.rows(parts.p, limit: limit), type = parts.type
         return VStack(alignment: .leading, spacing: 0) {
             if type.large { parts.headline(); parts.aside().padding(.top, 4) } else { SummaryTop(parts: parts) }
-            SummaryWhere(parts: parts).fixedSize(horizontal: false, vertical: true).padding(.top, 11)
+            if let plan = WorkConductors.plan(parts.o.glance!, rows: parts.type.rows > 2 ? 4 : parts.type.rows) { parts.conductors(plan).fixedSize(horizontal: false, vertical: true).padding(.top, 10) }
+            else { SummaryWhere(parts: parts).fixedSize(horizontal: false, vertical: true).padding(.top, 11) }
             parts.rule.padding(.vertical, 11)
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 Link(destination: CompanionSummary.route(machineId: row.machine.id, item: row.item)) { SummaryAgent(parts: parts, row: row) }

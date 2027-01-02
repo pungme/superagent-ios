@@ -7,6 +7,11 @@ extension AppState {
         selectedMachineId = machine.id
         summaryElsewhere = route.elsewhere
         let c = connection(for: machine)
+        if route.sessions {
+            workSessions = .init(machineId: machine.id, project: route.projectId)
+            return true
+        }
+        workSessions = nil
         if route.everything {
             summaryRequest = RequestToAnswer(everythingOn: machine.id, chatId: route.chatId ?? "")
         } else if let chat = route.chatId {

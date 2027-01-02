@@ -6,8 +6,8 @@ enum SummaryFixtures {
     enum Work { case busy, quiet, done }
     private static func list(_ work: Work) -> [WorkFacts.ByProject.Project] {
         switch work {
-        case .busy: projects.map { .init(id: $0.0, n: $0.2, q: $0.3) }
-        case .quiet: [.init(id: projects[0].0, n: 4, q: 0), .init(id: projects[1].0, n: 2, q: 0)]
+        case .busy: projects.enumerated().map { i, p in .init(id: p.0, n: p.2, q: p.3, d: i == 2 ? nil : [12, 5, 0, 2][i], t: i == 2 ? nil : [31, 9, 0, 6][i], c: [18.4, 9.1, 0.4, 3.2][i]) }
+        case .quiet: [.init(id: projects[0].0, n: 4, q: 0, d: 12, t: 31, c: 18.4), .init(id: projects[1].0, n: 2, q: 0, d: 5, t: 9, c: 9.1)]
         case .done: []
         }
     }
@@ -22,7 +22,7 @@ enum SummaryFixtures {
             let i = items.count
             items.append(.init(id: "sample-chat-\(i)", projectId: project, requestId: state == .needsYou ? "sample-request-\(i)" : nil, state: state,
                                updatedAt: heard.addingTimeInterval(-60 * minutes), title: words[i % words.count],
-                               completedSteps: state == .working && i % 3 != 2 ? 2 + i % 5 : nil, totalSteps: state == .working && i % 3 != 2 ? 8 : nil))
+                               completedSteps: state == .working && i % 3 != 2 ? 2 + i % 5 : nil, totalSteps: state == .working && i % 3 != 2 ? 8 : nil, cpu: state == .working ? [4.2, 0.4, 7.1][i % 3] : nil))
         }
         for p in list(work) { if p.q > 0 { add(p.id, .needsYou, Double(items.count)) } }
         for p in list(work) { for k in 0..<p.n { add(p.id, .working, Double(k) + 2) } }
@@ -34,7 +34,7 @@ enum SummaryFixtures {
         let at = now.timeIntervalSince1970 * 1000 - age * 1000, min = 60_000.0, by = list(work)
         var f = WorkFacts(needsYou: by.reduce(0) { $0 + $1.q }, working: by.reduce(0) { $0 + $1.n }, ready: 0, at: at, until: at + 2 * min, chat: "sample-chat-0", request: "sample-request-0")
         f.more = .init(projects: by.count, questions: f.needsYou, permissions: 0, asked: f.needsYou > 0 ? at - 22 * min : nil, finished: .init(n: 7, from: at - 60 * min))
-        f.mac = .init(battery: .init(percent: 64, pluggedIn: false), cpu: f.working > 0 ? 24 : nil)
+        f.mac = .init(battery: .init(percent: 64, pluggedIn: false), cpu: f.working > 0 ? 46 : nil)
         f.by = by.isEmpty ? nil : .init(list: by, more: 0)
         if f.idle { f.rest = .init(waits: 0, finished: at - 12 * min); f.finishedAt = at - 12 * min }
         return ["sample-mac": f]

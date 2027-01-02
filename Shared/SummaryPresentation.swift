@@ -45,10 +45,12 @@ struct SummaryPresentation {
     }
     /// The state in the card's words, and steps. The day is named when it is not today.
     func detail(_ item: CompanionSummary.Item, live: Bool) -> String {
+        // A number that makes no sense is none.
+        let cpu = item.cpu.flatMap { $0 >= 0 && $0 <= 100 ? "CPU \($0 > 0 && $0 < 0.95 ? "<1" : "\(Int($0.rounded()))")%" : nil }
         let steps = item.completedSteps.flatMap { done in item.totalSteps.map { "\(done) of \($0) steps" } }
         switch item.state {
         case .needsYou: return live ? "Needs you" : "Needed you"
-        case .working: return [live ? "Working" : "Was working", steps].compactMap(\.self).joined(separator: " · ")
+        case .working: return [live ? "Working" : "Was working", steps, cpu].compactMap(\.self).joined(separator: ", ")
         case .waiting: return live ? "Waiting" : "Was waiting"
         case .ready, .done:
             let today = Calendar.current.isDate(item.updatedAt, inSameDayAs: date)

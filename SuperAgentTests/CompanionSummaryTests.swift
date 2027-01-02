@@ -81,7 +81,7 @@ final class CompanionSummaryTests: XCTestCase {
         let p = SummaryPresentation(snapshot: sample(), date: now)
         XCTAssertEqual([p.detail(item, live: true), p.detail(item, live: false)], ["Needs you", "Needed you"])
         (item.state, item.completedSteps, item.totalSteps) = (.working, 3, 7)
-        XCTAssertEqual([p.detail(item, live: true), p.detail(item, live: false)], ["Working · 3 of 7 steps", "Was working · 3 of 7 steps"])
+        XCTAssertEqual([p.detail(item, live: true), p.detail(item, live: false)], ["Working, 3 of 7 steps", "Was working, 3 of 7 steps"])
         item.state = .ready
         XCTAssertEqual(p.detail(item, live: true), "Finished \(now.formatted(date: .omitted, time: .shortened))")
         item.updatedAt = now.addingTimeInterval(-3 * 86400)

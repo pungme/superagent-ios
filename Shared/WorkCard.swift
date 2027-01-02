@@ -62,6 +62,8 @@ struct CardType {
     init(_ size: DynamicTypeSize) { step = DynamicTypeSize.allCases.firstIndex(of: min(size, .accessibility2)) ?? 3 }
     /// Larger than usual: fewer things side by side, each with more room.
     var large: Bool { step > 3 }
+    /// Rows for the Conductors on the card. From the second larger step on there is room for their icons only.
+    var rows: Int { step <= 3 ? 3 : step == 4 ? 2 : 0 }
     func size(_ usual: CGFloat, _ largest: CGFloat) -> CGFloat {
         step <= 3 ? usual * (1 - 0.05 * CGFloat(3 - step)) : usual + (largest - usual) * CGFloat(step - 3) / 5
     }
@@ -177,6 +179,122 @@ struct WorkProjects: View {
     }
 }
 
+/// Each Conductor in a row: its icon and name, how many agents work and how much waits for the person, the steps its
+/// agents have done, and its share of the Mac's CPU. Who waits comes first, then the busiest. What a number means is
+/// said in words: beside it, or once above the column.
+struct WorkConductors: View {
+    var rows: [WorkFacts.ByProject.Project]
+    var more = 0
+    /// At work, by title: only with titles on, and only where a line is left.
+    var sessions: [WorkFacts.Row] = []
+    var look: CardLook
+    var type: CardType
+    var behind: Color
+    /// Two lines each: with one or two Conductors there is room for everything in words.
+    var roomy = false
+    /// Nothing of it is true now: no colour, and in the past.
+    var old = false
+    var full = true
+    var icon: ((WorkFacts.ByProject.Project, CGFloat) -> AnyView)?
+    var link: (WorkFacts.ByProject.Project) -> URL? = { _ in nil }
+
+    /// How many rows there are for them, and how they are used.
+    struct Plan { var rows: [WorkFacts.ByProject.Project], more: Int, sessions: [WorkFacts.Row], roomy: Bool }
+    /// Nil: no room for a list worth the name.
+    static func plan(_ g: WorkGlance, rows: Int) -> Plan? {
+        let all = g.conductors
+        guard !all.isEmpty, rows > 1 || g.places == 1 && rows == 1 else { return nil }
+        if g.places <= max(1, rows - 1) , g.places <= 2, g.places == all.count {
+            return Plan(rows: all, more: 0, sessions: g.places == 1 ? Array(g.sessions.prefix(rows - 1)) : [], roomy: true)
+        }
+        let shown = Array(all.prefix(rows))
+        return Plan(rows: shown, more: g.places - shown.count, sessions: [], roomy: false)
+    }
+
+    var body: some View {
+        if roomy {
+            VStack(alignment: .leading, spacing: sessions.isEmpty ? 8 : 6) {
+                ForEach(rows, id: \.id) { p in to(link(p)) { tall(p) } }
+                ForEach(Array(sessions.enumerated()), id: \.offset) { session($0.element) }
+            }
+        } else {
+            ViewThatFits(in: .horizontal) { table(8, 12); table(8, 9); table(8, 9, cut: true) }
+        }
+    }
+    @ViewBuilder private func to(_ url: URL?, @ViewBuilder _ row: () -> some View) -> some View {
+        if let url { Link(destination: url, label: row) } else { row() }
+    }
+
+    private func name(_ p: WorkFacts.ByProject.Project) -> String { CardProject.name(p.id) ?? "A project" }
+    private func picture(_ p: WorkFacts.ByProject.Project, _ size: CGFloat) -> some View {
+        let plain = WorkFacts.ByProject.Project(id: p.id, n: p.n, q: 0)
+        return Group { if let icon { icon(plain, size) } else { CardProjectIcon(project: plain, size: size, look: look, behind: behind) } }
+    }
+    private func tall(_ p: WorkFacts.ByProject.Project) -> some View {
+        HStack(spacing: 10) {
+            picture(p, type.size(32, 32))
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    Text(name(p)).font(type.font(14.5, 18, .semibold)).foregroundStyle(look.text).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    if let s = p.steps { Text("\(s.done) of \(s.total) steps").font(type.font(13, 16)).foregroundStyle(look.text.opacity(0.85)).fixedSize() }
+                }
+                HStack(spacing: 8) {
+                    Group {
+                        if p.n > 0, p.q > 0 { Text("\(working(p.n)), \(Text(waiting(p.q)).foregroundStyle(old ? look.quiet : look.ask))") }
+                        else if p.q > 0 { Text(waiting(p.q)).foregroundStyle(old ? look.quiet : look.ask) }
+                        else { Text(working(p.n)) }
+                    }.truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    if let c = p.c { Text("CPU \(WorkFacts.percentWords(c))").fixedSize() }
+                }.font(type.font(13, 16)).foregroundStyle(look.quiet)
+            }
+        }.lineLimit(1)
+    }
+    private func working(_ n: Int) -> String { old ? "\(n) \(n == 1 ? "was" : "were") working" : "\(n) working" }
+    private func waiting(_ n: Int) -> String { old ? "\(n) waited for you" : "\(n) waiting for you" }
+
+    private func table(_ inner: CGFloat, _ gap: CGFloat, cut: Bool = false) -> some View {
+        let waits = rows.contains { $0.q > 0 }, steps = rows.contains { $0.steps != nil }, cpu = rows.contains { $0.c != nil }
+        return Grid(alignment: .leading, horizontalSpacing: gap, verticalSpacing: 4) {
+            GridRow {
+                Text(more > 0 ? "\(rows.count) Conductors, \(more > 99 ? "99+" : "+\(more)") more" : "Conductors").minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+                if waits { head(old ? "Waited" : "Waiting") }
+                head(old ? "Worked" : "Working")
+                if steps { head("Steps") }
+                if cpu { head("CPU") }
+            }.font(type.font(11, 14)).foregroundStyle(look.quiet)
+            ForEach(rows, id: \.id) { p in
+                GridRow {
+                    to(link(p)) {
+                        HStack(spacing: inner) {
+                            picture(p, type.size(18, 20))
+                            Text(name(p)).font(type.font(14, 17, .semibold)).foregroundStyle(look.text).truncationMode(.tail).frame(minWidth: cut ? 30 : nil)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    if waits { cell(p.q > 0 ? "\(p.q)" : nil, amber: true) }
+                    cell(p.n > 0 ? "\(p.n)" : nil)
+                    if steps { cell(p.steps.map { "\($0.done) of \($0.total)" }) }
+                    if cpu { cell(p.c.map(WorkFacts.percentWords)) }
+                }
+            }
+        }.lineLimit(1)
+    }
+    private func head(_ t: String) -> some View { Text(t).fixedSize().gridColumnAlignment(.trailing) }
+    private func cell(_ words: String?, amber: Bool = false) -> some View {
+        Text(words ?? "").font(type.font(14, 17, amber ? .semibold : .regular)).foregroundStyle(amber && !old ? look.ask : look.text.opacity(0.85)).fixedSize()
+    }
+    private func session(_ r: WorkFacts.Row) -> some View {
+        HStack(spacing: 10) {
+            Text(r.title).foregroundStyle(look.text.opacity(0.85)).truncationMode(.tail)
+            Spacer(minLength: 0)
+            if let d = r.done, let t = r.total { Text("\(d) of \(t) steps").fixedSize() }
+            if let c = r.c { Text("CPU \(WorkFacts.percentWords(c))").fixedSize() }
+        }.font(type.font(12.5, 16)).foregroundStyle(look.quiet).lineLimit(1)
+    }
+}
+
 /// The Mac in one row: there, its battery, how busy, and when it said so.
 struct WorkMac: View {
     var glance: WorkGlance
@@ -220,24 +338,28 @@ struct WorkOverview: View {
     /// In the Island the first line stands beside the camera.
     var island = false
     var body: some View {
-        let asks = glance.phase == .needsYou
-        VStack(alignment: .leading, spacing: type.size(11, 6)) {
-            if !island || type.large {
+        let asks = glance.phase == .needsYou, large = type.rows == 0
+        let plan = WorkConductors.plan(glance, rows: type.rows - (line == nil ? 0 : 1) - (island ? 1 : 0)), table = plan != nil
+        VStack(alignment: .leading, spacing: table ? (line == nil ? 8 : 7) : type.size(11, 6)) {
+            if !island || large {
                 ViewThatFits(in: .horizontal) {
-                    if !type.large { first(asks, short: false); first(asks, short: true) }
+                    if !large { first(asks, short: false); first(asks, short: true) }
                     else { top }
                     top.minimumScaleFactor(0.6)
                 }
             }
-            if type.large, !island { aside(asks, short: false).minimumScaleFactor(0.7) }
+            if large, !island { aside(asks, short: false).minimumScaleFactor(0.7) }
             if let line {
                 HStack(spacing: 5) {
                     Text(line).minimumScaleFactor(glance.titled ? 1 : 0.7).truncationMode(.tail)
                     if glance.titled, asks, let tail = glance.tail { Text(tail).fixedSize() }
                 }.font(type.font(14, 19)).foregroundStyle(look.text.opacity(0.85))
             }
-            if !glance.projects.isEmpty, !(type.large && line != nil) { WorkProjects(glance: glance, look: look, type: type, behind: behind, slim: line != nil) }
-            if !type.large, glance.online { Rectangle().fill(look.text.opacity(0.12)).frame(height: 0.5) }
+            if let plan {
+                WorkConductors(rows: plan.rows, more: plan.more, sessions: plan.sessions, look: look, type: type, behind: behind, roomy: plan.roomy, link: { glance.row($0) })
+            }
+            else if !glance.projects.isEmpty, !(type.large && line != nil) { WorkProjects(glance: glance, look: look, type: type, behind: behind, slim: line != nil) }
+            if !type.large, glance.online, !table || plan?.roomy == true && plan?.rows.count == 1 && plan?.sessions.isEmpty == true { Rectangle().fill(look.text.opacity(0.12)).frame(height: 0.5) }
             WorkMac(glance: glance, look: look, type: type)
         }.lineLimit(1)
     }
@@ -282,10 +404,14 @@ struct WorkQuiet: View {
 extension WorkGlance {
     /// Something runs or waits, and it is true now.
     var overview: Bool { phase == .working || phase == .needsYou }
+    /// Where a Conductor's row leads: its sessions. Only to a Mac that has that list.
+    func row(_ p: WorkFacts.ByProject.Project) -> URL? { list.map { $0.appending(queryItems: [.init(name: "project", value: p.id)]) } }
     /// With the projects by name, as the card shows them.
     var told: String {
         ([spoken] + projects.map { p in
-            [CardProject.name(p.id) ?? "A project", p.n == 0 ? nil : p.n == 1 ? "1 agent" : "\(p.n) agents", p.q > 0 ? "\(p.q) waiting for you" : nil].compactMap(\.self).joined(separator: " ")
+            let c = conductors.first { $0.id == p.id }
+            return [CardProject.name(p.id) ?? "A project", p.n == 0 ? nil : p.n == 1 ? "1 agent" : "\(p.n) agents", p.q > 0 ? "\(p.q) waiting for you" : nil,
+             c?.steps.map { "\($0.done) of \($0.total) steps" }, c?.c.map { "CPU \(Int($0.rounded())) percent" }].compactMap(\.self).joined(separator: " ")
         } + (others > 0 ? ["\(others) more projects"] : [])).joined(separator: ", ")
     }
 }
@@ -317,7 +443,7 @@ struct WorkActivityView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.vertical, type.size(13, 11))
+        .padding(.horizontal, 16).padding(.vertical, type.size(glance.places > 1 && type.rows > 0 ? 12 : 13, 11))
         .accessibilityElement(children: .ignore).accessibilityLabel(glance.told)
         .background { if asks, !dimmed { look.askEdge.opacity(look.dark ? 0.07 : 0.09) } }
         .overlay(alignment: .leading) {

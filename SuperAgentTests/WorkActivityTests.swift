@@ -374,7 +374,7 @@ final class WorkActivityTests: XCTestCase {
 
     /// The Mac's own bytes (superagent-desktop fixtures/companion/work-activity.json), as Apple delivers them.
     func testOpensWhatTheMacSealed() throws {
-        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac", "work-activity-cpu", "work-activity-words", "work-activity-projects"] { try opens(name) }
+        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac", "work-activity-cpu", "work-activity-words", "work-activity-projects", "work-activity-conductors"] { try opens(name) }
     }
     private func opens(_ name: String) throws {
         struct Vector: Decodable { var key: Data; var facts: WorkFacts; var sealed: String }

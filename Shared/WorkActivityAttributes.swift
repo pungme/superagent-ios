@@ -124,18 +124,30 @@ struct WorkFacts: Codable, Hashable, Sendable {
             /// At work, and waiting for the person.
             var n: Int
             var q: Int
+            /// Steps done of all, of its agents that keep a task list. Missing: none does, or an older Mac.
+            var d: Int?
+            var t: Int?
+            /// Percent of the whole Mac its processes use, as of `at`. Missing: not known, or an older Mac.
+            var c: Double?
+            var steps: (done: Int, total: Int)? { d.flatMap { d in t.map { (d, $0) } } }
         }
         var list: [Project]
         /// How many more there are.
         var more: Int
+        /// This Mac has the list of every session that a tap opens. Newer Macs.
+        var tap: Bool?
 
         static let most = 9_999
         /// What can be true: no count below zero, each project once (its first), nothing so large that adding it up fails.
         var checked: ByProject {
             var seen = Set<String>()
             let real = list.filter { $0.n >= 0 && $0.q >= 0 && seen.insert($0.id).inserted }
-                .map { Project(id: $0.id, n: min($0.n, Self.most), q: min($0.q, Self.most)) }
-            return .init(list: real, more: min(max(0, more), Self.most))
+                .map { p in
+                    var one = Project(id: p.id, n: min(p.n, Self.most), q: min(p.q, Self.most), c: WorkFacts.percent(p.c))
+                    if let s = p.steps, s.total > 0, s.done >= 0, s.done <= s.total { (one.d, one.t) = (min(s.done, Self.most), min(s.total, Self.most)) }
+                    return one
+                }
+            return .init(list: real, more: min(max(0, more), Self.most), tap: tap)
         }
     }
 
@@ -184,9 +196,22 @@ struct WorkFacts: Codable, Hashable, Sendable {
         var at: Double?
         var done: Int?
         var total: Int?
+        /// As a project's.
+        var c: Double?
     }
     /// The same without anybody's title.
     var untitled: WorkFacts { var f = self; f.more?.rows = nil; return f }
+    /// For a card nobody renews: nothing about the computer as it is now.
+    var withoutComputer: WorkFacts {
+        var f = self
+        f.mac = nil
+        if let by { f.by?.list = by.list.map { var p = $0; p.c = nil; return p } }
+        if let rows = more?.rows { f.more?.rows = rows.map { var r = $0; r.c = nil; return r } }
+        return f
+    }
+    static func percent(_ c: Double?) -> Double? { c.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil } }
+    /// "12%", and "<1%" for what is little but not nothing.
+    static func percentWords(_ c: Double) -> String { c > 0 && c < 0.95 ? "<1%" : "\(Int(c.rounded()))%" }
 
     var idle: Bool { needsYou == 0 && working == 0 }
 
@@ -254,6 +279,13 @@ struct WorkGlance: Equatable {
     /// The projects with a picture each, at most four places: `others` more are in the last one.
     var projects: [WorkFacts.ByProject.Project] = []
     var others = 0
+    /// The same as rows, each Conductor with what it has under way: all the Mac named. The card shows as many as fit.
+    var conductors: [WorkFacts.ByProject.Project] = []
+    var places = 0
+    /// The sessions at work, by title, only with titles on.
+    var sessions: [WorkFacts.Row] = []
+    /// The list of every session, for a Mac that has it.
+    var list: URL?
     /// The one agent's "3 of 7 steps".
     var steps: String?
     /// An agent's title is on the card.
@@ -325,11 +357,25 @@ struct WorkGlance: Equatable {
         online = f.mac != nil
         low = f.mac?.battery.flatMap { $0.low ? $0.percent : nil }
         if f.working > 0 { (running, runningShort) = ("\(Self.agents(f.working)) working", "\(f.working) working") }
+        let fresh = cpu != nil
         if shown, let by = f.by?.checked {
             let places = by.list.count + by.more
             projects = places > 4 ? Array(by.list.prefix(3)) : by.list
             others = places - projects.count
+            self.places = places
+            conductors = by.list.map { var p = $0; if !fresh { p.c = nil }; return p }
+            if by.tap == true { list = Self.list(machineId) }
+        } else if f.by?.tap == true { list = Self.list(machineId) }
+        if f.working > 1 {
+            sessions = (f.more?.rows ?? []).filter { $0.state == "work" }.map { r in
+                var r = r
+                r.c = !fresh ? nil : WorkFacts.percent(r.c)
+                if let d = r.done, let t = r.total, t > 0, d >= 0, d <= t {} else { (r.done, r.total) = (nil, nil) }
+                return r
+            }
         }
+        // Nobody waits and several work: a tap shows all of them. What waits keeps its own way.
+        if f.needsYou == 0, f.working > 1, let list { url = list }
         let asks = f.more?.rows?.first { $0.state == "ask" }, works = f.more?.rows?.first { $0.state == "work" }
         let done = f.more?.finished.flatMap { $0.n > 0 ? $0 : nil }
         if f.needsYou > 0 {
@@ -366,6 +412,10 @@ struct WorkGlance: Equatable {
         }
     }
 
+    /// Every session, and where in it: at one project.
+    static func list(_ machineId: String, project: String? = nil) -> URL {
+        CompanionSummary.route(machineId: machineId, projectId: project).appending(queryItems: [.init(name: "open", value: "sessions")])
+    }
     private static func agents(_ n: Int) -> String { n == 1 ? "1 agent" : "\(n) agents" }
 
     /// What needs the person, in words. The parts only when they add up to the number a tap opens.

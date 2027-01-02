@@ -106,6 +106,11 @@ final class CompanionSummaryPublisher {
                         projects.append(.init(id: row.workspaceId, name: String(row.name.prefix(80)), symbol: "folder"))
                         items += state.sessions.compactMap { CompanionSummaryBuilder.item($0, projectId: row.workspaceId) }
                     }
+                    // What each uses of the Mac. Without an answer the list stands all the same.
+                    if own?.by?.tap == true, let all = try? await c.workSessions() {
+                        let share = Dictionary(all.sessions.map { ($0.chat, $0.c) }, uniquingKeysWith: { a, _ in a })
+                        for i in items.indices { items[i].cpu = WorkFacts.percent(share[items[i].id] ?? nil) }
+                    }
                     slice = .init(id: machine.id, observedAt: Date(), connection: .connected, projects: projects, items: items)
                 } catch { slice.connection = .unknown }
                 guard !Task.isCancelled, generation == expected else { return }

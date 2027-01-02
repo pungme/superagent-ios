@@ -265,7 +265,7 @@ enum WorkActivityFollower {
         var f = facts
         if !macFollows {
             f.until = min(f.until, f.at + alone)
-            f.mac = nil // it goes quiet because nobody renews it, not because the Mac is offline
+            f = f.withoutComputer // it goes quiet because nobody renews it, not because the Mac is offline
         }
         return f
     }
@@ -356,9 +356,8 @@ enum WorkActivityFollower {
         let content = content(bounded(facts, macFollows: follows), card.key)
         // A Mac that follows ends the card itself, a while later. Alone, now is the only time.
         if facts.idle && !follows {
-            var last = facts
-            last.until = facts.at + word
-            last.mac = nil // nobody corrects it any more: nothing "online"
+            var last = facts.withoutComputer
+            last.until = facts.at + word // nobody corrects it any more: nothing "online"
             self.last = nil
             await finish(id, with: self.content(last, card.key), .after(Date().addingTimeInterval(1800)))
         } else { await put(content, on: id) }

@@ -177,7 +177,11 @@ struct SummaryOverview {
         if one.working == 1, let item = items.first(where: { $0.state == .working }) { (one.done, one.total) = (item.completedSteps, item.totalSteps) }
         // Nothing runs here. That is not the same as "finished".
         if one.idle { one.rest = .init(waits: 0) }
-        else if let project = p.project { one.by = .init(list: [.init(id: project, n: one.working, q: one.needsYou)], more: 0) }
+        else if let project = p.project { 
+            var row = f.by?.list.first { $0.id == project } ?? .init(id: project, n: 0, q: 0)
+            (row.n, row.q) = (one.working, one.needsYou)
+            one.by = .init(list: [row], more: 0, tap: f.by?.tap)
+        }
         return one
     }
 
@@ -216,7 +220,11 @@ struct SummaryOverview {
                        finished: all.allSatisfy { $0.rest?.finished != nil } ? all.compactMap { $0.rest?.finished }.max() : nil)
         let by = all.filter { !$0.idle }.map(\.by)
         // Chats outside any project have the same id on every Mac: they are one place, with both numbers.
-        let places = Dictionary(by.flatMap { $0?.list ?? [] }.map { ($0.id, $0) }) { .init(id: $0.id, n: $0.n + $1.n, q: $0.q + $1.q) }
+        let places = Dictionary(by.flatMap { $0?.list ?? [] }.map { ($0.id, $0) }) { a, b in
+            // Steps add up; shares of two different Macs do not.
+            let steps = [a, b].compactMap(\.steps)
+            return .init(id: a.id, n: a.n + b.n, q: a.q + b.q, d: steps.isEmpty ? nil : steps.reduce(0) { $0 + $1.done }, t: steps.isEmpty ? nil : steps.reduce(0) { $0 + $1.total })
+        }
         f.by = by.contains { $0 == nil } ? nil : .init(list: places.values.sorted { ($0.q > 0 ? 1 : 0, $0.n, $0.q, $1.id) > ($1.q > 0 ? 1 : 0, $1.n, $1.q, $0.id) },
                                                        more: by.reduce(0) { $0 + $1!.more })
         return f

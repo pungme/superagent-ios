@@ -252,6 +252,7 @@ struct RootView: View {
                     .safeAreaInset(edge: .bottom) { WaitingElsewhere() }
             } else { Text("This Mac is no longer paired.") }
         }
+        .modifier(WorkSessionsPlace())
         .onOpenURL { url in
             if app.openSummaryURL(url) { return }
             log.info("open url \(url.absoluteString.prefix(40), privacy: .public)")

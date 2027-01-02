@@ -200,6 +200,8 @@ final class AppState {
     /// What a tapped widget counted on other Macs than the one that opened.
     var summaryElsewhere: [SummaryRoute.Elsewhere] = []
     var summaryOverviewOpens = 0
+    /// A tap on a Conductor's row of the Live Activity: every session.
+    var workSessions: WorkSessionsRequest?
     /// Which request that is, when it was named. Set before `focusRequestChatId`, each time.
     var focusRequestId: String?
     /// Bumped when a connection's chat list changes, so a pending push open can retry.
