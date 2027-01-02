@@ -174,7 +174,8 @@ struct Composer: View {
     /// back when the box is empty again. Never while a setting menu could be mid-use: only on text.
     private var showsLogo: Bool { !(tight && hasText) }
     /// Tight: Stop while the agent works and there is nothing to send; Send otherwise. Elsewhere both.
-    private var showsStop: Bool { working && !(tight && canSend) }
+    /// While a picture loads Send keeps its place: Stop must not come under a finger on its way there.
+    private var showsStop: Bool { working && !(tight && (canSend || pastesLoading > 0)) }
     private var showsSend: Bool { !(tight && showsStop) }
 
     /// The agent's logo in the box, with the usage limit as a ring round it.
@@ -225,7 +226,7 @@ struct Composer: View {
     @State private var found: [String] = []
 
     /// An edit carries words only.
-    private var editBlocked: Bool { editing != nil && (!attachments.isEmpty || !files.isEmpty || !agents.wrappedValue.isEmpty || photosLoading > 0) }
+    private var editBlocked: Bool { editing != nil && (!attachments.isEmpty || !files.isEmpty || !agents.wrappedValue.isEmpty || photosLoading + pastesLoading > 0) }
 
     private func noteMention() {
         let next = findFiles == nil || !focused.wrappedValue ? nil
@@ -687,13 +688,26 @@ struct Composer: View {
     }
 
     private func pasteImage() {
-        guard let image = UIPasteboard.general.image,
-              let data = image.jpegData(compressionQuality: 0.9),
-              let attachment = Attachment(imageData: data)
-        else { return }
-        attachments.append(attachment)
-        Haptics.tap()
+        // Never `UIPasteboard.general.image`: it holds the main thread until the picture is here (see PastedPicture).
+        #if DEBUG
+        let slow = UserDefaults.standard.double(forKey: "slowPaste")
+        let providers = slow > 0 ? [PastedPicture.slowForTesting(seconds: slow, fails: UserDefaults.standard.bool(forKey: "slowPasteFails"))] : UIPasteboard.general.itemProviders
+        #else
+        let providers = UIPasteboard.general.itemProviders
+        #endif
+        pastesLoading += 1
+        Task { @MainActor in
+            let picture = await PastedPicture.load(providers)
+            pastesLoading -= 1
+            guard let picture else { Haptics.warning(); return }
+            attachments.append(picture)
+            Haptics.tap()
+        }
     }
+
+    /// Pictures on their way from the clipboard; each shows a spinner chip, as a photo does. Nothing is sent
+    /// meanwhile, so a message cannot go without the picture it was written for.
+    @State private var pastesLoading = 0
 
     /// Counts what was sent, for the send mark's acknowledgement.
     @State private var sentFeedback = 0
@@ -703,13 +717,17 @@ struct Composer: View {
     /// still owns marked text at send and puts its buffer back over the first
     /// assignment, so the words stayed while the message went. Guarded so it can
     /// never eat something typed in between.
-    private func submit() {
+    /// `typed`: the words in the field when that is known to be ahead of `draft`, as with Return.
+    /// Whether the words were taken out of the box.
+    @discardableResult private func submit(typed: String? = nil) -> Bool {
+        if let typed, typed != draft { draft = typed }
+        guard pastesLoading == 0 else { return false }
         if editing != nil {
             // The box changes hands when the chat has taken it (`editChanged`); not taken, the words stay.
-            if canSend { dictationSpent = true; onSend(draft) }
-            return
+            if canSend { dictationSpent = true; onSend(typed ?? draft) }
+            return false
         }
-        let text = takeAgents(draft)
+        let text = takeAgents(typed ?? draft)
         // With a hardware keyboard the cursor comes back whichever way the
         // message went — Return, or Send pressed with the trackpad, which took
         // focus off the box on its way and left the next message a tap away.
@@ -730,7 +748,8 @@ struct Composer: View {
         // reads as held does nothing — which is how the cursor still went
         // missing after Return. Never for a send made without the keyboard up.
         Task { @MainActor in
-            if !draft.isEmpty {
+            // After Return the field was emptied with the draft: what is there now is the next message.
+            if typed == nil, !draft.isEmpty {
                 draft = ""
                 saveDraft()
             }
@@ -740,6 +759,7 @@ struct Composer: View {
                 if !focused.wrappedValue { focused.wrappedValue = true }
             }
         }
+        return true
     }
 
     /// Hold Send while the agent is working to send AFTER it finishes, instead
@@ -1033,7 +1053,7 @@ struct Composer: View {
     }
 
     private func holdForLater() {
-        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !agents.wrappedValue.isEmpty else { return }
+        guard pastesLoading == 0, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !agents.wrappedValue.isEmpty else { return }
         // Nothing running to wait for → just send it now. (The Mac applies the
         // same rule if this phone's `working` is a moment stale.)
         guard working else { submit(); return }
@@ -1068,6 +1088,7 @@ struct Composer: View {
 
     private var canSend: Bool {
         if editing != nil { return hasText && !editBlocked }
+        guard pastesLoading == 0 else { return false }
         return (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !files.isEmpty
             || !agents.wrappedValue.isEmpty)
     }
@@ -1181,10 +1202,10 @@ struct Composer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !agents.wrappedValue.isEmpty { agentRow }
-            if !attachments.isEmpty || photosLoading > 0 {
+            if !attachments.isEmpty || photosLoading + pastesLoading > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(0..<photosLoading, id: \.self) { _ in
+                        ForEach(0..<(photosLoading + pastesLoading), id: \.self) { _ in
                             ProgressView().frame(width: 64, height: 64)
                                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .accessibilityLabel("Loading photo")
@@ -1337,8 +1358,8 @@ struct Composer: View {
                             // A vertical-axis TextField treats Return as a newline
                             // and never fires onSubmit, so without this an iPad with
                             // a keyboard had no way to send by key at all.
-                            .hardwareReturn(text: $draft, selection: $selection, focused: focused) {
-                                submit()
+                            .hardwareReturn(text: $draft, selection: $selection, focused: focused) { words in
+                                submit(typed: words)
                             }
                             // ⌘V with an image on the clipboard (a hardware
                             // keyboard on iPad): attach it, as on the Mac. Text
@@ -1439,6 +1460,7 @@ struct Composer: View {
                 .disabled(!canSend)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .accessibilityLabel("Send")
+                .accessibilityHint(pastesLoading > 0 ? "The picture is still loading" : "")
                 // A tap sends now. A long-press opens a small inline menu to
                 // choose "send now" vs "send when it finishes" — inline, not a
                 // system context menu, so the keyboard stays up. Both options
