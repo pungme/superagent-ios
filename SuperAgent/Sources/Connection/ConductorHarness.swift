@@ -178,6 +178,9 @@ extension Connection {
 
     /// A gradient standing in for a screenshot an agent sent.
     static func harnessPicture(_ path: String) -> Data? {
+        if path.hasSuffix("-gone.png") { return nil }
+        if path.hasSuffix("-broken.png") { return Data("not a picture".utf8) }
+        if path.contains("/phone-") || path.contains("/sheet-") || path.contains("/wide-") { return drawnPicture(path) }
         let size = CGSize(width: 240, height: 160)
         let hue: CGFloat = path.hasSuffix("1.png") ? 0.58 : 0.08
         return UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 0.8) { ctx in
@@ -185,6 +188,24 @@ extension Connection {
                           UIColor(hue: hue + 0.1, saturation: 0.7, brightness: 0.6, alpha: 1).cgColor]
             let g = CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 1])!
             ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+        }
+    }
+
+    /// A made-up screen (`-decisionPictures`): a bar with its name and rows, so it can be seen which part of it is shown.
+    private static func drawnPicture(_ path: String) -> Data? {
+        let n = CGFloat(Int(path.dropLast(4).suffix(1)) ?? 1), wide = path.contains("/wide-")
+        let size = wide ? CGSize(width: 720, height: 450) : CGSize(width: 600, height: path.contains("/sheet-") ? 1245 : 1304)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { ctx in
+            func fill(_ r: CGRect, _ s: CGFloat, _ b: CGFloat) { UIColor(hue: n * 0.21, saturation: s, brightness: b, alpha: 1).setFill(); ctx.fill(r) }
+            fill(CGRect(origin: .zero, size: size), 0.03, 0.98)
+            fill(CGRect(x: 0, y: 0, width: size.width, height: 110), 0.6, 0.6)
+            ((path as NSString).lastPathComponent as NSString).draw(at: CGPoint(x: 30, y: 32), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 40), .foregroundColor: UIColor.white])
+            for (i, y) in stride(from: CGFloat(150), to: size.height - 80, by: 100).enumerated() {
+                fill(CGRect(x: 30, y: y, width: size.width - 60, height: 80), i % 2 == 0 ? 0.25 : 0.12, 0.92)
+                ("Row \(i + 1)" as NSString).draw(at: CGPoint(x: 60, y: y + 22), withAttributes: [.font: UIFont.systemFont(ofSize: 30), .foregroundColor: UIColor.darkGray])
+            }
         }
     }
 

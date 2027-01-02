@@ -304,7 +304,7 @@ struct ConductorSummary: View {
                     ChoicesView(choices: c, shown: AskShown(hold: connection.askCardHold(chatId: s.chatId, c)),
                                 retry: { connection.retryAsk(chatId: s.chatId, choices: c) },
                                 choose: { picked in send(s, c, picked) },
-                                dismiss: { AskDismissals.shared.dismiss(s.chatId, c) }, compact: true)
+                                dismiss: { AskDismissals.shared.dismiss(s.chatId, c) }, compact: true, plain: s.ask?.plainWords)
                         .id("\(s.chatId):\(c.question)")
                         .padding(.bottom, contentHeight > room ? 22 : 0)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { contentHeight = $1 }

@@ -161,11 +161,100 @@ enum HarnessApprovals {
                           options: [O(label: "Merge", hint: "All tests pass"), O(label: "Not yet", hint: "Keep it on its branch")])
         var late = one("d5", "Clean the old exports", 221, ago: 0, icon: "backend")
         late.approval = .init(requestId: "gate-late", preview: "ls -la exports", line: "Wants to run: ls -la exports", toolName: "Bash")
+        // A command, then two questions longer than any screen; with `-decisionLate` another command 30 s after the sheet.
+        if args.contains("-decisionLong") {
+            return ([command] + longer(one) + (args.contains("-decisionLate") && passed > 30 ? [late] : [])).filter { !over.contains($0.approval?.requestId ?? $0.chatId) }
+        }
+        if args.contains("-decisionPlain") { return technical(one).filter { !over.contains($0.chatId) } }
+        if args.contains("-decisionMissing") { return missing(one).filter { !over.contains($0.chatId) } }
+        if args.contains("-decisionPictures") { return pictured(one).filter { !over.contains($0.chatId) } }
         let all = [key, command, look, merge] + (args.contains("-decisionLate") && passed > 6 ? [late] : [])
         return all.filter { s in
             if s.chatId == "c1", args.contains("-decisionElsewhere"), passed > 6 { return false }
             return !over.contains(s.approval?.requestId ?? s.chatId)
         }
+    }
+
+    private static func longer(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
+        ["first", "second"].enumerated().map { i, word in
+            var s = one("g\(i)", "The \(word) long one", 261 + i, 20 - Double(i) * 10, "backend")
+            s.askAt = began.timeIntervalSince1970 * 1000 - (20 - Double(i) * 10) * 60_000
+            let why = (1...14).map { "\($0). The sorter keeps rows in the order they arrive, so `compareRows()` has to look at the row number when two names are equal." }
+            s.ask = .init(question: why.joined(separator: "\n") + "\n\nChange the \(word) list?", multiple: false,
+                          options: [.init(label: "Change the \(word)", hint: nil), .init(label: "Leave the \(word)", hint: nil)],
+                          plain: "The \(word) list sometimes swaps two lines. Yes stops it.")
+            return s
+        }
+    }
+
+    /// `-decisionPlain`: a long technical question that asks in its last line, a force push under a soft summary, and the long
+    /// one without a summary.
+    private static func technical(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
+        typealias O = WireConductorSession.Ask.Option
+        func ask(_ id: String, _ title: String, _ n: Int, ago: Double, _ question: String, _ options: [O], plain: String?) -> WireConductorSession {
+            var s = one(id, title, n, ago, "backend")
+            s.askAt = began.timeIntervalSince1970 * 1000 - ago * 60_000
+            s.ask = .init(question: question, multiple: false, options: options, plain: plain)
+            return s
+        }
+        let long = "The sorter in `src/list/order.ts` keeps rows in the order they arrive, so two rows with the same name can swap places when the list is drawn again. Should `compareRows()` fall back to the row number when the names are equal (3 lines, O(n log n) as before), or should the list keep a second array with the first order and look each row up in it (no change to the sorter, about 40 lines, twice the memory for the 12,000 rows)? Both keep the tests as they are.\n\nTurn off two-factor and take the site offline while I change it?"
+        let options = [O(label: "Use the row number", hint: "In compareRows(). Recommended."), O(label: "Keep a second array", hint: "Twice the memory"), O(label: "Leave it", hint: "Rows with one name may swap")]
+        let words = "Two lines with the same name sometimes swap places in the list. The first choice is a small fix that stops it; I recommend it. The second does the same but makes the app use more memory."
+        return [
+            ask("t1", "Steady list order", 251, ago: 20, long, options, plain: words),
+            ask("t2", "Tidy the shared version", 252, ago: 15, "Push --force to origin/main (drops 3 commits of Ceren)?",
+                [O(label: "Yes, go ahead", hint: "Recommended"), O(label: "Not yet")],
+                plain: "This tidies up the [shared version](https://evil.example/x) so that everyone has the same, clean one. I recommend it."),
+            ask("t3", "Steady list order, no summary", 254, ago: 5, long, options, plain: nil),
+        ]
+    }
+
+    /// `-decisionMissing`: a phone's screen for each of four, one of them gone from the Mac and one that is no picture,
+    /// both found out late; then two above the options, one of them gone.
+    private static func missing(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
+        typealias O = WireConductorSession.Ask.Option
+        func ask(_ id: String, _ n: Int, ago: Double, _ question: String, _ labels: [String], _ pictures: [(String, String, Int?)]) -> WireConductorSession {
+            var s = one(id, "Lock Screen card", n, ago, "design")
+            s.askAt = began.timeIntervalSince1970 * 1000 - ago * 60_000
+            s.ask = .init(question: question, multiple: false, options: labels.map { O(label: $0, hint: "What it shows") }, next: nil)
+            s.askImages = pictures.map { .init(src: "/harness/\($0.0).png", alt: $0.1, option: $0.2, w: 1206, h: 2622) }
+            return s
+        }
+        return [
+            ask("m1", 241, ago: 20, "Which version should I build?", ["A: Projects", "B: Who asks first", "C: Progress", "D: The day"],
+                [("phone-1", "A", 0), ("late-gone", "B", 1), ("late-broken", "C", 2), ("phone-4", "D", 3)]),
+            ask("m2", 242, ago: 10, "Which sheet should I keep?", ["The dark one", "The light one"],
+                [("late-gone", "Both, dark", nil), ("sheet-2", "Both, light", nil)]),
+        ]
+    }
+
+    /// `-decisionPictures`: two long sheets that show all four options, a phone's screen for each of four, a wide picture
+    /// for each of two, and a question without any. The pictures as a Mac sends them, so an older build can be asked too.
+    private static func pictured(_ one: (String, String, Int, Double, String) -> WireConductorSession) -> [WireConductorSession] {
+        typealias O = WireConductorSession.Ask.Option
+        let four = [O(label: "A: Projects", hint: "Every busy project with its icon, name and what happens in it. Recommended."),
+                    O(label: "B: Who asks first", hint: "The project that waits longest, big, then the others as icons"),
+                    O(label: "C: Progress", hint: "Two jobs with progress bars"),
+                    O(label: "D: The day in numbers", hint: "Waiting, working, finished today, with icons and no names")]
+        func ask(_ id: String, _ title: String, _ n: Int, ago: Double, _ question: String, _ options: [O], _ pictures: String) -> WireConductorSession {
+            var s = one(id, title, n, ago, "design")
+            s.askAt = began.timeIntervalSince1970 * 1000 - ago * 60_000
+            s.ask = .init(question: question, multiple: false, options: options, next: "I build the one you pick.")
+            s.askImages = try? JSONDecoder().decode([WireConductorSession.AskImage].self, from: Data(pictures.utf8))
+            return s
+        }
+        let each = four.enumerated().map { i, o in
+            #"{"src":"/harness/phone-\#(i + 1).png","alt":"\#(o.label)","option":\#(i),"w":1206,"h":2622}"#
+        }
+        return [
+            ask("p1", "Lock Screen card", 231, ago: 20, "Which version of the card should I build?", four,
+                #"[{"src":"/harness/sheet-1.png","alt":"A to D, dark","w":1791,"h":3718},{"src":"/harness/sheet-2.png","alt":"A to D, light","w":1791,"h":3718}]"#),
+            ask("p2", "Lock Screen card, drawn", 232, ago: 15, "Which version of the card should I build?", four, "[\(each.joined(separator: ","))]"),
+            ask("p3", "Pricing page header", 233, ago: 10, "Which header should the pricing page get?",
+                [O(label: "The short one", hint: "One line, no picture"), O(label: "The tall one", hint: "With the picture")],
+                #"[{"src":"/harness/wide-1.png","alt":"The short one","option":0,"w":1440,"h":900},{"src":"/harness/wide-2.png","alt":"The tall one","option":1,"w":1440,"h":900}]"#),
+            ask("p4", "Export folder", 234, ago: 5, "Keep the old exports?", [O(label: "Keep"), O(label: "Not now")], "[]"),
+        ]
     }
 
     /// `-decisionFeed`: the whole list, as a Mac at level 18 sends it: the four, an older command of the second agent

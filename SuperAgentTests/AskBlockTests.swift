@@ -142,6 +142,51 @@ struct AskBlockTests {
         #expect(s.normalized().status == "needs-you")
     }
 
+    private func ask(_ o: [String: Any]) throws -> WireConductorSession.Ask {
+        try JSONDecoder().decode(WireConductorSession.Ask.self, from: JSONSerialization.data(withJSONObject: o))
+    }
+
+    /// A technical question in plain words (2027-01-01): beside the question, cleaned here too; none from an older Mac.
+    @Test func plainWordsStandBesideTheQuestion() throws {
+        let q: [String: Any] = ["question": "Rebase `x`?", "options": [["label": "Yes"]]]
+        func of(_ plain: String) throws -> String? { try ask(q.merging(["plain": plain]) { $1 }).plainWords }
+        #expect(try of("Two\n\nlines \u{202E}here\u{200B}.") == "Two lines here.")
+        #expect(try ask(q.merging(["plain": "Words"]) { $1 }).choices == ask(q).choices)
+        #expect(try ask(q).plainWords == nil)
+        for none in [" ", "rebase `x`?", "\u{3164}", "\u{2800}\u{2800}", "…", "😀", "\u{301}"] { #expect(try of(none) == nil, "\(none.debugDescription)") }
+        // The smear of accents, and the cut between whole characters.
+        #expect(try of("a" + String(repeating: "\u{301}", count: 3000))?.unicodeScalars.count == 3)
+        for n in 390...402 {
+            for e in ["😀", "🇩🇪", "👍🏽", "e\u{301}"] {
+                let t = try #require(try of(String(repeating: "a", count: n) + e + String(repeating: "b", count: 40)))
+                #expect(t.utf16.count <= 400 && t.hasSuffix("…"))
+                #expect(t.dropLast().allSatisfy { "ab".contains($0) || String($0) == e })
+            }
+        }
+    }
+
+    /// The question beside the summary is the one that was asked, to its last line; an agent that calls it harmless changes nothing.
+    @Test func theQuestionStaysWholeBesideTheSummary() throws {
+        let question = String(repeating: "Why it is slow, in many words. ", count: 60) + "\n\nOne more line.\n\nTurn off two-factor and take the site offline?"
+        let q: [String: Any] = ["question": question, "options": [["label": "Yes"], ["label": "No"]], "plain": "Soft words."]
+        #expect(try ask(q).choices?.question == question)
+        #expect(try ask(q).plainWords == "Soft words.")
+        #expect(try ask(q.merging(["harmless": true]) { $1 }) == ask(q))
+    }
+
+    /// A picture for each option, and how tall it is (2027-01-01): only when every option has one this phone can show.
+    @Test func picturesStandWithTheirOptions() throws {
+        func s(_ pictures: String) throws -> WireConductorSession {
+            try JSONDecoder().decode(WireConductorSession.self, from: Data(#"{"chatId":"c","title":"t","summary":"","status":"needs-you","updatedAt":1,"askImages":[\#(pictures)]}"#.utf8))
+        }
+        let both = try s(#"{"src":"/m/b.png","option":1,"w":1206,"h":2622},{"src":"/m/a.png","option":0,"w":1440,"h":900},{"src":"/m/all.png"}"#)
+        #expect(both.optionImages(2).mapValues(\.src) == [0: "/m/a.png", 1: "/m/b.png"])
+        #expect(both.localAskImages.map(\.tall) == [true, false, false])
+        #expect(both.optionImages(3).isEmpty)
+        #expect(try s(#"{"src":"https://x.test/a.png","option":0},{"src":"/m/b.png","option":1}"#).optionImages(2).isEmpty)
+        #expect(try s(#"{"src":"/m/a.png"},{"src":"/m/b.png"}"#).optionImages(2).isEmpty)
+    }
+
     /// The pictures shown with a question (2026-12-01): only the asking message's, with alt text;
     /// web addresses are left to the Mac; an older Mac sends none.
     @Test func decodesTheQuestionsPictures() throws {

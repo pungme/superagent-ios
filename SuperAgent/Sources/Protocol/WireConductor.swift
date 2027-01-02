@@ -30,6 +30,8 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
         var fromText: Bool?
         /// What the agent does once it is answered. Newer Macs.
         var next: String? = nil
+        /// A technical question in plain words, by the agent itself: read it with `plainWords` (PlainWords.swift). Newer Macs.
+        var plain: String? = nil
         var choices: AskChoices? {
             let opts = options.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
                 .map { AskChoices.Option(label: $0.label, hint: ($0.hint?.isEmpty ?? true) ? nil : $0.hint) }
@@ -81,7 +83,17 @@ struct WireConductorSession: Codable, Hashable, Sendable, Identifiable {
     var progress: WireProgress?
     var ask: Ask? = nil
     /// A picture the agent showed with its question (a mockup, before / after), with its alt text.
-    struct AskImage: Codable, Hashable, Sendable { var src: String; var alt: String? }
+    struct AskImage: Codable, Hashable, Sendable {
+        var src: String
+        var alt: String?
+        /// The option it shows, by its place in the question: every option then has one. Newer Macs.
+        var option: Int? = nil
+        /// Its size in pixels, known before it is here. Newer Macs.
+        var w: Double? = nil
+        var h: Double? = nil
+        /// A phone's screen or a long sheet: whole in a wide tile it would be a sliver (the Mac's `isTall`).
+        var tall: Bool { (w ?? 0) > 0 && (h ?? 0) > (w ?? 0) * 1.2 }
+    }
     /// The pictures that go with `ask`, in the order the agent wrote them. Newer Macs; nil without.
     var askImages: [AskImage]? = nil
     /// When the question was asked (ms): the Mac then takes one answer to it, from whichever place is first. Newer Macs.
@@ -447,6 +459,11 @@ extension WireConductorSession {
     var localImages: [String] { (images ?? []).filter { $0.hasPrefix("/") } }
     /// The question's pictures this phone can ask the Mac for (paths on its disk).
     var localAskImages: [AskImage] { (askImages ?? []).filter { $0.src.hasPrefix("/") } }
+    /// Those that stand with their option, by its place. Empty unless each of the `options` has one this phone can show.
+    func optionImages(_ options: Int) -> [Int: AskImage] {
+        let own = Dictionary(localAskImages.compactMap { im in im.option.map { ($0, im) } }, uniquingKeysWith: { a, _ in a })
+        return options > 1 && (0..<options).allSatisfy { own[$0] != nil } ? own : [:]
+    }
 
     /// What a person sees as its id, everywhere (the Mac's `agentRef`): its ticket key ("WD-299"),
     /// else the Conductor's number ("#142").

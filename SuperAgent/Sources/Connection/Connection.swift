@@ -3005,7 +3005,11 @@ extension Connection {
 
     /// A picture an agent sent, as the Mac's phone-sized JPEG; nil when this Mac cannot give it.
     func conductorImage(workspaceId: String, chatId: String, path: String) async -> Data? {
-        if machine.id == "harness" { return Self.harnessPicture(path) }
+        if machine.id == "harness" {
+            // `-decisionMissing`: known to be missing only after the card has stood there a while.
+            if path.contains("/late-") { try? await Task.sleep(for: .seconds(6)) }
+            return Self.harnessPicture(path)
+        }
         guard conductorLevel >= 2 else { return nil }
         if let hit = AgentImageCache.shared.get(path) { return hit }
         guard let file = try? await rpc("conductor.image", .object(["workspaceId": .string(workspaceId), "chatId": .string(chatId), "path": .string(path)]), as: WireFileContent.self),
