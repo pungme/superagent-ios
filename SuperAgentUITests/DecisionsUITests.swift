@@ -135,6 +135,16 @@ final class DecisionsUITests: XCTestCase {
         XCTAssertGreaterThan(original.frame.height, CGFloat(original.label.count) / line * 8)
         sleep(1)
         shot("\(name)plain-1-long")
+        // Its last line, the one that asks, comes into sight between the bars.
+        let bar = app.buttons["decision-later"].firstMatch.frame.minY, top = any("decision-count").frame.maxY
+        for _ in 0..<30 where original.frame.maxY > bar {
+            let c = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            c.press(forDuration: 0.05, thenDragTo: c.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: .default, thenHoldForDuration: 0.1)
+        }
+        XCTAssertLessThanOrEqual(original.frame.maxY, bar, "the last line is above the buttons")
+        XCTAssertGreaterThan(original.frame.maxY, top + 40, "and below the bar at the top")
+        sleep(1)
+        shot("\(name)plain-1-long-last-line")
         let last = app.reveal(options.element(boundBy: 2))
         XCTAssertTrue(last.isHittable, "every choice can be reached")
         sleep(1)
