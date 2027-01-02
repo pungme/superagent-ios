@@ -288,7 +288,12 @@ final class DecisionsUITests: XCTestCase {
         app.buttons["decision-back"].firstMatch.tap()
         sleep(1)
         app.reveal(inSheet("ask-option").element(boundBy: 1)).tap()
-        XCTAssertTrue(sheet.staticTexts["Keep the old exports?"].waitForExistence(timeout: 6), "a tap on the option answers")
+        // The answered card stays for a moment, without its Later; only then does the sheet go on to the next.
+        let end = Date().addingTimeInterval(8)
+        while Date() < end, count != "Decision 4 of 4" { usleep(200_000) }
+        XCTAssertEqual(count, "Decision 4 of 4", "a tap on the option answers")
+        XCTAssertTrue(app.buttons["decision-later"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(sheet.staticTexts["Keep the old exports?"].waitForExistence(timeout: 6), "the next question shows on the sheet")
     }
 
     /// A picture that cannot be shown keeps its place (2027-01-01): left out, the button that answers jumped to where the
