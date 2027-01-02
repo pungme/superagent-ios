@@ -260,7 +260,7 @@ extension WorkSessions {
         ], sessions: [
             s("s1", "w1", "Checkout in one page", 48, 7, 12, 14.2), s("s2", "w1", "Gift cards", 21, 5, 9, 8.4), s("s3", "w1", "Delivery times in every language the shop is sold in", 6, nil, nil, 1.9),
             s("s4", "w1", "Which photo goes on the poster?", 22, 9, 12, 0, state: "ask"), s("s0", "w1", "Conductor", 2, nil, nil, 0.4, main: true),
-            s("s5", "w2", "Offline maps", 64, 3, 5, 9.1), s("s6", "w2", "Route planner", 9, nil, nil, 0), s("s7", "w2", "Two dates for the opening", 35, 2, 4, 0, state: "ask"),
+            s("c6", "w2", "Offline maps", 64, 3, 5, 9.1), s("s6", "w2", "Route planner", 9, nil, nil, 0), s("s7", "w2", "Two dates for the opening", 35, 2, 4, 0, state: "ask"),
             s("s8", "", "Notes for Monday", 3, nil, nil, 0.3),
         ])
     }
