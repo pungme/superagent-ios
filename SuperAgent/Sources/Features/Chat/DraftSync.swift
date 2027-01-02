@@ -32,10 +32,17 @@ enum DraftSync {
         return .keepAndPush
     }
 
-    /// Words that did not go back into the box, before anything written since.
-    static func putBack(_ words: String, before written: String) -> String {
-        guard !normalized(words).isEmpty else { return written }
-        return normalized(written).isEmpty ? words : words + "\n\n" + written
+    /// The words of `new`, which did not go, back into the box: before anything written since, and behind those of
+    /// messages sent earlier that came back before (`there`, as long as they still begin the box).
+    static func putBack(_ new: [SentBack], into box: String, there: inout [SentBack]) -> String {
+        func joined(_ list: [SentBack]) -> String { list.map(\.words).joined(separator: "\n\n") }
+        let new = new.filter { !normalized($0.words).isEmpty }
+        guard !new.isEmpty else { return box }
+        let before = joined(there)
+        var rest = box
+        if !there.isEmpty, box == before || box.hasPrefix(before + "\n\n") { rest = String(box.dropFirst(before.count + 2)) } else { there = [] }
+        there = SentBack.inOrder(there + new)
+        return normalized(rest).isEmpty ? joined(there) : joined(there) + "\n\n" + rest
     }
 
     private static func syncedKey(_ chatID: String) -> String { "draftSynced:" + chatID }
@@ -50,5 +57,23 @@ enum DraftSync {
     static func setSynced(_ text: String, chatID: String) {
         if text.isEmpty { UserDefaults.standard.removeObject(forKey: syncedKey(chatID)) }
         else { UserDefaults.standard.set(text, forKey: syncedKey(chatID)) }
+    }
+}
+
+/// A message whose file did not reach the Mac, on its way back into the box.
+struct SentBack: Equatable {
+    let sent: Date
+    let words: String
+    let files: [PickedFile]
+    let notice: String
+
+    static func inOrder(_ list: [SentBack]) -> [SentBack] { list.sorted { $0.sent < $1.sent } }
+
+    /// The files in the box with those of `new` among them: as they were sent, before any added since.
+    static func files(_ new: [SentBack], into box: [PickedFile], there: inout [SentBack]) -> [PickedFile] {
+        there = inOrder(there + new)
+        let old = Set(there.flatMap(\.files).map(\.id)), fresh = Set(new.flatMap(\.files).map(\.id)), kept = Set(box.map(\.id))
+        // One taken out of the box meanwhile stays out.
+        return there.flatMap(\.files).filter { kept.contains($0.id) || fresh.contains($0.id) } + box.filter { !old.contains($0.id) }
     }
 }

@@ -344,9 +344,11 @@ final class Connection {
     /// reconnect) still counts as hearing them.
     struct RemoteDraft: Equatable, Sendable { var text: String; var n: Int }
     private(set) var remoteDrafts: [String: RemoteDraft] = [:]
-    /// Words of messages whose file did not reach the Mac, by chat, until the chat's box has taken them back. Here and not
-    /// in the chat's view, which can be gone by then.
-    var wordsBack: [String: String] = [:]
+    /// Messages whose file did not reach the Mac, by chat, until the chat's box has taken them back. Here and not in the
+    /// chat's view, which can be gone by then.
+    #if !SHARE_EXTENSION
+    var sentBack: [String: [SentBack]] = [:]
+    #endif
     /// What each conversation has open in the Mac's simulator pane.
     private(set) var simulators: [String: WireSimulator] = [:]
     /// Remote control, as the Mac last said (nil until it says, or when it is off).

@@ -1808,6 +1808,7 @@ struct SessionInspectorSheet: View {
     @State private var answerRest = AnswerRest()
     @State private var text = ""
     @State private var selection: TextSelection?
+    @State private var returnKeys = ReturnInOrder()
     @FocusState private var typing: Bool
     @State private var mergeNote: String?
     @State private var approvalProblem: String?
@@ -1986,7 +1987,7 @@ struct SessionInspectorSheet: View {
                     .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .focused($typing)
                     // Return sends and Shift+Return breaks the line, as in a chat's composer.
-                    .hardwareReturn(text: $text, selection: $selection, focused: $typing) { sendText($0) }
+                    .hardwareReturn(text: $text, selection: $selection, focused: $typing, keys: returnKeys) { sendText($0) }
                 FieldMic(connection: connection, text: $text)
                 Button {
                     sendText()

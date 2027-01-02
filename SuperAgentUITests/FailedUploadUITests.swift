@@ -28,6 +28,19 @@ final class FailedUploadUITests: XCTestCase {
         XCTAssertEqual(box, "look at this\n\nand then that")
     }
 
+    func testTheMessageWaitsWhenTheChatWasClosed() {
+        open(after: 10)
+        app.typeText("look at this")
+        app.buttons["Send"].firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "too slow a run, or the chat is still there")
+        sleep(11)
+        app.reveal(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Tighten the hero copy'")).firstMatch).tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        expect("look at this")
+        XCTAssertTrue(app.alerts["Couldn't send"].exists, "and why")
+    }
+
     private func open(after seconds: Int) {
         app = XCUIApplication()
         app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects", "-draft:c1", "", "-withFile", "-uploadFails", "\(seconds)"]

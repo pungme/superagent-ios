@@ -58,7 +58,8 @@ struct HardwareReturn: ViewModifier {
     /// Called on Return with the words in the field; whether it took them and the box is to be empty now. It has to say
     /// so itself: read back inside a key press, `text` can still be what it was. Return on an empty field does nothing.
     let send: (String) -> Bool
-    @State private var keys = ReturnInOrder()
+    /// The owner's, so that it can say what it writes into the field itself (`appWrites`).
+    let keys: ReturnInOrder
 
     func body(content: Content) -> some View {
         content
@@ -450,6 +451,16 @@ struct LettersOnTheWay {
         if letters.keys.isEmpty { dropped = false }
     }
 
+    /// The app is about to put `text` into the field on purpose: also when it stood there a moment ago, it is not an older
+    /// copy. Nothing in the field tells the two apart.
+    func appWrites(_ text: String) { forget(text) }
+
+    /// Without the spaces around it: a message goes, and comes back, without them.
+    private func forget(_ text: String) {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        recent.removeAll { $0.field.text.trimmingCharacters(in: .whitespacesAndNewlines) == words }
+    }
+
     private func remember() {
         recent.removeAll { Date.now.timeIntervalSince($0.at) > 2 }
         if !known.text.isEmpty, recent.last?.field != known { recent.append((known, .now)) }
@@ -496,6 +507,8 @@ struct LettersOnTheWay {
             guard (new.text as NSString).substring(with: range) == typed else { continue }
             let base = (new.text as NSString).replacingCharacters(in: range, with: "")
             if base == old.text || base == without { return nil }
+            // As long as what was there: a key that took back what the one before it did (Vietnamese "cla", "clá", "clas").
+            if (base as NSString).length == (old.text as NSString).length { return nil }
             guard isRecent(base) else { continue }
             let old = asTyped(old)
             letters.take(at + 1)
@@ -561,7 +574,7 @@ struct LettersOnTheWay {
             defer { editing = false }
             guard send(field.text) else { return field }
             // It can come back whole, when its file did not reach the Mac.
-            recent.removeAll { $0.field.text == field.text }
+            forget(field.text)
             return .init()
         }
     }
@@ -687,7 +700,7 @@ struct LettersOnTheWay {
 
 extension View {
     func hardwareReturn(text: Binding<String>, selection: Binding<TextSelection?>,
-                        focused: FocusState<Bool>.Binding, send: @escaping (String) -> Bool) -> some View {
-        modifier(HardwareReturn(text: text, selection: selection, focused: focused, send: send))
+                        focused: FocusState<Bool>.Binding, keys: ReturnInOrder, send: @escaping (String) -> Bool) -> some View {
+        modifier(HardwareReturn(text: text, selection: selection, focused: focused, send: send, keys: keys))
     }
 }

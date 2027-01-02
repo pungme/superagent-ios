@@ -52,6 +52,9 @@ struct ChatView: View {
     @State private var agentDropTargeted = false
     @State private var photosLoading = 0
     @State private var files: [PickedFile] = []
+    /// Words that came back, until the composer has them; and the messages whose files came back into `files`.
+    @State private var wordsBack: [SentBack] = []
+    @State private var filesThere: [SentBack] = []
     @State private var uploadStatus: String?
     @State private var backgroundTasks: [WireBackgroundTask] = []
     @State private var dictation = Dictation()
@@ -1191,8 +1194,8 @@ struct ChatView: View {
             },
             findFiles: connection.historyLevel >= 1 && !workspace.isBrowser && !workspace.isComputer
                 ? { [connection, id = chat.id] q in await connection.mentionFiles(chatId: id, query: q) } : nil,
-            wordsBack: connection.wordsBack[chat.id],
-            onWordsTaken: { connection.wordsBack[chat.id] = nil },
+            wordsBack: wordsBack,
+            onWordsTaken: { wordsBack = [] },
             editing: editing,
             onEditText: { text in
                 guard var e = editing, e.text != text else { return }
@@ -1212,11 +1215,25 @@ struct ChatView: View {
             onRemoveSaved: { id in Task { try? await connection.removeSaved(chatId: chat.id, id: id) } },
             library: connection.promptLibraryOn ? connection.library : nil,
             focused: $composerFocused)
+        .onAppear(perform: takeBack)
+        .onChange(of: connection.sentBack[chat.id]?.count) { _, _ in takeBack() }
         // The Answers pill's first value; after that every Conductor state the page polls (its summary,
         // or the agents column beside it) keeps it current, a flip on the Mac included.
         .task(id: isConductorMainChat ? workspace.id : "") {
             if isConductorMainChat { await connection.conductorSelfAnswer(workspaceId: workspace.id) }
         }
+    }
+
+    #if DEBUG
+    private static var harnessFileGiven = false
+    #endif
+
+    /// Messages whose file did not reach the Mac: words, files and why, all at once, also when this chat was closed then.
+    private func takeBack() {
+        guard let back = connection.sentBack.removeValue(forKey: chat.id), !back.isEmpty else { return }
+        files = SentBack.files(back, into: files, there: &filesThere)
+        wordsBack += back
+        error = back.last?.notice
     }
 
     private var isConductorMainChat: Bool {
@@ -1551,7 +1568,7 @@ struct ChatView: View {
             if !openedOnce, !Self.visited.contains(chat.id) { openedOnce = true; focusForKeyboard() }
             #if DEBUG
             // `-withFile`: a made-up file waiting in the composer.
-            if ProcessInfo.processInfo.arguments.contains("-withFile"), files.isEmpty { files = [PickedFile(name: "notes.txt", data: Data("made up".utf8))] }
+            if ProcessInfo.processInfo.arguments.contains("-withFile"), !Self.harnessFileGiven { Self.harnessFileGiven = true; files = [PickedFile(name: "notes.txt", data: Data("made up".utf8))] }
             // `-withAttachments`: three pictures waiting in the composer (wide, tall, square), to check its row.
             if ProcessInfo.processInfo.arguments.contains("-withAttachments"), attachments.isEmpty {
                 let square = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 600)).jpegData(withCompressionQuality: 0.9) { ctx in
@@ -1913,7 +1930,7 @@ struct ChatView: View {
         // paths as text — the same way the desktop hands the agent its own
         // attachments: the path travels as text, which nothing drops.
         if fromComposer, !filesHandled, !files.isEmpty {
-            let picked = files
+            let picked = files, sent = Date.now
             files = []
             Task {
                 do {
@@ -1942,10 +1959,8 @@ struct ChatView: View {
                     let joined = (text.isEmpty ? "" : text + "\n\n") + lines.joined(separator: "\n")
                     send(text: joined, fromComposer: fromComposer, filesHandled: true)
                 } catch let e {
-                    // The message as it was, before whatever was written and added since.
-                    files = picked + files
-                    connection.wordsBack[chat.id] = DraftSync.putBack(connection.wordsBack[chat.id] ?? "", before: text)
-                    error = (e as? RpcError)?.message ?? e.localizedDescription
+                    connection.sentBack[chat.id, default: []].append(
+                        SentBack(sent: sent, words: text, files: picked, notice: (e as? RpcError)?.message ?? e.localizedDescription))
                 }
             }
             return

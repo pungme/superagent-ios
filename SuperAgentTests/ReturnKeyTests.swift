@@ -356,6 +356,56 @@ struct ReturnKeyTests {
         #expect(box.field.text == "look at thisx")
     }
 
+    /// What SwiftUI does with a new draft: the text and the cursor, and no word of it.
+    private func appPuts(_ text: String, into box: Box) {
+        box.field.text = text
+        box.field.selectedRange = NSRange(location: text.utf16.count, length: 0)
+    }
+
+    private func turn() async { try? await Task.sleep(for: .milliseconds(50)) }
+
+    // Sent with a space at its end, and back without it.
+    @Test func wordsThatComeBackWithoutTheirLastSpaceStay() async {
+        let box = Box()
+        type("look at this ", into: box)
+        box.pressReturn()
+        appPuts("look at this", into: box)
+        await turn()
+        #expect(box.field.text == "look at this")
+        box.pressReturn()
+        #expect(box.sent == ["look at this ", "look at this"])
+    }
+
+    // The Mac's draft, which is what stood here a moment ago.
+    @Test func aTextTheAppWritesOnPurposeStays() async {
+        let box = Box()
+        type("hello", into: box)
+        box.keys.appWrites("hell")
+        appPuts("hell", into: box)
+        await turn()
+        #expect(box.field.text == "hell")
+        box.pressReturn()
+        #expect(box.sent == ["hell"])
+    }
+
+    @Test func aTextNobodyAnnouncedIsStillAnOlderCopy() async {
+        let box = Box()
+        type("hello", into: box)
+        box.keys.appWrites("something else")
+        appPuts("hell", into: box)
+        await turn()
+        #expect(box.field.text == "hello")
+    }
+
+    // Vietnamese Telex: a second "s" takes the accent back and is a letter.
+    @Test func aKeyThatTakesBackTheLastOneStays() {
+        let box = Box()
+        type("cla", into: box)
+        box.press("s"); box.shows("clá")
+        box.press("s"); box.shows("clas")
+        #expect(box.field.text == "clas")
+    }
+
     @Test func accentsDashesDeletionsAndRetypingAreNotAnOlderCopy() {
         let box = Box()
         type("caf", into: box)

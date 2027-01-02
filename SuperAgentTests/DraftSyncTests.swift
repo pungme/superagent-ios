@@ -69,13 +69,51 @@ struct MessageOriginTests {
     }
 
     // A message whose file did not reach the Mac.
+    private func back(_ words: String, sent: Double, files: [PickedFile] = []) -> SentBack {
+        SentBack(sent: Date(timeIntervalSince1970: sent), words: words, files: files, notice: "")
+    }
+
     @Test func wordsThatDidNotGoComeBackBeforeWhatWasWrittenSince() {
-        #expect(DraftSync.putBack("look at this", before: "") == "look at this")
-        #expect(DraftSync.putBack("look at this", before: " \n") == "look at this")
-        #expect(DraftSync.putBack("look at this", before: "and th") == "look at this\n\nand th")
+        func box(_ words: String, _ written: String) -> String {
+            var there: [SentBack] = []
+            return DraftSync.putBack([back(words, sent: 1)], into: written, there: &there)
+        }
+        #expect(box("look at this", "") == "look at this")
+        #expect(box("look at this", " \n") == "look at this")
+        #expect(box("look at this", "and th") == "look at this\n\nand th")
         // A file alone had no words.
-        #expect(DraftSync.putBack("", before: "and th") == "and th")
-        // Two that failed, the later one first.
-        #expect(DraftSync.putBack("one", before: DraftSync.putBack("two", before: "three")) == "one\n\ntwo\n\nthree")
+        #expect(box("", "and th") == "and th")
+    }
+
+    @Test func twoThatDidNotGoComeBackAsTheyWereSent() {
+        // One after the other, and the later one first.
+        for order in [[1.0, 2], [2, 1]] {
+            var there: [SentBack] = [], box = "three"
+            for n in order { box = DraftSync.putBack([back(n == 1 ? "one" : "two", sent: n)], into: box, there: &there) }
+            #expect(box == "one\n\ntwo\n\nthree")
+        }
+        // Both at once, the chat was closed.
+        var there: [SentBack] = []
+        #expect(DraftSync.putBack([back("two", sent: 2), back("one", sent: 1)], into: "", there: &there) == "one\n\ntwo")
+    }
+
+    @Test func wordsChangedSinceTheyCameBackAreLeftAsTheyAre() {
+        var there: [SentBack] = []
+        _ = DraftSync.putBack([back("one", sent: 1)], into: "", there: &there)
+        #expect(DraftSync.putBack([back("two", sent: 2)], into: "one more", there: &there) == "two\n\none more")
+    }
+
+    @Test func filesComeBackAsTheyWereSentBeforeThoseAddedSince() {
+        func file(_ n: String) -> PickedFile { PickedFile(name: n, data: Data()) }
+        let (a, b, new) = (file("a"), file("b"), file("new"))
+        var there: [SentBack] = []
+        var box = SentBack.files([back("", sent: 1, files: [a])], into: [new], there: &there)
+        box = SentBack.files([back("", sent: 2, files: [b])], into: box, there: &there)
+        #expect(box.map(\.name) == ["a", "b", "new"])
+        // One that came back was removed: it does not return with the next.
+        there = []
+        box = SentBack.files([back("", sent: 1, files: [a])], into: [], there: &there)
+        box = SentBack.files([back("", sent: 2, files: [b])], into: [], there: &there)
+        #expect(box.map(\.name) == ["b"])
     }
 }

@@ -26,6 +26,10 @@ struct Composer: View {
     /// character — so typing crawled in long chats. Owned by the composer, a
     /// keystroke invalidates only this small view; the transcript never sees it.
     @State private var draft: String = ""
+    /// The hardware keyboard's Return; it has to know what is written into the box here and not typed (`write`).
+    @State private var returnKeys = ReturnInOrder()
+    /// The messages whose words came back and still begin the box.
+    @State private var wordsThere: [SentBack] = []
     /// Where the cursor is, so Shift+Return can put its line break there.
     @State private var selection: TextSelection?
     /// Which conversation's draft this is, for load/save and to reload when the
@@ -83,7 +87,7 @@ struct Composer: View {
     /// The Mac's files for what follows an @; nil from a Mac that cannot be asked.
     var findFiles: ((String) async -> [String])? = nil
     /// Words of a message that did not go after all, for the box to take back.
-    var wordsBack: String? = nil
+    var wordsBack: [SentBack] = []
     var onWordsTaken: () -> Void = {}
     /// The sent message being changed: its words are in the box, the draft waits beside it.
     var editing: EditTarget? = nil
@@ -241,7 +245,7 @@ struct Composer: View {
     private func putMention(_ path: String) {
         guard let asked else { return }
         let put = MentionRules.put(path, for: asked, in: draft)
-        draft = put.text
+        write(put.text)
         selection = TextSelection(insertionPoint: put.text.index(put.text.startIndex, offsetBy: put.caret))
         found = []
         self.asked = nil
@@ -253,10 +257,10 @@ struct Composer: View {
         dictationSpent = true
         if now, let editing {
             beforeEdit = draft
-            draft = editing.text
+            write(editing.text)
             selection = TextSelection(insertionPoint: draft.endIndex)
         } else if !now {
-            draft = beforeEdit
+            write(beforeEdit)
             beforeEdit = ""
         }
     }
@@ -627,9 +631,15 @@ struct Composer: View {
                 }
     }
 
+    /// Words into the box that were not typed there.
+    private func write(_ text: String) {
+        returnKeys.appWrites(text)
+        draft = text
+    }
+
     private func loadDraft() {
         guard draft.isEmpty else { return }
-        draft = UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? ""
+        write(UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? "")
         if editing != nil { editChanged(true) }
     }
 
@@ -676,7 +686,7 @@ struct Composer: View {
             // Marked as agreed first: assigning the field runs its own change
             // handler, which would otherwise send these words straight back.
             DraftSync.setSynced(text, chatID: chatID)
-            draft = text
+            write(text)
         case .keepAndPush:
             scheduleDraftPush()
         }
@@ -790,7 +800,7 @@ struct Composer: View {
     /// Put back the words as heard, if the box still holds exactly what dictation wrote.
     private func undoCleanup(_ u: Dictation.Undo) {
         if draft == DictationWords.joined(base: dictationBase, dictated: u.text) {
-            draft = DictationWords.joined(base: dictationBase, dictated: u.raw)
+            write(DictationWords.joined(base: dictationBase, dictated: u.raw))
             Haptics.tap()
         }
         dictation.clearUndo()
@@ -884,7 +894,7 @@ struct Composer: View {
         dictationSpent = true
         let caret = libraryCaret.flatMap { $0.in == draft ? $0.offset : nil }
         let put = PromptRules.place(p.text, in: draft, at: caret)
-        draft = put.text
+        write(put.text)
         blanks = PromptRules.standing(blanks, in: draft).isEmpty ? p.blanks ?? [] : blanks + (p.blanks ?? [])
         let first = PromptRules.next(p.blanks ?? [], in: draft, from: put.start..<put.start)
         select(first ?? draft.range(at: put.end))
@@ -952,7 +962,7 @@ struct Composer: View {
         if !current.isEmpty, current != p.text { onSaveForLater(current) }
         onRemoveSaved(p.id)
         dictationSpent = true
-        draft = p.text
+        write(p.text)
         saveDraft()
         Haptics.tap()
     }
@@ -1049,7 +1059,7 @@ struct Composer: View {
     private func putBack(_ m: HeldSend) {
         let now = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         dictationSpent = true
-        draft = now.isEmpty ? m.text : m.text + "\n\n" + draft
+        write(now.isEmpty ? m.text : m.text + "\n\n" + draft)
         saveDraft()
         onCancelQueue(m.id)
         Haptics.tap()
@@ -1057,19 +1067,22 @@ struct Composer: View {
 
     /// A message whose file did not reach the Mac: its words come back, and the cursor stays where one is typing.
     private func takeWordsBack() {
-        guard let words = wordsBack, !words.isEmpty else { return }
+        guard !wordsBack.isEmpty else { return }
+        let back = wordsBack
         onWordsTaken()
         if editing != nil {
             // The box holds the message being changed; the draft waits beside it.
-            beforeEdit = DraftSync.putBack(words, before: beforeEdit)
+            beforeEdit = DraftSync.putBack(back, into: beforeEdit, there: &wordsThere)
             UserDefaults.standard.set(beforeEdit, forKey: Self.draftKey(chatID))
             return
         }
         let was = draft, at = ReturnKey.offsets(of: selection, in: was)?.upperBound ?? was.count
-        let new = DraftSync.putBack(words, before: was)
         // Dictation writes the box anew from what was there when it began.
-        if dictation.listening { dictationBase = DraftSync.putBack(words, before: dictationBase) }
-        draft = new
+        var there = wordsThere
+        if dictation.listening { dictationBase = DraftSync.putBack(back, into: dictationBase, there: &there) }
+        let new = DraftSync.putBack(back, into: was, there: &wordsThere)
+        guard new != was else { return }
+        write(new)
         let cursor = DraftSync.normalized(was).isEmpty ? new.count : new.count - was.count + at
         selection = TextSelection(insertionPoint: new.index(new.startIndex, offsetBy: cursor))
         saveDraft()
@@ -1166,7 +1179,7 @@ struct Composer: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(matchingCommands, id: \.self) { c in
-                            Button { draft = "/\(c) "; Haptics.tap() } label: {
+                            Button { write("/\(c) "); Haptics.tap() } label: {
                                 Text("/" + c).superFont(12.5, weight: .medium, design: .monospaced)
                                     .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(Theme.accentSoft, in: Capsule())
@@ -1381,7 +1394,7 @@ struct Composer: View {
                             // A vertical-axis TextField treats Return as a newline
                             // and never fires onSubmit, so without this an iPad with
                             // a keyboard had no way to send by key at all.
-                            .hardwareReturn(text: $draft, selection: $selection, focused: focused) { words in
+                            .hardwareReturn(text: $draft, selection: $selection, focused: focused, keys: returnKeys) { words in
                                 submit(typed: words)
                             }
                             // ⌘V with an image on the clipboard (a hardware
@@ -1571,7 +1584,7 @@ struct Composer: View {
             } else {
                 UserDefaults.standard.set(draft, forKey: key)
             }
-            draft = UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? ""
+            write(UserDefaults.standard.string(forKey: Self.draftKey(chatID)) ?? "")
         }
         .onChange(of: editing?.seq) { was, now in if (was == nil) != (now == nil) { editChanged(now != nil) } }
         .modifier(MentionWatch(draft: draft, selection: selection, focused: focused.wrappedValue, asked: asked, note: noteMention) { q in
@@ -1584,10 +1597,11 @@ struct Composer: View {
             scheduleDraftPush()
             // Sent, set aside or cleared: its blanks went with it.
             if !blanks.isEmpty, draft.isEmpty { blanks = [] }
+            if !wordsThere.isEmpty, draft.isEmpty { wordsThere = [] }
         }
         .onChange(of: dictation.transcript) { _, t in
             guard !dictationSpent else { return }
-            if !t.isEmpty { draft = DictationWords.joined(base: dictationBase, dictated: t) }
+            if !t.isEmpty { write(DictationWords.joined(base: dictationBase, dictated: t)) }
         }
         .onChange(of: dictation.listening) { _, on in
             if on { dictationSpent = false; dictationBase = draft }
