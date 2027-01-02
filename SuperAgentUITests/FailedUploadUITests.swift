@@ -13,6 +13,19 @@ final class FailedUploadUITests: XCTestCase {
         expect("look at this")
     }
 
+    func testTryingAgainGivesOneFileBack() {
+        open(after: 2)
+        app.typeText("look at this")
+        for _ in 1...3 {
+            app.buttons["Send"].firstMatch.tap()
+            XCTAssertTrue(file.waitForNonExistence(timeout: 2), "on its way")
+            expect("look at this")
+            XCTAssertEqual(app.staticTexts.matching(identifier: "notes.txt").count, 1)
+            app.alerts["Couldn't send"].buttons.firstMatch.tap()
+            XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+        }
+    }
+
     func testWhatWasTypedSinceStays() {
         open(after: 12)
         app.typeText("look at this")

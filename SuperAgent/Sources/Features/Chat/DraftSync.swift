@@ -67,13 +67,18 @@ struct SentBack: Equatable {
     let files: [PickedFile]
     let notice: String
 
+    /// For the box's words alone, which need not hold on to the files.
+    var withoutFiles: SentBack { SentBack(sent: sent, words: words, files: [], notice: notice) }
+
     static func inOrder(_ list: [SentBack]) -> [SentBack] { list.sorted { $0.sent < $1.sent } }
 
     /// The files in the box with those of `new` among them: as they were sent, before any added since.
     static func files(_ new: [SentBack], into box: [PickedFile], there: inout [SentBack]) -> [PickedFile] {
-        there = inOrder(there + new)
-        let old = Set(there.flatMap(\.files).map(\.id)), fresh = Set(new.flatMap(\.files).map(\.id)), kept = Set(box.map(\.id))
+        // Sent again and back again: a file counts for the message it was last sent with.
+        let again = Set(new.flatMap(\.files).map(\.id))
+        there = inOrder(there.filter { !$0.files.contains { again.contains($0.id) } } + new)
+        let old = Set(there.flatMap(\.files).map(\.id)), kept = Set(box.map(\.id))
         // One taken out of the box meanwhile stays out.
-        return there.flatMap(\.files).filter { kept.contains($0.id) || fresh.contains($0.id) } + box.filter { !old.contains($0.id) }
+        return there.flatMap(\.files).filter { kept.contains($0.id) || again.contains($0.id) } + box.filter { !old.contains($0.id) }
     }
 }

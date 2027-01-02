@@ -1216,7 +1216,8 @@ struct ChatView: View {
             library: connection.promptLibraryOn ? connection.library : nil,
             focused: $composerFocused)
         .onAppear(perform: takeBack)
-        .onChange(of: connection.sentBack[chat.id]?.count) { _, _ in takeBack() }
+        // Not their count: one taken and the next one there before the screen is drawn again leaves it the same.
+        .onChange(of: connection.sentBack[chat.id]?.last?.sent) { _, _ in takeBack() }
         // The Answers pill's first value; after that every Conductor state the page polls (its summary,
         // or the agents column beside it) keeps it current, a flip on the Mac included.
         .task(id: isConductorMainChat ? workspace.id : "") {
@@ -1232,7 +1233,7 @@ struct ChatView: View {
     private func takeBack() {
         guard let back = connection.sentBack.removeValue(forKey: chat.id), !back.isEmpty else { return }
         files = SentBack.files(back, into: files, there: &filesThere)
-        wordsBack += back
+        wordsBack += back.map(\.withoutFiles)
         error = back.last?.notice
     }
 
@@ -1933,6 +1934,7 @@ struct ChatView: View {
         if fromComposer, !filesHandled, !files.isEmpty {
             let picked = files, sent = Date.now
             files = []
+            filesThere = []
             Task {
                 do {
                     var lines: [String] = []

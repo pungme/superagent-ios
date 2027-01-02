@@ -103,6 +103,17 @@ struct MessageOriginTests {
         #expect(DraftSync.putBack([back("two", sent: 2)], into: "one more", there: &there) == "two\n\none more")
     }
 
+    // Send pressed again, and the link is still down.
+    @Test func aFileThatFailsAgainComesBackOnce() {
+        let file = PickedFile(name: "notes.txt", data: Data())
+        var there: [SentBack] = []
+        for n in [1.0, 2, 3] {
+            let box = SentBack.files([back("look", sent: n, files: [file])], into: [], there: &there)
+            #expect(box.map(\.name) == ["notes.txt"], "failure \(Int(n))")
+        }
+        #expect(there.count == 1, "the earlier ones are let go of")
+    }
+
     @Test func filesComeBackAsTheyWereSentBeforeThoseAddedSince() {
         func file(_ n: String) -> PickedFile { PickedFile(name: n, data: Data()) }
         let (a, b, new) = (file("a"), file("b"), file("new"))
@@ -110,6 +121,11 @@ struct MessageOriginTests {
         var box = SentBack.files([back("", sent: 1, files: [a])], into: [new], there: &there)
         box = SentBack.files([back("", sent: 2, files: [b])], into: box, there: &there)
         #expect(box.map(\.name) == ["a", "b", "new"])
+        // Sent together and back again, and once more: each once, in the same order.
+        for n in [3.0, 4] {
+            box = SentBack.files([back("", sent: n, files: [a, b])], into: [new], there: &there)
+            #expect(box.map(\.name) == ["a", "b", "new"])
+        }
         // One that came back was removed: it does not return with the next.
         there = []
         box = SentBack.files([back("", sent: 1, files: [a])], into: [], there: &there)
