@@ -481,7 +481,10 @@ struct LettersOnTheWay {
     private func after(_ shift: Bool, in field: LettersOnTheWay.Field) -> LettersOnTheWay.Field {
         switch ReturnKey.action(shift: shift, draft: field.text) {
         case .newline: return field.after(.letter("\n")) ?? field
-        case .ignore: return field
+        case .ignore:
+            // Nothing came at all: that is seen too, and does not hold back the next message.
+            if cut { hold() }
+            return field
         case .send:
             if cut { hold(); return field }
             editing = true
