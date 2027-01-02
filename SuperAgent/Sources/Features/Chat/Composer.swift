@@ -718,13 +718,14 @@ struct Composer: View {
     /// assignment, so the words stayed while the message went. Guarded so it can
     /// never eat something typed in between.
     /// `typed`: the words in the field when that is known to be ahead of `draft`, as with Return.
-    private func submit(typed: String? = nil) {
+    /// Whether the words were taken out of the box.
+    @discardableResult private func submit(typed: String? = nil) -> Bool {
         if let typed, typed != draft { draft = typed }
-        guard pastesLoading == 0 else { return }
+        guard pastesLoading == 0 else { return false }
         if editing != nil {
             // The box changes hands when the chat has taken it (`editChanged`); not taken, the words stay.
             if canSend { dictationSpent = true; onSend(typed ?? draft) }
-            return
+            return false
         }
         let text = takeAgents(typed ?? draft)
         // With a hardware keyboard the cursor comes back whichever way the
@@ -758,6 +759,7 @@ struct Composer: View {
                 if !focused.wrappedValue { focused.wrappedValue = true }
             }
         }
+        return true
     }
 
     /// Hold Send while the agent is working to send AFTER it finishes, instead

@@ -55,8 +55,9 @@ struct HardwareReturn: ViewModifier {
     @Binding var text: String
     @Binding var selection: TextSelection?
     var focused: FocusState<Bool>.Binding
-    /// Called on Return with the words in the field. Return on an empty field does nothing.
-    let send: (String) -> Void
+    /// Called on Return with the words in the field; whether it took them and the box is to be empty now. It has to say
+    /// so itself: read back inside a key press, `text` can still be what it was. Return on an empty field does nothing.
+    let send: (String) -> Bool
     @State private var keys = ReturnInOrder()
 
     func body(content: Content) -> some View {
@@ -72,8 +73,7 @@ struct HardwareReturn: ViewModifier {
                     // Without the modifier itself: it holds `keys`, which holds this.
                     keys.attach(to: field) { [text = $text, send = send] words in
                         text.wrappedValue = words
-                        send(words)
-                        return text.wrappedValue.isEmpty
+                        return send(words)
                     }
                 }
                 guard press.key == .return else { keys.typed(press); return .ignored }
@@ -94,7 +94,7 @@ struct HardwareReturn: ViewModifier {
             return .handled
         case .send:
             // A held Return sends once, not once per repeat.
-            if press.phase == .down { send(text) }
+            if press.phase == .down { _ = send(text) }
             return .handled
         case .ignore:
             return .ignored
@@ -592,7 +592,7 @@ struct LettersOnTheWay {
 
 extension View {
     func hardwareReturn(text: Binding<String>, selection: Binding<TextSelection?>,
-                        focused: FocusState<Bool>.Binding, send: @escaping (String) -> Void) -> some View {
+                        focused: FocusState<Bool>.Binding, send: @escaping (String) -> Bool) -> some View {
         modifier(HardwareReturn(text: text, selection: selection, focused: focused, send: send))
     }
 }

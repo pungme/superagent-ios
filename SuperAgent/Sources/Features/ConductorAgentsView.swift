@@ -2038,9 +2038,10 @@ struct SessionInspectorSheet: View {
     }
 
     /// `typed`: the words in the field when that is known to be ahead of `text`, as with Return.
-    private func sendText(_ typed: String? = nil) {
+    /// Whether the words were taken out of the box.
+    @discardableResult private func sendText(_ typed: String? = nil) -> Bool {
         let t = (typed ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty || !pictures.isEmpty else { return }
+        guard !t.isEmpty || !pictures.isEmpty else { return false }
         // One relay frame carries the whole message: the pictures share the chat's own budget.
         let each = Attachment.messageBudget / max(1, pictures.count)
         let imgs = pictures.map { (mediaType: "image/jpeg", data: $0.jpeg(maxBytes: each)) }
@@ -2048,6 +2049,7 @@ struct SessionInspectorSheet: View {
         connection.sendToAgent(chatId: session.chatId, text: t, images: imgs,
                                workspaceId: workspaceId.isEmpty ? nil : workspaceId)
         text = ""; pictures = []; Haptics.tap()
+        return true
     }
 
     private func answer(_ approve: Bool) {
