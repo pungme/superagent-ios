@@ -6,7 +6,7 @@ import Foundation
 /// when the person turned titles on for the card (off at first).
 ///
 /// The state comes from the app or, while the app is closed, from the Mac, and always sealed with
-/// `key`, made here for this one activity and given to the Mac over the encrypted link. ActivityKit
+/// `key`, made here (`CardKeys`) and given to the Mac over the encrypted link. ActivityKit
 /// pushes cannot be opened by an extension first, so Apple and the relay carry them: they see a time
 /// and a blob, and what is not sealed says nothing on the card. Mirrors superagent-desktop companion/work-activity.ts.
 struct WorkActivityAttributes: ActivityAttributes {
@@ -16,12 +16,81 @@ struct WorkActivityAttributes: ActivityAttributes {
         init(_ facts: WorkFacts, key: Data) { sealed = facts.seal(key) }
         func opened(with key: Data) -> WorkFacts? { sealed.flatMap { WorkFacts.open($0, key: key) } }
     }
-    /// The one Mac this card is about.
-    var machineId: String
-    var key: Data
+    /// The one Mac this card is about, and the key its state opens with: what THIS PHONE keeps under `ready`, never
+    /// what the card says. Empty when the phone does not know it: a card like that is nobody's, and it goes.
+    var machineId: String { entry?.machineId ?? "" }
+    var key: Data { entry?.key ?? Data() }
+    var entry: CardKeys.Entry? { sample ?? ready.flatMap(CardKeys.find) }
     var startedAt: Date
+    /// The name of the key in `CardKeys`, also for a card the app started. Whoever holds the start token (the relay
+    /// and Apple see it) can start a card with any attributes, so nothing else may be taken from them.
+    private(set) var ready: String?
+    /// For previews and tests, in memory only: it is not written and not read.
+    private var sample: CardKeys.Entry?
+
+    private enum CodingKeys: String, CodingKey { case startedAt, ready }
+    /// What cards up to 1.0.20 carried, and what a forged push would.
+    private enum Foreign: String, CodingKey { case machineId, key }
+
+    init(ready: String, startedAt: Date) { (self.ready, self.startedAt) = (ready, startedAt) }
+    /// A sample. ActivityKit gets a card without a key from it.
+    init(machineId: String, key: Data, startedAt: Date) {
+        (sample, self.startedAt) = (.init(id: "sample", machineId: machineId, key: key), startedAt)
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        // One that brings a key or a Mac along is not ours, whatever else it names.
+        let foreign = try !decoder.container(keyedBy: Foreign.self).allKeys.isEmpty
+        ready = foreign ? nil : try? c.decode(String.self, forKey: .ready)
+    }
 
     static func newKey() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
+}
+
+/// The keys of the cards, one for each Mac, made here: for those the app starts and those the Mac starts while it is closed. In the app group and not in
+/// the Keychain, because the card is drawn by the widget extension, and iOS is reported to keep the Keychain from it then.
+enum CardKeys {
+    struct Entry: Codable, Equatable, Sendable {
+        var id: String
+        var machineId: String
+        var key: Data
+    }
+    private static var url: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.pungme.superagent.ios")?
+            .appendingPathComponent("card-keys-v1.json")
+    }
+    /// Nil: it cannot be read now (the phone was not unlocked since it started), which is not the same as empty.
+    private static func load() -> [Entry]? {
+        guard let url else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    }
+    static func save(_ all: [Entry]) -> Bool {
+        guard var url else { return false }
+        guard !all.isEmpty else { return (try? FileManager.default.removeItem(at: url)) != nil }
+        guard let data = try? JSONEncoder().encode(all),
+              (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil else { return false }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        return true
+    }
+    static var readable: Bool { load() != nil }
+    static func find(_ id: String) -> Entry? { load()?.first { $0.id == id } }
+    /// The same one until it is forgotten: a start that is on its way must still find it. Only the app calls this.
+    static func entry(for machineId: String) -> Entry? {
+        guard let all = load() else { return nil }
+        if let known = all.first(where: { $0.machineId == machineId }) { return known }
+        let new = Entry(id: UUID().uuidString, machineId: machineId, key: WorkActivityAttributes.newKey())
+        return save(all + [new]) ? new : nil
+    }
+    static func forget(machineId: String) {
+        guard let all = load(), all.contains(where: { $0.machineId == machineId }) else { return }
+        _ = save(all.filter { $0.machineId != machineId })
+    }
+    static func forgetAll() { if load()?.isEmpty == false { _ = save([]) } }
 }
 
 /// What the Mac counted, and how long its word is good. Times in ms since 1970, as the Mac writes them.
@@ -45,10 +114,37 @@ struct WorkFacts: Codable, Hashable, Sendable {
     var rest: Rest?
     /// The computer itself, as of `at`. It is there only while the Mac will speak again. An older Mac does not send it.
     var mac: Mac?
+    /// Both numbers by project, by id only: the phone has the pictures and names itself. An older Mac does not send it.
+    var by: ByProject?
+
+    struct ByProject: Codable, Hashable, Sendable {
+        struct Project: Codable, Hashable, Sendable {
+            /// Empty: chats outside any project.
+            var id: String
+            /// At work, and waiting for the person.
+            var n: Int
+            var q: Int
+        }
+        var list: [Project]
+        /// How many more there are.
+        var more: Int
+
+        static let most = 9_999
+        /// What can be true: no count below zero, each project once (its first), nothing so large that adding it up fails.
+        var checked: ByProject {
+            var seen = Set<String>()
+            let real = list.filter { $0.n >= 0 && $0.q >= 0 && seen.insert($0.id).inserted }
+                .map { Project(id: $0.id, n: min($0.n, Self.most), q: min($0.q, Self.most)) }
+            return .init(list: real, more: min(max(0, more), Self.most))
+        }
+    }
 
     struct Mac: Codable, Hashable, Sendable {
         /// Missing: this Mac has none, or did not read it lately.
         var battery: Battery?
+        /// How busy it is, all cores together, in percent: the half minute before `at`. Only while something runs; an
+        /// older Mac does not send it.
+        var cpu: Int?
     }
     struct Battery: Codable, Hashable, Sendable {
         var percent: Int
@@ -68,10 +164,18 @@ struct WorkFacts: Codable, Hashable, Sendable {
         var projects: Int
         var questions: Int?
         var permissions: Int?
+        /// Accounts to sign in to again. Then the two above are missing. Newer Macs.
+        var signIns: Int?
         var asked: Double?
         var longest: Double?
         var last: Double?
+        /// Who finished since `from`, each once. Newer Macs.
+        var finished: Finished?
         var rows: [Row]?
+    }
+    struct Finished: Codable, Hashable, Sendable {
+        var n: Int
+        var from: Double
     }
     struct Row: Codable, Hashable, Sendable {
         /// Not an enum: a word a later Mac adds must not make the whole card unreadable.
@@ -112,87 +216,79 @@ enum CardTitles {
     }
 }
 
-/// The card in words: is Superagent still working? One place for the Lock Screen and every Island size.
+/// "Show projects in the Live Activity": the same for the icons and names of projects. Missing means on.
+enum CardProjects {
+    static let key = "widgets.cardHidesProjects"
+    static var shown: Bool {
+        get { !(CardTitles.defaults?.bool(forKey: key) ?? false) }
+        set { CardTitles.defaults?.set(!newValue, forKey: key) }
+    }
+}
+
+/// The card in words, in the order a glance asks: does anything need me, if not is it still getting on, and is the Mac
+/// there at all. One headline, one line under it, one quiet line. One place for the Lock Screen and every Island size.
 struct WorkGlance: Equatable {
     enum Phase: Equatable { case working, needsYou, finished, quiet, offline, lastSeen }
-    /// A number with its word, on the card's right: "4 to check". What the headline does not already say.
-    struct Figure: Equatable {
-        var value: String
-        var label: String
-        var text: String { "\(value) \(label)" }
-    }
-    /// A line of the summary: a state's dot, words, and a time or steps at the end.
-    struct Line: Equatable {
-        var state: Phase
-        var text: String
-        var value: String
-        /// The value where the whole one leaves no room for the text.
-        var short: String?
-        var title = false
-    }
-    /// The agents as small tiles, like the Conductor's row in the app: who asks, who works, what is to check.
-    struct Strip: Equatable {
-        var asks = 0, working = 0, ready = 0
-        var total: Int { asks + working + ready }
-    }
-    /// The computer: is it on, how old is that news, and its battery.
-    struct Computer: Equatable {
-        /// When it last spoke. Nil: it is not heard from any more, and the battery is the one of then.
-        var heard: Date?
-        var battery: WorkFacts.Battery?
-        var low: Bool { heard != nil && battery?.low == true }
-        var spoken: String {
-            let level = battery.map { "battery \($0.percent) percent\($0.pluggedIn ? ", on the charger" : $0.low ? ", low, not charging" : "")" }
-            guard let heard else { return level.map { "when last seen \($0)" } ?? "" }
-            return ["Mac online at \(heard.formatted(date: .omitted, time: .shortened))", level].compactMap(\.self).joined(separator: ", ")
-        }
-    }
     var phase: Phase
     var headline: String
-    /// The quiet line under it; nil while the running clock says enough.
-    var note: String?
-    var figures: [Figure] = []
-    /// Compact Island: the state in a word or number.
+    /// The headline where the whole one has no room: the same number, without its parts.
+    var short: String?
+    var note: String
+    /// What stays whole beside a note that is cut off: an agent's title gives way, the time never does.
+    var tail: String?
+    /// Small, at the foot.
+    var quiet: String?
+    /// The same with less room; nil: it goes rather than lose what it means.
+    var quietShort: String?
+    /// How busy the Mac was at `asOf`, in percent; the card says when. Never older than `cpuGood` when the card is drawn.
+    var cpu: Int?
+    /// The Mac's battery in percent, only when it runs low without the charger.
+    var low: Int?
+    /// The Mac's battery as of `asOf`.
+    var battery: WorkFacts.Battery?
+    /// The Mac spoke at `asOf` and will again. Otherwise nothing is said of it here.
+    var online = false
+    /// "10 agents working", also where somebody waits for the person.
+    var running: String?
+    var runningShort: String?
+    /// The projects with a picture each, at most four places: `others` more are in the last one.
+    var projects: [WorkFacts.ByProject.Project] = []
+    var others = 0
+    /// The one agent's "3 of 7 steps".
+    var steps: String?
+    /// An agent's title is on the card.
+    var titled = false
+    /// Compact Island: one number (who needs the person, otherwise who works), or the state in a word.
     var word: String
-    /// Runs by itself, so it ends where the Mac's word ends: nothing keeps moving on old facts.
-    var timer: ClosedRange<Date>?
-    /// "10:14", for states that are true now.
+    /// "10:14", when the Mac said so, for states that are true now. For VoiceOver.
     var asOf: String?
     var url: URL
-    /// The taller part. Empty with an older Mac, when nothing runs, and for old news.
-    var lines: [Line] = []
-    var strip: Strip?
-    /// The steps of the only agent at work, 0...1.
-    var progress: Double?
-    /// Nil with an older Mac, for a card that is over, and for a Mac with no battery that is not heard from.
-    var computer: Computer?
 
-    /// The figures as words, where there is no room for them on the right.
-    var detail: String { figures.map(\.text).joined(separator: " · ") }
-    /// Agents at work or waiting that `shown` lines do not name, with titles on: "10 not listed".
-    func unnamed(_ shown: Int) -> Int {
-        guard let strip, lines.contains(where: \.title) else { return 0 }
-        return max(0, strip.asks + strip.working - lines.prefix(shown).filter { $0.state != .finished }.count)
-    }
-    /// The numbers are old: they are drawn quietly and in the past tense.
+    /// iOS draws a card anew only for news and once when its word ends (that is for "Offline"), so nothing can take the
+    /// number off a card that hears nothing more: between the two its time stands beside it.
+    static let cpuGood: TimeInterval = 300
+
+    /// The numbers are old: nothing is claimed about now.
     var old: Bool { phase == .offline || phase == .lastSeen }
-    /// For VoiceOver. The running clock as its start: it stays true, and is not read out every second.
     var spoken: String {
-        let since = timer.map { "since \($0.lowerBound.formatted(date: .omitted, time: .shortened))" }
-        return (["Superagent", headline, since, note] + figures.map(\.text) + lines.map { $0.value.isEmpty ? $0.text : "\($0.text) \($0.value)" } + [asOf.map { "as of \($0)" }, computer?.spoken])
-            .compactMap { $0 }.joined(separator: ", ")
+        ["Superagent", headline, [note, tail].compactMap(\.self).joined(separator: " "), quiet, online ? "Mac online" : nil,
+         low.map { "Mac battery low, \($0) percent" } ?? battery.map { "Mac battery \($0.percent) percent\($0.pluggedIn ? ", charging" : "")" },
+         cpu.map { "Mac CPU \($0) percent" }, asOf.map { "as of \($0)" }].compactMap(\.self).joined(separator: ", ")
     }
 
     init(_ state: WorkActivityAttributes.ContentState, _ card: WorkActivityAttributes, stale: Bool, now: Date = Date(),
-         titles: Bool = CardTitles.shown) {
+         titles: Bool = CardTitles.shown, projects: Bool = CardProjects.shown) {
         let facts = state.opened(with: card.key)
-        self.init(titles ? facts : facts?.untitled, machineId: card.machineId, stale: stale, now: now)
+        self.init(titles ? facts : facts?.untitled, machineId: card.machineId, stale: stale, now: now, projects: projects)
     }
 
-    init(_ facts: WorkFacts?, machineId: String, stale: Bool, now: Date) {
+    init(_ facts: WorkFacts?, machineId: String, stale: Bool, now: Date, projects shown: Bool = true) {
         func date(_ ms: Double) -> Date { Date(timeIntervalSince1970: ms / 1000) }
-        func clock(_ ms: Double) -> String { date(ms).formatted(date: .omitted, time: .shortened) }
-        func agents(_ n: Int) -> String { n == 1 ? "1 agent" : "\(n) agents" }
+        /// With the day when it was not today.
+        func time(_ ms: Double) -> String {
+            let d = date(ms), day = Calendar.current.isDate(d, inSameDayAs: now) ? "" : d.formatted(.dateTime.weekday(.abbreviated)) + " "
+            return day + d.formatted(date: .omitted, time: .shortened)
+        }
         var link = URLComponents()
         link.scheme = "superagent"
         link.host = "summary"
@@ -201,104 +297,94 @@ struct WorkGlance: Equatable {
             link.queryItems?.append(.init(name: "chat", value: chat))
             if let request = facts?.request { link.queryItems?.append(.init(name: "request", value: request)) }
         }
+        // More than one waits: a tap opens all of them, as many as the card says.
+        if let n = facts?.needsYou, n > 1 { link.queryItems?.append(.init(name: "open", value: "needs")) }
         url = link.url!
 
         guard let f = facts else {
             (phase, headline, note, word) = (.lastSeen, "Open to check", "No news from your Mac", "Check")
             return
         }
-        // The app's own word for it, in the sidebar and the Conductor's counts.
-        let ready: [Figure] = f.ready > 0 ? [.init(value: "\(f.ready)", label: "to check")] : []
-        // What it did when last heard of, in the past tense.
-        let then: [Figure] = f.needsYou > 0 ? [.init(value: "\(f.needsYou)", label: "needed you")]
-            : f.working > 0 ? [.init(value: "\(f.working)", label: f.working == 1 ? "was working" : "were working")] : []
+        let needs = Needs(f)
         let ended = stale || now >= date(f.until)
         // It said that it goes, or it was going to speak again and did not. An older Mac makes no such promise and a card
         // that is over hears nothing more: of those only the time of the last news is known.
-        if f.away == true || (ended && f.mac != nil) {
-            (phase, headline, note, word) = (.offline, "Mac offline", "Last seen \(clock(f.at))", "Offline")
-            figures = then
-        } else if ended {
-            (phase, headline, note, word) = (.lastSeen, "Last seen \(clock(f.at))", "Open for the latest", clock(f.at))
-            figures = then
-        } else if f.needsYou > 0 {
-            (phase, headline, note, word) = (.needsYou, "\(agents(f.needsYou)) \(f.needsYou == 1 ? "needs" : "need") you", "Open to answer", "Needs you")
-            figures = (f.working > 0 ? [.init(value: "\(f.working)", label: "working")] : []) + ready
-            asOf = clock(f.at)
-        } else if f.working > 0 {
-            (phase, headline, word) = (.working, "\(agents(f.working)) working", "\(f.working)")
-            if let done = f.done, let total = f.total { figures = [.init(value: "\(done)/\(total)", label: "steps")] }
-            figures += ready
-            asOf = clock(f.at)
-            if let since = f.since, since < f.until { timer = date(since)...date(f.until) }
-        } else if let rest = f.rest, rest.waits > 0 || rest.finished == nil {
-            // Not called finished: somebody still waits, or the last work was not seen to finish.
-            (phase, headline, word) = (.quiet, "Nothing running", rest.waits > 0 ? "\(rest.waits) waiting" : "Idle")
-            if rest.waits > 0 {
-                figures = [.init(value: "\(rest.waits)", label: "waiting")]
-                if rest.checks == true { lines = [.init(state: .quiet, text: "Waiting for CI or a review", value: "")] }
+        if f.away == true || ended {
+            if f.away == true || f.mac != nil {
+                (phase, headline, note, word) = (.offline, "Mac offline", "Last seen \(time(f.at))", "Offline")
+            } else {
+                (phase, headline, note, word) = (.lastSeen, "Last seen \(time(f.at))", "Open for the latest", date(f.at).formatted(date: .omitted, time: .shortened))
             }
-            figures += ready
-            note = rest.waits == 0 && f.ready > 0 ? "Open to check" : nil
-            asOf = clock(f.at)
-        } else {
-            (phase, headline, word) = (.finished, "Finished \(clock(f.rest?.finished ?? f.finishedAt ?? f.at))", "Done")
-            note = f.ready > 0 ? "Open to check" : "Nothing is running"
-            figures = ready
-            asOf = clock(f.at)
-        }
-        if let mac = f.mac {
-            if !old {
-                // It says how old the news is, and counts on by itself: the same time twice would be one too many.
-                computer = .init(heard: min(date(f.at), now), battery: mac.battery)
-                asOf = nil
-            } else if mac.battery != nil { computer = .init(battery: mac.battery) }
-        }
-        if !old, let more = f.more { tell(f, more, now: now) }
-    }
-
-    /// The summary. Only what the top does not say already, and only what is true now.
-    private mutating func tell(_ f: WorkFacts, _ more: WorkFacts.More, now: Date) {
-        func time(_ ms: Double) -> String {
-            let d = Date(timeIntervalSince1970: ms / 1000)
-            let day = Calendar.current.isDate(d, inSameDayAs: now) ? "" : d.formatted(.dateTime.weekday(.abbreviated)) + " "
-            return day + d.formatted(date: .omitted, time: .shortened)
-        }
-        if phase != .finished, phase != .quiet {
-            if f.working == 1, f.needsYou == 0, let done = f.done, let total = f.total, total > 0 {
-                progress = min(1, max(0, Double(done) / Double(total)))
-            } else if f.needsYou + f.working + f.ready > 1 {
-                strip = .init(asks: f.needsYou, working: f.working, ready: f.ready)
-            }
-        }
-        if let rows = more.rows {
-            lines += rows.prefix(3 - lines.count).compactMap { r in
-                let steps = r.done.flatMap { d in r.total.map { "\(d)/\($0) steps" } }
-                switch r.state {
-                case "ask": return Line(state: .needsYou, text: r.title, value: r.at.map { "since \(time($0))" } ?? "waits", title: true)
-                case "work": return Line(state: .working, text: r.title, value: steps ?? r.at.map { "since \(time($0))" } ?? "working", title: true)
-                case "done": return Line(state: .finished, text: r.title, value: r.at.map { "finished \(time($0))" } ?? "finished", title: true)
-                default: return nil
-                }
-            }
+            // In the past tense. How many worked then says nothing any more.
+            if f.needsYou > 0 { (quiet, quietShort) = ("\(needs.were) waiting for you", "\(f.needsYou) \(f.needsYou == 1 ? "was" : "were") waiting for you") }
             return
         }
-        // A time the Mac does not know is left out, not guessed.
+        asOf = time(f.at)
+        cpu = now.timeIntervalSince(date(f.at)) > Self.cpuGood ? nil : f.mac?.cpu.map { min(100, max(0, $0)) }
+        battery = f.mac?.battery
+        online = f.mac != nil
+        low = f.mac?.battery.flatMap { $0.low ? $0.percent : nil }
+        if f.working > 0 { (running, runningShort) = ("\(Self.agents(f.working)) working", "\(f.working) working") }
+        if shown, let by = f.by?.checked {
+            let places = by.list.count + by.more
+            projects = places > 4 ? Array(by.list.prefix(3)) : by.list
+            others = places - projects.count
+        }
+        let asks = f.more?.rows?.first { $0.state == "ask" }, works = f.more?.rows?.first { $0.state == "work" }
+        let done = f.more?.finished.flatMap { $0.n > 0 ? $0 : nil }
         if f.needsYou > 0 {
-            let kinds = [(more.questions ?? 0, "question"), (more.permissions ?? 0, "permission")]
-                .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
-            if !kinds.isEmpty || more.asked != nil {
-                lines.append(.init(state: .needsYou, text: kinds.isEmpty ? "Waiting for you" : kinds.joined(separator: ", "),
-                                   value: more.asked.map { "since \(time($0))" } ?? ""))
+            (phase, headline, word) = (.needsYou, needs.headline, "\(f.needsYou)")
+            short = needs.short == headline ? nil : needs.short
+            if let asks {
+                (note, tail, titled) = (asks.title, asks.at.map { "since \(time($0))" }, true)
+            } else if needs.known, let asked = f.more?.asked {
+                note = "\(f.needsYou == 1 ? "Waiting" : "Oldest waiting") since \(time(asked))"
+            } else { note = "Open to answer" }
+            if f.working > 0 { (quiet, quietShort) = ("\(Self.agents(f.working)) working", "\(f.working) working") }
+        } else if f.working > 0 {
+            (phase, headline, note, word) = (.working, "\(Self.agents(f.working)) working", "Nothing needs you", "\(f.working)")
+            if f.working == 1, let works {
+                (quiet, titled) = (works.title, true)
+            } else if f.working == 1, let done = f.done, let total = f.total, total > 0 {
+                (quiet, quietShort) = ("\(done) of \(total) steps done", "\(done) of \(total) steps")
+                if projects.count + others == 1 { steps = quietShort }
+            } else if let done {
+                // Nobody may have watched for a whole hour yet: then the time it began is said.
+                quiet = "\(done.n) finished " + (f.at - done.from >= 3_540_000 ? "in the last hour" : "since \(time(done.from))")
             }
+        } else if let rest = f.rest, rest.waits > 0 || rest.finished == nil {
+            // Not called done: somebody still waits, or the last work was not seen to finish.
+            (phase, headline, note, word) = (.quiet, "Nothing running", "Nothing needs you", "Idle")
+            if rest.waits > 0 {
+                (quiet, quietShort) = (rest.checks == true ? "\(rest.waits) waiting for CI or a review" : "\(rest.waits) waiting, not for you", "\(rest.waits) waiting")
+            }
+        } else {
+            let end = time(f.rest?.finished ?? f.finishedAt ?? f.at)
+            (phase, headline, note, word) = (.finished, "All done", "Finished at \(end)", "Done")
+            if let done, done.n == 1 { note = "1 finished at \(end)" }
+            else if let done { (note, quiet) = ("\(done.n) finished since \(time(done.from))", "The last one at \(end)") }
         }
-        // The clock at the top says it already when there is only that one.
-        if f.working > 1 || (f.working == 1 && f.needsYou > 0), more.projects > 0 || more.longest != nil {
-            let place = more.projects == 0 ? "At work" : more.projects == 1 ? "At work in 1 project" : "At work in \(more.projects) projects"
-            let since = more.longest.map { "since \(time($0))" }
-            lines.append(.init(state: .working, text: place, value: since.map { f.working == 1 ? $0 : "longest \($0)" } ?? "", short: since))
+    }
+
+    private static func agents(_ n: Int) -> String { n == 1 ? "1 agent" : "\(n) agents" }
+
+    /// What needs the person, in words. The parts only when they add up to the number a tap opens.
+    private struct Needs {
+        var headline = "", were = "", short = ""
+        var known = false
+        init(_ f: WorkFacts) {
+            // As the project counts (`ByProject.checked`): nothing so large that adding it up fails.
+            func real(_ n: Int?) -> Int { min(max(0, n ?? 0), WorkFacts.ByProject.most) }
+            let n = f.needsYou, q = real(f.more?.questions), a = real(f.more?.permissions), s = real(f.more?.signIns)
+            func some(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+            let whole = "\(n) waiting for you"
+            let parts = [(q, "question"), (a, "approval"), (s, "sign-in")].filter { $0.0 > 0 }.map { some($0.0, $0.1) }
+            // With a sign-in among others the Mac leaves the parts out, but it still knows since when.
+            known = q + a + s == n || s > 0
+            let words = q + a + s == n ? parts : []
+            headline = switch words.count { case 0: whole; case 1: words[0] + " for you"; default: words.joined(separator: ", ") }
+            short = words.count == 1 ? words[0] : whole
+            were = "\(words.isEmpty ? "\(n)" : words.joined(separator: ", ")) \(n == 1 ? "was" : "were")"
         }
-        // "Finished 10:05" is the headline then.
-        if phase != .finished, let last = more.last { lines.append(.init(state: .finished, text: "Last finished", value: time(last))) }
     }
 }

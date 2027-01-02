@@ -18,24 +18,11 @@ final class CompanionSummaryTests: XCTestCase {
         XCTAssertFalse(m.isFresh(at: now.addingTimeInterval(120)))
         XCTAssertFalse(m.isFresh(at: now.addingTimeInterval(-1)))
     }
-    func testStaleNeedsYouHasNoCurrentRows() {
-        let p = SummaryPresentation(snapshot: sample(), date: now.addingTimeInterval(121))
-        XCTAssertFalse(p.fresh)
-        XCTAssertTrue(p.rows(needs: true).isEmpty)
-        XCTAssertEqual(p.status, "Open to refresh")
-    }
-    func testOfflineIsNotTheSameAsDisconnected() {
-        var snapshot = sample()
-        snapshot.machines[0].connection = .unknown
-        XCTAssertEqual(SummaryPresentation(snapshot: snapshot, date: now).status, "Open to refresh")
-        snapshot.machines[0].connection = .offline
-        XCTAssertEqual(SummaryPresentation(snapshot: snapshot, date: now).status, "Mac offline")
-    }
     func testMachineScopedProjectPicker() {
         var s = sample()
         var second = s.machines[0]; second.id = "another-mac"; s.machines.append(second)
         let p = SummaryPresentation(snapshot: s, date: now, projectKey: SummaryPresentation.key("another-mac", "project"))
-        XCTAssertEqual(p.count(.needsYou), 1)
+        XCTAssertEqual(p.items.count, 1)
         XCTAssertEqual(p.items.first?.machine.id, "another-mac")
     }
     func testUnknownVersionRejectedAndRoundtrip() throws {
@@ -58,27 +45,9 @@ final class CompanionSummaryTests: XCTestCase {
     }
     func testMissingProjectDoesNotShowOtherProject() {
         let p = SummaryPresentation(snapshot: sample(), date: now, projectKey: "removed")
-        XCTAssertEqual(p.status, "Project unavailable")
+        XCTAssertTrue(p.machines.isEmpty)
         XCTAssertTrue(p.items.isEmpty)
     }
-    func testNoPairingAndPartialFailureAreNotAllClear() {
-        XCTAssertEqual(SummaryPresentation(snapshot: .empty, date: now).status, "Pair your Mac")
-        var s = sample(); var missing = s.machines[0]; missing.id = "offline"; missing.connection = .unknown
-        s.machines.append(missing)
-        let p = SummaryPresentation(snapshot: s, date: now)
-        XCTAssertFalse(p.fresh)
-        XCTAssertTrue(p.rows(needs: true).isEmpty)
-    }
-    func testAgentsWidgetDoesNotOpenUnrelatedDecision() {
-        var snapshot = sample()
-        var working = snapshot.machines[0].items[0]
-        working.id = "working-chat"; working.state = .working; working.requestId = nil
-        snapshot.machines[0].items.append(working)
-        let p = SummaryPresentation(snapshot: snapshot, date: now)
-        XCTAssertEqual(SummaryRoute(p.route(needs: false))?.chatId, "working-chat")
-        XCTAssertEqual(SummaryRoute(p.route(needs: true))?.chatId, "chat/&?")
-    }
-
     // MARK: Titles only by choice
 
     func testTitlesAreGenericUnlessChosen() throws {
@@ -95,24 +64,7 @@ final class CompanionSummaryTests: XCTestCase {
         XCTAssertFalse(SummaryPresentation(snapshot: s, date: now).titlesShown)
         XCTAssertTrue(SummaryPresentation(snapshot: s.titled(true), date: now).titlesShown)
     }
-    func testGroupsCountEachStateAndOpenWhatTheyName() {
-        var s = sample().titled(false)
-        let first = s.machines[0].items[0]
-        for i in 0..<3 {
-            var w = first; w.id = "w\(i)"; w.state = .working; w.requestId = nil
-            w.updatedAt = now.addingTimeInterval(Double(i)); w.completedSteps = 1; w.totalSteps = 2
-            s.machines[0].items.append(w)
-        }
-        let p = SummaryPresentation(snapshot: s, date: now)
-        XCTAssertEqual(p.groups(needs: true).map(\.text), ["An agent needs you", "3 agents are working"])
-        XCTAssertEqual(p.groups(needs: false).first?.item.id, "w2")
-        XCTAssertNil(p.groups(needs: false).first?.detail, "steps of one agent are not the steps of three")
-        XCTAssertEqual(SummaryRoute(p.route(needs: false))?.chatId, "w2")
-        XCTAssertEqual(SummaryRoute(p.route(needs: true))?.requestId, "request#1")
-        XCTAssertTrue(SummaryPresentation(snapshot: s, date: now.addingTimeInterval(121)).groups(needs: true).isEmpty)
-    }
-
-    func testLargeRowsKeepEveryStateAndCountTheRest() {
+    func testLargeRowsKeepEveryState() {
         var s = sample().titled(false)
         let first = s.machines[0].items[0]
         for i in 0..<16 {
@@ -120,23 +72,20 @@ final class CompanionSummaryTests: XCTestCase {
             a.updatedAt = now.addingTimeInterval(Double(-i)); s.machines[0].items.append(a)
         }
         let p = SummaryPresentation(snapshot: s, date: now)
-        let needs = p.agentRows(needs: true, limit: 5)
-        XCTAssertEqual(needs.map(\.item.state), [.needsYou, .working, .working, .working, .ready])
-        XCTAssertEqual(p.more(than: needs), "9 more working · 3 more ready")
-        let agents = p.agentRows(needs: false, limit: 3)
-        XCTAssertEqual(agents.map(\.item.state), [.working, .ready, .needsYou])
-        XCTAssertTrue(SummaryPresentation(snapshot: s, date: now.addingTimeInterval(121)).agentRows(needs: true, limit: 5).isEmpty)
+        XCTAssertEqual(p.agentRows(limit: 5, of: ["fake-mac"]).map(\.item.state), [.needsYou, .working, .working, .working, .working])
+        XCTAssertEqual(p.agentRows(limit: 1, of: ["fake-mac"]).map(\.item.state), [.needsYou])
+        XCTAssertEqual(p.agentRows(limit: 14, of: ["fake-mac"]).last?.item.state, .ready, "who finished only fills up")
     }
-    func testFinishedAgentsOnlyFillFreeRows() {
-        var s = sample()
-        var done = s.machines[0].items[0]; done.id = "done"; done.state = .done; done.requestId = nil
-        done.updatedAt = now.addingTimeInterval(-3 * 86400)
-        s.machines[0].items.append(done)
-        let p = SummaryPresentation(snapshot: s, date: now)
-        XCTAssertEqual(p.agentRows(needs: true, limit: 1).map(\.item.id), ["chat/&?"])
-        XCTAssertEqual(p.agentRows(needs: true, limit: 5).map(\.item.id), ["chat/&?", "done"])
-        XCTAssertNil(p.more(than: p.agentRows(needs: true, limit: 5)))
-        XCTAssertNotEqual(p.detail(done), "Finished \(done.updatedAt.formatted(date: .omitted, time: .shortened))", "an old finish names its day")
+    func testAnAgentsStateInTheCardsWordsAndInThePast() {
+        var item = sample().machines[0].items[0]
+        let p = SummaryPresentation(snapshot: sample(), date: now)
+        XCTAssertEqual([p.detail(item, live: true), p.detail(item, live: false)], ["Needs you", "Needed you"])
+        (item.state, item.completedSteps, item.totalSteps) = (.working, 3, 7)
+        XCTAssertEqual([p.detail(item, live: true), p.detail(item, live: false)], ["Working · 3 of 7 steps", "Was working · 3 of 7 steps"])
+        item.state = .ready
+        XCTAssertEqual(p.detail(item, live: true), "Finished \(now.formatted(date: .omitted, time: .shortened))")
+        item.updatedAt = now.addingTimeInterval(-3 * 86400)
+        XCTAssertNotEqual(p.detail(item, live: true), "Finished \(item.updatedAt.formatted(date: .omitted, time: .shortened))", "an old finish names its day")
     }
 
     // MARK: What stays on disk, and for how long
@@ -179,8 +128,8 @@ final class CompanionSummaryTests: XCTestCase {
         let later = now.addingTimeInterval(CompanionSummary.keepDetails)
         let old = sample().dropExpired(at: later)
         let key = SummaryPresentation.key("fake-mac", "project")
-        XCTAssertEqual(SummaryPresentation(snapshot: old, date: later, projectKey: key).status, "Open to refresh")
+        XCTAssertEqual(SummaryPresentation(snapshot: old, date: later, projectKey: key).machines.count, 1)
         let foreign = SummaryPresentation.key("another", "project")
-        XCTAssertEqual(SummaryPresentation(snapshot: old, date: later, projectKey: foreign).status, "Project unavailable")
+        XCTAssertTrue(SummaryPresentation(snapshot: old, date: later, projectKey: foreign).machines.isEmpty)
     }
 }

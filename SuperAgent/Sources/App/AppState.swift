@@ -142,6 +142,14 @@ final class AppState {
         }
     }
 
+    /// The app is about to be left, and still counts as open: the last moment in which it may start a Live Activity
+    /// itself. For work that began since the last look; what begins later, the Mac starts a card for.
+    @discardableResult
+    func leaving() -> Task<Void, Never>? {
+        guard connections.values.contains(where: { $0.state == .connected && $0.workActivityOn }) else { return nil }
+        return Task { await WorkActivityFollower.update(self, snapshot: .empty, useSnapshot: false) }
+    }
+
     func wentToBackground() {
         CompanionSummaryPublisher.shared.stop()
         for c in connections.values {
@@ -189,6 +197,8 @@ final class AppState {
     /// question or the permission) at once, highlighted. Cleared by the chat once shown.
     var focusRequestChatId: String?
     var summaryRequest: RequestToAnswer?
+    /// What a tapped widget counted on other Macs than the one that opened.
+    var summaryElsewhere: [SummaryRoute.Elsewhere] = []
     var summaryOverviewOpens = 0
     /// Which request that is, when it was named. Set before `focusRequestChatId`, each time.
     var focusRequestId: String?

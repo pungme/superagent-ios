@@ -389,6 +389,8 @@ final class Connection {
     @ObservationIgnored var harnessPrompts: PromptHarnessMac?
     /// A Mac from before the library leaves it out: no button, no menu entry, and nothing asked.
     var workActivityOn: Bool { (info?.workActivity ?? 0) >= 1 }
+    /// It can also start a Live Activity while the app is closed (`activity.standby`).
+    var startsCards: Bool { (info?.workActivity ?? 0) >= 2 }
     var promptLibraryOn: Bool { (info?.promptLibrary ?? 0) >= 1 }
     #endif
     /// The phone work packages' own state, each in its Connection+<Name>.swift.
@@ -1633,7 +1635,8 @@ final class Connection {
         while Date() < deadline {
             if canAsk { return true }
             if case .failed = state { return false }
-            try? await Task.sleep(for: .milliseconds(150))
+            // Called off: the sleep would return at once, and this would spin until the deadline.
+            guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return false }
         }
         return false
     }

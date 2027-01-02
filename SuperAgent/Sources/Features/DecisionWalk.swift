@@ -9,6 +9,22 @@ struct Decision: Identifiable, Hashable {
     let kind: Kind
     /// The Conductor's own, not an agent's.
     var main = false
+    /// Where it belongs, in a list over several projects (a tap on the Live Activity).
+    var project: WireWorkspace?
+    /// An ordinary chat's permission: only its request is known, the rest comes with the chat.
+    var plain = false
+    /// It waits, and what it is cannot be shown here: a row that opens its chat.
+    var chatOnly = false
+
+    init(chat: String, title: String, project: WireWorkspace?) {
+        session = WireConductorSession(chatId: chat, title: title, ticket: nil, key: nil, summary: "", status: "needs-you", updatedAt: 0, icon: "chat")
+        (id, kind, chatOnly, self.project) = ("c:" + chat, .still, true, project)
+    }
+    init(chat: String, title: String, request: String, project: WireWorkspace?) {
+        session = WireConductorSession(chatId: chat, title: title, ticket: nil, key: nil, summary: "", status: "needs-you",
+                                       updatedAt: 0, approval: .init(requestId: request, preview: "", line: title), icon: "chat")
+        (id, kind, plain, self.project) = ("a:" + request, .still, true, project)
+    }
 
     /// nil when nothing of this agent can be answered.
     init?(_ s: WireConductorSession) {

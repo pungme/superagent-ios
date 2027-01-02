@@ -4,9 +4,13 @@ import UIKit
 @main
 struct SuperAgentApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
-    @State private var app = AppState()
+    @State private var app: AppState
 
     init() {
+        let app = AppState()
+        _app = State(initialValue: app)
+        // Here and not on the first screen: iOS may start the app in the background for a card.
+        WorkActivityFollower.watch(app)
         // Straight to the Mac on the same Wi-Fi. Set here and not in the share sheet.
         Connection.directEnabled = true
         Connection.inFront = { UIApplication.shared.applicationState == .active }
@@ -139,6 +143,7 @@ struct AppSceneRoot: View {
                     if app.selected != nil && ShareInbox.items().contains(where: { $0.workspaceId == nil }) {
                         shareInboxShown = true
                     }
+                case .inactive: app.leaving()
                 case .background: app.wentToBackground()
                 default: break
                 }

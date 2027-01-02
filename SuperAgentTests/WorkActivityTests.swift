@@ -17,73 +17,82 @@ final class WorkActivityTests: XCTestCase {
         WorkGlance(f, machineId: "mac", stale: stale, now: at ?? now)
     }
 
-    func testWorkingSaysSoWithHowManyAndSinceWhen() {
-        var f = facts(0, 3, 4)
+    func testWorkingSaysSoAndThatNothingIsNeeded() {
+        var f = facts(0, 15, 2)
         f.since = ms - 600_000
         let g = glance(f)
-        XCTAssertEqual(g.phase, .working)
-        XCTAssertEqual([g.headline, g.detail, g.word, g.asOf], ["3 agents working", "4 to check", "3", clock(f.at)])
-        // The clock runs by itself, so it has to end where the Mac's word does.
-        XCTAssertEqual(g.timer?.lowerBound, Date(timeIntervalSince1970: f.since! / 1000))
-        XCTAssertEqual(g.timer?.upperBound, Date(timeIntervalSince1970: f.until / 1000))
-        // VoiceOver hears since when, not every second.
-        XCTAssertEqual(g.spoken, "Superagent, 3 agents working, since \(clock(f.since!)), 4 to check, as of \(clock(f.at))")
-        f.since = nil
-        XCTAssertEqual(glance(f).spoken, "Superagent, 3 agents working, 4 to check, as of \(clock(f.at))")
-        XCTAssertNil(glance(f).timer, "Not known: no time is invented")
+        XCTAssertEqual([g.headline, g.note, g.quiet, g.word, g.asOf], ["15 agents working", "Nothing needs you", nil, "15", clock(f.at)])
+        XCTAssertEqual(g.spoken, "Superagent, 15 agents working, Nothing needs you, as of \(clock(f.at))")
+        // Who finished, only when the Mac counted it, and never more than it watched.
+        f.more = .init(projects: 1, finished: .init(n: 3, from: f.at - 3_600_000))
+        XCTAssertEqual(glance(f).quiet, "3 finished in the last hour")
+        f.more?.finished?.from = f.at - 1_200_000
+        XCTAssertEqual(glance(f).quiet, "3 finished since \(clock(f.at - 1_200_000))")
+        f.more?.finished?.n = 0
+        XCTAssertNil(glance(f).quiet)
         var one = facts(0, 1, 4)
         one.done = 3; one.total = 7
-        XCTAssertEqual([glance(one).headline, glance(one).detail], ["1 agent working", "3/7 steps · 4 to check"])
+        XCTAssertEqual([glance(one).headline, glance(one).quiet], ["1 agent working", "3 of 7 steps done"])
     }
-    func testNeedsYouWinsAndSaysWhetherTheRestGoesOn() {
-        XCTAssertEqual(glance(facts(1, 2)).headline, "1 agent needs you")
-        XCTAssertEqual(glance(facts(1, 2, 4)).detail, "2 working · 4 to check")
-        XCTAssertEqual(glance(facts(1, 2)).note, "Open to answer")
-        XCTAssertEqual(glance(facts(2, 0)).headline, "2 agents need you")
-        XCTAssertTrue(glance(facts(2, 0)).figures.isEmpty)
-        XCTAssertNil(glance(facts(1, 2)).timer)
+    func testNeedsYouIsOneNumberWithItsParts() {
+        func said(_ n: Int, _ q: Int?, _ a: Int?, signIns: Int? = nil) -> [String?] {
+            var f = facts(n, 15, 2)
+            f.more = .init(projects: 5, questions: q, permissions: a, signIns: signIns, asked: ms - 540_000)
+            let g = glance(f)
+            return [g.headline, g.note, g.quiet, g.word]
+        }
+        let since = "since \(clock(ms - 540_000))"
+        XCTAssertEqual(said(5, 5, 0), ["5 questions for you", "Oldest waiting \(since)", "15 agents working", "5"])
+        XCTAssertEqual(said(5, 3, 2), ["3 questions, 2 approvals", "Oldest waiting \(since)", "15 agents working", "5"])
+        XCTAssertEqual(said(1, 0, 1), ["1 approval for you", "Waiting \(since)", "15 agents working", "1"])
+        XCTAssertEqual(said(1, nil, nil, signIns: 1)[0], "1 sign-in for you")
+        XCTAssertEqual(said(6, nil, nil, signIns: 1).prefix(2), ["6 waiting for you", "Oldest waiting \(since)"])
+        // An older Mac's parts leave some out, and so does its time: 10 with 5 questions. One number, no second one.
+        XCTAssertEqual(said(10, 5, 0), ["10 waiting for you", "Open to answer", "15 agents working", "10"])
+        XCTAssertEqual([glance(facts(1, 0)).headline, glance(facts(1, 0)).note, glance(facts(1, 0)).quiet], ["1 waiting for you", "Open to answer", nil])
+    }
+    /// What the overview does not show stays off: who is to check, which project, the longest run.
+    func testNothingElseIsSaid() {
+        for (name, f) in WorkSamples.states(now: now) {
+            let g = glance(f)
+            for word in ["check", "project", "longest", "updated"] { XCTAssertFalse(g.spoken.contains(word), "\(name): \(g.spoken)") }
+        }
     }
     func testFinished() {
-        var f = facts(0, 0)
+        var f = facts(0, 0, 2)
         f.finishedAt = ms - 300_000
         XCTAssertEqual(glance(f).phase, .finished)
-        XCTAssertEqual(glance(f).headline, "Finished \(clock(ms - 300_000))")
-        XCTAssertEqual(glance(f).note, "Nothing is running")
-        f.ready = 2
-        XCTAssertEqual([glance(f).note, glance(f).detail], ["Open to check", "2 to check"])
-        XCTAssertEqual(glance(f).word, "Done")
+        XCTAssertEqual([glance(f).headline, glance(f).note, glance(f).quiet, glance(f).word], ["All done", "Finished at \(clock(ms - 300_000))", nil, "Done"])
+        f.more = .init(projects: 0, finished: .init(n: 12, from: ms - 20_000_000))
+        XCTAssertEqual([glance(f).note, glance(f).quiet], ["12 finished since \(clock(ms - 20_000_000))", "The last one at \(clock(ms - 300_000))"])
+        f.more?.finished?.n = 1
+        XCTAssertEqual([glance(f).note, glance(f).quiet], ["1 finished at \(clock(ms - 300_000))", nil])
     }
-    func testFinishedOnlyWhenItIs() {
+    func testDoneOnlyWhenItIs() {
         let all = WorkSamples.rest(now: now).map { glance($0) }
-        XCTAssertEqual(all.map(\.headline), ["Finished \(clock(ms - 360_000))", "Nothing running", "Nothing running", "Nothing running", "Finished \(clock(ms - 480_000))"])
+        XCTAssertEqual(all.map(\.headline), ["All done", "Nothing running", "Nothing running", "Nothing running", "All done"])
         XCTAssertEqual(all.map(\.phase), [.finished, .quiet, .quiet, .quiet, .finished])
-        // Compact Island.
-        XCTAssertEqual(all.map(\.word), ["Done", "1 waiting", "3 waiting", "Idle", "Done"])
-        XCTAssertEqual(all.map(\.detail), ["2 to check", "1 waiting · 2 to check", "3 waiting · 2 to check", "2 to check", "2 to check"])
         // For what, only when the Mac knows it of every one of them.
-        XCTAssertEqual(all.map { $0.lines.map(\.text) }, [[], ["Waiting for CI or a review", "Last finished"], ["Last finished"], ["Last finished"], []])
+        XCTAssertEqual(all.map(\.quiet), [nil, "1 waiting for CI or a review", "3 waiting, not for you", nil, nil])
+        XCTAssertEqual(all.map(\.word), ["Done", "Idle", "Idle", "Idle", "Done"])
         for g in all {
-            // VoiceOver says what the card says, on the Lock Screen and in every Island size.
-            XCTAssertTrue(g.spoken.hasPrefix("Superagent, \(g.headline), "))
-            XCTAssertTrue(g.figures.allSatisfy { g.spoken.contains($0.text) } && g.lines.allSatisfy { g.spoken.contains($0.text) })
-            XCTAssertNil(g.timer); XCTAssertNil(g.strip); XCTAssertFalse(g.old)
+            XCTAssertTrue(g.spoken.hasPrefix("Superagent, \(g.headline), \(g.note)"))
+            XCTAssertFalse(g.old)
         }
-        XCTAssertEqual(all[1].spoken, "Superagent, Nothing running, 1 waiting, 2 to check, Waiting for CI or a review, Last finished \(clock(ms - 1_500_000)), as of \(clock(ms - 18_000))")
     }
     func testNothingRunningGivesWayToWorkQuestionsAndOldNews() {
         var f = WorkSamples.rest(now: now)[1]
         XCTAssertEqual(glance(f, stale: true).headline, "Last seen \(clock(f.at))")
-        XCTAssertTrue(glance(f, stale: true).lines.isEmpty)
+        XCTAssertNil(glance(f, stale: true).quiet)
         f.away = true
         XCTAssertEqual(glance(f).headline, "Mac offline")
-        XCTAssertTrue(glance(f).lines.isEmpty)
         f.away = nil; f.needsYou = 1
         XCTAssertEqual(glance(f).phase, .needsYou)
         f.needsYou = 0; f.working = 1
         XCTAssertEqual(glance(f).phase, .working)
         // Without the summary the words are the same.
         f.working = 0; f.more = nil
-        XCTAssertEqual(glance(f).lines.map(\.text), ["Waiting for CI or a review"])
+        XCTAssertEqual(glance(f).quiet, "1 waiting for CI or a review")
     }
     /// The app before this change reads the same bytes, without `rest`.
     func testAnOlderAppStillReadsIt() throws {
@@ -94,80 +103,198 @@ final class WorkActivityTests: XCTestCase {
         XCTAssertEqual(old.finishedAt, f.finishedAt)
     }
     func testOldNewsIsLastSeenNeverWorking() {
-        var f = facts(0, 3)
-        f.since = ms - 600_000
+        let f = facts(0, 3)
         // iOS says it is stale, or its time is simply over (a push that came late).
         for g in [glance(f, stale: true), glance(f, at: now.addingTimeInterval(600))] {
             XCTAssertEqual(g.phase, .lastSeen)
-            XCTAssertEqual(g.headline, "Last seen \(clock(f.at))")
-            XCTAssertEqual([g.note, g.detail], ["Open for the latest", "3 were working"])
-            XCTAssertNil(g.timer)
-            XCTAssertNil(g.asOf)
             XCTAssertTrue(g.old)
-            XCTAssertEqual(g.spoken, "Superagent, Last seen \(clock(f.at)), Open for the latest, 3 were working")
+            XCTAssertEqual(g.spoken, "Superagent, Last seen \(clock(f.at)), Open for the latest")
         }
         XCTAssertEqual(glance(nil).headline, "Open to check")
     }
-    func testMacAway() {
+    func testOffline() {
         var f = facts(0, 1)
         f.away = true
-        f.since = ms - 600_000
         let g = glance(f)
-        XCTAssertEqual([g.headline, g.note, g.detail, g.word], ["Mac offline", "Last seen \(clock(f.at))", "1 was working", "Offline"])
-        XCTAssertNil(g.timer)
+        XCTAssertEqual([g.headline, g.note, g.quiet, g.word], ["Mac offline", "Last seen \(clock(f.at))", nil, "Offline"])
         XCTAssertEqual(glance(f, stale: true).phase, .offline)
+        // What waited still does. In the past tense.
+        f.needsYou = 5; f.more = .init(projects: 1, questions: 3, permissions: 2)
+        XCTAssertEqual(glance(f).quiet, "3 questions, 2 approvals were waiting for you")
+        f.needsYou = 1; f.more = nil
+        XCTAssertEqual(glance(f).quiet, "1 was waiting for you")
+        // Yesterday's news has its day.
+        XCTAssertTrue(glance(f, at: now.addingTimeInterval(86_400)).note.hasPrefix("Last seen \(Date(timeIntervalSince1970: f.at / 1000).formatted(.dateTime.weekday(.abbreviated))) "))
     }
     func testTapOpensTheRequest() {
         var f = facts(1, 0)
         f.chat = "c 1"; f.request = "r1"
         let route = SummaryRoute(glance(f).url)
         XCTAssertEqual([route?.machineId, route?.chatId, route?.requestId], ["mac", "c 1", "r1"])
+        XCTAssertEqual(route?.everything, false)
         XCTAssertNil(SummaryRoute(glance(facts(0, 0)).url)?.chatId)
+        // Several: all of them, and the first for a Mac that cannot list them.
+        f.needsYou = 5
+        XCTAssertEqual(SummaryRoute(glance(f).url)?.everything, true)
+        XCTAssertEqual(SummaryRoute(glance(f).url)?.chatId, "c 1")
+    }
+    /// The number on the card and what a tap finds: the same list on the Mac, over all projects.
+    func testATapFindsAsManyAsTheCardSays() {
+        func ask(_ q: String) -> WireConductorSession.Ask { .init(question: q, options: [.init(label: "Yes"), .init(label: "No")]) }
+        func item(_ chat: String, _ id: String, approval: Bool = false) -> WireDecisions.Item {
+            .init(id: id, chatId: chat, title: chat, approval: approval ? .init(requestId: id, preview: "ls") : nil, ask: approval ? nil : ask(id), askAt: 5, updatedAt: 1)
+        }
+        func state(_ items: [WireDecisions.Item]) -> WireConductorState { var s = WireConductorState(chatId: "main", routing: "auto", sessions: []); s.decisions = .init(open: items); return s }
+        let card = CardNeeds(needs: [
+            .init(chat: "a", project: "p", title: "a", id: "r1", request: "r1"), .init(chat: "a", project: "p", title: "a", id: "r2", request: "r2"),
+            .init(chat: "marked", project: "p", title: "m", id: "q1"), .init(chat: "b", project: "q", title: "b", id: "q2"),
+            .init(chat: "solo", project: "x", title: "Solo", request: "r9", plain: true)])
+        XCTAssertEqual(card.projects, ["p", "q"])
+        let found = card.decisions(["p": state([item("a", "r1", approval: true), item("a", "r2", approval: true), item("marked", "q1"), item("later", "q7")]),
+                                    "q": state([item("b", "q2")])], in: [])
+        XCTAssertEqual(found.count, card.needs.count, "Without the one the person put on Later")
+        XCTAssertEqual(Set(found.map(\.session.chatId)), ["a", "marked", "b", "solo"])
+        XCTAssertEqual(DecisionWalk(found).round.count, 5)
+    }
+    private static func oneQuestion(_ chat: String, _ id: String) -> WireConductorState {
+        var s = WireConductorState(chatId: "main", routing: "auto", sessions: [])
+        s.decisions = .init(open: [.init(id: id, chatId: chat, title: chat, approval: nil, ask: .init(question: id, options: [.init(label: "Yes"), .init(label: "No")]), askAt: 5, updatedAt: 1)])
+        return s
+    }
+    /// One project cannot be read and one says nothing: the third and the ordinary chat are there at once.
+    @MainActor func testAProjectThatCannotBeReadHidesNoOther() async {
+        let board = CardBoard(), solo = CardNeeds.Need(chat: "solo", project: "x", title: "Solo", request: "r9", plain: true)
+        board.patience = .milliseconds(150)
+        func ids() -> Set<String> { Set(board.decisions(in: []).map(\.session.chatId)) }
+        func need(_ p: String, _ id: String = "q") -> CardNeeds.Need { .init(chat: p, project: p, title: p, id: id) }
+        board.hear(.init(needs: [need("good"), need("broken"), need("silent"), need("silent", "q2"), solo]))
+        XCTAssertEqual(ids(), ["solo"], "Before any project was read")
+        var broken = true, asked: [String] = []
+        let (answers, late) = AsyncStream.makeStream(of: Void.self)
+        func read(_ p: String) async throws -> WireConductorState {
+            asked.append(p)
+            if p == "broken", broken { throw RpcError(code: "not-found", message: "") }
+            if p == "silent" { for await _ in answers { break } }
+            return Self.oneQuestion(p, "q")
+        }
+        let round = Task { await board.catchUp(read) }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(ids(), ["solo", "good"])
+        XCTAssertEqual(board.unread.map(\.id), ["broken"])
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(board.unread.map(\.id), ["broken", "silent"])
+        XCTAssertEqual(board.unread.map(\.waiting), [1, 2])
+        XCTAssertFalse(board.nothing)
+        // The next round asks neither the one that was read nor the one that still owes an answer.
+        asked = []; broken = false
+        await board.catchUp(read)
+        XCTAssertEqual(asked, ["broken"])
+        XCTAssertEqual(ids(), ["solo", "good", "broken"])
+        late.yield(); await round.value
+        XCTAssertEqual(ids(), ["solo", "good", "broken", "silent"])
+        XCTAssertTrue(board.unread.isEmpty); XCTAssertFalse(board.incomplete)
+        // It fails later on: its last list stays, without what was answered, and the sheet says so.
+        broken = true
+        board.hear(.init(needs: [need("good"), need("broken"), need("broken", "new"), solo]))
+        await board.catchUp(read)
+        XCTAssertEqual(ids(), ["solo", "good", "broken"])
+        XCTAssertEqual(board.unread.map(\.waiting), [2])
+        board.hear(.init(needs: []))
+        XCTAssertTrue(board.nothing && board.unread.isEmpty && ids().isEmpty)
+    }
+    @MainActor func testAProjectIsReadAgainOnlyWhenItsNeedsChanged() async {
+        let board = CardBoard()
+        var asked: [String] = []
+        func look(_ needs: [CardNeeds.Need]) async -> [String] {
+            asked = []
+            board.hear(.init(needs: needs))
+            await board.catchUp { asked.append($0); return Self.oneQuestion($0, "q") }
+            return asked.sorted()
+        }
+        let a = CardNeeds.Need(chat: "a", project: "a", title: "a", id: "q", at: 1), b = CardNeeds.Need(chat: "b", project: "b", title: "b", id: "q", at: 1)
+        var first = await look([a, b]); XCTAssertEqual(first, ["a", "b"])
+        first = await look([a, b]); XCTAssertEqual(first, [])
+        var later = b; later.at = 2
+        first = await look([a, later]); XCTAssertEqual(first, ["b"])
+        first = await look([a]); XCTAssertEqual(first, [])
+        first = await look([a, later]); XCTAssertEqual(first, ["b"])
+    }
+    /// Counted, and not to be shown here: a row that opens its chat, one for each chat.
+    func testWhatCannotBeShownOpensItsChat() {
+        let needs = CardNeeds(needs: [.init(chat: "solo", project: "x", title: "Solo", plain: true),
+                                      .init(chat: "a", project: "p", title: "A", id: "gone"), .init(chat: "a", project: "p", title: "A", id: "gone too")])
+        let states = ["p": Self.oneQuestion("b", "q")]
+        let found = needs.decisions(states, in: [])
+        XCTAssertEqual(found.map(\.id).sorted(), ["c:a", "c:solo"])
+        XCTAssertTrue(found.allSatisfy(\.chatOnly))
+        XCTAssertEqual(needs.decisions(states, in: [], old: ["p"]).map(\.id), ["c:solo"], "A list from before says nothing of what is new")
     }
 
-    func testSummaryWithoutTitlesNamesNobody() {
-        let all = WorkSamples.rich(titles: false, now: now).map { glance($0) }
-        XCTAssertEqual(all[0].progress, 3.0 / 7)
-        XCTAssertNil(all[0].strip)
-        XCTAssertEqual(all[0].lines.map(\.text), ["Last finished"], "The clock at the top says the rest")
-        XCTAssertEqual(all[1].strip, .init(asks: 0, working: 5, ready: 2))
-        XCTAssertEqual(all[2].lines.map(\.text), ["1 question, 1 permission", "At work in 5 projects", "Last finished"])
-        XCTAssertEqual(all[2].lines[0].value, "since \(clock(ms - 540_000))")
-        XCTAssertTrue(all[2].spoken.contains("1 question, 1 permission since"))
-        XCTAssertTrue(all[3].lines.isEmpty, "Finished is the headline already")
-        XCTAssertFalse(all.contains { $0.lines.contains(where: \.title) })
+    /// The projects on the card add up to its two numbers; the fourth place says how many more there are.
+    func testTheProjectsOnTheCard() {
+        let all = WorkSamples.projects(now: now).map { glance($0) }
+        XCTAssertEqual(all.map(\.running), ["10 agents working", "6 agents working", "117 agents working", "1 agent working", nil, "10 agents working", "9999 agents working"])
+        XCTAssertEqual(all.map(\.projects.count), [4, 2, 3, 1, 2, 4, 3])
+        XCTAssertEqual(all.map(\.others), [0, 0, 6, 0, 0, 0, 401])
+        XCTAssertEqual([all[0].projects.map(\.n).reduce(0, +), all[0].projects.map(\.q).reduce(0, +)], [10, 5])
+        XCTAssertEqual([all[3].steps, all[0].steps], ["3 of 7 steps", nil])
+        XCTAssertEqual(all[0].headline, "5 questions for you")
+        // Old news names no project, and an older Mac sends none.
+        XCTAssertTrue(glance(WorkSamples.projects(now: now)[0], stale: true).projects.isEmpty)
+        XCTAssertTrue(glance(WorkSamples.real(now: now)).projects.isEmpty)
     }
-    func testSummaryWithTitles() {
+    /// Counts that cannot be (#913, E1) neither stop the card nor stand on it.
+    func testImpossibleProjectsAreLeftOut() throws {
+        func by(_ json: String) throws -> WorkGlance {
+            let ms = now.timeIntervalSince1970 * 1000
+            return glance(try JSONDecoder().decode(WorkFacts.self, from: Data(#"{"needsYou":5,"working":10,"ready":0,"at":\#(ms),"until":\#(ms + 600_000),"by":\#(json)}"#.utf8)))
+        }
+        let huge = try by(#"{"list":[{"id":"a","n":9223372036854775807,"q":9223372036854775807},{"id":"b","n":1,"q":0}],"more":9223372036854775807}"#)
+        XCTAssertEqual(huge.projects.map(\.n), [9_999, 1]); XCTAssertEqual(huge.projects[0].q, 9_999); XCTAssertEqual(huge.others, 9_999)
+        let wrong = try by(#"{"list":[{"id":"a","n":-5,"q":0},{"id":"b","n":2,"q":-1},{"id":"c","n":1,"q":1},{"id":"c","n":7,"q":7}],"more":-9}"#)
+        XCTAssertEqual(wrong.projects, [.init(id: "c", n: 1, q: 1)]); XCTAssertEqual(wrong.others, 0)
+        XCTAssertFalse(wrong.told.contains("-"))
+        let many = try by(#"{"list":[\#((0..<500).map { #"{"id":"\#($0)","n":1,"q":0}"# }.joined(separator: ","))],"more":2}"#)
+        XCTAssertEqual([many.projects.count, many.others], [3, 499])
+    }
+    func testTheLastTileHoldsItsNumber() {
+        XCTAssertEqual([1, 6, 99, 100, 403, 9_999].map(WorkProjects.further), ["+1", "+6", "+99", "99+", "99+", "99+"])
+    }
+    /// The person's switch, read where the card is drawn. On unless it was turned off.
+    func testSwitchedOffTheCardDrawsNoProject() {
+        let was = CardTitles.defaults?.object(forKey: CardProjects.key)
+        defer { CardTitles.defaults?.set(was, forKey: CardProjects.key) }
+        let card = WorkActivityAttributes(machineId: "mac", key: WorkActivityAttributes.newKey(), startedAt: now)
+        let push = WorkActivityAttributes.ContentState(WorkSamples.projects(now: now)[0], key: card.key)
+        func drawn() -> WorkGlance { WorkGlance(push, card, stale: false, now: now) }
+        CardTitles.defaults?.removeObject(forKey: CardProjects.key)
+        XCTAssertEqual(drawn().projects.count, 4)
+        CardProjects.shown = false
+        XCTAssertTrue(drawn().projects.isEmpty && drawn().others == 0)
+        XCTAssertEqual(drawn().running, "10 agents working")
+        CardProjects.shown = true
+        XCTAssertEqual(drawn().projects.count, 4)
+    }
+
+    func testWithTitles() {
         let all = WorkSamples.rich(titles: true, now: now).map { glance($0) }
-        XCTAssertEqual(all[2].lines.map(\.state), [.needsYou, .needsYou, .working])
-        XCTAssertEqual(all[2].lines[2].value, "3/7 steps")
-        XCTAssertEqual([all[2].unnamed(3), all[2].unnamed(1), all[1].unnamed(3), all[0].unnamed(2)], [16, 18, 2, 0])
-        XCTAssertEqual(all[3].lines.map(\.text), ["New ticket page"])
+        XCTAssertEqual([all[2].note, all[2].tail], ["Check the user interface in every language and on every size of screen", "since \(clock(ms - 540_000))"])
+        XCTAssertEqual([all[0].note, all[0].quiet], ["Nothing needs you", "Prepare the calendar for the next exhibition"])
         let bare = WorkSamples.rich(titles: true, now: now)[2].untitled
         XCTAssertFalse(String(decoding: try! JSONEncoder().encode(bare), as: UTF8.self).contains("poster"))
-    }
-    func testAtWorkCountsWhereSomebodyWorksAndSaysNoTimeItDoesNotKnow() {
-        var f = WorkSamples.rich(titles: false, now: now)[4]
-        XCTAssertEqual(glance(f).lines.map(\.text), ["2 questions, 1 permission", "At work in 1 project", "Last finished"])
-        // After a gap the Mac knows who and how many, not since when.
-        f.more?.asked = nil; f.more?.longest = nil; f.more?.last = nil
-        XCTAssertEqual(glance(f).lines.map { [$0.text, $0.value] }, [["2 questions, 1 permission", ""], ["At work in 1 project", ""]])
-        XCTAssertTrue(glance(f).spoken.contains("2 questions, 1 permission, At work in 1 project, as of"))
-        f.more?.projects = 0
-        XCTAssertEqual(glance(f).lines.count, 1, "Nothing to add to the figure above")
     }
     /// Off is the phone's word: a push from a Mac that has not heard of it still carries titles.
     func testSwitchedOffTheCardDrawsNoTitleWhateverThePushCarries() throws {
         let was = CardTitles.defaults?.object(forKey: CardTitles.key)
         defer { CardTitles.defaults?.set(was, forKey: CardTitles.key) }
         let card = WorkActivityAttributes(machineId: "mac", key: WorkActivityAttributes.newKey(), startedAt: now)
-        for f in WorkSamples.rich(titles: true, now: now) {
+        for f in WorkSamples.rich(titles: true, now: now) where f.needsYou > 0 || f.working == 1 {
             let push = WorkActivityAttributes.ContentState(f, key: card.key)
             let titles = try XCTUnwrap(push.opened(with: card.key)?.more?.rows).map(\.title)
             // As the widget calls it: it reads the switch itself.
             func drawn() -> WorkGlance { WorkGlance(push, card, stale: false, now: now) }
             CardTitles.shown = true
-            XCTAssertTrue(drawn().lines.contains { titles.contains($0.text) })
+            XCTAssertTrue(titles.contains { drawn().spoken.contains($0) })
             CardTitles.shown = false
             XCTAssertEqual(drawn(), glance(f.untitled))
             for t in titles { XCTAssertFalse(String(describing: drawn()).contains(t) || drawn().spoken.contains(t), t) }
@@ -183,43 +310,42 @@ final class WorkActivityTests: XCTestCase {
         CompanionSummaryPublisher.shared.titlesChanged()
         XCTAssertFalse(CardTitles.shown)
     }
-    func testOldNewsAndOlderMacsHaveNoSummary() {
-        var f = WorkSamples.rich(titles: true, now: now)[2]
-        for g in [glance(f, stale: true), glance(f, at: now.addingTimeInterval(600))] {
-            XCTAssertTrue(g.lines.isEmpty); XCTAssertNil(g.strip); XCTAssertNil(g.progress)
-        }
-        f.away = true
-        XCTAssertTrue(glance(f).lines.isEmpty)
-        f.away = nil; f.more = nil
-        XCTAssertTrue(glance(f).lines.isEmpty); XCTAssertNil(glance(f).strip)
-    }
-    func testTheComputerIsOnlineOnlyWhileItsWordIsFresh() {
-        let mac = WorkFacts.Mac(battery: .init(percent: 64, pluggedIn: false))
+    func testTheMacIsOnTheCardWhileItReports() {
+        // Online with its battery. Gone: "Offline" the moment its word ends, or when iOS says it is stale, and no battery.
         for f in [facts(0, 3, 4), facts(1, 2), facts(0, 0)] + WorkSamples.rest(now: now) {
-            let f = WorkSamples.with(mac, f), heard = Date(timeIntervalSince1970: f.at / 1000)
-            let g = glance(f)
-            XCTAssertEqual(g.computer, .init(heard: heard, battery: mac.battery))
-            XCTAssertNil(g.asOf, "Said once: in the computer's line, which counts on by itself")
-            XCTAssertTrue(g.spoken.hasSuffix("Mac online at \(clock(f.at)), battery 64 percent"), g.spoken)
-            // The same card one moment before and after the Mac's word ends, and when iOS says it is stale.
-            let end = Date(timeIntervalSince1970: f.until / 1000)
-            XCTAssertNotNil(glance(f, at: end.addingTimeInterval(-1)).computer?.heard)
-            for old in [glance(f, at: end), glance(f, stale: true)] {
-                XCTAssertEqual([old.headline, old.note, old.word], ["Mac offline", "Last seen \(clock(f.at))", "Offline"])
-                XCTAssertTrue(old.spoken.hasPrefix("Superagent, Mac offline, Last seen \(clock(f.at))"), old.spoken)
-                XCTAssertEqual(old.computer, .init(battery: mac.battery))
-                XCTAssertFalse(old.spoken.contains("online"))
-                XCTAssertTrue(old.spoken.hasSuffix("when last seen battery 64 percent"), old.spoken)
+            for mac in [WorkSamples.macs[0], WorkSamples.macs[1], WorkSamples.macs[3]] {
+                let f = WorkSamples.with(mac, f), end = Date(timeIntervalSince1970: f.until / 1000)
+                XCTAssertNil(glance(f).low); XCTAssertNil(glance(f).cpu)
+                XCTAssertTrue(glance(f).online); XCTAssertTrue(glance(f).spoken.contains("Mac online"))
+                XCTAssertEqual(glance(f).spoken.contains("battery"), mac.battery != nil)
+                XCTAssertFalse(glance(f, at: end.addingTimeInterval(-1)).old)
+                for old in [glance(f, at: end), glance(f, stale: true)] {
+                    XCTAssertEqual([old.headline, old.note, old.word], ["Mac offline", "Last seen \(clock(f.at))", "Offline"])
+                    XCTAssertFalse(old.online); XCTAssertNil(old.battery); XCTAssertFalse(old.spoken.contains("battery"))
+                }
             }
         }
-        var away = WorkSamples.with(mac, facts(0, 3))
-        away.away = true
-        XCTAssertEqual(glance(away).computer, .init(battery: mac.battery))
-        XCTAssertFalse(glance(away).spoken.contains("online"))
-        // A Mac whose clock runs a little ahead: never news from the future.
-        var ahead = WorkSamples.with(mac, facts(0, 3))
-        ahead.at = ms + 30_000
-        XCTAssertEqual(glance(ahead).computer?.heard, now)
+    }
+    func testTheCPUIsSaidOnlyWhileItIsNews() {
+        let mac = WorkFacts.Mac(battery: .init(percent: 64, pluggedIn: false), cpu: 42)
+        for f in [facts(0, 3, 4), facts(1, 2)] {
+            let f = WorkSamples.with(mac, f), g = glance(f), end = Date(timeIntervalSince1970: f.until / 1000)
+            XCTAssertEqual(g.cpu, 42)
+            XCTAssertNotNil(g.asOf, "Its time stands beside it")
+            XCTAssertEqual(glance(f, at: now.addingTimeInterval(285)).cpu, 42)
+            XCTAssertNil(glance(f, at: now.addingTimeInterval(295)).cpu, "Dropped while the rest still holds")
+            XCTAssertTrue(g.spoken.hasSuffix("Mac CPU 42 percent, as of \(clock(f.at))"), g.spoken)
+            XCTAssertFalse(g.word.contains("42"), "The small Island keeps its count")
+            var away = f
+            away.away = true
+            for old in [glance(f, at: end), glance(f, stale: true), glance(away), glance(WorkActivityFollower.bounded(f, macFollows: false))] {
+                XCTAssertNil(old.cpu)
+                XCTAssertFalse(old.spoken.contains("CPU"), old.spoken)
+            }
+        }
+        // An older Mac, and numbers that cannot be.
+        XCTAssertFalse(glance(WorkSamples.with(WorkSamples.macs[0], facts(0, 3))).spoken.contains("CPU"))
+        XCTAssertEqual([-3, 250].map { glance(WorkSamples.with(.init(cpu: $0), facts(0, 3))).cpu }, [0, 100])
     }
     /// "Offline" needs a Mac that was going to speak again. Without that the card only knows when it last heard something.
     func testOfflineIsNotSaidOfAMacThatOnlyStoppedFollowing() {
@@ -233,19 +359,11 @@ final class WorkActivityTests: XCTestCase {
         }
     }
     func testLowIsSaidOnlyNowAndOnlyWithoutTheCharger() {
-        func low(_ percent: Int, _ pluggedIn: Bool, stale: Bool = false) -> Bool? {
-            glance(WorkSamples.with(.init(battery: .init(percent: percent, pluggedIn: pluggedIn)), facts(0, 1)), stale: stale).computer?.low
+        func low(_ percent: Int, _ pluggedIn: Bool, stale: Bool = false) -> Int? {
+            glance(WorkSamples.with(.init(battery: .init(percent: percent, pluggedIn: pluggedIn)), facts(0, 1)), stale: stale).low
         }
-        XCTAssertEqual([low(20, false), low(21, false), low(5, true), low(5, false, stale: true)], [true, false, false, false])
-    }
-    func testNoBatteryAndOlderMac() {
-        let desktop = WorkSamples.with(.init(), facts(0, 3))
-        XCTAssertEqual(glance(desktop).computer, .init(heard: Date(timeIntervalSince1970: desktop.at / 1000)))
-        XCTAssertFalse(glance(desktop).spoken.contains("battery"))
-        XCTAssertNil(glance(desktop, stale: true).computer, "Nothing to say of it")
-        // An older Mac, or the last word on a card: as before, with the time of the news.
-        XCTAssertNil(glance(facts(0, 3)).computer)
-        XCTAssertEqual(glance(facts(0, 3)).asOf, clock(facts(0, 3).at))
+        XCTAssertEqual([low(20, false), low(21, false), low(5, true), low(5, false, stale: true)], [20, nil, nil, nil])
+        XCTAssertTrue(glance(WorkSamples.with(WorkSamples.macs[2], facts(0, 1))).spoken.contains("Mac battery low, 12 percent"))
     }
     /// The app on the phone may be the older one: it reads what it knows (WorkFacts as of 1.0.20).
     func testAnOlderAppReadsANewMac() throws {
@@ -256,7 +374,7 @@ final class WorkActivityTests: XCTestCase {
 
     /// The Mac's own bytes (superagent-desktop fixtures/companion/work-activity.json), as Apple delivers them.
     func testOpensWhatTheMacSealed() throws {
-        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac"] { try opens(name) }
+        for name in ["work-activity", "work-activity-more", "work-activity-rest", "work-activity-mac", "work-activity-cpu", "work-activity-words", "work-activity-projects"] { try opens(name) }
     }
     private func opens(_ name: String) throws {
         struct Vector: Decodable { var key: Data; var facts: WorkFacts; var sealed: String }
@@ -279,8 +397,7 @@ final class WorkActivityTests: XCTestCase {
         for at in [now, now.addingTimeInterval(86_400)] {
             let g = WorkGlance(state, card, stale: false, now: at)
             XCTAssertEqual([g.headline, g.note, g.word], ["Open to check", "No news from your Mac", "Check"])
-            XCTAssertTrue(g.figures.isEmpty)
-            XCTAssertNil(g.timer)
+            XCTAssertNil(g.quiet)
             XCTAssertEqual(g.url.absoluteString, "superagent://summary?machine=mac")
         }
     }
@@ -317,7 +434,7 @@ final class WorkActivityTests: XCTestCase {
                                            items: [item("a", .working), item("b", .ready)])
         let chats = [chat("a", live: true, "session"), chat("main", live: true, "main"), chat("solo", live: true), chat("old", live: false)]
         let f = WorkActivityFollower.count(mac, chats: chats, was: nil, now: now)
-        XCTAssertEqual([f.needsYou, f.working, f.ready], [0, 3, 1])
+        XCTAssertEqual([f.needsYou, f.working, f.ready], [0, 2, 1], "The Conductor is not one of its agents")
         XCTAssertEqual(f.until - f.at, WorkActivityFollower.alone)
         XCTAssertFalse(String(decoding: try! JSONEncoder().encode(f), as: UTF8.self).contains("PRIVATE"))
         // Finished keeps its first time through later looks.
@@ -353,8 +470,7 @@ final class WorkActivityTests: XCTestCase {
         f.since = ms - 8 * 3_600_000; f.until = 0
         for at in [now, now.addingTimeInterval(-60)] {
             let g = glance(f, at: at)
-            XCTAssertEqual([g.headline, g.detail], ["Last seen \(clock(f.at))", "2 were working"])
-            XCTAssertNil(g.timer)
+            XCTAssertEqual([g.headline, g.quiet], ["Last seen \(clock(f.at))", nil])
         }
     }
     func testOnlyACardThePersonSwipedAwayStaysAway() {
@@ -417,7 +533,7 @@ final class WorkActivityTests: XCTestCase {
         WorkActivityFollower.followed = []
         defer { WorkActivityFollower.followed = [] }
         let mac = Mac(), c = await connection(mac)
-        let card = WorkActivityAttributes(machineId: c.machine.id, key: WorkActivityAttributes.newKey(), startedAt: now)
+        let card = WorkActivityAttributes(ready: CardKeys.entry(for: c.machine.id)!.id, startedAt: now)
         let f = await WorkActivityFollower.follow(Data([1, 2]), card, c)
         XCTAssertEqual(f?.working, 4)
         XCTAssertEqual(mac.asked, ["activity.facts", "activity.register", "activity.facts"])
@@ -433,7 +549,7 @@ final class WorkActivityTests: XCTestCase {
             let own = await WorkActivityFollower.ask(c)
             XCTAssertNil(own.facts)
             XCTAssertTrue(own.offClock)
-            let card = WorkActivityAttributes(machineId: c.machine.id, key: WorkActivityAttributes.newKey(), startedAt: now)
+            let card = WorkActivityAttributes(ready: CardKeys.entry(for: c.machine.id)!.id, startedAt: now)
             let f = await WorkActivityFollower.follow(Data([1, 2]), card, c)
             XCTAssertNil(f)
             XCTAssertFalse(mac.asked.contains("activity.register"), "It pushes at once when registered, with times that mean nothing here")
