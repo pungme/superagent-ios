@@ -41,9 +41,32 @@ final class FailedUploadUITests: XCTestCase {
         XCTAssertTrue(app.alerts["Couldn't send"].exists, "and why")
     }
 
-    private func open(after seconds: Int) {
+    /// A file that does arrive, while an earlier message is being changed: both stay what they are.
+    func testAnUploadThatArrivesDoesNotReplaceAnEdit() {
+        open(["-uploadTakes", "20", "-macHistory", "1", "-longTranscript"])
+        app.typeText("look at this")
+        app.buttons["Send"].firstMatch.tap()
+        let old = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Round 395'")).firstMatch
+        XCTAssertTrue(old.waitForExistence(timeout: 5))
+        old.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Edit & Resend"].waitForExistence(timeout: 5))
+        sleep(1)
+        app.buttons["Edit & Resend"].tap()
+        XCTAssertTrue(app.staticTexts["edit-warning"].waitForExistence(timeout: 5))
+        let went = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'look at this'")).firstMatch
+        XCTAssertFalse(went.exists, "too slow a run: the file was there before the edit began")
+        XCTAssertTrue(went.waitForExistence(timeout: 25))
+        sleep(1)
+        XCTAssertTrue(app.staticTexts["edit-warning"].exists, "still changing the earlier message")
+        XCTAssertTrue(box.contains("Round 395"), "box: \(box)")
+        XCTAssertTrue(old.exists, "the earlier message was not replaced")
+    }
+
+    private func open(after seconds: Int) { open(["-uploadFails", "\(seconds)"]) }
+
+    private func open(_ more: [String]) {
         app = XCUIApplication()
-        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects", "-draft:c1", "", "-withFile", "-uploadFails", "\(seconds)"]
+        app.launchArguments = ["-sidebarHarness", "-openChat", "c1", "-tab", "projects", "-draft:c1", "", "-withFile"] + more
         app.launch()
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         XCTAssertTrue(file.waitForExistence(timeout: 5))

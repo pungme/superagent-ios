@@ -1913,7 +1913,8 @@ struct ChatView: View {
                       quoting: ReplyQuote? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || (fromComposer && (!attachments.isEmpty || !files.isEmpty)) else { return }
-        if fromComposer, let editing { sendEdit(editing, text); return }
+        // Not a message whose file has just reached the Mac: it was sent before the edit began.
+        if fromComposer, !filesHandled, let editing { sendEdit(editing, text); return }
         // `/loop …` is Superagent's, not the agent's: the Mac runs the loop and
         // answers in the conversation, the same as when it is typed there.
         if text.lowercased().hasPrefix("/loop"), text.dropFirst(5).first.map(\.isWhitespace) ?? true {

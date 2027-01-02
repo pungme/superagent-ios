@@ -2583,6 +2583,9 @@ extension Connection {
         // `-uploadFails <seconds>`: the link gives up after that long.
         let fails = UserDefaults.standard.double(forKey: "uploadFails")
         if fails > 0 { try await Task.sleep(for: .seconds(fails)); throw RpcError(code: "timeout", message: "The Mac did not take the file.") }
+        // `-uploadTakes <seconds>`: it gets there, after that long.
+        let takes = UserDefaults.standard.double(forKey: "uploadTakes")
+        if takes > 0 { try await Task.sleep(for: .seconds(takes)); return ("/tmp/" + name, []) }
         #endif
         guard chunks <= 64 else { throw RpcError(code: "bad-params", message: "That file is too big to send (25 MB is the ceiling).") }
         let id = UUID().uuidString
