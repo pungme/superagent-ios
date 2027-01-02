@@ -132,6 +132,7 @@ struct RequestSheet: View {
     @State private var goesOn = false
     /// Typed or ticked and not sent, by request.
     @State private var drafts: [String: AskDraft] = [:]
+    @State private var underWay = AnswersUnderWay()
     @Environment(\.layoutDirection) private var direction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -231,6 +232,7 @@ struct RequestSheet: View {
         }
         // On the content itself: what a sheet shows gets nothing from the chat's or the list's own guard.
         .environment(\.answerRest, answerRest)
+        .environment(\.answersUnderWay, underWay)
         .onScrollPhaseChange { _, phase in
             if place(id) == 0 { answerRest.scrolling = phase == .interacting || phase == .decelerating }
         }
@@ -241,6 +243,7 @@ struct RequestSheet: View {
 
     private func hold() {
         answerRest.held = true
+        underWay.moving = true
         if moving != nil { moving?.cancel(); moving = nil; goesOn = true }
         swipe.still = reduceMotion
         swipe.begin(before: walk.beside(-1) != nil, after: walk.beside(1) != nil, stands: stands)
@@ -256,6 +259,7 @@ struct RequestSheet: View {
         if let now = heldBack { heldBack = nil; take(now) }
         answerRest.arrived()
         answerRest.held = false
+        underWay.moving = false
         if goesOn, let id = walk.cur, walk.done[id]?.here == true { goOn(from: id) }
         goesOn = false
     }
@@ -297,7 +301,7 @@ struct RequestSheet: View {
     private var moves: some View {
         let over = walk.cur.flatMap { walk.done[$0] }
         return HStack {
-            Button { moving?.cancel(); walk.back() } label: { Label("Back", systemImage: "chevron.left") }
+            Button { moving?.cancel(); moving = nil; walk.back() } label: { Label("Back", systemImage: "chevron.left") }
                 .disabled(walk.position == 1)
                 .accessibilityHint("The one before. Nothing is answered.")
                 .accessibilityIdentifier("decision-back")
@@ -391,7 +395,7 @@ struct RequestSheet: View {
                     }
                 } else if let c = d.session.ask?.choices {
                     QuestionStep(connection: connection, project: d.project ?? request.project, decision: d, choices: c, over: over != nil, who: who(d),
-                                 draft: Binding { drafts[d.id] ?? AskDraft() } set: { if !answerRest.held { drafts[d.id] = $0 } }) { settle(d, $0) }
+                                 draft: Binding { drafts[d.id] ?? AskDraft() } set: { drafts[d.id] = (drafts[d.id] ?? AskDraft()).taking($0, held: answerRest.held) }) { settle(d, $0) }
                 }
             }
             .allowsHitTesting(over == nil)
@@ -528,20 +532,27 @@ private struct PlainRequest: View {
     let approval: WireConductorSession.Approval
     let over: Bool
     let answered: (String) -> Void
-    @State private var problem: String?
+    @State private var problemHere: String?
+    @Environment(\.answersUnderWay) private var underWay
+    /// Kept by the sheet, so it is said when this request is looked at again; not while it is only coming in.
+    private var problem: Binding<String?> {
+        guard let underWay else { return $problemHere }
+        return Binding { underWay.moving ? nil : underWay.problems[approval.requestId] } set: { underWay.problems[approval.requestId] = $0 }
+    }
 
     var body: some View {
         ApprovalCard(id: approval.requestId, toolName: approval.toolName ?? "",
                      preview: approval.kind == nil ? HumanApproval.of(approval.preview).command ?? approval.preview : approval.preview,
                      kind: approval.kind ?? (approval.turnTrust == true ? "guardrail" : "permission"), line: approval.words, risk: approval.risk, pending: !over,
                      answer: { _, yes, turn in
+                         let problem = problem
                          Task {
-                             if let why = await AgentApproval.answer(approval, approve: yes, turn: turn, on: connection, cancelled: { cancelled = true }) { problem = why }
+                             if let why = await AgentApproval.answer(approval, approve: yes, turn: turn, on: connection, cancelled: { cancelled = true }) { problem.wrappedValue = why }
                              else if !cancelled { answered(approval.kind == "handoff" ? (yes ? "Done" : "Skipped") : !yes ? "Not allowed" : turn ? "Allowed for this turn" : "Allowed") }
                              cancelled = false
                          }
                      })
-            .approvalProblem($problem)
+            .approvalProblem(problem)
     }
     @State private var cancelled = false
 }
@@ -551,6 +562,10 @@ struct AskDraft: Equatable {
     var writing = false
     var own = ""
     var picked: Set<String> = []
+    /// `held`: the card is moving. Letters still come in (a keyboard, dictation); nothing is ticked or opened.
+    func taking(_ new: AskDraft, held: Bool) -> AskDraft {
+        held ? AskDraft(writing: writing, own: new.own, picked: picked) : new
+    }
 }
 
 /// An agent's question: its pictures, its options, an answer of your own.
@@ -658,7 +673,9 @@ struct RequestCard: View {
     /// The card's own time ran out by this device's clock; for the id it was about.
     @State private var clockOver = false
     /// The Mac said that it no longer waits for this one (its place in the chat: an id may come again).
-    @State private var refused: Int?
+    @State private var refusedHere: Int?
+    @Environment(\.answersUnderWay) private var underWay
+    private func refused(_ e: WireEvent, _ id: String) -> Bool { (underWay.map { $0.refused[id] } ?? refusedHere) == e.seq }
     /// "Show again" on an ordinary permission: the id it waits under now.
     @State private var newId: String?
     @State private var problem: String?
@@ -680,7 +697,7 @@ struct RequestCard: View {
     /// nil while the request itself is not here yet.
     private var standing: RequestStanding? {
         if let e = normalRequest, case let .approval(id, _, _, _, _, _, _, _) = e.data {
-            return .of(states.end(id, e.seq), clockOver: clockOver, refused: refused == e.seq)
+            return .of(states.end(id, e.seq), clockOver: clockOver, refused: refused(e, id))
         }
         return ask.map { .of(states.ended[$0.id], clockOver: clockOver) }
     }
@@ -746,13 +763,19 @@ struct RequestCard: View {
                          answer: { id, approve, turn in
                              // Another request has the id by now: that one was not read.
                              guard connection.isStillAsked(event) else { return }
+                             let underWay = underWay
+                             underWay?.problems[id] = nil
                              Task {
                                  do {
                                      try await connection.answerApproval(id: id, approve: approve, trustRest: turn)
                                      CompanionSummaryPublisher.shared.readAgain()
                                      answered(!approve ? "Not allowed" : turn ? "Allowed for this turn" : "Allowed")
-                                 } catch let e as RpcError where e.code == "gone" { refused = event.seq }
-                                 catch { problem = error.localizedDescription }
+                                 } catch let e as RpcError where e.code == "gone" {
+                                     if let underWay { underWay.refused[id] = event.seq } else { refusedHere = event.seq }
+                                 }
+                                 catch {
+                                     if let underWay { underWay.problems[id] = error.localizedDescription } else { problem = error.localizedDescription }
+                                 }
                              }
                          }, again: {
                              // Before the call: the Mac sends the new card ahead of its reply.
@@ -766,7 +789,7 @@ struct RequestCard: View {
                          })
                 .id(event.seq)
             if let line = standing?.line(handoff: kind == "handoff") { said(line) }
-            else if let problem, standing == .waiting { said(problem) }
+            else if let problem = underWay?.problems[id] ?? problem, standing == .waiting { said(problem) }
         }
     }
 

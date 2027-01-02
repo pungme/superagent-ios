@@ -1884,6 +1884,7 @@ final class Connection {
         #if DEBUG
         if TapWatch.on || TapWatch.arrive != nil { return TapWatch.shared.answered(id) }
         if machine.id == "harness", id.hasPrefix("plain-") { return try HarnessPlainAsk.answer(id, approve, self) }
+        if machine.id == "harness" { try await HarnessApprovals.failLate() }
         if machine.id == "harness", HarnessApprovals.decisions { HarnessApprovals.over.insert(id); return }
         #endif
         var params: [String: JSONValue] = ["id": .string(id), "approve": .bool(approve), "trustRest": .bool(trustRest)]
@@ -1905,7 +1906,7 @@ final class Connection {
     /// Answer for a key or a login. A yes is signed after Face ID, over what the card showed; the Mac decides.
     func answerSecure(_ ask: SecureAsk, approve: Bool) async throws {
         #if DEBUG
-        if machine.id == "harness" { HarnessApprovals.over.insert(ask.id); return harnessEnd(ask.id, approve ? .approved : .denied) }
+        if machine.id == "harness" { try await HarnessApprovals.failLate(); HarnessApprovals.over.insert(ask.id); return harnessEnd(ask.id, approve ? .approved : .denied) }
         #endif
         guard info?.approvals != nil else { throw RpcError(code: "unavailable", message: "Answer this one on your Mac.") }
         let digest = SecureAnswer.digest(ask)

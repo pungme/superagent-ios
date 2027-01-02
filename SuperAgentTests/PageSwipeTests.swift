@@ -97,6 +97,13 @@ struct PageSwipeTests {
         #expect(!rest.takesAnswer("a card never seen", now: at(6.3), down: nil))
     }
 
+    @Test func lettersStillComeInWhileItMoves() {
+        let was = AskDraft(writing: true, own: "After", picked: ["Date"])
+        let new = AskDraft(writing: false, own: "After l", picked: ["Date", "Amount"])
+        #expect(was.taking(new, held: true) == AskDraft(writing: true, own: "After l", picked: ["Date"]))
+        #expect(was.taking(new, held: false) == new)
+    }
+
     /// What scrolls sideways itself keeps its own; words being typed too.
     @Test func whatGoesSidewaysItselfKeepsIt() {
         let card = UIView(frame: .init(x: 0, y: 0, width: 300, height: 600))

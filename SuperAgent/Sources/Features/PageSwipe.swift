@@ -68,7 +68,7 @@ final class PageSwipe {
     nonisolated static func pulled(_ y: CGFloat) -> CGFloat { (1 / (1 - min(abs(y), 0.95)) - 1) / 0.55 * (y < 0 ? -1 : 1) }
     /// Where it is `t` seconds after the finger lifted: to its place, and not swinging about it.
     nonisolated static func settling(from x: CGFloat, speed: CGFloat, t: CGFloat) -> CGFloat {
-        let w: CGFloat = 16
+        let w: CGFloat = 22
         return (x + (speed + w * x) * t) * exp(-w * t)
     }
 

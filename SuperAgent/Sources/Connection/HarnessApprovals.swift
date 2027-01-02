@@ -121,6 +121,12 @@ enum HarnessApprovals {
         return s
     }
     static var settled = false
+    /// `-answerFails`: an answer takes 14 seconds and does not get through.
+    static func failLate() async throws {
+        guard ProcessInfo.processInfo.arguments.contains("-answerFails") else { return }
+        try? await Task.sleep(for: .seconds(14))
+        throw RpcError(code: "timeout", message: "Your Mac did not answer.")
+    }
 
     // MARK: `-decisions`: four things to decide, one after another
 

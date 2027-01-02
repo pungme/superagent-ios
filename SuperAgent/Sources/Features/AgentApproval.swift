@@ -150,6 +150,22 @@ extension EnvironmentValues {
     @Entry var answerRest: AnswerRest? = nil
 }
 
+/// What became of the answers given on a sheet whose cards come and go, by request: a card looked at again still says that
+/// its answer failed, and takes no second one while the first is on its way.
+@Observable @MainActor
+final class AnswersUnderWay {
+    var busy: Set<String> = []
+    var problems: [String: String] = [:]
+    /// The Mac no longer waited for it (its place in the chat).
+    var refused: [String: Int] = [:]
+    /// A card is under a finger: what went wrong is said once it stands.
+    var moving = false
+}
+extension EnvironmentValues {
+    /// nil where a card stays as long as its answer takes: it keeps these itself.
+    @Entry var answersUnderWay: AnswersUnderWay? = nil
+}
+
 /// Knows when each finger came down, for `AnswerRest`. It only listens: it never recognizes anything, holds no touch
 /// back and stops no other gesture. One per window (`Watch`, at the root of the app).
 final class FingerDown: UIGestureRecognizer {

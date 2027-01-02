@@ -134,8 +134,11 @@ struct SecureAskCard: View {
     @State private var over = false
     /// The command was on screen to its last line.
     @State private var read = false
-    @State private var busy = false
-    @State private var problem: String?
+    @State private var busyHere = false
+    @State private var problemHere: String?
+    @Environment(\.answersUnderWay) private var underWay
+    private var busy: Bool { underWay?.busy.contains(ask.id) ?? busyHere }
+    private var problem: String? { underWay.map { $0.problems[ask.id] } ?? problemHere }
 
     private var end: ApprovalStates.End? { seq.map { states.end(ask.id, $0) } ?? states.ended[ask.id] }
     private var pending: Bool { end == nil && !over }
@@ -212,13 +215,21 @@ struct SecureAskCard: View {
         #if DEBUG
         if TapWatch.arrive != nil { return TapWatch.shared.answered(ask.id) }
         #endif
-        busy = true
-        problem = nil
+        guard !busy else { return }
+        // Of this request, also when its card is gone by the time the answer is through.
+        let id = ask.id, underWay = underWay
+        func now(_ busy: Bool, _ problem: String?) {
+            guard let underWay else { return (busyHere, problemHere) = (busy, problem) }
+            if busy { underWay.busy.insert(id) } else { underWay.busy.remove(id) }
+            underWay.problems[id] = problem
+        }
+        now(true, nil)
         Task {
+            var problem: String?
             do { try await answer(approve); Haptics.success() }
             catch ApprovalKey.Problem.cancelled {}
             catch { problem = error.localizedDescription }
-            busy = false
+            now(false, problem)
         }
     }
 }
