@@ -1,24 +1,24 @@
-What to test in 1.1.3
+What to test in 1.1.4
 
-Please also install Superagent 2.1.39-beta.2 or newer on the Mac. The new Live Activity needs both.
+Typing and sending
+- With a hardware keyboard, Return sends the whole message, also when you type fast and press Return right after the last letter. If the app cannot be sure that every letter has arrived, the words stay in the box instead of being sent cut off. Shift+Return still starts a new line. Please try this on an iPad with a real keyboard: it has not been tested on one yet.
+- Pasting a picture no longer freezes the app while the picture is on its way, for example one you copied on another device. A spinner shows until it is there, and Send waits for it.
 
-Live Activity
-- It now shows all your agents at a glance: how many work, what waits for you, each project with its icon, and your Mac with online or offline, battery, CPU usage and the time of its last report.
-- It can start by itself. Open the app once, close it, then let an agent work on the Mac: the card should appear after a while. After the update, a card that was already there may say "Open to check" until you open the app.
-- Tap it when several things wait: they should open one after another.
+Everything from 1.1.3 is included. Please install Superagent 2.1.39-beta.2 or newer on the Mac: the new Live Activity needs both.
+
+Live Activity and widgets
+- The card shows all your agents at a glance: how many work, what waits for you, each project with its icon, and your Mac with online or offline, battery, CPU usage and the time of its last report.
+- It can start by itself. Open the app once, close it, then let an agent work on the Mac: the card should appear after a while.
+- The widgets show the same numbers and words. Old numbers should look old, with their time.
 - Project names and icons can be read while the phone is locked. Settings → Widgets & Live Activity turns them off. Agent titles are off until you turn them on.
 
-Widgets
-- The Home Screen and Lock Screen widgets show the same numbers and words as the Live Activity. Try the small, medium and large sizes. Old numbers should look old, with their time.
-
 Decisions
-- A technical question starts with a short summary in plain words. The original question must always stand below it, in full.
-- Pictures stand with their own option. A picture that cannot be shown keeps its place.
-- Try the decision card with the largest text size.
+- A technical question starts with a short summary in plain words, and the original question always stands below it, in full.
+- Pictures stand with their own option.
 
 iPad
 - The top of the sidebar is tidier, with search always at the top right.
-- Quick search (⌘K on a keyboard): pick a chat and type at once. The cursor should be in its message box, and no letters should get lost. Scroll the list with a finger: it should stay where you left it.
+- Quick search (⌘K on a keyboard): pick a chat and type at once. The cursor should be in its message box.
 
 Please also check light and dark appearance, larger text, and VoiceOver.
 
